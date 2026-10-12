@@ -55,9 +55,9 @@ import XCTest
             expect(rangeCount) >= 2
         }
 
-        /// ZWJ·결합 마크는 직전 스크립트를 상속해 폰트 run이 갈리지 않는다 —
-        /// run 경계가 생기면 CoreText가 결합 글리프(이모지 ZWJ 시퀀스)를 못 만든다.
-        func testJoinerAndCombiningMarkInheritSurroundingScript() throws {
+        /// ZWJ는 직전 슬롯을 상속해 이모지 결합열을 지킨다. 한글 성조 마크는 한글 뒤에서도
+        /// 기호 항목의 크기·장평을 받으므로 별도 run이다 (#261 한글 PDF 실측).
+        func testJoinerInheritsButMeasuredMarksUseTheirOwnScript() throws {
             let joined = paragraph(text: "👨\u{200D}👩", runs: [(0, 0)])
             let symbolScaled = try charShape(faceScaleX: [100, 100, 100, 100, 100, 110, 100])
             let joinedResult = builder(shapes: [0: symbolScaled]).build(paragraph: joined)
@@ -65,10 +65,9 @@ import XCTest
             expect(joinedRangeCount) == 1
 
             let marked = paragraph(text: "가\u{302E}", runs: [(0, 0)])
-            let englishScaled = try charShape(faceScaleX: [100, 110, 100, 100, 100, 100, 100])
-            let markedResult = builder(shapes: [0: englishScaled]).build(paragraph: marked)
+            let markedResult = builder(shapes: [0: symbolScaled]).build(paragraph: marked)
             let markedRangeCount = fontRanges(in: markedResult).count
-            expect(markedRangeCount) == 1
+            expect(markedRangeCount) == 2
         }
 
         func testBoldFlagProducesBoldCTFontTrait() throws {

@@ -314,6 +314,8 @@ extension HwpTextRunBuilder {
         /// 고정폭 빈칸(제어 문자 31) 한 자 — 묶음 빈칸(30)과 같은 U+00A0으로 접히지만 폭이
         /// 다르므로 따로 run을 낸다 (`HwpAttributedStringKey.fixedWidthSpace`, #249).
         var fixedWidthSpace = false
+        /// 선두 결합 마크 앞의 기본 글자 — 여러 마크 chunk를 지나도 원래 슬롯을 보존한다.
+        var precedingMarkGlyphBase: MarkGlyphBase?
     }
 
     /// 일반 문자를 현재 chunk에 합치거나, 모양/스크립트/변경 마크가 바뀌면
@@ -336,9 +338,8 @@ extension HwpTextRunBuilder {
             )
             return
         }
-        // 형식 문자(Cf)·결합 마크(M*)는 단독 스크립트가 없고 앞 글자와 한
-        // 글리프로 결합하는 문자다 — 직전 스크립트를 상속해 같은 폰트 run에
-        // 남겨야 CoreText가 이모지 ZWJ 시퀀스·아랍 결합열을 형성한다 (#4).
+        // 형식 문자·변이 선택자는 앞 글꼴에 남겨 결합열을 지킨다. 한글이 별도 언어
+        // 항목으로 그리는 결합 마크는 자신의 슬롯을 쓴다 (#261, HwpTextRunBuilderScripts).
         let script: HwpScript = if let current = chunk.script, inheritsSurroundingScript(text) {
             current
         } else {
@@ -354,10 +355,12 @@ extension HwpTextRunBuilder {
             || chunk.trackMark != trackMark || chunk.memoAnchor != memoAnchor
             || chunk.fixedWidthSpace != fixedWidthSpace
         {
+            let markBase = chunk.followingMarkGlyphBase
             append(chunk, paragraph: paragraph, to: output)
             chunk = Chunk(
                 shapeId: shapeId, script: script, trackMark: trackMark,
-                memoAnchor: memoAnchor, fixedWidthSpace: fixedWidthSpace
+                memoAnchor: memoAnchor, fixedWidthSpace: fixedWidthSpace,
+                precedingMarkGlyphBase: markBase
             )
         }
         chunk.text += text
@@ -386,9 +389,12 @@ extension HwpTextRunBuilder {
         }
         // 자간은 글자마다 그 글자 전진량의 %다 (#260, `letterSpacedString`). 빈칸 폭은 앞뒤 chunk의
         // 글자가 정하므로 조판 문자열이 완성된 뒤 `applySpaceWidths`가 한 번에 준다 (#249).
-        output.append(Self.letterSpacedString(
+        let spaced = Self.letterSpacedString(
             chunk.text, attributes: chunkAttributes, ratio: spacingRatio(resolved.shape, script),
             preceding: { HwpLetterSpacing.Preceding(endOf: output) }, cache: attributeCache
+        )
+        output.append(preservingMarkGlyphs(
+            in: spaced, preceding: chunk.precedingMarkGlyphBase, paragraph: paragraph
         ))
     }
 
@@ -614,24 +620,6 @@ extension HwpTextRunBuilder {
             active = value(at: index, in: paraCharShape.shapeId, default: active)
         }
         return active
-    }
-
-    func detectScript(in text: String) -> HwpScript {
-        text.unicodeScalars.first.map(HwpScript.detect(from:)) ?? .english
-    }
-
-    /// 문맥 의존 문자만으로 이루어졌는가 — 형식 문자(Cf: ZWJ/ZWNJ/변이
-    /// 선택자)와 결합 마크(Mn/Mc/Me)는 앞 글자에 붙어 렌더되므로 스크립트
-    /// 판정 대신 직전 chunk의 스크립트를 상속받는다 (#4).
-    func inheritsSurroundingScript(_ text: String) -> Bool {
-        !text.isEmpty && text.unicodeScalars.allSatisfy { scalar in
-            switch scalar.properties.generalCategory {
-            case .format, .nonspacingMark, .spacingMark, .enclosingMark:
-                true
-            default:
-                false
-            }
-        }
     }
 
     /// 표시 상한까지 자르되 UTF-16 서로게이트 쌍을 쪼개지 않는다. 음수 상한은

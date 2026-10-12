@@ -160,11 +160,11 @@ import Foundation
                 faceName: faceName, alternatives: alternatives, script: script, size: size
             )
             return cache.font(for: key) {
-                var candidates = [faceName] + fontMap.candidates(forFaceName: faceName)
+                var candidates = [faceName] + fontMap.candidates(forFaceName: faceName, script: script)
                 if usesDocumentAlternatives {
                     for alternative in alternatives where !alternative.isEmpty {
                         candidates.append(alternative)
-                        candidates.append(contentsOf: fontMap.candidates(forFaceName: alternative))
+                        candidates.append(contentsOf: fontMap.candidates(forFaceName: alternative, script: script))
                     }
                 }
                 for candidate in candidates {

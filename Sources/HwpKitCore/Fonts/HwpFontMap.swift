@@ -9,22 +9,38 @@ public struct HwpFontMap: Sendable, Hashable {
     public let entries: [String: [String]]
     /// 정규화한 키 → 후보 (원문 키 조회 실패 시 폴백)
     private let normalizedEntries: [String: [String]]
+    /// 기본 맵에서 실측한 기호 항목의 대체 목록. 호출자가 만든 맵에는 적용하지 않는다.
+    private let symbolEntries: [String: [String]]
 
     public init(entries: [String: [String]]) {
+        self.init(entries: entries, symbolEntries: [:])
+    }
+
+    private init(entries: [String: [String]], symbolEntries: [String: [String]]) {
         self.entries = entries
         var normalized: [String: [String]] = [:]
         for (key, value) in entries {
             normalized[Self.normalize(key)] = value
         }
         normalizedEntries = normalized
+        self.symbolEntries = symbolEntries
     }
 
-    /// faceName의 폴백 후보 (원문 → 정규화 순서로 조회, 없으면 빈 배열)
+    /// faceName의 공통 폴백 후보 (원문 → 정규화 순서로 조회, 없으면 빈 배열).
+    /// 기본 맵의 언어 항목별 실측 대체는 resolver의 내부 조회에서 반영한다.
     public func candidates(forFaceName faceName: String) -> [String] {
         if let exact = entries[faceName] {
             return exact
         }
         return normalizedEntries[Self.normalize(faceName)] ?? []
+    }
+
+    /// 원본 폰트 조회가 실패했을 때 쓸 언어 항목별 대체 후보.
+    func candidates(forFaceName faceName: String, script: HwpScript) -> [String] {
+        if script == .symbol, let candidates = symbolEntries[Self.normalize(faceName)] {
+            return candidates
+        }
+        return candidates(forFaceName: faceName)
     }
 
     /// `-`/`#` 접두와 공백을 제거한 조회용 이름
@@ -102,5 +118,15 @@ public struct HwpFontMap: Sendable, Hashable {
         "MS 명조": ["MS Mincho", "AppleMyungjo"],
         "MS 고딕": ["MS Gothic", "Apple SD Gothic Neo"],
         "Nanum Gothic": ["Nanum Gothic", "Apple SD Gothic Neo"],
+    ], symbolEntries: [
+        // noori의 본문 □는 한양신명조 기호 항목이고, 한글 12.30 PDF는 HCRBatang
+        // 15pt의 11.6 × 11.4pt 잉크를 쓴다 (#261). AppleMyungjo는 6.8 × 6.7pt라
+        // 분류를 바로잡으면 종전보다 작아진다. 한글/다른 항목의 명조 대체는 유지한다.
+        // resolver는 이 목록보다 원본 시스템/한컴 번들 폰트를 먼저 조회한다.
+        "한양신명조": hancomBatang,
+        // legacy 각주의 「」·①·Ⅰ 등 384자는 바탕 기호 항목이며, 한글 PDF는
+        // Haansoft-Batang을 쓴다 (#261). 원본 Batang 별칭도 먼저 보존하고,
+        // 번들 opt-in이 꺼져 있으면 종전 라틴 대체와 같은 함초롬으로 내려간다.
+        "바탕": ["Batang", "한컴바탕"] + hancomBatang,
     ])
 }

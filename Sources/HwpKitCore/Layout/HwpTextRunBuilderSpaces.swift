@@ -13,7 +13,8 @@ import Foundation
 ///   연속 빈칸·줄 시작)와 무관하고, 라틴 장평·다른 슬롯의 상대 크기도 무관하다.
 /// - **글꼴 폭**(`fontWidth`): 그 옵션이 켜진 빈칸은 라틴 슬롯 글꼴의 빈칸 글리프 폭(em)을
 ///   **빈칸이 배정된 슬롯**의 크기·장평으로 키운 값이다. 배정 슬롯은 같은 글자 모양 run 안의
-///   앞 글자의 슬롯이고(앞이 빈칸이면 그 빈칸의 배정을 물려받는다), run·문단 시작과 제어 문자
+///   앞 글자의 슬롯이고(앞이 빈칸이면 그 빈칸의 배정을 물려받는다), 히브리·아랍 등의 일부
+///   글자 뒤는 글자 슬롯과 별개로 라틴이다 (`fontWidthSlot(after:)`, #261). run·문단 시작과 제어 문자
 ///   뒤는 라틴이다(실측: 한 줄 끝 뒤 `가나↵ 다라`·묶음 빈칸 뒤의 빈칸이 라틴 슬롯 폭; 탭 뒤는
 ///   표본의 앞 글자가 라틴이라 구별되지 않았다) — 한글 50%·라틴 Menlo 100%의 `가나 ab`는 Menlo
 ///   빈칸 0.6em × 10pt = 6pt, `ab cd`는 12pt.
@@ -116,8 +117,10 @@ struct HwpSpaceWidthMetrics: Equatable {
     ///   그 밖의 일반 구두점(`‐`–`‗`·`‚ ‛ „ ‟`·`†`–`‾`), U+2070 이후 기호(첨자·통화·문자형·숫자형·
     ///   화살표·수학·괄호 숫자·상자·도형·기타 기호), CJK 기호·한글·가나·한자·전각·반각 형태.
     ///
-    /// 측정하지 않은 대역(결합 부호·IPA·로마자 확장 추가·표현형)은 Word 표가 라틴 글꼴로
-    /// 보내는 쪽으로 둔다. 한글 자모(U+1100–U+11FF)는 동아시아다.
+    /// 히브리·아랍 표현형(U+FB1D–U+FDFF·U+FE70–U+FEFC)은 글자 슬롯이 외국어여도 이웃은
+    /// 동아시아다 (#261, 2026-10-13: 842표본에서 양옆 빈칸이 모두 고정 폭).
+    /// 측정하지 않은 대역(IPA·로마자 확장 추가·라틴/아르메니아 표현형)은 Word 표가 라틴
+    /// 글꼴로 보내는 쪽으로 둔다. 한글 자모(U+1100–U+11FF)는 동아시아다.
     static func isMsWordLatinNeighbor(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x21 ... 0x7E:
@@ -128,7 +131,7 @@ struct HwpSpaceWidthMetrics: Equatable {
             true
         case 0x2018, 0x2019, 0x201C, 0x201D:
             true
-        case 0xFB00 ... 0xFDFF, 0xFE70 ... 0xFEFE:
+        case 0xFB00 ... 0xFB1C:
             true
         default:
             false
@@ -140,6 +143,32 @@ struct HwpSpaceWidthMetrics: Equatable {
         [0xA1, 0xA4, 0xA7, 0xA8, 0xAA, 0xAD, 0xAF, 0xD7, 0xF7]
             + Array(0xB0 ... 0xB4) + Array(0xB6 ... 0xBA) + Array(0xBC ... 0xBF)
     )
+
+    /// 글꼴 폭 빈칸의 배정은 글자 슬롯과 다를 수 있다 (#261). 한글 12.30.0 build 6523,
+    /// 2026-10-13 전수 표본에서 아래 히브리·아랍·시리아·타나 문자는 뒤 빈칸만 라틴
+    /// 크기·장평을 썼다 (20pt·외국어 90%·기호 80%: 글자 18/16pt, 빈칸 12pt).
+    /// 같은 대역의 새 문자·숫자·부호는 글자 슬롯을 유지한다 — RTL 또는 .etc 전체에
+    /// 적용할 규칙이 아니다. 아랍 표현형은 '글꼴에 어울리는 빈칸'을 켰을 때만 이 값에
+    /// 도달한다 (`isMsWordLatinNeighbor`는 그 대역을 고정 폭으로 둔다).
+    static func fontWidthSlot(after scalar: Unicode.Scalar) -> HwpScript {
+        switch scalar.value {
+        case 0x05BE, 0x05C0, 0x05C3, 0x05D0 ... 0x05EA, 0x05F0 ... 0x05F4,
+             0x061B, 0x061F, 0x0621 ... 0x063A, 0x0640 ... 0x064A,
+             0x0660 ... 0x0669, 0x066B ... 0x066F, 0x0671 ... 0x06D5,
+             0x06E5 ... 0x06E6, 0x06FA ... 0x06FE,
+             0x0700 ... 0x070D, 0x0710, 0x0712 ... 0x072C,
+             0x0780 ... 0x07A5, 0x07B1,
+             0xFB1D, 0xFB1F ... 0xFB28, 0xFB2A ... 0xFB36,
+             0xFB38 ... 0xFB3C, 0xFB3E, 0xFB40 ... 0xFB41,
+             0xFB43 ... 0xFB44, 0xFB46 ... 0xFBB1,
+             0xFBD3 ... 0xFD3D, 0xFD50 ... 0xFD8F,
+             0xFD92 ... 0xFDC7, 0xFDF0 ... 0xFDFC,
+             0xFE70 ... 0xFE74, 0xFE76 ... 0xFEFC:
+            .english
+        default:
+            HwpScript.detect(from: scalar)
+        }
+    }
 
     private static func value<T>(at index: Int, in array: [T], default fallback: T) -> T {
         index < array.count ? array[index] : fallback
@@ -305,7 +334,9 @@ extension HwpTextRunBuilder {
 
     /// 글꼴 폭 빈칸이 배정되는 슬롯 — 같은 글자 모양 run 안의 앞 글자의 슬롯 (실측:
     /// `HwpSpaceWidthMetrics` 문서). 앞 빈칸은 그 배정을 물려받고(`가나  다라`의 두 빈칸이
-    /// 모두 한글), 형식 문자·결합 부호는 앞 글자에 붙으므로 건너뛴다. run·범위 시작과 제어
+    /// 모두 한글). 결합 부호는 자기 슬롯을 쓰되, 라틴 빈칸을 배정하는 RTL 글자에 붙은
+    /// 결합열은 그 배정을 유지한다 (#261: `a◌ְ` 뒤는 외국어, `א◌ְ` 뒤는 라틴).
+    /// 형식 문자와 미측정 결합 부호는 건너뛴다. run·범위 시작과 제어
     /// 문자(탭·한 줄 끝·컨트롤 마커·묶음 빈칸) 뒤는 라틴이다 (실측: run이 바뀐 ` ab`, 한 줄 끝·
     /// 묶음 빈칸 뒤의 빈칸이 라틴 빈칸 폭 — 탭·컨트롤 마커는 같은 부류로 둔다). 컨트롤 치환
     /// run(각주 번호 `1)` 등)의 글자는 글자로 본다 — 한글이 그 자리를 어떻게 보는지는 재지
@@ -319,13 +350,18 @@ extension HwpTextRunBuilder {
         memo: AssignedSlotMemo? = nil
     ) -> HwpScript {
         var cursor = position
+        var markSlot: HwpScript?
         while cursor > range.location {
             cursor -= 1
             let key = output.attribute(
                 HwpAttributedStringKey.charShapeId, at: cursor, effectiveRange: nil
             ) as? NSNumber
-            guard key == shapeKey else { return .english }
+            guard key == shapeKey else { return markSlot ?? .english }
             if text.character(at: cursor) == 0x20 {
+                // 앞 빈칸에 붙은 독립 마크는 그 빈칸 너머의 글자를 상속하지 않는다.
+                if let markSlot {
+                    return markSlot
+                }
                 // 같은 글자 모양의 앞 빈칸이 이미 배정을 구했으면 그것이 곧 이 빈칸의 배정이다.
                 if let memo, memo.position == cursor {
                     return memo.slot
@@ -334,15 +370,25 @@ extension HwpTextRunBuilder {
             }
             guard let scalar = Self.scalar(endingAt: &cursor, in: text, lowerBound: range.location),
                   !Self.isSpaceControl(scalar)
-            else { return .english }
+            else { return markSlot ?? .english }
             switch scalar.properties.generalCategory {
-            case .format, .nonspacingMark, .spacingMark, .enclosingMark:
+            case .format:
                 continue
+            case .nonspacingMark, .spacingMark, .enclosingMark:
+                if markSlot == nil, Self.markUsesOwnScript(scalar) {
+                    markSlot = HwpScript.detect(from: scalar)
+                }
             default:
-                return HwpScript.detect(from: scalar)
+                let slot = HwpSpaceWidthMetrics.fontWidthSlot(after: scalar)
+                // 히브리·아랍·시리아·타나의 인식되는 RTL 글자 + 결합 마크는 라틴 배정을
+                // 유지한다. 라틴 글자에 붙은 마크는 자신의 외국어/기호 슬롯이다.
+                if markSlot != nil, slot == .english, HwpScript.detect(from: scalar) != .english {
+                    return slot
+                }
+                return markSlot ?? slot
             }
         }
-        return .english
+        return markSlot ?? .english
     }
 
     /// 빈칸 이웃·배정에서 글자로 치지 않는 제어 문자 — 탭·한 줄 끝·컨트롤 마커(U+FFFC)·

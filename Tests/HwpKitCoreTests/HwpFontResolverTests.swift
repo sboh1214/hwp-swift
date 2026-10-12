@@ -28,25 +28,25 @@ import XCTest
         func testScriptDetectionRoutesNonLatinScripts() throws {
             expect(HwpScript.detect(from: try XCTUnwrap("م".unicodeScalars.first))) == .etc
             expect(HwpScript.detect(from: try XCTUnwrap("א".unicodeScalars.first))) == .etc
-            expect(HwpScript.detect(from: try XCTUnwrap("ไ".unicodeScalars.first))) == .etc
-            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x0870)))) == .etc
+            expect(HwpScript.detect(from: try XCTUnwrap("ไ".unicodeScalars.first))) == .symbol
+            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x0870)))) == .symbol
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xA960)))) == .korean
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xD7B0)))) == .korean
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xF900)))) == .chinese
             expect(HwpScript.detect(from: try XCTUnwrap("A".unicodeScalars.first))) == .english
         }
 
-        /// 사설 영역(보충 플레인 포함)은 사용자 슬롯, 반각 가타카나는 일문,
-        /// 기하 도형·딩뱃은 기호, 벵골~타밀은 '기타 언어' 슬롯이다 (R35 #3·#5).
+        /// 사설 영역(보충 플레인 포함)은 사용자 슬롯이다. 반각 가타카나·기하 도형·
+        /// 딩뱃·벵골~타밀은 기호 슬롯이다 (한글 12.30 PDF 실측, #261).
         func testScriptDetectionRoutesUserSymbolJapaneseAndIndicScripts() throws {
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xE000)))) == .user
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xF0000)))) == .user
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x100000)))) == .user
-            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xFF66)))) == .japanese
+            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0xFF66)))) == .symbol
             expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x2500)))) == .symbol
-            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x25A1)))) == .english
-            expect(HwpScript.detect(from: try XCTUnwrap("অ".unicodeScalars.first))) == .etc
-            expect(HwpScript.detect(from: try XCTUnwrap("த".unicodeScalars.first))) == .etc
+            expect(HwpScript.detect(from: try XCTUnwrap(Unicode.Scalar(0x25A1)))) == .symbol
+            expect(HwpScript.detect(from: try XCTUnwrap("অ".unicodeScalars.first))) == .symbol
+            expect(HwpScript.detect(from: try XCTUnwrap("த".unicodeScalars.first))) == .symbol
         }
 
         /// 폴백 후보는 createIfAvailable의 정확 일치 매칭이 해석할 수 있는

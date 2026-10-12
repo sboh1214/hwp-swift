@@ -188,14 +188,14 @@ import XCTest
             }
         }
 
-        private func spaceAdvances(in string: NSAttributedString) -> [CGFloat] {
+        func spaceAdvances(in string: NSAttributedString) -> [CGFloat] {
             let units = Array(string.string.utf16)
             return zip(units, advances(in: string))
                 .filter { $0.0 == 0x20 || $0.0 == 0xA0 }
                 .map(\.1)
         }
 
-        private var menloSpaceEm: CGFloat {
+        var menloSpaceEm: CGFloat {
             let font = CTFontCreateWithName("Menlo-Regular" as CFString, 100, nil)
             return HwpTextRunBuilder.spaceGlyphAdvance(of: 0x20, in: font)! / 100
         }
@@ -213,7 +213,7 @@ import XCTest
             )
         }
 
-        private func build(
+        func build(
             _ text: String,
             shapes: [UInt32: CoreHwp.HwpCharShape],
             runs: [(UInt32, UInt32)] = [(0, 0)],
@@ -289,15 +289,15 @@ import XCTest
             expect(advances.first).to(beCloseTo(menloSpaceEm * 12, within: 0.01))
         }
 
-        func testFontSpaceSkipsMarksAndRecombinesSurrogates() throws {
-            // 배정은 결합 부호를 건너뛰어 그 앞 글자를 보고(`가\u{301} ab` → 한글), 보충 평면
-            // 글자는 대리 쌍을 묶어 판정한다(`𠀀 ab` → 한자 70%). 한글 50%·라틴 100%·한자 70%.
+        func testFontSpaceUsesMarkSlotsAndRecombinesSurrogates() throws {
+            // acute는 한글에 붙어도 자기 기호 슬롯을 쓴다 (#261 실측). 보충 평면 글자는
+            // 대리 쌍을 묶어 판정한다(`𠀀 ab` → 한자 70%). 한글 50%·한자 70%·기호 80%.
             let shapes = [UInt32(0): try charShape(
-                property: 1 << 25, faceRelativeSize: [50, 100, 70, 100, 100, 100, 100]
+                property: 1 << 25, faceRelativeSize: [50, 100, 70, 100, 100, 80, 100]
             )]
             let spaceEm = menloSpaceEm
             expect(self.spaceAdvances(in: self.build("가\u{301} ab", shapes: shapes)).first)
-                .to(beCloseTo(spaceEm * 6, within: 0.01))
+                .to(beCloseTo(spaceEm * 9.6, within: 0.01))
             expect(self.spaceAdvances(in: self.build("\u{20000} ab", shapes: shapes)).first)
                 .to(beCloseTo(spaceEm * 8.4, within: 0.01))
         }
