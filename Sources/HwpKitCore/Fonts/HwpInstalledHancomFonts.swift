@@ -93,9 +93,9 @@ public enum HwpInstalledHancomFonts {
     /// descriptor의 symbolic traits (Bold/Italic 판별)
     private static func isPlainFace(_ descriptor: CTFontDescriptor) -> Bool {
         guard let traits = CTFontDescriptorCopyAttribute(
-            descriptor, kCTFontTraitsAttribute
-        ) as? [CFString: Any],
-            let symbolic = traits[kCTFontSymbolicTrait] as? UInt32
+                  descriptor, kCTFontTraitsAttribute
+              ) as? [CFString: Any],
+              let symbolic = traits[kCTFontSymbolicTrait] as? UInt32
         else { return true }
         let styled = CTFontSymbolicTraits.traitBold.rawValue
             | CTFontSymbolicTraits.traitItalic.rawValue

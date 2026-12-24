@@ -24,8 +24,8 @@ final class PlatformTypesTests: XCTestCase {
         expect(color).toNot(beNil())
     }
 
-    func testPlatformImageFromCGImage() {
-        let cgImage = CGImage(
+    func testPlatformImageFromCGImage() throws {
+        let cgImage = try XCTUnwrap(CGImage(
             width: 1,
             height: 1,
             bitsPerComponent: 8,
@@ -33,11 +33,11 @@ final class PlatformTypesTests: XCTestCase {
             bytesPerRow: 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: CGDataProvider(data: Data([0, 0, 0, 255]) as CFData)!,
+            provider: try XCTUnwrap(CGDataProvider(data: Data([0, 0, 0, 255]) as CFData)),
             decode: nil,
             shouldInterpolate: false,
             intent: .defaultIntent
-        )!
+        ))
 
         let image = PlatformImage(hwpCgImage: cgImage)
         expect(image).toNot(beNil())

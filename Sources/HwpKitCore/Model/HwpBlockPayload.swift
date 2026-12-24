@@ -188,8 +188,7 @@ public struct HwpImageRenderStyle: Sendable, Hashable {
         originalWidth: Int? = nil,
         originalHeight: Int? = nil
     ) -> CGRect? {
-        guard imageWidth > 0, imageHeight > 0 else { return nil }
-        guard cropRight > cropLeft, cropBottom > cropTop else { return nil }
+        guard imageWidth > 0, imageHeight > 0, cropRight > cropLeft, cropBottom > cropTop else { return nil }
         let origW = CGFloat(originalWidth ?? imageWidth)
         let origH = CGFloat(originalHeight ?? imageHeight)
         guard origW > 0, origH > 0 else { return nil }

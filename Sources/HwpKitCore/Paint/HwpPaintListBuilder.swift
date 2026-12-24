@@ -127,8 +127,7 @@ public struct HwpPaintListBuilder: Sendable {
         var emitted = false
         func emit(_ paragraphs: [HwpLaidOutParagraph], offset: CGPoint) {
             for paragraph in paragraphs {
-                guard let url = paragraph.hyperlinkURL else { continue }
-                guard HwpDrawnTextLayout.hyperlinkRegions(
+                guard let url = paragraph.hyperlinkURL, HwpDrawnTextLayout.hyperlinkRegions(
                     attributedString: paragraph.attributedString,
                     origin: paragraph.rect.origin,
                     lineWidth: paragraph.rect.width
