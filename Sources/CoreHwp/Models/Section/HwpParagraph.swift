@@ -264,8 +264,7 @@ private extension HwpParagraph {
         let actualCount = text.wcharCount
         guard expectedCount == actualCount else {
             throw HwpError.invalidRecordTree(
-                reason:
-                """
+                reason: """
                 paragraph text count mismatch: header declares \(expectedCount), \
                 PARA_TEXT contains \(actualCount)
                 """
@@ -281,8 +280,7 @@ private extension HwpParagraph {
         let actualCount = charShape.startingIndex.count
         guard expectedCount == actualCount else {
             throw HwpError.invalidRecordTree(
-                reason:
-                """
+                reason: """
                 paragraph char shape count mismatch: header declares \(expectedCount), \
                 PARA_CHAR_SHAPE contains \(actualCount)
                 """
@@ -298,8 +296,7 @@ private extension HwpParagraph {
         let actualCount = lineSeg.paraLineSegInternalArray.count
         guard expectedCount == actualCount else {
             throw HwpError.invalidRecordTree(
-                reason:
-                """
+                reason: """
                 paragraph line segment count mismatch: header declares \(expectedCount), \
                 PARA_LINE_SEG contains \(actualCount)
                 """
@@ -315,8 +312,7 @@ private extension HwpParagraph {
         let actualCount = rangeTags.count
         guard expectedCount == actualCount else {
             throw HwpError.invalidRecordTree(
-                reason:
-                """
+                reason: """
                 paragraph range tag count mismatch: header declares \(expectedCount), \
                 PARA_RANGE_TAG contains \(actualCount)
                 """

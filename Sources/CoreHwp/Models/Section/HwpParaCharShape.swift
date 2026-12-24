@@ -30,8 +30,7 @@ public struct HwpParaCharShape: HwpFromData {
         }
         if let firstStartingIndex = startingIndex.first, firstStartingIndex != 0 {
             throw HwpError.invalidRecordTree(
-                reason:
-                "paragraph char shape first starting index must be 0, got \(firstStartingIndex)"
+                reason: "paragraph char shape first starting index must be 0, got \(firstStartingIndex)"
             )
         }
         self.startingIndex = startingIndex

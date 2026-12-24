@@ -189,23 +189,23 @@ struct HwpFootnoteCoordinator {
                 )
             }
         }
-        /// 각주는 이 조각이 곧바로 배치하므로 (`cacheCurrentPage` → `place`)
-        /// **안쪽 노트도 지금** 걷어야 참조와 같은 쪽에 실리고 번호도 안 밀린다.
-        ///
-        /// **미주는 아니다**: 문서·구역 끝에서 `placeFlow`로 배치되므로 이 조각이
-        /// 그리지 않는다 — 안쪽 각주를 지금 걷으면 참조는 문서 끝에, 각주는 본문
-        /// 쪽에 남는다. 그래서 미주 자손은 글상자·도형과 같이 마지막 조각으로
-        /// 미룬다. 미주와 **함께** 가는 것이 옳지만 `pendingFootnotes`가 페이지
-        /// 단위라 통로가 없다 (남은 격차 — AGENTS.md).
+        // 각주는 이 조각이 곧바로 배치하므로 (`cacheCurrentPage` → `place`)
+        // **안쪽 노트도 지금** 걷어야 참조와 같은 쪽에 실리고 번호도 안 밀린다.
+        //
+        // **미주는 아니다**: 문서·구역 끝에서 `placeFlow`로 배치되므로 이 조각이
+        // 그리지 않는다 — 안쪽 각주를 지금 걷으면 참조는 문서 끝에, 각주는 본문
+        // 쪽에 남는다. 그래서 미주 자손은 글상자·도형과 같이 마지막 조각으로
+        // 미룬다. 미주와 **함께** 가는 것이 옳지만 `pendingFootnotes`가 페이지
+        // 단위라 통로가 없다 (남은 격차 — AGENTS.md).
         func isPlacedByThisFragment(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
             if case .footnote = ctrl {
                 return true
             }
             return false
         }
-        /// 배치는 마지막 조각으로 미루되 **번호는 지금** 받는다 (#95 리뷰).
-        /// 번호가 수집 순서라 미루면 뒤에 오는 직접 각주가 먼저 번호를 가져가
-        /// 문서 순서와 뒤집힌다. 자손 전체가 이 서수의 버퍼로 흐른다.
+        // 배치는 마지막 조각으로 미루되 **번호는 지금** 받는다 (#95 리뷰).
+        // 번호가 수집 순서라 미루면 뒤에 오는 직접 각주가 먼저 번호를 가져가
+        // 문서 순서와 뒤집힌다. 자손 전체가 이 서수의 버퍼로 흐른다.
         func deferNestedNotes(of ctrl: CoreHwp.HwpCtrlId, ordinal: Int) {
             let outer = deferralSink
             deferralSink = ordinal

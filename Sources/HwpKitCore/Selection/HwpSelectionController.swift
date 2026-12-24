@@ -222,8 +222,7 @@ public final class HwpSelectionController {
     /// nil을 돌려준다. 속성 계약은 `HwpSelectionGeometry.attributedText(for:)`
     /// 문서 참조 (조판 그대로 — RTF 정규화는 HwpKitNative 몫).
     public func selectedAttributedText() -> NSAttributedString? {
-        guard let selection, hasSelection else { return nil }
-        guard let text = geometry?.attributedText(for: selection), text.length > 0
+        guard let selection, hasSelection, let text = geometry?.attributedText(for: selection), text.length > 0
         else { return nil }
         return text
     }

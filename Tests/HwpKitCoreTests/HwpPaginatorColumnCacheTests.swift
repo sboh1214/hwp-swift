@@ -322,10 +322,10 @@ import XCTest
             cellParagraph.ctrlHeaderArray = [.genShapeObject(picture)]
 
             guard let (_, frame) = try await tableFrame(
-                hosting: singleCellTable(cellParagraph)
-            ), let cell = frame.rows.first?.cells.first,
-            let image = cell.images.first,
-            let paragraphRect = cell.paragraphs.first?.rect
+                      hosting: singleCellTable(cellParagraph)
+                  ), let cell = frame.rows.first?.cells.first,
+                  let image = cell.images.first,
+                  let paragraphRect = cell.paragraphs.first?.rect
             else {
                 fail("셀 그림이 없다")
                 return

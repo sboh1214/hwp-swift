@@ -1609,17 +1609,15 @@ private extension HwpPaginator {
               !HwpParagraphLayout.lineCacheIsStale(
                   paragraph,
                   inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs)
-              )
-        else { return false }
-
-        guard let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
-            runs: runs,
-            rawTotal: rawTotal,
-            attributedLength: attributedString.length,
-            lines: paragraphFrame.lines,
-            // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
-            prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
-        ) else { return false }
+              ),
+              let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
+                  runs: runs,
+                  rawTotal: rawTotal,
+                  attributedLength: attributedString.length,
+                  lines: paragraphFrame.lines,
+                  // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
+                  prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
+              ) else { return false }
 
         // 문단은 첫 단 폭으로 재어졌다 (`columnIndex == 0` 가드) — 뒤 단이 그보다
         // 넓거나 좁으면 조각을 그 단 기하로 다시 푼다.
@@ -4298,16 +4296,14 @@ private extension HwpPaginator {
             if let maxRow = rowIndexes.max() {
                 highestEmittedRow = max(highestEmittedRow, maxRow)
             }
-            if table != nil {
-                if let maxRow = rowIndexes.max() {
-                    let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
-                    if startRow <= maxRow {
-                        collectTableCellFootnotes(
-                            cellsByRow: cellsByRow, rows: startRow ... maxRow,
-                            numbering: cellNumbering
-                        )
-                        highestCollectedRow = maxRow
-                    }
+            if table != nil, let maxRow = rowIndexes.max() {
+                let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
+                if startRow <= maxRow {
+                    collectTableCellFootnotes(
+                        cellsByRow: cellsByRow, rows: startRow ... maxRow,
+                        numbering: cellNumbering
+                    )
+                    highestCollectedRow = maxRow
                 }
             }
             contentHeightUsed += margins.top

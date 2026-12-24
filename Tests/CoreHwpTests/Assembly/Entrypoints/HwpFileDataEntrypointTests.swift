@@ -85,9 +85,9 @@ final class HwpFileDataEntrypointTests: XCTestCase {
             coreHwpTemporaryFileDidCreate = { url in
                 createdURLs.append(url)
                 if let attributes = try? FileManager.default.attributesOfItem(
-                    atPath: url.path
-                ),
-                    let value = attributes[.posixPermissions] as? NSNumber
+                       atPath: url.path
+                   ),
+                   let value = attributes[.posixPermissions] as? NSNumber
                 {
                     permissions.append(value.intValue & 0o777)
                 }
@@ -113,9 +113,9 @@ final class HwpFileDataEntrypointTests: XCTestCase {
             coreHwpTemporaryFileDidCreate = { url in
                 createdURLs.append(url)
                 if let attributes = try? FileManager.default.attributesOfItem(
-                    atPath: url.path
-                ),
-                    let value = attributes[.posixPermissions] as? NSNumber
+                       atPath: url.path
+                   ),
+                   let value = attributes[.posixPermissions] as? NSNumber
                 {
                     permissions.append(value.intValue & 0o777)
                 }

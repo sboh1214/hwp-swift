@@ -120,7 +120,6 @@ extension ContentView {
     /// 좁은 화면(iPhone)에서는 아이콘만 쓴다 — 툴바는 그냥 `HStack`이라 한 줄에
     /// 안 들어가면 SwiftUI가 **글자 단위로** 줄바꿈해 버튼이 세로로 늘어난다
     /// (시뮬레이터 실측). macOS는 폭이 남으므로 글자를 그대로 보인다.
-    @ViewBuilder
     private func toolbarLabel(_ title: String, systemImage: String) -> some View {
         #if os(macOS)
             Text(title)

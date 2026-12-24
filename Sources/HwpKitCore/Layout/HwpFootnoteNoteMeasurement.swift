@@ -185,12 +185,12 @@ extension HwpFootnoteLayout {
         let tableHeights = inlineTableHeights(
             of: paragraph, width: width, index: index, resolver: noteResolver, numbering: numbering
         )
-        /// 각주 첫머리의 자동 번호 (ext18) 마커를 번호 문자열로 치환한다 (번호는
-        /// paginator가 부여한 문서 순서 번호 — 본문 참조와 동일 소스). 스택
-        /// 높이는 한글 라인 캐시를 우선한다 (본문 절대 캐시와 동일 철학) — 표를 실은 캐시
-        /// 줄이 그 표보다 낮으면(`HwpParagraphLayout.lineCacheIsStale`) CT 높이다.
-        /// 문단 번호·개요 번호 라벨(#158)은 자동 번호 앞에 전치된다. 글자처럼 취급 표는
-        /// 수집기(아래)가 그릴 높이로 줄을 예약한다 (#214).
+        // 각주 첫머리의 자동 번호 (ext18) 마커를 번호 문자열로 치환한다 (번호는
+        // paginator가 부여한 문서 순서 번호 — 본문 참조와 동일 소스). 스택
+        // 높이는 한글 라인 캐시를 우선한다 (본문 절대 캐시와 동일 철학) — 표를 실은 캐시
+        // 줄이 그 표보다 낮으면(`HwpParagraphLayout.lineCacheIsStale`) CT 높이다.
+        // 문단 번호·개요 번호 라벨(#158)은 자동 번호 앞에 전치된다. 글자처럼 취급 표는
+        // 수집기(아래)가 그릴 높이로 줄을 예약한다 (#214).
         func layOut(preferCachedHeight: Bool = true) -> HwpParagraphMeasurer.Result {
             HwpParagraphMeasurer(
                 index: index,
