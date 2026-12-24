@@ -12,7 +12,7 @@ public struct HwpDocInfo: HwpFromDataWithVersion {
     @ExcludeEquatable
     public var rawPayload: Data
     public let documentProperties: HwpDocumentProperties
-    public let idMappings: HwpIdMappings
+    public internal(set) var idMappings: HwpIdMappings
     public let docData: HwpDocData?
     public let distributeDocData: HwpDistributeDocData?
     public let layoutCompatibility: HwpLayoutCompatibility?

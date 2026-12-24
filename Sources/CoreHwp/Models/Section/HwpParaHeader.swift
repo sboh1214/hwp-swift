@@ -32,7 +32,7 @@ public struct HwpParaHeader: HwpFromDataWithVersion {
     /** range tag 정보 수 */
     public let rangeTagInfoCount: UInt16
     /** 각 줄에 대한 align에 대한 정보 수 */
-    public let alignInfoCount: UInt16
+    public internal(set) var alignInfoCount: UInt16
     /** 문단 Instance ID (unique ID) */
     @ExcludeEquatable
     public var paraId: UInt32

@@ -94,6 +94,7 @@ extension HwpParagraphContent {
     /// - Returns: 실제로 들어간 WCHAR 폭
     @discardableResult
     mutating func insert(_ text: String, at offset: Int, charShapeId: Int? = nil) throws -> Int {
+        try requireBodyOffset(offset)
         lineCache = nil
         var point = try insertionPoint(at: offset)
         if let charShapeId, runs[point.run].charShapeId != charShapeId {
@@ -219,7 +220,10 @@ extension HwpParagraphContent {
 
     /// `offset`에서 둘로 나눈다. 앞쪽은 이 문단의 머리를 그대로 쓰고, 뒤쪽 머리는
     /// 호출자가 `HwpParagraphSourceCodec.headerForSplit`으로 만든 것을 준다.
+    ///
+    /// 필드(링크·메모) 한가운데는 나누지 않는다 — 시작과 끝이 다른 문단에 놓인다.
     func split(at offset: Int, tailHeader: Data) throws -> (head: Self, tail: Self) {
+        try requireBodyOffset(offset)
         let index = try atomIndex(at: offset)
         let point = try insertionPoint(at: offset)
         var head = self
@@ -230,6 +234,9 @@ extension HwpParagraphContent {
 
         head.atoms = Array(atoms[..<index])
         tail.atoms = Array(atoms[index...])
+        guard !Self.isInsideField(head: head.atoms, tail: tail.atoms) else {
+            throw HwpEditError.unsupportedContent("필드 안에서는 문단을 나눌 수 없습니다")
+        }
         // 앞쪽 문단의 끝 문자는 나눈 자리의 모양을 받는다.
         if let last = head.atoms.last, !last.kind.isControl {
             head.endRun = last.run
@@ -238,6 +245,8 @@ extension HwpParagraphContent {
         }
         if tail.length == 0 {
             // 문단 끝에서 나누면 이어 쓰는 글자가 같은 모양이도록 앞 문단의 모양을 물려준다.
+            // 끝에 걸린 폭 0 표식은 앞 글자의 것이므로 앞 문단에 남긴다.
+            head.atoms += tail.atoms.filter { $0.kind != .marker }
             tail.atoms = []
             tail.endRun = head.endRun
         }
@@ -252,6 +261,48 @@ extension HwpParagraphContent {
             $0.clipped(to: offset ..< length + 1, shiftedBy: -offset)
         }
         return (head, tail)
+    }
+
+    /// 맨 앞 구역·단 정의의 폭 — 이보다 앞에는 글자를 넣거나 문단을 나눌 수 없다.
+    var leadingDefinitionWidth: Int {
+        var width = 0
+        for atom in atoms where atom.width > 0 {
+            guard atom.kind == .sectionDefinition || atom.kind == .columnDefinition else {
+                break
+            }
+            width += atom.width
+        }
+        return width
+    }
+
+    private func requireBodyOffset(_ offset: Int) throws {
+        guard offset >= leadingDefinitionWidth else {
+            throw HwpEditError.invalidPosition("offset \(offset) is before the section definition")
+        }
+    }
+
+    /// 앞쪽에서 열린 필드가 뒤쪽에서 닫히는가.
+    private static func isInsideField(head: [Atom], tail: [Atom]) -> Bool {
+        var open = 0
+        for atom in head {
+            if atom.kind == .fieldBegin {
+                open += 1
+            } else if atom.kind == .fieldEnd {
+                open = max(0, open - 1)
+            }
+        }
+        var nested = 0
+        for atom in tail where open > 0 {
+            if atom.kind == .fieldBegin {
+                nested += 1
+            } else if atom.kind == .fieldEnd {
+                if nested == 0 {
+                    return true
+                }
+                nested -= 1
+            }
+        }
+        return false
     }
 
     /// 나눈 자리에 걸친 폭 0 구간(형광펜)을 앞에서 닫고 뒤에서 다시 연다.

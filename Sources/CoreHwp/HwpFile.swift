@@ -4,8 +4,8 @@ import OLEKit
 /// HWP 문서 파일을 읽기 전용으로 표현하는 최상위 모델입니다.
 public struct HwpFile: HwpPrimitive {
     public let fileHeader: HwpFileHeader
-    public let docInfo: HwpDocInfo
-    public let sectionArray: [HwpSection]
+    public internal(set) var docInfo: HwpDocInfo
+    public internal(set) var sectionArray: [HwpSection]
     /// 표시용 본문 (`ViewText` 스토리지 — 변경 추적 저장본 등).
     /// 있으면 한글.app은 BodyText 대신 이걸 그린다. 없으면 빈 배열.
     public let viewSectionArray: [HwpSection]
