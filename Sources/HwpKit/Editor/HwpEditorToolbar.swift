@@ -119,7 +119,12 @@ public struct HwpEditorToolbar: View {
                 }
             }
         } label: {
-            Image(systemName: (editor.alignment ?? .left).symbolName)
+            // 문단마다 다르면 글자 크기처럼 줄표를 보인다.
+            if let alignment = editor.alignment {
+                Image(systemName: alignment.symbolName)
+            } else {
+                Text(verbatim: "—")
+            }
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -141,7 +146,9 @@ public struct HwpEditorToolbar: View {
         _ name: String, systemImage: String, isOn: Bool?, action: @escaping () -> Void
     ) -> some View {
         button(name, systemImage: systemImage, action: action)
-            .foregroundStyle(isOn == true ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            // 색을 직접 정하면 비활성 표시가 사라지므로 그것도 직접 한다.
+            .foregroundStyle(!editor.isEditable ? AnyShapeStyle(.tertiary)
+                : isOn == true ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
             // 색만으로는 켜졌는지 알기 어렵다 — 옆의 실행 취소 버튼도 같은 색이다.
             .padding(4)
             .background {

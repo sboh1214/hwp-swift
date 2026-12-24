@@ -47,7 +47,7 @@ struct EditorScreen: View {
             let exit = exitAfterExport
             exitAfterExport = nil
             if session.finishExport(result), let exit {
-                onExit(exit)
+                leave(exit)
             }
         }
         .confirmationDialog(
@@ -113,8 +113,17 @@ struct EditorScreen: View {
         }
         Task {
             if await session.save(), let exit {
-                onExit(exit)
+                leave(exit)
             }
+        }
+    }
+
+    /// 저장하는 동안에도 편집할 수 있으므로, 그사이 고친 것이 있으면 그것까지 저장하고 떠난다.
+    private func leave(_ exit: EditorSession.Exit) {
+        if editor.hasUnsavedChanges {
+            save(then: exit)
+        } else {
+            onExit(exit)
         }
     }
 

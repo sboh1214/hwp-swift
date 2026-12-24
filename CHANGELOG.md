@@ -19,6 +19,11 @@
 
 - `HwpDocumentNSView`와 `HwpDocumentUIView`가 `final`이 아닙니다. 편집 화면이 이 뷰들을 물려받기
   위한 것이며, 모듈 밖에서 상속할 수 없는 것은 그대로입니다.
+- 화면의 글자에서 원본 문단을 찾을 수 있도록 `HwpLaidOutParagraph.path`와 `HwpTextUnit.paragraphPath`
+  (`HwpParagraphPath?`), 문단 조각이 문단 안 어디서 시작하는지 알리는
+  `HwpAttributedStringKey.sourceFragmentStart`가 추가됐습니다. 두 타입의 `init`에는 기본값이 있는
+  인자가 하나씩 늘었고, `HwpLaidOutParagraph`의 `==`와 해시는 `path`도 봅니다 — 내용이 같아도 다른
+  문단에서 왔으면 다른 값입니다.
 
 ## 0.19.0 (2026-10-12)
 

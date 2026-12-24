@@ -82,7 +82,8 @@
   (`fileExporter`), 저장하지 않은 변경을 묻는 대화상자, 보안 범위 접근은 이 앱이 맡는다
   (`EditorSession.swift`·`EditorScreen.swift`). `저장`(Cmd+S)은 연 파일에 다시 쓰고, 새 문서와
   드롭 사본처럼 쓸 자리가 없으면 저장 패널을 띄운다. 편집 중에 다른 파일을 열면(드롭·Open·다른 앱)
-  저장할지부터 묻는다. 창을 그냥 닫으면 묻지 않는다 — 실서비스라면 플랫폼의 문서 수명주기로 막는다
+  저장할지부터 묻는다. 창을 그냥 닫거나 앱을 끝내면(Cmd+Q, iOS의 백그라운드 종료) 묻지 않는다 —
+  실서비스라면 플랫폼의 문서 수명주기로 막는다
 - PDF 내보내기·인쇄 — 라이브러리는 PDF 바이트까지만 만들고, 저장 패널
   (`fileExporter`)·인쇄 UI(macOS `PDFDocument.printOperation`, iOS
   `UIPrintInteractionController`)는 이 앱이 배선한다 (`PDFExportSupport.swift`)

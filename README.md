@@ -81,6 +81,7 @@ import SwiftUI
 struct EditorScreen: View {
     let url: URL
     @State private var editor: HwpDocumentEditor?
+    @State private var saveError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,9 +89,19 @@ struct EditorScreen: View {
                 HwpEditorToolbar(editor: editor)
                 HwpDocumentEditorView(editor: editor)
                 Button("저장") {
-                    Task { try await editor.save(to: url) }
+                    Task {
+                        do {
+                            try await editor.save(to: url)
+                            saveError = nil
+                        } catch {
+                            saveError = error.localizedDescription
+                        }
+                    }
                 }
                 .disabled(!editor.hasUnsavedChanges)
+                if let saveError {
+                    Text(saveError)
+                }
             }
         }
         .task {
