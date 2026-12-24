@@ -8,7 +8,7 @@ import Foundation
 /// 캐시 전용 상태 (모드·마지막 loc·stale 보정 오프셋)를 소유한다.
 /// HwpPaginator에서 추출 (동작 불변). 페이지 확정·블록 방출·커서
 /// (contentHeightUsed) 이동 같은 부수효과는 paginator 루프가 담당한다.
-struct HwpAbsoluteCachePlacer {
+struct HwpAbsoluteCachePlacer: Equatable {
     /// 절대 캐시 모드: lineLocation이 페이지 내 절대 y인 저장본 (한/글 2007 계열).
     /// 켜지면 문단을 캐시가 준 y에 그대로 배치하고, loc 리셋을 한글의 페이지
     /// 절단점으로 사용한다 — 페이지 수/배치가 한글과 일치한다.
@@ -33,7 +33,12 @@ struct HwpAbsoluteCachePlacer {
     var pendingRebaseLocation: Int32?
 
     init(sections: [CoreHwp.HwpSection]) {
-        absoluteCacheMode = Self.detectAbsoluteCacheMode(sections: sections)
+        self.init(absoluteCacheMode: Self.detectAbsoluteCacheMode(sections: sections))
+    }
+
+    /// 모드를 이미 아는 조판 — 편집은 줄 캐시를 지우므로 다시 투표하면 결과가 뒤집힐 수 있다.
+    init(absoluteCacheMode: Bool) {
+        self.absoluteCacheMode = absoluteCacheMode
     }
 
     // MARK: 모드 감지 · run 분해

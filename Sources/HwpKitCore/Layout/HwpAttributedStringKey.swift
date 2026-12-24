@@ -146,6 +146,13 @@ public enum HwpAttributedStringKey {
     /// 않는다(`HwpDrawnLine.endsParagraph`). 쪽·단·표·각주의 모든 분할 경로가 단다.
     public static let continuedParagraphFragment =
         NSAttributedString.Key("hwp.continuedParagraphFragment")
+    /// 문단 조판 문자열에서 이 조각이 시작하는 자리 (NSNumber, UTF-16) — 쪽·단·표 행·각주의
+    /// 모든 분할이 지나는 `HwpParagraphLayout.continuationFragment`가 문단 첫머리가 아닌 조각
+    /// **전체**에 붙인다. 없으면 0이다. 이미 잘린 조각을 다시 자르면 앞 값에 더해 언제나 문단
+    /// 전체 기준이다. 조각의 글자가 모델 문단의 어느 글자인지는 다른 것으로 되찾을 수 없어
+    /// (번호 라벨·쪽 경계 병합 뒤에는 앞 조각들의 길이 합도 근거가 못 된다) 편집기가 읽는다.
+    /// 조각 전체에 같은 값이라 run 경계를 늘리지 않는다.
+    public static let sourceFragmentStart = NSAttributedString.Key("hwp.sourceFragmentStart")
     /// 단별 줄 캐시 run으로 놓인 조각의 **그 run 마지막 줄 줄 간격** (NSNumber pt, 조각 전체에
     /// 붙고 읽는 쪽은 끝 글자로 판정한다 — `HwpTableSplitter.marked(_:cachedTrailingLineSpacing:)`).
     /// 단 경계마다 `lineLocation`이 0으로 돌아가는 정상 다단 캐시는 문단 전체의 단조 증가

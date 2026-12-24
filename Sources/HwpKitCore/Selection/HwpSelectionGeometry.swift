@@ -129,8 +129,9 @@ public final class HwpSelectionGeometry {
     }
 
     /// 줄 안 x → 문자 오프셋. 줄 왼쪽 밖 = 줄 시작, 오른쪽 밖 = 줄 끝.
-    /// 재조판된 CTLine에 질의하므로 화면 글리프 위치와 일치한다.
-    private func characterOffset(in line: HwpDrawnLine, atX x: CGFloat) -> Int {
+    /// 재조판된 CTLine에 질의하므로 화면 글리프 위치와 일치한다. 편집기 히트 테스트
+    /// (`HwpSelectionGeometry+Editor`)가 같은 규칙을 쓴다.
+    func characterOffset(in line: HwpDrawnLine, atX x: CGFloat) -> Int {
         let localX = x - line.baselineOrigin.x
         let start = line.stringRange.location
         let end = line.stringRange.location + line.stringRange.length

@@ -144,6 +144,25 @@ public final class HwpSelectionController {
 
     public init() {}
 
+    /// 편집기가 조판하며 만든 지오메트리를 그대로 쓴다. 편집기의 자리 계산과 화면의 하이라이트가
+    /// 한 캐시를 나눠, 글자를 칠 때마다 같은 쪽을 두 번 조판하지 않는다.
+    package func adopt(_ geometry: HwpSelectionGeometry) {
+        let previousPageCount = backingDocument?.pages.count ?? 0
+        backingDocument = geometry.document
+        self.geometry = geometry
+        onGeometryChanged?(HwpGeometryChange(
+            previousPageCount: previousPageCount, pageCount: geometry.document.pages.count,
+            isProgressiveAppend: false
+        ))
+    }
+
+    /// 편집기의 선택을 화면에 맞춘다.
+    package func setSelection(_ newSelection: HwpTextSelection?) {
+        guard selection != newSelection else { return }
+        selection = newSelection
+        onSelectionChanged?()
+    }
+
     public var hasSelection: Bool {
         guard let selection else { return false }
         return !selection.isCollapsed

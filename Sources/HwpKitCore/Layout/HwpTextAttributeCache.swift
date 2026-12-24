@@ -70,7 +70,12 @@ final class HwpTextAttributeCache: @unchecked Sendable {
     private var misses = 0
     private var coverageMisses = 0
 
-    init() {}
+    /// 줄 나눔 결과의 기억. 같은 문단을 거듭 조판하는 편집 세션만 넘긴다.
+    let paragraphFrames: HwpParagraphFrameMemo?
+
+    init(paragraphFrames: HwpParagraphFrameMemo? = nil) {
+        self.paragraphFrames = paragraphFrames
+    }
 
     var hitCount: Int {
         lock.lock()

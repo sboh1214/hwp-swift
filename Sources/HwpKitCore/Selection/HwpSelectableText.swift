@@ -17,6 +17,11 @@ public struct HwpTextUnit {
     /// 판정해 복사 텍스트에 헛개행을 넣지 않는 데 쓴다. 컨테이너(표 셀·글상자·
     /// 각주) 문단과 손으로 만든 블록은 nil이다.
     public let paragraphKey: HwpParagraphKey?
+    /// 원본 문단의 위치 경로 — 본문 조각은 `paragraphKey`에서, 표 셀·글상자 문단은 조판이
+    /// 실은 `HwpLaidOutParagraph.path`에서 온다. 각주·메모와 손으로 만든 블록은 nil이다.
+    /// 편집기가 모델 문단을 찾는 열쇠이고, 복사의 접합 판정은 이 값을 보지 않는다 — 셀
+    /// 조각에도 값이 있어 `paragraphKey`의 "nil이면 컨테이너" 규약과 다르다.
+    public let paragraphPath: HwpParagraphPath?
 
     public init(
         blockIndex: Int,
@@ -24,7 +29,8 @@ public struct HwpTextUnit {
         attributedString: NSAttributedString,
         rect: CGRect,
         paragraphId: UInt32? = nil,
-        paragraphKey: HwpParagraphKey? = nil
+        paragraphKey: HwpParagraphKey? = nil,
+        paragraphPath: HwpParagraphPath? = nil
     ) {
         self.blockIndex = blockIndex
         self.unitIndex = unitIndex
@@ -32,6 +38,8 @@ public struct HwpTextUnit {
         self.rect = rect
         self.paragraphId = paragraphId
         self.paragraphKey = paragraphKey
+        self.paragraphPath = paragraphPath
+            ?? paragraphKey.map { HwpParagraphPath(paragraph: $0) }
     }
 }
 
@@ -53,14 +61,15 @@ public enum HwpSelectableText {
             // 접합을 판정한다 (`HwpSelectionGeometry.joinsWithPrevious`).
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
-            HwpBlockContentWalker.walkText(block: block) { attributed, rect, paragraphId in
+            HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, origin, _ in
                 units.append(HwpTextUnit(
                     blockIndex: blockIndex,
                     unitIndex: unitIndex,
                     attributedString: attributed,
                     rect: rect,
-                    paragraphId: paragraphId,
-                    paragraphKey: paragraphKey
+                    paragraphId: origin.paragraphId,
+                    paragraphKey: paragraphKey,
+                    paragraphPath: origin.path
                 ))
                 unitIndex += 1
             }

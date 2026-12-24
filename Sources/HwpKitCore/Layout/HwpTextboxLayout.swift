@@ -257,7 +257,8 @@ public struct HwpTextboxLayout {
                     frame: measured.frame,
                     rect: rect,
                     paragraphId: paragraph.paraHeader.paraId,
-                    hyperlinkURL: paragraph.hyperlinkURL
+                    hyperlinkURL: paragraph.hyperlinkURL,
+                    path: scope?.path
                 ))
                 let collected = collector.objects(
                     in: paragraph, frame: measured.frame, paragraphRect: rect,
@@ -295,7 +296,8 @@ public struct HwpTextboxLayout {
                 rect: paragraph.rect.offsetBy(dx: 0, dy: offset),
                 paragraphId: paragraph.paragraphId,
                 hyperlinkURL: paragraph.hyperlinkURL,
-                heightIsMeasured: paragraph.heightIsMeasured
+                heightIsMeasured: paragraph.heightIsMeasured,
+                path: paragraph.path
             )
         }
         shifted.images = contents.images.map { $0.offsetBy(deltaX: 0, deltaY: offset) }

@@ -22,6 +22,11 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
     /// 줄을 담은 조각의 높이를 그 잔여로 잡으므로, 그 조각에는 측정 줄 조각 표식을 달지
     /// 않는다. 기하 복사(세로 정렬·오프셋·클론 표식)는 이 값을 그대로 옮겨야 한다.
     public let heightIsMeasured: Bool
+    /// 원본 문단의 위치 경로 — `paragraphId`는 문서 안에서 되풀이되므로(#145) 편집기는 이
+    /// 값으로 모델 문단을 찾는다. 표 셀·글상자 문단에 조판이 채우고, 각주·메모와 손으로
+    /// 만든 문단은 nil이다. 문단을 다시 만드는 곳(세로 정렬·행 이동·분할·클론 표식)은 이
+    /// 값도 옮겨야 한다 — 하나라도 빠지면 그 셀만 조용히 편집할 수 없게 된다.
+    public let path: HwpParagraphPath?
 
     public init(
         attributedString: NSAttributedString,
@@ -29,7 +34,8 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         rect: CGRect,
         paragraphId: UInt32,
         hyperlinkURL: String? = nil,
-        heightIsMeasured: Bool = true
+        heightIsMeasured: Bool = true,
+        path: HwpParagraphPath? = nil
     ) {
         self.attributedString = NSAttributedString(attributedString: attributedString)
         self.frame = frame
@@ -37,6 +43,7 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         self.paragraphId = paragraphId
         self.hyperlinkURL = hyperlinkURL
         self.heightIsMeasured = heightIsMeasured
+        self.path = path
     }
 }
 
@@ -61,6 +68,7 @@ extension HwpLaidOutParagraph: Hashable {
             && lhs.frame == rhs.frame
             && lhs.hyperlinkURL == rhs.hyperlinkURL
             && lhs.heightIsMeasured == rhs.heightIsMeasured
+            && lhs.path == rhs.path
             && HwpTextIdentity.isIdentical(
                 lhs.attributedString.string, rhs.attributedString.string
             )
@@ -75,6 +83,7 @@ extension HwpLaidOutParagraph: Hashable {
         hasher.combine(rect.size.height)
         hasher.combine(hyperlinkURL)
         hasher.combine(heightIsMeasured)
+        hasher.combine(path)
         hasher.combine(attributedString.string)
         hasher.combine(isRepeatedTableHeaderClone)
     }

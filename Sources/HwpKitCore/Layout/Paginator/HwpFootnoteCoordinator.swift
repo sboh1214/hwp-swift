@@ -119,6 +119,41 @@ struct HwpFootnoteCoordinator {
         let numbering: [HwpNumberingScope?]
     }
 
+    /// 이어 조판이 옮기는 상태 — 문단 사이에서 뒤 결과를 바꾸는 값만 담는다. 높이 캐시는
+    /// 열쇠에 문단 경로가 들어 있어 편집 뒤에 쓰면 안 되고, 미룬 각주는 문단마다 비워진다.
+    struct ResumableState {
+        var pendingFootnotes: HwpFootnoteLayout.PendingNotes
+        var pendingEndnotes: HwpFootnoteLayout.PendingNotes
+        var footnoteReservedHeight: CGFloat
+        var reservationStopsAtSplit: Bool
+        var footnoteCounter: Int
+        var endnoteCounter: Int
+        var noteSequence: Int
+    }
+
+    var resumableState: ResumableState {
+        get {
+            ResumableState(
+                pendingFootnotes: pendingFootnotes,
+                pendingEndnotes: pendingEndnotes,
+                footnoteReservedHeight: footnoteReservedHeight,
+                reservationStopsAtSplit: reservationStopsAtSplit,
+                footnoteCounter: footnoteCounter,
+                endnoteCounter: endnoteCounter,
+                noteSequence: noteSequence
+            )
+        }
+        set {
+            pendingFootnotes = newValue.pendingFootnotes
+            pendingEndnotes = newValue.pendingEndnotes
+            footnoteReservedHeight = newValue.footnoteReservedHeight
+            reservationStopsAtSplit = newValue.reservationStopsAtSplit
+            footnoteCounter = newValue.footnoteCounter
+            endnoteCounter = newValue.endnoteCounter
+            noteSequence = newValue.noteSequence
+        }
+    }
+
     init(
         index: HwpIndex,
         fontResolver: HwpFontResolver,

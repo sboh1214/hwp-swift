@@ -10,9 +10,16 @@ import Foundation
 /// 문단 줄이 뒤따른다). 본문(payload 없는 블록)은 `.unknown`이다 — 문단 블록은 자기가 단의
 /// 끝인지 모른다. 공개 순회는 넷째 인자를 버리므로 방문 순서·rect는 같다.
 extension HwpBlockContentWalker {
+    /// 방문한 문단의 출처 — `paraId`(되풀이된다)와 모델 위치 경로. 경로는 조판이 채운 표
+    /// 셀·글상자 문단에만 있다 — 본문 블록의 위치는 블록의 `source`가 든다.
+    struct ParagraphOrigin {
+        let paragraphId: UInt32?
+        let path: HwpParagraphPath?
+    }
+
     /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
     typealias ListedParagraphVisit = (
-        NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd
+        NSAttributedString, CGRect, ParagraphOrigin, HwpDrawnTextLayout.ListEnd
     ) -> Void
 
     static func walkListedText(
@@ -53,7 +60,10 @@ extension HwpBlockContentWalker {
         case nil:
             // 본문 텍스트 (분할된 표/글상자/각주 조각 포함) — 블록 자체가 단위
             guard let attributed = plainText(of: block) else { return }
-            visit(attributed, block.frame, block.source?.paragraphId, .unknown)
+            visit(
+                attributed, block.frame,
+                ParagraphOrigin(paragraphId: block.source?.paragraphId, path: nil), .unknown
+            )
         }
     }
 
@@ -71,7 +81,7 @@ extension HwpBlockContentWalker {
             visit(
                 paragraph.attributedString,
                 paragraph.rect.offsetBy(dx: offset.x, dy: offset.y),
-                paragraph.paragraphId,
+                ParagraphOrigin(paragraphId: paragraph.paragraphId, path: paragraph.path),
                 index < paragraphs.count - 1 || !lastEndsList ? .followed : .end
             )
         }

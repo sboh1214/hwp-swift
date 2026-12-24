@@ -1,0 +1,117 @@
+import CoreHwp
+import Foundation
+
+/// 운영체제 입력기와 잇는 통로. 자리를 세는 법은 `HwpEditableDocument.inputText(in:)`를 따른다.
+package extension HwpDocumentEditor {
+    /// 입력기에 보일 문서의 처음과 끝. 캐럿이 셀에 있으면 그 셀이다.
+    var inputBounds: HwpEditorSelection {
+        editorSelection(for: engine.inputBounds(around: focus.path))
+    }
+
+    /// 구간의 글. 개체와 숨은 제어 문자는 U+FFFC로 채워 자리가 어긋나지 않게 한다.
+    func inputText(in selection: HwpEditorSelection) -> String {
+        guard let anchor = engine.editPosition(for: selection.anchor),
+              let focus = engine.editPosition(for: selection.focus)
+        else {
+            return ""
+        }
+        return engine.inputText(in: engine.range(from: anchor, to: focus))
+    }
+
+    func inputDistance(from start: HwpEditorPosition, to end: HwpEditorPosition) -> Int {
+        guard let start = engine.editPosition(for: start),
+              let end = engine.editPosition(for: end)
+        else {
+            return 0
+        }
+        return engine.inputDistance(from: start, to: end)
+    }
+
+    func position(
+        from position: HwpEditorPosition, inputDistance distance: Int
+    ) -> HwpEditorPosition? {
+        engine.editPosition(for: position)
+            .flatMap { engine.position(from: $0, inputDistance: distance) }
+            .map(engine.editorPosition)
+    }
+
+    /// 두 자리의 문서 순서. 앞이면 음수다.
+    func order(of position: HwpEditorPosition, relativeTo other: HwpEditorPosition) -> Int {
+        guard let position = engine.editPosition(for: position),
+              let other = engine.editPosition(for: other)
+        else {
+            return 0
+        }
+        return engine.order(of: position, relativeTo: other)
+    }
+
+    /// `position`에서 `movement`만큼 옮긴 자리. 캐럿은 그대로다.
+    func position(
+        from position: HwpEditorPosition, moving movement: HwpEditorMovement
+    ) -> HwpEditorPosition? {
+        engine.editPosition(for: position)
+            .flatMap { target(of: movement, from: $0) }
+            .map { engine.editorPosition(for: $0.position) }
+    }
+
+    /// 캐럿이 든 문단에서 센 구간을 고른다. 입력기가 이미 넣은 글자를 바꿀 때 쓴다.
+    @discardableResult
+    func selectInput(_ range: NSRange) -> Bool {
+        let paragraph = selection.focus.paragraph
+        guard range.location != NSNotFound, range.location >= 0,
+              NSMaxRange(range) <= engine.length(of: focus.path)
+        else {
+            return false
+        }
+        return select(HwpEditorSelection(
+            anchor: HwpEditorPosition(paragraph: paragraph, offset: range.location),
+            focus: HwpEditorPosition(paragraph: paragraph, offset: NSMaxRange(range))
+        ))
+    }
+
+    /// `selection`에서 캐럿이 든 문단에 걸친 몫. 문단 처음부터 센다.
+    func inputRange(of selection: HwpEditorSelection) -> NSRange {
+        guard let anchor = engine.editPosition(for: selection.anchor),
+              let focus = engine.editPosition(for: selection.focus)
+        else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+        let range = engine.range(from: anchor, to: focus)
+        let path = self.focus.path
+        let lower = range.start.path == path ? range.start.offset : 0
+        let upper = range.end.path == path ? range.end.offset : engine.length(of: path)
+        return NSRange(location: lower, length: max(0, upper - lower))
+    }
+
+    /// 캐럿이 든 문단의 글 가운데 `range`에 든 몫과 실제로 준 범위.
+    func inputText(in range: NSRange) -> (text: String, range: NSRange)? {
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0 else {
+            return nil
+        }
+        let length = engine.length(of: focus.path)
+        let lower = min(range.location, length)
+        let upper = min(range.location.addingReportingOverflow(range.length).partialValue, length)
+        guard lower <= upper else {
+            return nil
+        }
+        let text = engine.inputText(in: HwpEditRange(
+            start: HwpEditPosition(path: focus.path, offset: lower),
+            end: HwpEditPosition(path: focus.path, offset: upper)
+        ))
+        return (text, NSRange(location: lower, length: upper - lower))
+    }
+
+    internal func editorSelection(for range: HwpEditRange) -> HwpEditorSelection {
+        HwpEditorSelection(
+            anchor: engine.editorPosition(for: range.start),
+            focus: engine.editorPosition(for: range.end)
+        )
+    }
+}
+
+package extension HwpDocumentEditor {
+    /// 조합 중인 글자가 있는가.
+    var isComposing: Bool {
+        composition != nil
+    }
+}

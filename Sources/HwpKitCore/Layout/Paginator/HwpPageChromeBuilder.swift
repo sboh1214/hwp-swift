@@ -65,6 +65,16 @@ struct HwpPageChromeBuilder {
     let pageNumberCharShapeId: UInt32?
     private var state = State()
 
+    /// 이어 조판이 옮기는 상태. 블록 캐시는 다시 만들면 되는 값이라 뺀다.
+    var resumableState: State {
+        get {
+            var copy = state
+            copy.bandBlocksCache = [:]
+            return copy
+        }
+        set { state = newValue }
+    }
+
     init(
         index: HwpIndex,
         fontResolver: HwpFontResolver,

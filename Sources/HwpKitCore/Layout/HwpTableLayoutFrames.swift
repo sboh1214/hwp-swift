@@ -268,7 +268,8 @@ extension HwpTableLayout {
                     rect: $0.rect.offsetBy(dx: 0, dy: offset),
                     paragraphId: $0.paragraphId,
                     hyperlinkURL: $0.hyperlinkURL,
-                    heightIsMeasured: $0.heightIsMeasured
+                    heightIsMeasured: $0.heightIsMeasured,
+                    path: $0.path
                 )
             },
             nestedTables: contents.nestedTables.map {
@@ -335,7 +336,8 @@ extension HwpTableLayout {
                 paragraphId: content.paragraph.paraHeader.paraId,
                 hyperlinkURL: content.paragraph.hyperlinkURL,
                 // 측정이 라인 캐시 높이를 썼으면 rect 높이는 캐시 값이고 줄만 CT다 (#166).
-                heightIsMeasured: content.cachedLineExtent == nil
+                heightIsMeasured: content.cachedLineExtent == nil,
+                path: content.numbering?.path
             ))
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame,

@@ -109,6 +109,20 @@ struct HwpOutlineCollector {
 
     /// 수집 결과 (문서 순서). `ordinal`은 이 배열의 인덱스와 같다.
     private(set) var items: [HwpOutlineItem] = []
+    /// 이어 조판할 때 앞 쪽들이 이미 모은 항목 수 — 그만큼 서수가 밀리고 상한이 줄어든다.
+    private var precedingItemCount = 0
+
+    /// 앞 쪽들의 항목까지 센 수.
+    var totalItemCount: Int {
+        precedingItemCount + items.count
+    }
+
+    /// 이어 조판의 시작 상태. 앞 쪽들의 항목은 편집 세션이 갖고 있어 수만 받는다.
+    mutating func resume(precedingItemCount: Int, didReachItemLimit: Bool) {
+        items = []
+        self.precedingItemCount = precedingItemCount
+        self.didReachItemLimit = didReachItemLimit
+    }
 
     /// 스타일 이름 → 수준 메모 (`paraStyleId` 키, **nil도 캐시**). 스타일 이름은
     /// 최대 65,535 UTF-16 단위(STYLE 레코드의 길이 필드가 WORD)라 문단마다
@@ -382,7 +396,7 @@ private extension HwpOutlineCollector {
         // 상한 검사는 **여기**여야 한다 — 항목을 실제로 담는 지점이라야 플래그가
         // "버린 것이 있다"를 뜻한다. 앞단(개요 아님·빈 제목)에서 검사하면 담을
         // 것이 없던 문단까지 절단으로 신고한다.
-        guard items.count < maximumItems else {
+        guard totalItemCount < maximumItems else {
             didReachItemLimit = true
             return
         }
@@ -392,7 +406,7 @@ private extension HwpOutlineCollector {
             level: level,
             // 조판 카운터가 0을 낼 일은 없지만 공개 값이라 하한을 고정한다.
             pageNumber: max(1, page),
-            ordinal: items.count
+            ordinal: totalItemCount
         ))
     }
 
