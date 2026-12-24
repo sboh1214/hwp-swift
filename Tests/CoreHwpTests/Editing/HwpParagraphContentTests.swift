@@ -189,6 +189,27 @@ final class HwpParagraphContentTests: XCTestCase {
         }
     }
 
+    /// 나눈 자리에 걸친 구간 표시는 양쪽에 남고, 합치면 제자리로 돌아온다.
+    func testSplitCutsRangeTags() throws {
+        var paragraph = content([(1, "0123456789")])
+        paragraph.rangeTags = [
+            .init(start: 1, end: 3, tag: 1), .init(start: 2, end: 8, tag: 2),
+            .init(start: 6, end: 9, tag: 3),
+        ]
+        var parts = try paragraph.split(at: 4, tailHeader: Data())
+        expect(parts.head.rangeTags) == [
+            .init(start: 1, end: 3, tag: 1), .init(start: 2, end: 4, tag: 2),
+        ]
+        expect(parts.tail.rangeTags) == [
+            .init(start: 0, end: 4, tag: 2), .init(start: 2, end: 5, tag: 3),
+        ]
+        parts.head.append(parts.tail)
+        expect(parts.head.rangeTags) == [
+            .init(start: 1, end: 3, tag: 1), .init(start: 2, end: 4, tag: 2),
+            .init(start: 4, end: 8, tag: 2), .init(start: 6, end: 9, tag: 3),
+        ]
+    }
+
     func testEnterAtTheEndContinuesTheSameShape() throws {
         let parts = try content([(1, "가"), (2, "나")], endShape: 5)
             .split(at: 2, tailHeader: Data())
@@ -230,6 +251,11 @@ final class HwpParagraphContentTests: XCTestCase {
         expect { try paragraph.split(at: 9, tailHeader: Data()) }.to(throwError())
         expect(try paragraph.split(at: 0, tailHeader: Data()).tail.atoms).to(haveCount(4))
         expect(try paragraph.split(at: 18, tailHeader: Data()).head.atoms).to(haveCount(4))
+        // 바깥 필드가 뒤에서 닫히면, 뒤쪽에 온전한 필드가 끼어 있어도 필드 안이다.
+        paragraph.atoms.insert(contentsOf: [control(.fieldBegin), control(.fieldEnd)], at: 2)
+        expect { try paragraph.split(at: 9, tailHeader: Data()) }.to(throwError())
+        expect { try paragraph.split(at: 25, tailHeader: Data()) }.to(throwError())
+        expect(try paragraph.split(at: 34, tailHeader: Data()).tail.atoms).to(beEmpty())
     }
 
     // MARK: 글자 모양

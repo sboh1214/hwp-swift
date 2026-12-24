@@ -60,8 +60,9 @@ package extension HwpDocumentEditor {
     @discardableResult
     func selectInput(_ range: NSRange, isRewriting: Bool = false) -> Bool {
         let paragraph = selection.focus.paragraph
-        guard range.location != NSNotFound, range.location >= 0,
-              NSMaxRange(range) <= engine.length(of: focus.path)
+        let length = engine.length(of: focus.path)
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
+              range.location <= length, range.length <= length - range.location
         else {
             return false
         }
@@ -93,10 +94,8 @@ package extension HwpDocumentEditor {
         }
         let length = engine.length(of: focus.path)
         let lower = min(range.location, length)
-        let upper = min(range.location.addingReportingOverflow(range.length).partialValue, length)
-        guard lower <= upper else {
-            return nil
-        }
+        // 끝을 모르는 쪽은 길이에 가장 큰 수를 넣는다. 더하면 넘친다.
+        let upper = lower + min(range.length, length - lower)
         let text = engine.inputText(in: HwpEditRange(
             start: HwpEditPosition(path: focus.path, offset: lower),
             end: HwpEditPosition(path: focus.path, offset: upper)

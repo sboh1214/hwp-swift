@@ -20,6 +20,9 @@ public struct HwpEditorPosition: Hashable, Sendable {
 }
 
 /// 편집기의 선택 구간으로, 양 끝이 같으면 캐럿이다.
+///
+/// 양 끝이 서로 다른 셀이거나 한쪽만 셀 안이면 명령은 그 표를 통째로 고른 것으로 다룬다 — 서식은
+/// 모든 셀에 적용되고, 지우면 표가 지워진다.
 public struct HwpEditorSelection: Hashable, Sendable {
     /// 선택을 시작한 자리. 선택을 늘리거나 줄여도 움직이지 않는다.
     public var anchor: HwpEditorPosition

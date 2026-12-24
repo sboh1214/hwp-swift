@@ -397,7 +397,10 @@ extension HwpParagraph {
 
     /// 구간에 든 표와 그 컨트롤 순번.
     func tables(in offsets: Range<Int>) -> [(control: Int, table: HwpTable)] {
-        guard let controls = ctrlHeaderArray, !offsets.isEmpty else {
+        // 글자를 펼치는 것은 비싸다. 문단 대부분은 표가 없으므로 먼저 거른다.
+        guard !offsets.isEmpty, let controls = ctrlHeaderArray, controls.contains(where: {
+            if case .table = $0 { true } else { false }
+        }) else {
             return []
         }
         return editCharacters.compactMap { character in
