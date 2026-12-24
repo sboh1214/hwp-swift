@@ -36,6 +36,12 @@ struct ContentView: View {
     /// 진행 중 드롭 적재의 취소 손잡이 (#126) — 세대 검사는 완료의 **결과**만
     /// 버리고 전송은 계속 돌므로, 추월·뷰 해체 시 이것으로 전송 자체를 끊는다.
     @State var dropRequest: DropOpenRequest?
+    /// 화면의 문서를 읽어 온 파일. 편집은 이 파일을 다시 연다.
+    @State var documentSource: DocumentSource?
+    /// 편집 중이면 non-nil — 뷰어 대신 편집 화면을 보인다.
+    @State var session: EditorSession?
+    @State var isOpeningEditor = false
+    @State var editingError: String?
     @State var currentPage: Int = 1
     @State var zoomScale: CGFloat = 1.0
     /// 배율 맞춤 **원샷 명령** — 툴바가 값을 넣으면 문서 뷰가 한 번 적용하고
@@ -125,7 +131,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if let document {
+            if let session {
+                EditorScreen(session: session, onExit: endEditing)
+            } else if let document {
                 loadedView(document: document)
             } else if isLoading {
                 ProgressView("Loading…")
@@ -135,6 +143,7 @@ struct ContentView: View {
                     errorMessage: errorMessage,
                     recents: recents,
                     onOpen: { showPicker = true },
+                    onCreate: createDocument,
                     onSelectRecent: openRecent,
                     onRemoveRecent: { recents = RecentDocumentsStore.remove($0) }
                 )
@@ -250,6 +259,21 @@ struct ContentView: View {
             Button("확인", role: .cancel) {}
         } message: {
             Text(exportError ?? "")
+        }
+        .alert(
+            "편집할 수 없습니다",
+            isPresented: Binding(
+                get: { editingError != nil },
+                set: {
+                    if !$0 {
+                        editingError = nil
+                    }
+                }
+            )
+        ) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(editingError ?? "")
         }
     }
 
@@ -415,6 +439,7 @@ struct ContentView: View {
     private func cancelExportOnTeardown() {
         exportTask?.cancel()
         exportTask = nil
+        session?.close()
         // 받아 줄 뷰가 없는 드롭 전송도 끊는다 — 창이 닫혀도 iCloud 적재가
         // 네트워크·디스크를 계속 쓰지 않게 (#126). 세대를 먼저 올리는 것은
         // 취소가 물리지 못하는 **이미 큐잉된 완료** 때문이다: teardown과 완료

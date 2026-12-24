@@ -17,6 +17,9 @@
 | `HwpDocumentMetadata.outline` | 개요·책갈피 탐색 목록 (HwpKitCore) | 사이드바(`OutlineSidebar.swift`)가 이 배열 하나로 만들어진다 |
 | `HwpPageThumbnails` | 쪽 축소판 렌더러 (진행·취소·캐시) | 축소판 사이드바(`ThumbnailSidebar.swift`)가 이 하나로 만들어진다 |
 | `HwpPDFExporter` | PDF 내보내기 (진행률·취소) | 툴바 `PDF로 내보내기` / `인쇄` |
+| `HwpDocumentEditor` | 문서 편집기 — 명령·실행 취소·저장 (HwpKitCore) | `EditorSession`이 소유해 편집 화면과 서식 막대에 **같은 인스턴스** |
+| `HwpDocumentEditorView` | 편집 화면 (입력·캐럿·선택·클립보드) | 툴바 `편집` 또는 `새 문서`로 여는 `EditorScreen` |
+| `HwpEditorToolbar` | 실행 취소·글자 서식·문단 정렬 | 편집 화면 위 별도 행 |
 
 - `.hwp`/`.hwpx` 파일을 사용자에게 선택받아 (`SwiftUI.fileImporter`) 위 컴포넌트로 렌더링/조작 — 포맷 감지는 파서(`HwpFile`)가 한다
 - 최근 문서 목록 (#126) — 성공적으로 연 파일을 **보안 범위 북마크**로 기록해
@@ -74,11 +77,17 @@
   (`SidebarMode`)와 지금 보이는가(`Bool`). 축마다 불리언을 두면 "둘 다 켜짐"이라는
   없는 상태가 생기지만, 이 둘은 조합이 전부 유효하다. `SidebarMode?` 하나로 접으면
   **감출 때 고른 축이 사라져** 다시 열 때 다른 축이 된다
+- 편집과 저장 — `편집`(Cmd+E)은 보고 있는 파일을 편집기로 다시 열고, 빈 상태의 `새 문서`는
+  고른 포맷의 빈 문서를 만든다. 라이브러리는 저장할 **바이트**까지만 만들므로 저장 패널
+  (`fileExporter`), 저장하지 않은 변경을 묻는 대화상자, 보안 범위 접근은 이 앱이 맡는다
+  (`EditorSession.swift`·`EditorScreen.swift`). `저장`(Cmd+S)은 연 파일에 다시 쓰고, 새 문서와
+  드롭 사본처럼 쓸 자리가 없으면 저장 패널을 띄운다. 편집 중에 다른 파일을 열면(드롭·Open·다른 앱)
+  저장할지부터 묻는다. 창을 그냥 닫으면 묻지 않는다 — 실서비스라면 플랫폼의 문서 수명주기로 막는다
 - PDF 내보내기·인쇄 — 라이브러리는 PDF 바이트까지만 만들고, 저장 패널
   (`fileExporter`)·인쇄 UI(macOS `PDFDocument.printOperation`, iOS
   `UIPrintInteractionController`)는 이 앱이 배선한다 (`PDFExportSupport.swift`)
 - App Sandbox 유지 + `User Selected File (Read/Write)` entitlement 사용 —
-  저장 패널로 고른 위치에 PDF를 쓰려면 read-only로는 부족하다
+  편집한 문서와 PDF를 사용자가 고른 위치에 쓰려면 read-only로는 부족하다
 - **인쇄에는 `Printing` entitlement가 따로 필요하다** (`com.apple.security.print`).
   파일 entitlement는 파일 접근만 주므로, 없으면 샌드박스가 인쇄 서비스를 막는다 —
   그것도 **조용히**: `NSPrintOperation.run()`의 Bool은 취소와 실패를 구분하지 않아
@@ -121,7 +130,7 @@ Xcode에서 스킴 `HwpSwiftSample` 선택 → 대상 지정:
 문서가 로드되면 화면 상단에 다음 툴바가 나타남:
 
 ```
-[Re-open] [개요] [축소판] | [-] Page [1] of N [+] | [PDF로 내보내기] [인쇄] [찾기]  [-] Zoom 100% [+] [Reset]
+[Re-open] [편집] [개요] [축소판] | [-] Page [1] of N [+] | [PDF로 내보내기] [인쇄] [찾기]  [-] Zoom 100% [+] [Reset]
 └──────────────────────────  HwpDocumentToolbar  ──────────────────────────────┘
 [ Find in document          ] 1 of 19 ‹ › [Clear]
 └────────────  HwpSearchBar (툴바 밖 별도 행)  ────────────┘
@@ -253,6 +262,9 @@ Sample/
 │   ├── HwpSwiftSampleApp.swift    # @main 진입점
 │   ├── ContentView.swift          # 상태·루트 body·문서 영역 (#140에서 아래로 분리)
 │   ├── ContentView+Toolbar.swift  # 툴바 행 + 사이드바 토글 버튼 (#140)
+│   ├── ContentView+Editing.swift  # 보기 ↔ 편집 전환, 새 문서
+│   ├── EditorSession.swift        # 편집기 + 저장할 파일 + 보안 범위 접근
+│   ├── EditorScreen.swift         # 편집 화면 — 저장·저장 패널·저장 여부 묻기
 │   ├── ContentView+PDFExport.swift    # PDF 내보내기·인쇄 상태 기계 (#74·#126)
 │   ├── ContentView+DocumentLoading.swift  # 문서 로딩·드롭·최근 문서 열기 (#6·#126)
 │   ├── EmptyState.swift           # 문서를 열기 전 화면 + 최근 문서 목록 (#126)
@@ -333,13 +345,13 @@ cd Sample && xcodebuild -project HwpSwiftSample.xcodeproj -resolvePackageDepende
 
 ## 스코프
 
-이 샘플은 **`HwpKit`이 노출하는 모든 SwiftUI 컴포넌트를 실제로 조작해 볼 수 있는 최소 앱**. 편집 같은 실 서비스 UX는 포함하지 않으며, 이는 `HwpKit` v1의 read-only 스코프와도 일치. 최근 문서 목록은 예외로 들어왔다(#126) — 라이브러리 표면이 아니라 뷰어 앱이라면 어차피 만들게 되는 최소 편의라서다.
+이 샘플은 **`HwpKit`이 노출하는 모든 SwiftUI 컴포넌트를 실제로 조작해 볼 수 있는 최소 앱**. 자동 저장·버전 관리·여러 문서 탭 같은 실 서비스 UX는 포함하지 않는다. 최근 문서 목록은 예외로 들어왔다(#126) — 라이브러리 표면이 아니라 뷰어 앱이라면 어차피 만들게 되는 최소 편의라서다.
 
 개요·책갈피 사이드바와 쪽 축소판 사이드바는 예외처럼 보이지만 같은 규칙의
 결과다 — **라이브러리가 목록·그리드 UI를 내지 않기로** 했으므로(검색 결과
 목록과 같은 기준) 그 자리를 샘플이 채워, `HwpDocumentMetadata.outline` 하나로
 개요 사이드바가, `HwpPageThumbnails` 하나로 축소판 사이드바가 만들어짐을 보인다.
 
-`HwpDocumentView` / `HwpDocumentToolbar` / `HwpPageNavigator` / `HwpZoomControls` / `HwpSearchBar` / `HwpSearchNavigator` / `HwpSearchController` / `HwpDocumentLoader` / `HwpPDFExporter` / `HwpPageThumbnails` 10개 public surface가 모두 이 앱 안에서 활성화됨. 여기에 데이터 표면 `HwpDocumentMetadata.outline`(#77)이 사이드바로, 명령 표면 `HwpZoomFit`(#78)이 툴바 → 문서 뷰로 소비됨 — 후자는 **같은 바인딩을 둘에 함께 넘기는 것**이 사용법의 전부다 (배율 산식은 뷰포트를 아는 뷰가 쥔다).
+`HwpDocumentView` / `HwpDocumentToolbar` / `HwpPageNavigator` / `HwpZoomControls` / `HwpSearchBar` / `HwpSearchNavigator` / `HwpSearchController` / `HwpDocumentLoader` / `HwpPDFExporter` / `HwpPageThumbnails` / `HwpDocumentEditor` / `HwpDocumentEditorView` / `HwpEditorToolbar` 13개 public surface가 모두 이 앱 안에서 활성화됨. 여기에 데이터 표면 `HwpDocumentMetadata.outline`(#77)이 사이드바로, 명령 표면 `HwpZoomFit`(#78)이 툴바 → 문서 뷰로 소비됨 — 후자는 **같은 바인딩을 둘에 함께 넘기는 것**이 사용법의 전부다 (배율 산식은 뷰포트를 아는 뷰가 쥔다).
 
 인쇄·저장·공유 **UI는 의도적으로 라이브러리 밖**이다 — `HwpKit`은 PDF 바이트까지만 만들고 그 앞뒤는 앱이 정한다. 이 앱의 `PDFExportSupport.swift`가 그 배선의 최소 예시다. 하이퍼링크도 같은 경계다 — 라이브러리는 탭 콜백까지만 내고, scheme 검증과 `openURL`은 이 앱이 한다 (`Tests/HwpKitTests/HwpKitScopeGuardTests.swift`가 `Sources/HwpKit` 안의 `openURL` 류 호출을 막는다 — 샘플은 그 가드 밖이고, 여기가 의도된 사용처다).

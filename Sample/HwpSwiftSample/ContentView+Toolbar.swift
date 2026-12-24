@@ -25,6 +25,15 @@ extension ContentView {
             }
             .buttonStyle(.bordered)
 
+            Button {
+                startEditing()
+            } label: {
+                toolbarLabel("편집", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(.bordered)
+            .keyboardShortcut("e", modifiers: [.command])
+            .disabled(isOpeningEditor)
+
             // 목록이 비어 있으면 누를 것이 없으므로 버튼 자체를 내지 않는다.
             // 축소판 버튼에는 그런 조건이 없다 — 쪽은 언제나 있다.
             if !document.metadata.outline.isEmpty {

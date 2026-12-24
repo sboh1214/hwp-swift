@@ -73,11 +73,13 @@ extension ContentView {
     }
 
     func loadDocument(from url: URL, isOwnedDropCopy: Bool = false) {
+        guard !deferOpeningToEditor(url, isOwnedDropCopy: isOwnedDropCopy) else { return }
         // 이전 로드를 취소해 겹치는 파싱·첫 페이지 레이아웃이 동시에 자원을
         // 소모하지 않게 한다 (#6). 스트림 취소는 actor의 파싱까지 전파된다.
         loadTask?.cancel()
         errorMessage = nil
         document = nil
+        documentSource = DocumentSource(url: url, isOwnedDropCopy: isOwnedDropCopy)
         // 요소 목록의 내용은 문서 교체가 알아서 갈지만, 표시 여부는 상태라
         // 직접 접는다 — 새 문서를 열자마자 옛 문서의 진단 열이 떠 있지 않게 (#126).
         showUnsupportedList = false
