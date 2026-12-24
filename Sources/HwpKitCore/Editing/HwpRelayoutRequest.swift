@@ -55,6 +55,9 @@ package struct HwpLayoutUpdate: Sendable {
     /// `revision`의 구역 배열로 조판한 쪽들. 나머지는 이전 모습이라 블록에 새겨진 문단 번호도
     /// 옛것이다 — 문단이 늘거나 줄었으면 그 쪽의 클릭을 그대로 문단 번호로 쓰면 안 된다.
     package let settledPages: IndexSet
+    /// `settledPages` 가운데 앞에서부터 확정된 것이 아니라 어림잡은 쪽들. 앞쪽이 확정되면 다른 쪽으로
+    /// 밀릴 수 있다.
+    package let provisionalPages: IndexSet
     /// 첫 바뀐 문단이 놓인 쪽. 첫 조판이거나 아직 그 쪽에 이르지 못했으면 nil이다.
     package let editedPageIndex: Int?
     /// 문단 기준 진행률 (0...1)

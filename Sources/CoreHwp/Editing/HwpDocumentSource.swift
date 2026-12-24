@@ -58,6 +58,9 @@ protocol HwpParagraphSourceCodec: Sendable {
     /// 문단을 나눌 때 뒤쪽 문단이 쓸 머리 — 쪽·단 나누기와 고유 번호를 비운다.
     func headerForSplit(from header: Data) throws -> Data
 
+    /// 나눈 뒤 문단이 단 정의로 시작할 때의 머리 — `.hwp`는 다단 나누기 표시를 머리에도 적는다.
+    func headerForColumnDefinition(from header: Data) throws -> Data
+
     /// `header`에 다른 문단 머리의 스타일 번호를 옮긴다.
     func header(_ header: Data, adoptingStyleOf other: Data) throws -> Data
 

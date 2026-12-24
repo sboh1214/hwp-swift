@@ -61,7 +61,8 @@ public final class HwpDocumentEditor {
     /// 끌기를 시작할 때 고른 구간과 단위.
     @ObservationIgnored var selectionOrigin: HwpEditRange?
     @ObservationIgnored var selectionUnit = HwpEditorSelectionUnit.character
-    @ObservationIgnored var composition: Composition?
+    /// 확정만 하면 내용은 그대로이므로 이것이 ``markedSelection``의 갱신을 이끈다.
+    var composition: Composition?
     /// 입력기가 고쳐 쓰려고 구간을 고르기 전의 캐럿.
     @ObservationIgnored var rewriteCaret: HwpEditPosition?
     @ObservationIgnored var observers = HwpEditorObserverList()

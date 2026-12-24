@@ -18,6 +18,9 @@ package final class HwpEditorTextLocator {
     let sections: [CoreHwp.HwpSection]
     private let builder: HwpTextRunBuilder
     private let index: HwpIndex
+    /// `sections`로 조판된 쪽들. nil이면 모든 쪽이다. 나머지 쪽에는 옛 문단 번호가 새겨져 있어 그
+    /// 쪽까지 뒤지면 다른 문단을 같은 문단의 조각으로 본다.
+    let pages: IndexSet?
     private lazy var numbering = HwpParagraphNumbering.generate(sections: sections, index: index)
 
     /// 지금까지 색인한 쪽 — 테스트가 "문서를 훑지 않는다"를 여기서 센다.
@@ -34,8 +37,10 @@ package final class HwpEditorTextLocator {
         sections: [CoreHwp.HwpSection],
         index: HwpIndex,
         fontResolver: HwpFontResolver,
-        numbering: HwpParagraphNumbering? = nil
+        numbering: HwpParagraphNumbering? = nil,
+        pages: IndexSet? = nil
     ) {
+        self.pages = pages
         self.geometry = geometry
         self.sections = sections
         self.index = index
@@ -232,6 +237,7 @@ extension HwpEditorTextLocator {
             return cached
         }
         var result = PageIndex()
+        guard pages?.contains(page) != false else { return result }
         for (ordinal, unit) in geometry.units(forPage: page).enumerated() {
             guard let path = unit.paragraphPath, !isClone(unit), editPath(for: path) != nil else {
                 continue

@@ -30,6 +30,7 @@ public extension HwpDocumentEditor {
     @discardableResult
     func applyCharacterFormat(_ format: HwpEditorCharacterFormat) -> Bool {
         commitMarkedText()
+        let format = format.clampingFontSize()
         guard let reason = readOnlyReason else {
             guard anchor != focus else {
                 typingFormat = (typingFormat ?? HwpEditorCharacterFormat()).overridden(by: format)

@@ -47,6 +47,7 @@ final class HwpEditorLayoutModel {
     /// 화면에 남아 있는 쪽들이 온 내용의 번호 → 그 조회기. 번호마다 마지막 것만 둔다.
     private var frames: [Int: Frame] = [:]
     private var pageRevisions: [Int?] = []
+    private var provisionalPages = IndexSet()
     /// 내용 번호마다 바로 앞 내용에서 바뀐 문단. 화면에 남은 가장 오래된 쪽까지만 둔다.
     private var history: [(revision: Int, changes: [HwpParagraphChange])] = []
 
@@ -137,9 +138,10 @@ final class HwpEditorLayoutModel {
         let geometry = HwpSelectionGeometry(document: update.document)
         let locator = HwpEditorTextLocator(
             geometry: geometry, sections: sections, index: index, fontResolver: fontResolver,
-            numbering: update.numbering
+            numbering: update.numbering, pages: update.settledPages
         )
         document = update.document
+        provisionalPages = update.provisionalPages
         frames[update.revision] = Frame(locator: locator, revision: update.revision)
         pageRevisions = update.pages.indices.map { page in
             if update.settledPages.contains(page) {
@@ -168,6 +170,11 @@ final class HwpEditorLayoutModel {
     /// 그 쪽이 지금 내용으로 조판된 것인가.
     func isCurrent(page: Int) -> Bool {
         pageRevisions.indices.contains(page) && pageRevisions[page] == revision
+    }
+
+    /// 그 쪽이 지금 내용으로 조판됐고, 앞쪽이 확정돼도 밀리지 않는가.
+    func isFinal(page: Int) -> Bool {
+        isCurrent(page: page) && !provisionalPages.contains(page)
     }
 
     /// 모든 쪽이 지금 내용으로 조판됐는가.
@@ -248,12 +255,31 @@ final class HwpEditorLayoutModel {
 
     // MARK: 줄 이동
 
-    func caret(
+    /// 한 줄 위·아래의 자리. 이웃 쪽이 아직 옛 모습이면 그 내용의 조판에서 이웃 줄을 찾는다.
+    func linePosition(
         from caret: HwpEditorCaret, moving direction: HwpEditorTextLocator.VerticalDirection,
         preferredX: CGFloat
-    ) -> HwpEditorCaret? {
-        frame(ofPage: caret.position.pageIndex)?.locator
-            .caret(from: caret, moving: direction, preferredX: preferredX)
+    ) -> (position: HwpEditPosition, affinity: HwpCaretAffinity)? {
+        guard let first = frame(ofPage: caret.position.pageIndex),
+              let start = position(of: caret)
+        else { return nil }
+        for (revision, frame) in frames.sorted(by: { $0.key > $1.key })
+            where revision <= first.revision
+        {
+            let origin = revision == first.revision ? caret : frame.locator.textPosition(
+                for: past(start, at: revision), affinity: caret.affinity,
+                nearPage: caret.position.pageIndex
+            ).map { HwpEditorCaret(position: $0, affinity: caret.affinity) }
+            guard let origin, let next = frame.locator.caret(
+                from: origin, moving: direction, preferredX: preferredX
+            ), let position = frame.locator.editPosition(for: next.position) else { continue }
+            let pages = [origin.position.pageIndex, next.position.pageIndex].sorted()
+            guard frame.locator.pages?.contains(integersIn: pages[0] ... pages[1]) != false else {
+                continue
+            }
+            return (current(position, from: revision), next.affinity)
+        }
+        return nil
     }
 
     func lineStart(of caret: HwpEditorCaret) -> HwpEditorCaret? {

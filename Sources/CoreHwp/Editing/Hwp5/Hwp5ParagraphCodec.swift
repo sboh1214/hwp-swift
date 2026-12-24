@@ -70,6 +70,16 @@ struct Hwp5ParagraphCodec: HwpParagraphSourceCodec {
         return tail
     }
 
+    func headerForColumnDefinition(from header: Data) throws -> Data {
+        var marked = Data(header)
+        let flags = try marked.readUInt8(at: Hwp5ParaHeaderLayout.columnType)
+        try Hwp5Bytes.patch(
+            flags | Hwp5ParaHeaderLayout.columnDefinitionBit,
+            at: Hwp5ParaHeaderLayout.columnType, in: &marked
+        )
+        return marked
+    }
+
     func header(_ header: Data, adoptingStyleOf other: Data) throws -> Data {
         var adopted = Data(header)
         let style = try other.readUInt8(at: Hwp5ParaHeaderLayout.paraStyleId)

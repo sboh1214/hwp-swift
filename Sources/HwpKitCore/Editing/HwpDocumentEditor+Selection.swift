@@ -85,12 +85,22 @@ public extension HwpDocumentEditor {
             return false
         }
         let column = movement.isVertical ? target.column : nil
+        let isMoving = target.position != focus || target.affinity != focusAffinity
+            || (!extendingSelection && anchor != focus)
         moveSelection(
             anchor: extendingSelection ? anchor : target.position, focus: target.position,
             affinity: target.affinity
         )
         preferredX = column
-        return true
+        return isMoving
+    }
+
+    /// 문단의 처음이나 끝으로 옮긴다. 이미 거기면 이웃 문단의 처음이나 끝으로 간다.
+    package func moveCaretByParagraph(forward: Bool, extendingSelection: Bool) {
+        moveCaret(
+            forward ? .characterForward : .characterBackward, extendingSelection: extendingSelection
+        )
+        moveCaret(forward ? .paragraphEnd : .paragraphStart, extendingSelection: extendingSelection)
     }
 
     /// 문서의 첫 자리와 마지막 자리.
@@ -191,27 +201,40 @@ extension HwpDocumentEditor {
         guard let caret = layout.caret(for: focus, affinity: affinity) else {
             return nil
         }
-        return lineTarget(of: movement, from: caret, column: column)
+        return lineTarget(of: movement, from: caret, in: path, column: column)
     }
 
     private func lineTarget(
-        of movement: HwpEditorMovement, from caret: HwpEditorCaret, column: CGFloat?
+        of movement: HwpEditorMovement, from caret: HwpEditorCaret, in path: HwpEditPath,
+        column: CGFloat?
     ) -> Target? {
         let column = column ?? layout.rect(of: caret)?.minX
-        let next: HwpEditorCaret? = switch movement {
-        case .lineUp: column.flatMap { layout.caret(from: caret, moving: .up, preferredX: $0) }
-        case .lineDown: column.flatMap { layout.caret(from: caret, moving: .down, preferredX: $0) }
-        case .lineStart: layout.lineStart(of: caret)
-        case .lineEnd: layout.lineEnd(of: caret)
+        func line(_ direction: HwpEditorTextLocator.VerticalDirection) -> Target? {
+            column.flatMap { layout.linePosition(from: caret, moving: direction, preferredX: $0) }
+                .map { Target(position: $0.position, affinity: $0.affinity) }
+        }
+        func edge(_ caret: HwpEditorCaret?) -> Target? {
+            caret.flatMap { caret in
+                layout.position(of: caret).map { Target(position: $0, affinity: caret.affinity) }
+            }
+        }
+        let next: Target? = switch movement {
+        case .lineUp: line(.up)
+        case .lineDown: line(.down)
+        case .lineStart: edge(layout.lineStart(of: caret))
+        case .lineEnd: edge(layout.lineEnd(of: caret))
         default: nil
         }
-        guard let next, let position = layout.position(of: next).flatMap(engine.validated) else {
-            // 첫 줄에서 위로, 마지막 줄에서 아래로 가면 문서의 끝에 선다.
-            return switch movement {
-            case .lineUp: Target(position: engine.startPosition, column: column)
-            case .lineDown: Target(position: engine.endPosition, column: column)
-            default: nil
+        guard let next, let position = engine.validated(next.position) else {
+            // 첫 줄에서 위로, 마지막 줄에서 아래로 가면 문서의 끝에 선다. 이웃 줄이 아직 조판되지
+            // 않은 것이면 그대로 있는다.
+            let edge = movement == .lineUp ? engine.startPosition : engine.endPosition
+            guard movement.isVertical, path.section == edge.path.section,
+                  path.paragraph == edge.path.paragraph
+            else {
+                return nil
             }
+            return Target(position: edge, column: column)
         }
         return Target(position: position, affinity: next.affinity, column: column)
     }

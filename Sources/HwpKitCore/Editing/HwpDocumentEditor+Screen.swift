@@ -48,6 +48,11 @@ package extension HwpDocumentEditor {
         caretPlacement.map { layout.isCurrent(page: $0.pageIndex) } ?? false
     }
 
+    /// 캐럿이 앞쪽의 조판이 끝나도 그 자리에 머무는가.
+    var isCaretPlacementFinal: Bool {
+        caretPlacement.map { layout.isFinal(page: $0.pageIndex) } ?? false
+    }
+
     func caretPlacement(at position: HwpEditorPosition) -> HwpEditorCaretPlacement? {
         engine.editPosition(for: position).flatMap { placement(of: $0, affinity: .downstream) }
     }
@@ -119,6 +124,8 @@ package extension HwpDocumentEditor {
         unit: HwpEditorSelectionUnit = .character, isExtending: Bool = false
     ) -> Bool {
         guard let target = location(at: point, pageIndex: pageIndex) else {
+            // 고칠 수 없는 곳에서 시작한 끌기는 앞서 누른 자리를 이어받지 않는다.
+            selectionOrigin = nil
             return false
         }
         selectionUnit = unit
@@ -132,13 +139,17 @@ package extension HwpDocumentEditor {
         return true
     }
 
-    /// 누른 채 끈다. 처음 고른 단위는 늘 선택에 남는다.
+    /// 누른 채 끈다. 처음 고른 단위는 늘 선택에 남는다. 누른 자리가 없거나 그사이 사라졌으면
+    /// 선택은 그대로다.
     @discardableResult
     func extendSelection(to point: CGPoint, pageIndex: Int) -> Bool {
-        guard let target = location(at: point, pageIndex: pageIndex) else {
+        guard let origin = selectionOrigin,
+              engine.validated(origin.start) == origin.start,
+              engine.validated(origin.end) == origin.end,
+              let target = location(at: point, pageIndex: pageIndex)
+        else {
             return false
         }
-        let origin = selectionOrigin ?? HwpEditRange(caret: anchor)
         let range = range(of: selectionUnit, at: target.position)
         if engine.order(of: target.position, relativeTo: origin.start) < 0 {
             moveSelection(anchor: origin.end, focus: range.start, affinity: target.affinity)
@@ -150,6 +161,11 @@ package extension HwpDocumentEditor {
             )
         }
         return true
+    }
+
+    /// 끌기가 끝났다.
+    func endSelection() {
+        selectionOrigin = nil
     }
 
     /// 화면의 글자 자리로 잡은 선택을 따른다.

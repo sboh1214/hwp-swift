@@ -92,6 +92,10 @@ struct HwpxParagraphCodec: HwpParagraphSourceCodec {
         return tag.data
     }
 
+    func headerForColumnDefinition(from header: Data) -> Data {
+        header
+    }
+
     func header(_ header: Data, adoptingStyleOf other: Data) throws -> Data {
         var tag = try HwpxOpenTag(header)
         if let style = try HwpxOpenTag(other).attribute("styleIDRef") {

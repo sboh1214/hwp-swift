@@ -9,6 +9,8 @@ extension HwpDocumentEditor {
         /// 조합을 시작할 때의 선택 — 첫 글자가 이 구간을 대신한다.
         let range: HwpEditRange
         let format: HwpEditorCharacterFormat?
+        /// 캐럿 자리에서 방금 지운 글자. 조합 글자가 그 모양을 잇는다.
+        let deleted: HwpDeletedText?
         /// 시작 전 문서에서 지금 화면까지 바뀐 문단.
         var changes: [HwpParagraphChange] = []
         /// 화면의 조합 구간.
@@ -43,7 +45,13 @@ public extension HwpDocumentEditor {
     @discardableResult
     func insertParagraphBreak() -> Bool {
         commitMarkedText()
-        return replaceSelection(with: "\n", kind: .command)
+        // 캐럿에서 고른 모양은 새 문단에서 이어 친다.
+        let format = typingFormat
+        guard replaceSelection(with: "\n", kind: .command) else {
+            return false
+        }
+        typingFormat = format
+        return true
     }
 
     /// 문단을 나누지 않고 줄만 바꾼다.
@@ -101,7 +109,8 @@ public extension HwpDocumentEditor {
         }
         let range = editRange
         var next = composition ?? Composition(
-            snapshot: engine, range: range, format: typingFormat, marked: range
+            snapshot: engine, range: range, format: typingFormat,
+            deleted: range.isEmpty ? deletedText : nil, marked: range
         )
         // 조합 글자는 한 문단 안에 머문다.
         let line = text.map { $0.isNewline ? " " : String($0) }.joined()
@@ -112,6 +121,9 @@ public extension HwpDocumentEditor {
         }
         guard !line.isEmpty else {
             composition = nil
+            // 거둔 조합은 없던 일이다. 고른 모양도 그대로 남는다.
+            typingFormat = next.format
+            deletedText = next.deleted
             return true
         }
         next.changes = changes
@@ -156,16 +168,29 @@ public extension HwpDocumentEditor {
 
     // MARK: 복사와 붙여넣기
 
-    /// 선택 구간의 평문. 고른 것이 없으면 `nil`이다. 클립보드에 넣는 일은 호스트가 한다.
+    /// 선택 구간의 평문. 고른 것이 없거나 그림처럼 글이 없는 개체만 골랐으면 `nil`이다.
+    /// 클립보드에 넣는 일은 호스트가 한다.
     func copy() -> String? {
         commitMarkedText()
         guard anchor != focus else {
             return nil
         }
-        return engine.plainText(in: editRange)
+        let text = engine.plainText(in: editRange)
+        return text.isEmpty ? nil : text
     }
 
-    /// 선택 구간을 지우고 그 평문을 돌려준다. 지우지 못하면 `nil`이다.
+    /// ``copy()``가 돌려줄 글이 있는가. 긴 선택의 글을 만들지 않고 답한다.
+    package var hasTextToCopy: Bool {
+        guard anchor != focus else {
+            return false
+        }
+        let range = editRange
+        // 문단을 넘으면 적어도 줄 바꿈이 있다.
+        return range.start.path != range.end.path || !engine.plainText(in: range).isEmpty
+    }
+
+    /// 선택 구간을 지우고 그 평문을 돌려준다. 돌려줄 글이 없거나 지우지 못하면 문서를 그대로 두고
+    /// `nil`이다.
     func cut() -> String? {
         guard let text = copy(), deleteSelection() else {
             return nil
@@ -233,20 +258,20 @@ extension HwpDocumentEditor {
             return []
         }
         do {
-            let outcome = try engine.replace(
-                composition.range, with: text, applying: composition.format?.change, kind: .typing
-            )
-            finish(outcome, changes: undone + outcome.changes)
-            return outcome.changes
+            if let outcome = try engine.replace(
+                composition.range, with: text, shapeId: composition.deleted?.nextShapeId,
+                applying: composition.format?.change, kind: .typing
+            ) {
+                finish(outcome, changes: undone + outcome.changes)
+                return outcome.changes
+            }
         } catch {
             lastError = HwpEditorError(editing: error)
-            finish(
-                HwpEditOutcome(
-                    changes: undone, changesShapes: true, selection: composition.range
-                ),
-                changes: undone
-            )
-            return nil
         }
+        finish(
+            HwpEditOutcome(changes: undone, changesShapes: true, selection: composition.range),
+            changes: undone
+        )
+        return nil
     }
 }

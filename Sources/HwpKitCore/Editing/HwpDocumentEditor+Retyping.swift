@@ -77,7 +77,8 @@ extension HwpDocumentEditor {
                 return false
             }
         }
-        deletedText = deleted.nextShapeId == nil ? nil : deleted
+        // 모양을 새로 골랐으면 이어 치는 글자는 방금 넣은 왼쪽 글자를 따른다.
+        deletedText = deleted.nextShapeId == nil || change != nil ? nil : deleted
         return true
     }
 }

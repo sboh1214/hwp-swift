@@ -170,6 +170,41 @@ final class HwpxShapeEditingTests: XCTestCase {
             == "<hh:charPr id=\"1\"><hh:underline type=\"NONE\"/></hh:charPr>"
     }
 
+    /// 밑줄 종류 `CENTER`는 취소선이다. 이 꼴을 벗어날 때 모양과 색은 취소선에 남는다.
+    func testCenterUnderlineIsAStrikethrough() throws {
+        func charPr(_ id: Int, underline: String, strikeout: String) -> String {
+            "<hh:charPr id=\"\(id)\"><hh:underline \(underline)/><hh:strikeout \(strikeout)/></hh:charPr>"
+        }
+        let none = "shape=\"NONE\" color=\"#00FFFF\""
+        let center = charPr(
+            0, underline: "type=\"CENTER\" shape=\"DASH_DOT\" color=\"#FF00FF\"", strikeout: none
+        )
+        func underline(_ type: String) -> String {
+            "type=\"\(type)\" shape=\"SOLID\" color=\"#000000\""
+        }
+        let struck = "shape=\"DASH_DOT\" color=\"#FF00FF\""
+        for (isUnderlined, isStruck, expected) in [
+            (true, nil, (underline("BOTTOM"), struck)),
+            (true, true, (underline("BOTTOM"), struck)),
+            (true, false, (underline("BOTTOM"), none)),
+            (nil, false, (underline("NONE"), none)),
+            (false, false, (underline("NONE"), none)),
+        ] as [(Bool?, Bool?, (String, String))] {
+            let change = HwpCharShapeChange(isUnderlined: isUnderlined, isStruckThrough: isStruck)
+            expect(try self.added(change, to: center))
+                == charPr(1, underline: expected.0, strikeout: expected.1)
+        }
+        for (isUnderlined, isStruck) in [(false, true), (false, nil), (nil, true)] as [(Bool?, Bool?)] {
+            let change = HwpCharShapeChange(isUnderlined: isUnderlined, isStruckThrough: isStruck)
+            expect(try self.added(change, to: center)).to(beNil())
+        }
+        // 취소선 요소가 없는 저장본
+        let bare = "<hh:charPr id=\"0\"><hh:underline type=\"CENTER\" color=\"#FF0000\"/></hh:charPr>"
+        expect(try self.added(HwpCharShapeChange(isUnderlined: true), to: bare)) == "<hh:charPr id=\"1\">"
+            + "<hh:underline type=\"BOTTOM\" color=\"#000000\" shape=\"SOLID\"/>"
+            + "<hh:strikeout shape=\"SOLID\" color=\"#FF0000\"/></hh:charPr>"
+    }
+
     func testChangesAlreadyInEffectAddNothing() throws {
         let charPr = "<hh:charPr id=\"0\" height=\"1000\" textColor=\"#ff00aa\"><hh:bold/>"
             + "<hh:underline type=\"TOP\" shape=\"DASH\" color=\"#FF0000\"/>"

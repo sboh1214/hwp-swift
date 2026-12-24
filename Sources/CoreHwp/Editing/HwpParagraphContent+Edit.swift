@@ -68,16 +68,10 @@ extension HwpParagraphContent {
             let marker = atoms[last - 1]
             return InsertionPoint(atomIndex: last, run: marker.run, textGroup: marker.textGroup)
         }
-        if first > 0 {
-            let left = atoms[first - 1]
-            let isDefinition = left.kind == .sectionDefinition || left.kind == .columnDefinition
-            return InsertionPoint(
-                atomIndex: first,
-                run: isDefinition && first == atoms.count ? endRun : left.run,
-                textGroup: nil
-            )
-        }
-        return InsertionPoint(atomIndex: 0, run: atoms.first?.run ?? endRun, textGroup: nil)
+        // 양쪽이 모두 제어 문자면 그 자리의 모양 — `HwpParagraph.inheritedShapeId`와 같은 규칙이다.
+        return InsertionPoint(
+            atomIndex: first, run: first < atoms.count ? atoms[first].run : endRun, textGroup: nil
+        )
     }
 
     /// `offset`에 글자를 넣으면 물려받을 글자 모양.
@@ -119,7 +113,7 @@ extension HwpParagraphContent {
     }
 
     /// 문자열 → 원자. XML과 레코드 스트림이 담을 수 없는 제어 문자는 버린다.
-    private static func atoms(for text: String, run: Int, textGroup: Int) -> [Atom] {
+    static func atoms(for text: String, run: Int, textGroup: Int) -> [Atom] {
         text.unicodeScalars.compactMap { scalar in
             var atom = Atom(
                 kind: .text, value: scalar.value, width: scalar.value > 0xFFFF ? 2 : 1,

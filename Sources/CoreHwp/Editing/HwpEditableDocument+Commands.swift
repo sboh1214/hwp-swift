@@ -6,7 +6,8 @@ package extension HwpEditableDocument {
     /// 구간을 `text`로 바꾼다. 구간이 캐럿이면 넣기, `text`가 비면 지우기다.
     ///
     /// `text`의 줄 바꿈은 문단을 나눈다. 넣은 글자는 바꾸는 구간의 첫 글자 모양을, 캐럿이면
-    /// 왼쪽 글자의 모양을 물려받는다.
+    /// 왼쪽 글자의 모양을 물려받는다. 캐럿인데 넣을 수 있는 글자가 하나도 없으면(BOM·제어 문자)
+    /// 바뀌는 것이 없으므로 nil이다.
     ///
     /// - Parameters:
     ///   - shapeId: 물려받는 모양 대신 쓸 글자 모양. 방금 지운 글자를 되돌려 넣을 때 쓴다.
@@ -17,8 +18,13 @@ package extension HwpEditableDocument {
         _ range: HwpEditRange, with text: String, shapeId: UInt32? = nil,
         applying change: HwpCharShapeChange? = nil,
         kind: HwpEditKind = .command, selection: HwpEditRange? = nil
-    ) throws -> HwpEditOutcome {
+    ) throws -> HwpEditOutcome? {
         let source = try editableSource()
+        guard !range.isEmpty
+            || !HwpParagraphContent.atoms(for: text, run: 0, textGroup: 0).isEmpty
+        else {
+            return nil
+        }
         var shapes = shapes
         var splices: [HwpPendingSplice] = []
         var caret = range.start
@@ -51,10 +57,10 @@ package extension HwpEditableDocument {
     }
 
     /// 구간의 글자 모양을 바꾼다. 문단 전체를 고르거나 문단 끝을 넘는 구간이면 문단 끝 문자의
-    /// 모양도 바꾼다 — 남겨 두면 줄 높이가 옛 크기에 묶인다.
+    /// 모양도 바꾼다 — 남겨 두면 줄 높이가 옛 크기에 묶인다. 이미 그 모양이면 nil이다.
     mutating func applyCharShape(
         _ change: HwpCharShapeChange, in range: HwpEditRange
-    ) throws -> HwpEditOutcome {
+    ) throws -> HwpEditOutcome? {
         try rewriteParagraphs(in: range) { document, source, content, offsets, shapes in
             let length = content.length
             let coversAll = offsets.lowerBound <= content.leadingDefinitionWidth
@@ -66,10 +72,10 @@ package extension HwpEditableDocument {
         }
     }
 
-    /// 구간에 걸친 문단의 정렬을 바꾼다.
+    /// 구간에 걸친 문단의 정렬을 바꾼다. 이미 그 정렬이면 nil이다.
     mutating func applyAlignment(
         _ alignment: HwpParagraphAlignment, in range: HwpEditRange
-    ) throws -> HwpEditOutcome {
+    ) throws -> HwpEditOutcome? {
         try rewriteParagraphs(in: range) { document, source, content, _, shapes in
             content.lineCache = nil
             content.paraShapeId = try document.paraShape(
@@ -127,17 +133,19 @@ extension HwpEditableDocument {
         }
     }
 
-    /// 구간에 걸친 문단을 하나씩 고친다. 문단 수와 선택은 그대로다.
+    /// 구간에 걸친 문단을 하나씩 고친다. 문단 수와 선택은 그대로다. 모양이 하나도 바뀌지 않으면
+    /// 편집이 아니므로 nil이다 — 적용하면 다시 실행할 것을 잃고 저장하지 않은 문서가 된다.
     private mutating func rewriteParagraphs(
         in range: HwpEditRange,
         _ rewrite: (
             RewriteContext, any HwpDocumentSource, inout HwpParagraphContent, Range<Int>,
             inout HwpEditTransaction.Shapes
         ) throws -> Void
-    ) throws -> HwpEditOutcome {
+    ) throws -> HwpEditOutcome? {
         let source = try editableSource()
         var shapes = shapes
         var splices: [HwpPendingSplice] = []
+        var isChanged = false
         let segments = listSegments(of: range)
         guard !segments.isEmpty else {
             throw HwpEditError.invalidPosition("\(range)")
@@ -158,7 +166,11 @@ extension HwpEditableDocument {
                     document: self,
                     isFollowedInRange: path != range.end.path
                 )
+                let original = content
                 try rewrite(context, source, &content, lower ..< max(lower, upper), &shapes)
+                isChanged = isChanged || content.paraShapeId != original.paraShapeId
+                    || content.runs != original.runs || content.endRun != original.endRun
+                    || content.atoms != original.atoms
                 contents.append(content)
             }
             try splices.append(splice(
@@ -166,6 +178,9 @@ extension HwpEditableDocument {
                 replacing: indices.lowerBound ..< indices.upperBound + 1,
                 with: contents, codec: source.codec(for: shapes.sources)
             ))
+        }
+        guard isChanged else {
+            return nil
         }
         return commit(splices, shapes: shapes, selection: (old: range, new: range), kind: .command)
     }
@@ -198,7 +213,11 @@ extension HwpEditableDocument {
                 )
                 contents.append(parts.head)
                 content = parts.tail
-                offset = 0
+                // 단 정의 바로 앞에서 나누면 뒤 문단이 그 정의로 시작하고, 글자는 그 뒤에만 온다.
+                offset = content.leadingDefinitionWidth
+                if offset > 0 {
+                    content.header = try codec.headerForColumnDefinition(from: content.header)
+                }
             }
             offset += try content.insert(line, at: offset, charShapeId: shapeId)
         }

@@ -55,18 +55,21 @@ package extension HwpDocumentEditor {
     }
 
     /// 캐럿이 든 문단에서 센 구간을 고른다. 입력기가 이미 넣은 글자를 바꿀 때 쓴다.
+    ///
+    /// - Parameter isRewriting: 곧바로 그 구간을 확정한 글자로 바꾼다. 이어 치기를 끊지 않는다.
     @discardableResult
-    func selectInput(_ range: NSRange) -> Bool {
+    func selectInput(_ range: NSRange, isRewriting: Bool = false) -> Bool {
         let paragraph = selection.focus.paragraph
         guard range.location != NSNotFound, range.location >= 0,
               NSMaxRange(range) <= engine.length(of: focus.path)
         else {
             return false
         }
-        return select(HwpEditorSelection(
+        let selection = HwpEditorSelection(
             anchor: HwpEditorPosition(paragraph: paragraph, offset: range.location),
             focus: HwpEditorPosition(paragraph: paragraph, offset: NSMaxRange(range))
-        ))
+        )
+        return isRewriting ? selectForInput(selection) : select(selection)
     }
 
     /// `selection`에서 캐럿이 든 문단에 걸친 몫. 문단 처음부터 센다.
@@ -99,6 +102,27 @@ package extension HwpDocumentEditor {
             end: HwpEditPosition(path: focus.path, offset: upper)
         ))
         return (text, NSRange(location: lower, length: upper - lower))
+    }
+
+    /// 캐럿이 든 문단이 화면에서 나뉜 줄. 아직 조판되지 않았으면 문단이 한 줄이다.
+    var inputLines: [NSRange] {
+        let path = focus.path
+        var lines: [NSRange] = []
+        var start = 0
+        var position = HwpEditPosition(path: path, offset: engine.startOffset(of: path))
+        while let caret = layout.caret(for: position),
+              let end = layout.lineEnd(of: caret).flatMap(layout.position),
+              end.path == path, end.offset > position.offset
+        {
+            lines.append(NSRange(location: start, length: end.offset - start))
+            start = end.offset
+            position = end
+        }
+        let length = engine.length(of: path)
+        if lines.isEmpty || start < length {
+            lines.append(NSRange(location: start, length: length - start))
+        }
+        return lines
     }
 
     internal func editorSelection(for range: HwpEditRange) -> HwpEditorSelection {

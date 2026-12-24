@@ -328,8 +328,10 @@ private extension HwpCharShapeChange {
         }
         return holds(isBold, property.isBold)
             && holds(isItalic, property.isItalic)
-            && holds(isUnderlined, property.underlineType != .none)
-            && holds(isStruckThrough, property.strikethrough != 0)
+            && holds(isUnderlined, property.underlineType == .under || property.underlineType == .above)
+            && holds(
+                isStruckThrough, property.strikethrough != 0 || property.underlineType == .center
+            )
             && holds(baseSize, model.baseSize)
             && holds(textColor, model.faceColor)
     }

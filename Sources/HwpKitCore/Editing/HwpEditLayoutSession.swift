@@ -458,7 +458,7 @@ private extension HwpEditLayoutSession {
         let spare = spares.indices.filter { offset in
             !spares[offset].isFinished && spares[offset].resumePoint.map(isUsable) ?? false
         }.max { spares[$0].pageEnd < spares[$1].pageEnd }
-        let nearest = outdated.filter(isUsable).max {
+        let nearest = outdated.filter { isUsable($0) && $0.state.blocks.isEmpty }.max {
             ($0.cursor, $0.pageCount) < ($1.cursor, $1.pageCount)
         }
         if let nearest,

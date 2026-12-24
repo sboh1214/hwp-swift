@@ -46,6 +46,7 @@ extension HwpEditLayoutSession {
             numbering: numbering,
             changedPages: IndexSet(changed),
             settledPages: settledPages,
+            provisionalPages: settledPages.subtracting(IndexSet(integersIn: 0 ..< front.pageEnd)),
             editedPageIndex: editedPages.map { min($0.lowerBound, max(0, pages.count - 1)) },
             progress: progress
         ))

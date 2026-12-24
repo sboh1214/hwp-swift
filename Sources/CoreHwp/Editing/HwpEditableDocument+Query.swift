@@ -230,12 +230,13 @@ package extension HwpEditableDocument {
     /// 두 자리를 문서 순서로 놓고, 서로 다른 목록이면 둘을 함께 품은 목록까지 끌어올린다.
     func range(from anchor: HwpEditPosition, to focus: HwpEditPosition) -> HwpEditRange {
         let depth = anchor.path.commonListDepth(with: focus.path)
-        let anchorStart = lifted(anchor, to: depth, toEnd: false)
-        let focusStart = lifted(focus, to: depth, toEnd: false)
-        if anchorStart.precedes(focusStart) || anchorStart == focusStart {
-            return HwpEditRange(start: anchorStart, end: lifted(focus, to: depth, toEnd: true))
-        }
-        return HwpEditRange(start: focusStart, end: lifted(anchor, to: depth, toEnd: true))
+        let starts = [anchor, focus].map { lifted($0, to: depth, toEnd: false) }
+        // 한쪽이 표의 셀이고 다른 쪽이 그 표 바로 앞이면 시작은 같고 끝만 다르다.
+        let ends = [anchor, focus].map { lifted($0, to: depth, toEnd: true) }
+        return HwpEditRange(
+            start: starts[1].precedes(starts[0]) ? starts[1] : starts[0],
+            end: ends[0].precedes(ends[1]) ? ends[1] : ends[0]
+        )
     }
 
     /// 셀 안 자리를 표를 품은 문단에서 그 표의 앞(또는 뒤) 자리로 바꾼다.
@@ -272,8 +273,12 @@ package extension HwpEditableDocument {
                 ids.insert(id)
             }
         } else {
-            forEachParagraph(in: range) { _, paragraph, offsets in
-                ids.formUnion(paragraph.shapeIds(in: offsets))
+            forEachParagraph(in: range) { path, paragraph, offsets in
+                // 다음 문단의 처음에서 끝난 구간은 그 문단의 글자를 하나도 고르지 않았다.
+                let isUntouched = offsets.isEmpty && path == range.end.path
+                if !isUntouched || paragraph.editLength == 0 {
+                    ids.formUnion(paragraph.shapeIds(in: offsets))
+                }
             }
         }
         var result: HwpCharFormat?

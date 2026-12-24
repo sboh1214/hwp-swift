@@ -60,6 +60,8 @@ enum Hwp5ParaHeaderLayout {
     static let paraShapeId = 8
     static let paraStyleId = 10
     static let columnType = 11
+    /// `columnType`에서 이 문단이 단 정의로 시작한다는 표시 (다단 나누기)
+    static let columnDefinitionBit: UInt8 = 0b10
     static let charShapeCount = 12
     static let rangeTagCount = 14
     static let lineSegCount = 16

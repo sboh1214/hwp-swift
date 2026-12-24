@@ -37,8 +37,7 @@ struct HwpxShapeEditor {
         // 빈 태그에 자식을 더할 때 스키마 순서가 되도록 기울임을 먼저 다룬다.
         editor.setElement("italic", isPresent: change.isItalic)
         editor.setElement("bold", isPresent: change.isBold)
-        try editor.setUnderline(change.isUnderlined)
-        try editor.setStrikeout(change.isStruckThrough)
+        try editor.setLines(isUnderlined: change.isUnderlined, isStruck: change.isStruckThrough)
         if let size = change.baseSize {
             try editor.setAttribute("height", to: String(size), on: editor.node)
         }
@@ -110,6 +109,39 @@ private extension HwpxShapeEditor {
             for element in existing {
                 edits.replace(element.range, with: [])
             }
+        }
+    }
+
+    /// 밑줄 종류 `CENTER`는 밑줄이 아니라 취소선이다 (한글이 "취소선만"을 적는 꼴). 그때 밑줄의
+    /// 모양과 색은 취소선의 것이라, 이 꼴을 벗어날 때 제 요소로 옮기고 밑줄에서는 비운다.
+    mutating func setLines(isUnderlined: Bool?, isStruck: Bool?) throws {
+        guard let underline = child("underline"),
+              try markup.attribute("type", of: underline) == "CENTER"
+        else {
+            try setUnderline(isUnderlined)
+            try setStrikeout(isStruck)
+            return
+        }
+        guard isUnderlined == true || isStruck == false else {
+            return
+        }
+        let shape = try markup.attribute("shape", of: underline) ?? "SOLID"
+        let color = try markup.attribute("color", of: underline) ?? "#000000"
+        try setAttribute("type", to: isUnderlined == true ? "BOTTOM" : "NONE", on: underline)
+        try setAttribute("shape", to: "SOLID", on: underline)
+        try setAttribute("color", to: "#000000", on: underline)
+        guard isStruck != false else {
+            try setStrikeout(false)
+            return
+        }
+        if let strikeout = child("strikeout") {
+            try setAttribute("shape", to: shape, on: strikeout)
+            try setAttribute("color", to: color, on: strikeout)
+        } else {
+            insertChild(
+                "strikeout", attributes: " shape=\"\(shape)\" color=\"\(color)\"",
+                order: Self.charShapeChildren
+            )
         }
     }
 

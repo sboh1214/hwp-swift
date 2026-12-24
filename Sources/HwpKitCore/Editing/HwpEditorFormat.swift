@@ -133,13 +133,19 @@ public struct HwpEditorCharacterFormat: Hashable, Sendable {
         HwpCharShapeChange(
             isBold: isBold, isItalic: isItalic, isUnderlined: isUnderlined,
             isStruckThrough: isStruckThrough,
-            baseSize: fontSize.map { size in
-                let range = Self.fontSizeRange
-                let clamped = min(max(size, range.lowerBound), range.upperBound)
-                return Int32((clamped * 100).rounded())
-            },
+            baseSize: clampingFontSize().fontSize.map { Int32(($0 * 100).rounded()) },
             textColor: textColor?.hwpColor
         )
+    }
+
+    /// 크기를 받아들이는 범위로 맞춘다. 숫자가 아닌 크기(NaN)는 바꾸지 않는 것으로 본다.
+    func clampingFontSize() -> HwpEditorCharacterFormat {
+        var format = self
+        format.fontSize = fontSize.flatMap { size in
+            let range = Self.fontSizeRange
+            return size.isNaN ? nil : min(max(size, range.lowerBound), range.upperBound)
+        }
+        return format
     }
 
     /// 다른 값의 nil이 아닌 항목을 덮어쓴다.
