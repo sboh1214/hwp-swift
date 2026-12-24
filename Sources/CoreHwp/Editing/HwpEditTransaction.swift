@@ -90,4 +90,10 @@ package struct HwpEditOutcome: Sendable {
     package var changesShapes: Bool
     /// 편집 뒤의 캐럿 또는 선택
     package var selection: HwpEditRange
+
+    package init(changes: [HwpParagraphChange], changesShapes: Bool, selection: HwpEditRange) {
+        self.changes = changes
+        self.changesShapes = changesShapes
+        self.selection = selection
+    }
 }

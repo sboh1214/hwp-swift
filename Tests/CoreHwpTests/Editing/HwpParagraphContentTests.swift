@@ -135,6 +135,35 @@ final class HwpParagraphContentTests: XCTestCase {
         expect(paragraph.trailingGroups) == [Data([2])]
     }
 
+    /// 짝의 근거가 순서뿐이면 일부만 지우거나 나누지 않는다. 모두 남거나 모두 사라지는 것은 된다.
+    func testUnreliableGroupsAreNotSeparated() throws {
+        var paragraph = content([(1, "ab")])
+        for index in paragraph.atoms.indices {
+            paragraph.atoms[index].ownsTrailingGroup = true
+        }
+        paragraph.trailingGroups = [Data([1]), Data([2])]
+        paragraph.hasReliableGroupOrder = false
+        let original = paragraph
+        expect { try paragraph.remove(0 ..< 1, protection: .none) }.to(throwError())
+        expect(paragraph.trailingGroups) == original.trailingGroups
+        expect { try paragraph.split(at: 1, tailHeader: Data()) }.to(throwError())
+        let parts = try paragraph.split(at: 2, tailHeader: Data())
+        expect(parts.head.trailingGroups) == original.trailingGroups
+        expect(parts.tail.trailingGroups).to(beEmpty())
+        try paragraph.insert("c", at: 1)
+        try paragraph.remove(0 ..< 3, protection: .none)
+        expect(paragraph.trailingGroups).to(beEmpty())
+    }
+
+    func testEmptyRangeTagsMoveWhole() throws {
+        var paragraph = content([(1, "0123")])
+        paragraph.rangeTags = [.init(start: 2, end: 2, tag: 1), .init(start: 0, end: 2, tag: 2)]
+        try paragraph.insert("XX", at: 2)
+        expect(paragraph.rangeTags) == [
+            .init(start: 4, end: 4, tag: 1), .init(start: 0, end: 2, tag: 2),
+        ]
+    }
+
     func testRangeTagsShrinkAndShift() throws {
         var paragraph = content([(1, "0123456789")])
         paragraph.rangeTags = [

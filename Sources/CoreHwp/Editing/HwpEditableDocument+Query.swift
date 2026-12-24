@@ -239,7 +239,7 @@ package extension HwpEditableDocument {
     }
 
     /// 셀 안 자리를 표를 품은 문단에서 그 표의 앞(또는 뒤) 자리로 바꾼다.
-    private func lifted(
+    internal func lifted(
         _ position: HwpEditPosition, to depth: Int, toEnd: Bool
     ) -> HwpEditPosition {
         guard position.path.steps.count > depth else {

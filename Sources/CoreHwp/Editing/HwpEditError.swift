@@ -31,24 +31,36 @@ extension HwpEditError: CustomStringConvertible {
     }
 }
 
-/// 편집기가 문서를 읽기 전용으로 연 이유입니다.
+package extension HwpEditError {
+    /// 종류를 알리는 머리말을 뺀 설명.
+    var detail: String {
+        switch self {
+        case let .readOnly(reason): reason.description
+        case let .invalidPosition(detail), let .unsupportedContent(detail),
+             let .integrityViolation(detail), let .outputLimitExceeded(detail): detail
+        }
+    }
+}
+
+/// 편집기가 문서를 읽기 전용으로 연 이유.
 ///
-/// 읽기 전용이어도 보기·선택·복사는 할 수 있습니다. 편집하면 원본의 일부를 잃거나 한글이
-/// 다른 내용을 그리게 되는 문서만 여기에 해당합니다.
-public enum HwpDocumentReadOnlyReason: HwpPrimitive {
-    /// 표시용 본문(`ViewText`)이 따로 저장된 문서입니다 (변경 추적 저장본 등).
-    /// 한글은 이 본문을 그리므로, 원본 본문만 고치면 화면과 저장 내용이 갈립니다.
+/// 읽기 전용이어도 보기·선택·복사는 할 수 있다. 편집하면 원본의 일부를 잃거나 한글이
+/// 다른 내용을 그리게 되는 문서만 여기에 해당한다. 공개 표면은 HwpKitCore의
+/// `HwpEditorReadOnlyReason`이다.
+package enum HwpDocumentReadOnlyReason: HwpPrimitive {
+    /// 표시용 본문(`ViewText`)이 따로 저장된 문서다 (변경 추적 저장본 등).
+    /// 한글은 이 본문을 그리므로, 원본 본문만 고치면 화면과 저장 내용이 갈린다.
     case containsViewText
-    /// 변경 추적 표시가 본문에 들어 있는 문서입니다.
+    /// 변경 추적 표시가 본문에 들어 있는 문서다.
     case containsTrackedChanges
-    /// 손상된 부분을 건너뛰고 연 문서입니다. 저장하면 건너뛴 내용을 잃습니다.
+    /// 손상된 부분을 건너뛰고 연 문서다. 저장하면 건너뛴 내용을 잃는다.
     case recoveredFromDamage
-    /// 원본을 그대로 되쓸 수 없는 구조가 있는 문서입니다. 연관 값은 그 구조의 설명입니다.
+    /// 원본을 그대로 되쓸 수 없는 구조가 있는 문서다. 연관 값은 그 구조의 설명이다.
     case unsupportedStructure(String)
 }
 
 extension HwpDocumentReadOnlyReason: CustomStringConvertible {
-    public var description: String {
+    package var description: String {
         switch self {
         case .containsViewText:
             "표시용 본문이 따로 저장된 문서라 편집하면 화면과 저장 내용이 달라집니다."

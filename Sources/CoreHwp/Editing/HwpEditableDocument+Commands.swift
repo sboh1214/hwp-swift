@@ -9,11 +9,13 @@ package extension HwpEditableDocument {
     /// 왼쪽 글자의 모양을 물려받는다.
     ///
     /// - Parameters:
+    ///   - shapeId: 물려받는 모양 대신 쓸 글자 모양. 방금 지운 글자를 되돌려 넣을 때 쓴다.
     ///   - change: 넣을 글자에 더 적용할 모양 (캐럿에서 굵게를 켠 경우 등)
     ///   - selection: 실행 취소가 되돌릴 선택. nil이면 `range`다 — 지우기 키는 지운 구간이
     ///     아니라 캐럿으로 돌아가야 하므로 따로 준다.
     mutating func replace(
-        _ range: HwpEditRange, with text: String, applying change: HwpCharShapeChange? = nil,
+        _ range: HwpEditRange, with text: String, shapeId: UInt32? = nil,
+        applying change: HwpCharShapeChange? = nil,
         kind: HwpEditKind = .command, selection: HwpEditRange? = nil
     ) throws -> HwpEditOutcome {
         let source = try editableSource()
@@ -29,7 +31,8 @@ package extension HwpEditableDocument {
             let codec = source.codec(for: shapes.sources)
             // 구역이 여럿이면 글자는 첫 구역에만 넣고, 구역끼리는 합치지 않는다.
             let result = try replacement(
-                for: segment, with: index == 0 ? text : "", applying: change,
+                for: segment, with: index == 0 ? text : "",
+                shapeId: shapeId.map(Int.init), applying: change,
                 codec: codec, shapes: &shapes
             )
             if index == 0 {
@@ -169,16 +172,17 @@ extension HwpEditableDocument {
 
     /// 한 목록 안 구간을 바꾼 결과 문단들과 캐럿.
     private func replacement(
-        for range: HwpEditRange, with text: String, applying change: HwpCharShapeChange?,
+        for range: HwpEditRange, with text: String, shapeId baseShapeId: Int?,
+        applying change: HwpCharShapeChange?,
         codec: any HwpParagraphSourceCodec, shapes: inout HwpEditTransaction.Shapes
     ) throws -> (contents: [HwpParagraphContent], caret: HwpEditPosition) {
         let path = range.start.path
         var content = try codec.content(of: paragraphSource(at: path, codec: codec))
         // 구역·단 정의 앞에는 글자를 둘 수 없다.
         var offset = max(range.start.offset, content.leadingDefinitionWidth)
-        var shapeId = try range.isEmpty
+        var shapeId = try baseShapeId ?? (range.isEmpty
             ? content.charShapeIdForInsertion(at: offset)
-            : content.charShapeId(atOrAfter: offset)
+            : content.charShapeId(atOrAfter: offset))
         try delete(range, from: offset, in: &content, keepsStyle: !text.isEmpty, codec: codec)
         if let change, !text.isEmpty {
             shapeId = try RewriteContext(document: self, isFollowedInRange: false).charShape(

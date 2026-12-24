@@ -118,6 +118,9 @@ struct HwpParagraphContent: Sendable {
     /// 본문 뒤에 붙는 원본 (HWP 메모 그룹 레코드). `ownsTrailingGroup`인 원자의 순서대로
     /// 하나씩이며 개수가 언제나 같다 — 원본에서 다르면 코덱이 거부한다.
     var trailingGroups: [Data] = []
+    /// 원자와 묶음의 짝이 확실한가. HWP는 순서 말고 짝의 근거가 없어, 메모가 둘 이상이면 일부만
+    /// 지우거나 다른 문단으로 옮길 때 엉뚱한 메모가 따라갈 수 있다.
+    var hasReliableGroupOrder = true
     /// HWP: PARA_HEADER 레코드의 level. HWPX: 0.
     var level: Int = 0
     /// HWPX `hp:t` 묶음 번호 → 원본 여는 태그 바이트 (`<hp:t>`가 아닐 때만).

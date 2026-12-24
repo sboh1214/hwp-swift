@@ -179,6 +179,7 @@ extension HwpParagraphContent {
             }
             position += atom.width
         }
+        try requireWholeGroups(kept: groups.count)
         trailingGroups = groups
         remaining += atoms[upper...]
 
@@ -187,6 +188,13 @@ extension HwpParagraphContent {
             clipRangeTags(removing: removed)
         }
         mergeEditedRuns()
+    }
+
+    /// 짝이 확실하지 않은 묶음은 모두 남기거나 모두 버리는 편집만 받는다.
+    private func requireWholeGroups(kept count: Int) throws {
+        guard hasReliableGroupOrder || count == 0 || count == trailingGroups.count else {
+            throw HwpEditError.unsupportedContent("cannot tell which memo belongs to which field")
+        }
     }
 
     /// 지울 범위 안에서 남겨야 하는 제어 문자의 인덱스.
@@ -253,6 +261,7 @@ extension HwpParagraphContent {
         Self.balanceRanges(head: &head, tail: &tail)
 
         let headGroups = head.atoms.lazy.filter(\.ownsTrailingGroup).count
+        try requireWholeGroups(kept: headGroups)
         head.trailingGroups = Array(trailingGroups.prefix(headGroups))
         tail.trailingGroups = Array(trailingGroups.dropFirst(headGroups))
 
@@ -364,6 +373,7 @@ extension HwpParagraphContent {
         }
         endRun = other.endRun + runOffset
         trailingGroups += other.trailingGroups
+        hasReliableGroupOrder = hasReliableGroupOrder && other.hasReliableGroupOrder
         rangeTags += other.rangeTags.map {
             RangeTag(start: $0.start + base, end: $0.end + base, tag: $0.tag)
         }
@@ -452,10 +462,12 @@ extension HwpParagraphContent {
 
     private mutating func shiftRangeTags(at offset: Int, by width: Int) {
         for index in rangeTags.indices {
+            // 빈 범위는 두 끝이 함께 움직인다. 시작만 밀리면 끝보다 뒤로 간다.
+            let isEmpty = rangeTags[index].start == rangeTags[index].end
             if rangeTags[index].start >= offset {
                 rangeTags[index].start += width
             }
-            if rangeTags[index].end > offset {
+            if rangeTags[index].end > offset || isEmpty && rangeTags[index].end == offset {
                 rangeTags[index].end += width
             }
         }
