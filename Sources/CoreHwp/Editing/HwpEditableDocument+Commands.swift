@@ -133,19 +133,27 @@ extension HwpEditableDocument {
         }
     }
 
+    private typealias Rewrite = (
+        RewriteContext, any HwpDocumentSource, inout HwpParagraphContent, Range<Int>,
+        inout HwpEditTransaction.Shapes
+    ) throws -> Void
+
     /// 구간에 걸친 문단을 하나씩 고친다. 문단 수와 선택은 그대로다. 모양이 하나도 바뀌지 않으면
     /// 편집이 아니므로 nil이다 — 적용하면 다시 실행할 것을 잃고 저장하지 않은 문서가 된다.
     private mutating func rewriteParagraphs(
-        in range: HwpEditRange,
-        _ rewrite: (
-            RewriteContext, any HwpDocumentSource, inout HwpParagraphContent, Range<Int>,
-            inout HwpEditTransaction.Shapes
-        ) throws -> Void
+        in range: HwpEditRange, _ body: @escaping Rewrite
     ) throws -> HwpEditOutcome? {
         let source = try editableSource()
         var shapes = shapes
         var splices: [HwpPendingSplice] = []
         var isChanged = false
+        let rewrite: Rewrite = { context, source, content, offsets, shapes in
+            let original = content
+            try body(context, source, &content, offsets, &shapes)
+            isChanged = isChanged || content.paraShapeId != original.paraShapeId
+                || content.runs != original.runs || content.endRun != original.endRun
+                || content.atoms != original.atoms
+        }
         let segments = listSegments(of: range)
         guard !segments.isEmpty else {
             throw HwpEditError.invalidPosition("\(range)")
@@ -157,20 +165,19 @@ extension HwpEditableDocument {
             var contents: [HwpParagraphContent] = []
             for index in indices {
                 let path = segment.start.path.sibling(at: index)
-                var content = try codec.content(of: paragraphSource(at: path, codec: codec))
-                let lower = index == indices.lowerBound
-                    ? min(segment.start.offset, content.length) : 0
-                let upper = index == indices.upperBound
-                    ? min(segment.end.offset, content.length) : content.length
+                let length = length(of: path)
+                let lower = index == indices.lowerBound ? min(segment.start.offset, length) : 0
+                let upper = index == indices.upperBound ? min(segment.end.offset, length) : length
+                let host = try rewritingCells(
+                    in: paragraphSource(at: path, codec: codec), of: paragraph(at: path),
+                    offsets: lower ..< max(lower, upper), from: source, shapes: &shapes, rewrite
+                )
+                var content = try source.codec(for: shapes.sources).content(of: host)
                 let context = RewriteContext(
                     document: self,
                     isFollowedInRange: path != range.end.path
                 )
-                let original = content
                 try rewrite(context, source, &content, lower ..< max(lower, upper), &shapes)
-                isChanged = isChanged || content.paraShapeId != original.paraShapeId
-                    || content.runs != original.runs || content.endRun != original.endRun
-                    || content.atoms != original.atoms
                 contents.append(content)
             }
             try splices.append(splice(
@@ -183,6 +190,46 @@ extension HwpEditableDocument {
             return nil
         }
         return commit(splices, shapes: shapes, selection: (old: range, new: range), kind: .command)
+    }
+
+    /// 구간에 통째로 든 표의 셀 문단을 모두 고친 문단 바이트. 화면은 그런 표를 골라진 것으로
+    /// 칠하므로, 셀을 빼고 고치면 명령이 성공했는데 보이는 글은 그대로다.
+    private func rewritingCells(
+        in host: Data, of paragraph: HwpParagraph?, offsets: Range<Int>,
+        from source: any HwpDocumentSource, shapes: inout HwpEditTransaction.Shapes,
+        _ rewrite: Rewrite
+    ) throws -> Data {
+        var host = host
+        for (control, table) in paragraph?.tables(in: offsets) ?? [] {
+            for (cell, value) in table.cellArray.enumerated()
+                where value.header.cellProperty != nil
+            {
+                var codec = source.codec(for: shapes.sources)
+                var list = try codec.cellParagraphs(in: host, control: control, cell: cell)
+                guard list.count == value.paragraphArray.count else {
+                    throw HwpEditError.unsupportedContent("cell \(cell) of table \(control)")
+                }
+                for (index, inner) in value.paragraphArray.enumerated() {
+                    let nested = try rewritingCells(
+                        in: list[index], of: inner, offsets: 0 ..< inner.editLength,
+                        from: source, shapes: &shapes, rewrite
+                    )
+                    var content = try source.codec(for: shapes.sources).content(of: nested)
+                    try rewrite(
+                        RewriteContext(document: self, isFollowedInRange: true), source,
+                        &content, 0 ..< content.length, &shapes
+                    )
+                    codec = source.codec(for: shapes.sources)
+                    list[index] = try codec.markingLast(
+                        index == list.count - 1, in: codec.source(of: content)
+                    )
+                }
+                host = try codec.replacingCellParagraphs(
+                    in: host, control: control, cell: cell, with: list
+                )
+            }
+        }
+        return host
     }
 
     /// 한 목록 안 구간을 바꾼 결과 문단들과 캐럿.

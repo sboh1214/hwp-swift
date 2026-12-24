@@ -277,7 +277,7 @@ package extension HwpEditableDocument {
                 // 다음 문단의 처음에서 끝난 구간은 그 문단의 글자를 하나도 고르지 않았다.
                 let isUntouched = offsets.isEmpty && path == range.end.path
                 if !isUntouched || paragraph.editLength == 0 {
-                    ids.formUnion(paragraph.shapeIds(in: offsets))
+                    paragraph.forEachWithCells(in: offsets) { ids.formUnion($0.shapeIds(in: $1)) }
                 }
             }
         }
@@ -297,8 +297,10 @@ package extension HwpEditableDocument {
     func alignment(in range: HwpEditRange) -> HwpParagraphAlignment? {
         let shapes = file.docInfo.idMappings.paraShapeArray
         var ids: Set<Int> = []
-        forEachParagraph(in: range) { _, paragraph, _ in
-            ids.insert(Int(paragraph.paraHeader.paraShapeId))
+        forEachParagraph(in: range) { _, paragraph, offsets in
+            paragraph.forEachWithCells(in: offsets) { inner, _ in
+                ids.insert(Int(inner.paraHeader.paraShapeId))
+            }
         }
         let alignments = Set(ids.filter(shapes.indices.contains).map {
             (shapes[$0].property1 >> 2) & 0b111
@@ -391,6 +393,35 @@ extension HwpParagraph {
             return nil
         }
         return table.cellArray[cell]
+    }
+
+    /// 구간에 든 표와 그 컨트롤 순번.
+    func tables(in offsets: Range<Int>) -> [(control: Int, table: HwpTable)] {
+        guard let controls = ctrlHeaderArray, !offsets.isEmpty else {
+            return []
+        }
+        return editCharacters.compactMap { character in
+            guard let control = character.control, offsets.contains(character.offset),
+                  controls.indices.contains(control), case let .table(table) = controls[control]
+            else {
+                return nil
+            }
+            return (control, table)
+        }
+    }
+
+    /// 이 문단과, 구간에 든 표의 셀 문단을 차례로 방문한다.
+    func forEachWithCells(
+        in offsets: Range<Int>, _ visit: (HwpParagraph, Range<Int>) -> Void
+    ) {
+        visit(self, offsets)
+        for (_, table) in tables(in: offsets) {
+            for cell in table.cellArray where cell.header.cellProperty != nil {
+                for paragraph in cell.paragraphArray {
+                    paragraph.forEachWithCells(in: 0 ..< paragraph.editLength, visit)
+                }
+            }
+        }
     }
 
     func shapeIds(in offsets: Range<Int>) -> Set<UInt32> {

@@ -185,7 +185,30 @@ final class Hwp5IntegrityCheckerTests: XCTestCase {
         }) == [.rangeTag]
     }
 
+    /// 글자가 있다고 적힌 문단에 PARA_TEXT가 없다.
+    func testMissingParagraphTextIsReported() throws {
+        expect(try self.rules("CharShape") { records in
+            let text = try self.index(of: .paraText, in: records, after: 8) { $0.level == 1 }
+            records.remove(at: text)
+        }).to(contain(.characterCount))
+    }
+
     // MARK: 자식 레코드
+
+    /// 빠진 레코드와 낯선 레코드를 따로 본다. 태그를 바꾸는 손상은 둘을 한꺼번에 일으켜 한쪽
+    /// 검사가 사라져도 드러나지 않는다.
+    func testMissingAndUnexpectedChildrenAreReported() throws {
+        expect(try self.rules("plain-text-minimal") { records in
+            try records.remove(at: self.index(of: .paraCharShape, in: records))
+        }).to(contain(.childOrder))
+        expect(try self.rules("plain-text-minimal") { records in
+            let line = try self.index(of: .paraLineSeg, in: records)
+            records.insert(
+                Hwp5TestRecord(tag: .shapeComponent, level: 1, payload: Data(count: 4)),
+                at: line + 1
+            )
+        }) == [.childOrder]
+    }
 
     func testChildOrderIsChecked() throws {
         expect(try self.rules("plain-text-minimal") { records in

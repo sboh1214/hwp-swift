@@ -89,6 +89,16 @@ final class Hwp5DocInfoIntegrityTests: XCTestCase {
         ).map(\.rule)) == [.recordTree]
     }
 
+    /// ID_MAPPINGS에 적힌 개수 열여덟 개를 하나씩 어긋나게 한다.
+    func testEveryDeclaredCountIsChecked() throws {
+        for index in 0 ..< 18 {
+            expect(try self.rules { records in
+                let mappings = try XCTUnwrap(records.firstIndex { $0.tag == 17 })
+                records[mappings].payload[index * 4] += 1
+            }).to(equal([.idMappingCount]), description: "count \(index)")
+        }
+    }
+
     func testMisshapenAndNestedDefinitionsAreReported() throws {
         func last(_ tag: UInt32, _ records: [HwpRecordFrameBytes]) throws -> Int {
             try XCTUnwrap(records.lastIndex { $0.tag == tag })

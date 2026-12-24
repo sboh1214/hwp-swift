@@ -229,12 +229,10 @@ extension HwpDocumentEditor {
             // 첫 줄에서 위로, 마지막 줄에서 아래로 가면 문서의 끝에 선다. 이웃 줄이 아직 조판되지
             // 않은 것이면 그대로 있는다.
             let edge = movement == .lineUp ? engine.startPosition : engine.endPosition
-            guard movement.isVertical, path.section == edge.path.section,
-                  path.paragraph == edge.path.paragraph
-            else {
-                return nil
-            }
-            return Target(position: edge, column: column)
+            let isAtEdge = path.section == edge.path.section
+                && path.paragraph == edge.path.paragraph
+            return movement.isVertical && (isLayoutComplete || isAtEdge)
+                ? Target(position: edge, column: column) : nil
         }
         return Target(position: position, affinity: next.affinity, column: column)
     }
