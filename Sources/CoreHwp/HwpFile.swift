@@ -1,7 +1,10 @@
 import Foundation
 import OLEKit
 
-/// HWP 문서 파일을 읽기 전용으로 표현하는 최상위 모델입니다.
+/// HWP 문서 파일의 내용을 읽어 표현하는 최상위 모델입니다.
+///
+/// 값을 바꿔도 파일은 바뀌지 않습니다. 문서를 고쳐 저장하려면 HwpKitCore의
+/// `HwpDocumentEditor`를 씁니다.
 public struct HwpFile: HwpPrimitive {
     public let fileHeader: HwpFileHeader
     public internal(set) var docInfo: HwpDocInfo

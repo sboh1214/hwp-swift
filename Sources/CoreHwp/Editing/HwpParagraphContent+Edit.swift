@@ -135,7 +135,7 @@ extension HwpParagraphContent {
             case 0xA0:
                 atom.kind = .symbol
                 atom.value = 30
-            case 0x00 ..< 0x20, 0x7F, 0xFFFC, 0xFFFE, 0xFFFF:
+            case 0x00 ..< 0x20, 0x7F, 0xFEFF, 0xFFFC, 0xFFFE, 0xFFFF:
                 return nil
             default:
                 break

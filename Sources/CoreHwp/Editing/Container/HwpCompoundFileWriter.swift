@@ -168,12 +168,14 @@ private struct Layout: Equatable {
     }
 
     var difatWords: [UInt32] {
-        (0 ..< difatSectorCount).flatMap { index in
-            slots(
-                from: HwpCompoundFile.headerSlotCount + index * Self.slotsPerDIFATSector,
-                count: Self.slotsPerDIFATSector
-            ) + [index + 1 < difatSectorCount ? UInt32(index + 1) : HwpCompoundFile.Mark.endOfChain]
+        var words: [UInt32] = []
+        for index in 0 ..< difatSectorCount {
+            let first = HwpCompoundFile.headerSlotCount + index * Self.slotsPerDIFATSector
+            words += slots(from: first, count: Self.slotsPerDIFATSector)
+            let isLast = index + 1 == difatSectorCount
+            words.append(isLast ? HwpCompoundFile.Mark.endOfChain : UInt32(index + 1))
         }
+        return words
     }
 
     /// FAT 섹터는 DIFAT 바로 뒤에 이어지므로 번호가 순서에서 나온다.

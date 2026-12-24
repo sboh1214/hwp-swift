@@ -45,7 +45,8 @@ final class Hwp5ParagraphEditTests: XCTestCase {
         expect(inserted[0].payload)
             == Data([0xA0, 0x0F, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 9, 0])
         let mask = section.paragraph[0].paraHeader.controlMask
-        expect(mask) == 1 << 2 | 1 << 9 | 1 << 10 | 1 << 30
+        let codes: [UInt32] = [2, 9, 10, 30]
+        expect(mask) == codes.reduce(0) { $0 | (1 << $1) }
     }
 
     /// PARA_TEXT가 0xFFF 바이트를 넘으면 레코드 크기를 따로 적는다. 양쪽으로 넘나든다.
@@ -145,8 +146,9 @@ final class Hwp5ParagraphEditTests: XCTestCase {
         try bench.edit(index) { try $0.remove(begin ..< begin + 9, protection: .sectionStart) }
         let trimmed = try bench.verify().paragraph[index]
         expect(trimmed.plainText.unicodeScalars.count) == original.plainText.unicodeScalars.count - 1
-        expect(trimmed.paraText?.charArray.filter { [3, 4].contains($0.value) }.count)
-            == original.atoms.filter { $0.kind == .fieldBegin || $0.kind == .fieldEnd }.count
+        let marks = trimmed.paraText?.charArray.filter { $0.value == 3 || $0.value == 4 }
+        let fields = original.atoms.filter { $0.kind == .fieldBegin || $0.kind == .fieldEnd }
+        expect(marks?.count) == fields.count
     }
 
     /// 메모 필드가 사라지면 문단 끝에 붙은 메모 본문도 사라져야 한다.

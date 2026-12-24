@@ -276,8 +276,10 @@ final class HwpCompoundFileCorruptionTests: XCTestCase {
         let smallProbe = try XCTUnwrap(CompoundFileProbe(small))
         let tableSectors = smallProbe.fatSectors + smallProbe.directorySectors
             + smallProbe.miniFATSectors
-        let targets = Array(stride(from: 24, to: 88, by: 4)) + tableSectors.flatMap { sector in
-            stride(from: (sector + 1) * 512, to: (sector + 2) * 512, by: 4)
+        var targets = Array(stride(from: 24, to: 88, by: 4))
+        for sector in tableSectors {
+            let start = (sector + 1) * 512
+            targets += Array(stride(from: start, to: start + 512, by: 4))
         }
         let limit = UInt32(smallProbe.sectorCount)
         var state: UInt32 = 7

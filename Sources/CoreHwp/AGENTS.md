@@ -22,6 +22,7 @@ CoreHwp/
 ├── Enums/               # tag ID, stream 이름, 컨트롤 ID (raw-value enum)
 ├── Streams/             # OLE stream별 파일 하나씩 (FileHeader, DocInfo, BodyText, ...)
 ├── Models/              # stream이 디코딩되는 타입 정의
+├── Editing/             # 원본 바이트를 고쳐 쓰는 편집 엔진 (package, 아래 "문서 편집")
 └── Utils/               # reader, 프로토콜, extension, record tree (Utils/AGENTS.md 참조)
 ```
 
@@ -146,13 +147,46 @@ ID로 dispatch된다.
 - `Sources/`에 `import XCTest`, `@testable`, Nimble 추가 — 모두 금지.
 - `HwpPrimitive` 미채택 타입을 `public`으로 승격.
 
+## 문서 편집 (`Editing/`)
+
+원본 바이트를 들고 문단 단위로 고쳐 쓴다. 공개 API가 아니라 `package`이고, 바깥에는 HwpKitCore의
+`HwpDocumentEditor`로 나간다. 뷰어 타깃 없이 Linux에서도 돈다.
+
+| 자리 | 맡는 일 |
+|---|---|
+| `HwpEditableDocument*` | 문서 상태, 명령, 실행 취소. 값 타입이라 복사본이 곧 스냅샷이다 |
+| `HwpParagraphContent` | 문단 하나의 포맷 중립 표현과 글자 편집 연산 |
+| `HwpDocumentSource`·`HwpParagraphSourceCodec` | 포맷마다 구현하는 규약 |
+| `Hwp5/` | 레코드 단위 고쳐 쓰기, DocInfo에 모양 덧붙이기, 무결성 검사 |
+| `Hwpx/` | XML 바이트 범위 단위 고쳐 쓰기 |
+| `Container/` | CFB v3와 ZIP 다시 쓰기, 압축과 CRC-32 |
+
+- 문단 하나를 고치면 그 문단의 바이트만 새로 만들고, 모델은 그 바이트를 기존 로더로 다시 읽어
+  얻는다. 그래서 편집 중인 모델과 저장했다 다시 연 모델이 같다.
+- 코덱은 문단을 풀 때마다 되쓴 것이 원본과 같은지 확인한다. 다르면
+  `HwpEditError.unsupportedContent`로 거절한다. 해석하지 못하는 내용을 잃는 것보다 못 고치는 편이 낫다.
+- 원본에서 잃는 것은 둘뿐이고 둘 다 뜻이 없는 바이트다. 고친 `hp:p`의 태그 사이 들여쓰기(다른
+  도구가 다시 쓴 파일에만 있다)와, 새로 넣는 글자 속의 BOM(U+FEFF)이다. 이미 문서에 있는
+  BOM은 읽기 경로가 버리는 글자라 그 문단을 고치지 않고 거절한다.
+- 리터럴이 섞인 바이트 배열은 `+`로 잇지 않고 `[UInt8].joining`을 쓴다. CI와 Linux의 옛 컴파일러는
+  그런 사슬의 타입을 제때 풀지 못해 빌드가 멈춘다. 이 기기에서는 드러나지 않는다.
+- 모양(글자·문단)은 표 뒤에 더하기만 한다. 앞 번호가 바뀌면 고치지 않은 문단의 모양까지 바뀐다.
+  실행 취소하면 더한 모양도 빠진다.
+- `HwpDocumentIntegrity`는 코덱과 코드를 나누지 않는다. 함께 틀리면 검사가 되지 않기 때문이다.
+  원본에 이미 있던 위반은 빼고, 편집이 새로 만든 위반만 저장을 막는다.
+- 건드리지 않은 스트림은 압축된 바이트 그대로 옮긴다. `.hwp`는 압축 스트림 끝에 CRC-32와 원본
+  길이가 붙고, `.hwpx`는 mimetype이 압축하지 않은 첫 항목이어야 한다.
+- `Preview`(`PrvText`·`PrvImage`)는 다시 만들지 않는다. 그림은 화면 렌더러가 있어야 만들 수 있고,
+  이 모듈은 그것에 의존하지 않는다.
+
 ## Reader 지원 범위
 
 최상위 README를 간결하게 유지하기 위해 reader 지원 범위와 검증 증거를 이 문서에 둔다.
 
 ## 지원 범위
 
-현재 목표는 읽기 전용 binary HWP reader입니다. 파싱 실패는 crash가 아니라
+파싱(`HwpFile`)은 읽기 전용이고, 고쳐 쓰기는 `Editing/`이 원본 바이트 위에서 따로 합니다
+(아래 "문서 편집"). 파싱 실패는 crash가 아니라
 `HwpError`로 반환하고, 아직 완전히 해석하지 못한 record/control은 raw payload를
 보존하는 방향으로 확장하고 있습니다.
 
@@ -253,4 +287,4 @@ payload를 읽기 전에 `HwpError.invalidRecordTree`로 거부합니다. 실문
 | 배포용 문서 | `HwpError.unsupportedFeature(.deploymentDocument)` |
 | 미해석 요소 집계 | `HwpFile.parseDiagnostics()`가 unknown record/control·복구 placeholder를 kind+path로 집계 (`Models/HwpParseDiagnostic.swift`). BodyText·ViewText·DocInfo·메모·중첩 컨트롤 전부 순회, `.default`/`.viewer` 진단 동일. 이중 보고 방지 별칭 규칙은 루트 AGENTS.md "미해석 요소 집계 (#66)" |
 | DRM 문서 | `HwpError.unsupportedFeature(.drmDocument)`. 일반 DRM 및 공인 인증서 DRM bit 모두 차단 |
-| 쓰기/저장 | 미지원 |
+| 쓰기/저장 | 본문과 표 셀의 글자 편집을 원본 포맷으로 저장 (`Editing/`, package 접근 수준). `HwpFile` 모델에서 파일을 새로 만드는 기능과 포맷 변환 저장은 미지원 |
