@@ -15,8 +15,7 @@
 
         let caretView = HwpEditorCaretView()
         private var markedLayers: [Int: CAShapeLayer] = [:]
-        /// 캐럿을 옮겼으니 보이는 곳으로 스크롤해야 한다. 고친 쪽이 조판될 때까지 이어진다.
-        private var needsCaretReveal = false
+        private var caretReveal = HwpEditorCaretReveal()
         /// 자판이 부른 명령이 도는 중이다. 자판이 이미 아는 변화를 되알리면 한글 조합이 끊긴다.
         private var isHandlingInput = false
         /// 편집기와 화면의 선택을 맞추는 중이다. 한쪽을 고친 것이 되돌아오지 않게 한다.
@@ -90,7 +89,9 @@
         }
 
         private func revealCaretIfNeeded() {
-            guard needsCaretReveal, isFirstResponder, let caretRect else { return }
+            guard isFirstResponder, let caretRect,
+                  caretReveal.isNeeded(at: scrollView.contentOffset)
+            else { return }
             // 전체 선택은 문서 끝으로 끌고 가지 않는다.
             if editor.selection != editor.documentSelection {
                 scrollView.scrollRectToVisible(
@@ -98,7 +99,9 @@
                     animated: false
                 )
             }
-            needsCaretReveal = !editor.isCaretPlacementCurrent
+            caretReveal.didReveal(
+                at: scrollView.contentOffset, isFinal: editor.isCaretPlacementFinal
+            )
         }
 
         override package func layoutSubviews() {
@@ -106,7 +109,7 @@
             guard laidOutSize != bounds.size else { return }
             laidOutSize = bounds.size
             // 자판이 올라와 화면이 줄면 캐럿이 그 뒤로 숨는다.
-            needsCaretReveal = true
+            caretReveal.request()
             revealCaretIfNeeded()
         }
 
@@ -144,6 +147,13 @@
         }
 
         // MARK: 포커스
+
+        private lazy var editorUndoManager = HwpEditorUndoManager(editor: editor)
+
+        /// 세 손가락 쓸기와 흔들기, 메뉴 막대의 실행 취소가 이것을 부른다.
+        override package var undoManager: UndoManager? {
+            editor.isEditable ? editorUndoManager : super.undoManager
+        }
 
         override package var inputView: UIView? {
             editor.isEditable ? nil : emptyInputView
@@ -225,13 +235,15 @@
             }
             if !isSyncingSelection {
                 syncScreenSelection()
-                needsCaretReveal = true
+                caretReveal.request()
             }
             updateSelectionOverlays()
             revealCaretIfNeeded()
         }
 
         package func editorDidEndComposition(_: HwpDocumentEditor) {
+            // 확정만 하면 내용도 선택도 그대로라, 조합 밑줄을 걷을 다른 알림이 없다.
+            updateSelectionOverlays()
             guard !isHandlingInput else { return }
             inputDelegate?.textWillChange(self)
             inputDelegate?.textDidChange(self)

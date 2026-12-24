@@ -14,8 +14,6 @@
             (UIKeyCommand.inputDownArrow, [], .lineDown),
             (UIKeyCommand.inputLeftArrow, .alternate, .wordBackward),
             (UIKeyCommand.inputRightArrow, .alternate, .wordForward),
-            (UIKeyCommand.inputUpArrow, .alternate, .paragraphStart),
-            (UIKeyCommand.inputDownArrow, .alternate, .paragraphEnd),
             (UIKeyCommand.inputLeftArrow, .command, .lineStart),
             (UIKeyCommand.inputRightArrow, .command, .lineEnd),
             (UIKeyCommand.inputUpArrow, .command, .documentStart),
@@ -25,14 +23,18 @@
         override var keyCommands: [UIKeyCommand]? {
             let inherited = super.keyCommands ?? []
             guard editor.isEditable else { return inherited }
-            var commands = Self.arrows.flatMap { input, modifiers, _ in
+            let paragraphArrows = [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow].map {
+                ($0, UIKeyModifierFlags.alternate)
+            }
+            let arrows = Self.arrows.map { ($0.0, $0.1) } + paragraphArrows
+            var commands = arrows.flatMap { input, modifiers in
                 [modifiers, modifiers.union(.shift)].map {
                     UIKeyCommand(input: input, modifierFlags: $0, action: #selector(arrowPressed(_:)))
                 }
             }
             let others: [(String, UIKeyModifierFlags, Selector)] = [
-                ("z", .command, #selector(undoPressed)),
-                ("z", [.command, .shift], #selector(redoPressed)),
+                ("z", .command, #selector(undo(_:))),
+                ("z", [.command, .shift], #selector(redo(_:))),
                 ("b", .command, #selector(toggleBoldface(_:))),
                 ("i", .command, #selector(toggleItalics(_:))),
                 ("u", .command, #selector(toggleUnderline(_:))),
@@ -49,17 +51,23 @@
         @objc internal func arrowPressed(_ command: UIKeyCommand) {
             let isExtending = command.modifierFlags.contains(.shift)
             let modifiers = command.modifierFlags.intersection([.alternate, .command])
-            guard let movement = Self.arrows.first(where: {
+            if let movement = Self.arrows.first(where: {
                 $0.0 == command.input && $0.1 == modifiers
-            })?.2 else { return }
-            editor.moveCaret(movement, extendingSelection: isExtending)
+            })?.2 {
+                editor.moveCaret(movement, extendingSelection: isExtending)
+            } else {
+                editor.moveCaretByParagraph(
+                    forward: command.input == UIKeyCommand.inputDownArrow,
+                    extendingSelection: isExtending
+                )
+            }
         }
 
-        @objc private func undoPressed() {
+        @objc func undo(_: Any?) {
             editor.undo()
         }
 
-        @objc private func redoPressed() {
+        @objc func redo(_: Any?) {
             editor.redo()
         }
 
@@ -76,7 +84,7 @@
         private static let editingActions: Set<Selector> = [
             #selector(cut(_:)), #selector(paste(_:)), #selector(select(_:)),
             #selector(toggleBoldface(_:)), #selector(toggleItalics(_:)),
-            #selector(toggleUnderline(_:)),
+            #selector(toggleUnderline(_:)), #selector(undo(_:)), #selector(redo(_:)),
         ]
 
         override func canPerformAction(
@@ -89,7 +97,9 @@
             }
             let hasSelection = !editor.selection.isCaret
             switch action {
-            case #selector(cut(_:)), #selector(copy(_:)): return hasSelection
+            case #selector(undo(_:)): return editor.canUndo
+            case #selector(redo(_:)): return editor.canRedo
+            case #selector(cut(_:)), #selector(copy(_:)): return editor.hasTextToCopy
             case #selector(paste(_:)): return pasteboard.hasStrings
             case #selector(select(_:)): return !hasSelection
             case #selector(selectAll(_:)): return true

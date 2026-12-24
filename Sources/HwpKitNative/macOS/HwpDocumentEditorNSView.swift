@@ -11,10 +11,11 @@
 
         let caretIndicator = NSTextInsertionIndicator(frame: .zero)
         private var markedLayers: [Int: CAShapeLayer] = [:]
-        /// 캐럿을 옮겼으니 보이는 곳으로 스크롤해야 한다. 고친 쪽이 조판될 때까지 이어진다.
-        private var needsCaretReveal = false
+        private var caretReveal = HwpEditorCaretReveal()
         /// 입력기가 스스로 조합을 끝내는 중이다. 이때 입력기에 다시 끝내라고 하면 안 된다.
         var isInputMethodCommitting = false
+        /// 보조 기술에 마지막으로 알린 문단의 글.
+        var announcedText: String?
 
         package init(editor: HwpDocumentEditor) {
             self.editor = editor
@@ -99,12 +100,15 @@
         }
 
         private func revealCaretIfNeeded() {
-            guard needsCaretReveal, let caretRect else { return }
+            guard let caretRect, caretReveal.isNeeded(at: scrollView.contentView.bounds.origin)
+            else { return }
             // 전체 선택은 문서 끝으로 끌고 가지 않는다.
             if editor.selection != editor.documentSelection {
                 documentContentView.scrollToVisible(caretRect.insetBy(dx: -8, dy: -8))
             }
-            needsCaretReveal = !editor.isCaretPlacementCurrent
+            caretReveal.didReveal(
+                at: scrollView.contentView.bounds.origin, isFinal: editor.isCaretPlacementFinal
+            )
         }
 
         @objc private func windowKeyStatusDidChange(_ notification: Notification) {
@@ -163,7 +167,10 @@
 
         override package func mouseUp(with event: NSEvent) {
             // 상위 뷰는 글자를 고르지 않은 선택을 지우지만, 편집기에서는 그것이 캐럿이다.
-            guard !editor.isEditable else { return }
+            guard !editor.isEditable else {
+                editor.endSelection()
+                return
+            }
             super.mouseUp(with: event)
         }
 
@@ -202,13 +209,16 @@
         }
 
         package func editorDidChangeSelection(_: HwpDocumentEditor) {
-            needsCaretReveal = true
+            caretReveal.request()
             updateSelectionOverlays()
             revealCaretIfNeeded()
             inputContext?.invalidateCharacterCoordinates()
+            announceSelectionChange()
         }
 
         package func editorDidEndComposition(_: HwpDocumentEditor) {
+            // 확정만 하면 내용도 선택도 그대로라, 조합 밑줄을 걷을 다른 알림이 없다.
+            updateSelectionOverlays()
             guard !isInputMethodCommitting else { return }
             inputContext?.discardMarkedText()
         }

@@ -39,8 +39,6 @@
             #selector(moveToEndOfLineAndModifySelection(_:)): (.lineEnd, true),
             #selector(moveToLeftEndOfLineAndModifySelection(_:)): (.lineStart, true),
             #selector(moveToRightEndOfLineAndModifySelection(_:)): (.lineEnd, true),
-            #selector(moveParagraphBackwardAndModifySelection(_:)): (.paragraphStart, true),
-            #selector(moveParagraphForwardAndModifySelection(_:)): (.paragraphEnd, true),
             #selector(moveToBeginningOfParagraphAndModifySelection(_:)): (.paragraphStart, true),
             #selector(moveToEndOfParagraphAndModifySelection(_:)): (.paragraphEnd, true),
             #selector(moveToBeginningOfDocumentAndModifySelection(_:)): (.documentStart, true),
@@ -82,6 +80,10 @@
                 return
             }
             switch selector {
+            case #selector(moveParagraphBackwardAndModifySelection(_:)):
+                editor.moveCaretByParagraph(forward: false, extendingSelection: true)
+            case #selector(moveParagraphForwardAndModifySelection(_:)):
+                editor.moveCaretByParagraph(forward: true, extendingSelection: true)
             case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
                 editor.deleteBackward()
             case #selector(deleteForward(_:)):
@@ -103,7 +105,8 @@
         private func performShortcut(_ event: NSEvent) -> Bool {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             guard modifiers == .command || modifiers == [.command, .shift],
-                  let key = event.charactersIgnoringModifiers?.lowercased()
+                  // 한글 자판의 `charactersIgnoringModifiers`는 "ㅠ"다. Command를 누른 채 나온 글자를 본다.
+                  let key = event.characters?.lowercased()
             else { return false }
             switch (key, modifiers.contains(.shift)) {
             case ("z", false): undo(nil)
@@ -162,9 +165,9 @@
             switch item.action {
             case #selector(undo(_:)): editor.canUndo
             case #selector(redo(_:)): editor.canRedo
-            case #selector(cut(_:)): editor.isEditable && !editor.selection.isCaret
+            case #selector(cut(_:)): editor.isEditable && editor.hasTextToCopy
             case #selector(copy(_:)):
-                editor.isEditable ? !editor.selection.isCaret : selectionController.hasSelection
+                editor.isEditable ? editor.hasTextToCopy : selectionController.hasSelection
             case #selector(paste(_:)):
                 editor.isEditable && pasteboard.availableType(from: [.string]) != nil
             default: true

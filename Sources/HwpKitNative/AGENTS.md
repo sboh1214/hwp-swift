@@ -40,6 +40,8 @@ HwpKitNative/
 ├── macOS/HwpDocumentEditorNSView*.swift    # 편집 뷰 — 본체·명령·NSTextInputClient
 ├── iOS/HwpDocumentUIViewEditing.swift      # 위와 대칭
 ├── iOS/HwpDocumentEditorUIView*.swift      # 편집 뷰 — 본체·명령·UITextInput
+├── iOS/HwpEditorUndoManager.swift          # 시스템 실행 취소 제스처 → 편집기 기록
+├── HwpEditorCaretReveal.swift              # 다시 조판된 뒤 캐럿을 따라갈지 정하는 규칙
 ├── macOS/HwpCenteringClipView.swift # 문서가 뷰포트보다 작을 때 중앙 정렬 클립 뷰
 ├── iOS/HwpDocumentUIView.swift     # UIView + UIScrollView (pinch zoom 내장)
 ├── Cache/HwpImageCache.swift       # LRU actor (256MB cap) — 뷰가 provider에 주입
@@ -392,11 +394,25 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   변화는 알리지 않고 다른 데서 바뀐 것만 알린다. `UITextInteraction`을 쓰지 않는 것도 같은 까닭이다.
 - **클릭은 `inputContext.handleEvent`에 먼저 주지 않는다.** 조합 중인 글자를 눌렀을 때만 준다.
   언제나 주면 입력기가 클릭을 삼켜 캐럿이 놓이지 않는다.
-- 캐럿은 그 쪽이 아직 옛 모습이어도 놓인다. 화면 밖에 있던 캐럿은 다시 조판된 뒤 따라간다.
+- **macOS 두벌식은 조합 표시 없이 앞 글자를 바꿔 넣기도 한다** (`insertText(_:replacementRange:)`:
+  "ㅎ" → "하" → "한"). iOS와 마찬가지로 글자 하나를 친 것이라 실행 취소 단계를 끊지 않는다.
+- **단축키는 `event.characters`로 가린다.** 한글 자판에서는 `charactersIgnoringModifiers`가 자모라
+  Cmd+B가 듣지 않는다.
+- 캐럿은 그 쪽이 아직 옛 모습이어도 놓인다. 화면 밖에 있던 캐럿은 다시 조판된 뒤 따라간다. 어림잡은
+  쪽에서는 멈추지 않고 자리가 확정될 때까지 따라가되, 그 사이 사용자가 화면을 옮겼으면 둔다
+  (`HwpEditorCaretReveal`).
+- **지울 수는 있어도 옮길 수 없는 것이 있다.** 그림만 골랐으면 클립보드에 넣을 글이 없으므로
+  잘라내기·복사가 꺼지고 클립보드도 그대로다 (`hasTextToCopy`).
+- **macOS의 보조 기술에는 편집 뷰가 글 상자(`.textArea`)다.** 값은 캐럿이 놓인 문단 하나이고 오프셋은
+  편집기의 것과 같다 — 글이 아닌 문자(U+FFFC)는 폭 없는 공백으로 바꿔 자리만 지킨다. 문서 전체를
+  값으로 내면 긴 문서에서 글자마다 전부를 다시 만든다. iOS는 뷰어의 쪽 단위 낭독만 한다.
+- **iOS의 실행 취소 제스처는 `undoManager`로 온다.** `HwpEditorUndoManager`가 편집기의 기록을 그대로
+  비춘다 — 시스템 관리자에 따로 쌓으면 기록이 둘이 된다. 읽기 전용이면 시스템 것을 돌려준다.
 - 읽기 전용 문서는 캐럿과 자판을 내지 않고 선택·복사만 받는다. 전역 단축키는 여전히 앱
   몫이다 — Cmd+Z·Cmd+B 등은 이 뷰가 first responder일 때만 듣는다.
 
-자동화 밖: 실제 입력기(두벌식·일본어)의 조합과 VoiceOver 낭독은 사람이 확인한다. 테스트는
+자동화 밖: 실제 입력기(두벌식·일본어)의 조합, VoiceOver 낭독, iPad의 세 손가락 실행 취소는 사람이
+확인한다. 테스트는
 입력기가 부르는 순서를 흉내 낸다 (`Tests/HwpKitNativeTests/Editor/`).
 
 ## 키보드 페이지 이동 (#120)

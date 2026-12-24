@@ -9,107 +9,14 @@
     /// 창에 올린 편집 뷰를 실제 이벤트로 움직여 본다.
     @MainActor
     final class HwpDocumentEditorNSViewTests: XCTestCase {
-        /// 테스트 프로세스의 창은 키 창이 되지 못해, 캐럿 표시 조건만 대신 채운다.
-        private final class KeyWindow: NSWindow {
-            override var isKeyWindow: Bool {
-                true
-            }
-        }
-
-        private struct Screen {
-            let editor: HwpDocumentEditor
-            let view: HwpDocumentEditorNSView
-            let window: NSWindow
-
-            @MainActor
-            func windowPoint(page: Int, _ point: CGPoint) -> NSPoint {
-                let origin = view.frameForPage(at: page).origin
-                return view.documentContentView.convert(
-                    NSPoint(x: origin.x + point.x, y: origin.y + point.y), to: nil
-                )
-            }
-
-            @MainActor
-            func mouse(
-                _ type: NSEvent.EventType, page: Int, _ point: CGPoint, clicks: Int = 1,
-                modifiers: NSEvent.ModifierFlags = []
-            ) throws {
-                let location = windowPoint(page: page, point)
-                let event = try XCTUnwrap(NSEvent.mouseEvent(
-                    with: type, location: location, modifierFlags: modifiers,
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: clicks, pressure: 1
-                ))
-                // 활성화되지 않은 테스트 프로세스에서는 창이 첫 누름을 삼키므로, 창이 고를 뷰에
-                // 바로 건넨다. 거기서부터 응답자 사슬을 타고 편집 뷰에 닿는 길은 앱과 같다.
-                let target = try XCTUnwrap(window.contentView?.superview?.hitTest(location))
-                switch type {
-                case .leftMouseDown: target.mouseDown(with: event)
-                case .leftMouseDragged: target.mouseDragged(with: event)
-                default: target.mouseUp(with: event)
-                }
-            }
-
-            @MainActor
-            func click(
-                page: Int, _ point: CGPoint, clicks: Int = 1, modifiers: NSEvent.ModifierFlags = []
-            ) throws {
-                for click in 1 ... clicks {
-                    try mouse(.leftMouseDown, page: page, point, clicks: click, modifiers: modifiers)
-                    try mouse(.leftMouseUp, page: page, point, clicks: click, modifiers: modifiers)
-                }
-            }
-
-            @MainActor
-            func press(
-                _ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []
-            ) throws {
-                try window.sendEvent(XCTUnwrap(NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: modifiers,
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
-                )))
-            }
-
-            /// 문단의 자리가 화면에 그려진 곳.
-            @MainActor
-            func caret(_ paragraph: Int, _ offset: Int) throws -> HwpEditorCaretPlacement {
-                try XCTUnwrap(editor.caretPlacement(at: HwpEditorPosition(
-                    paragraph: HwpEditorFixture.path(paragraph), offset: offset
-                )))
-            }
-        }
-
-        private func makeScreen(_ id: String, isHwpx: Bool = false) async throws -> Screen {
-            let editor = try await HwpEditorFixture.editor(id, isHwpx: isHwpx)
-            let view = HwpDocumentEditorNSView(editor: editor)
-            view.pasteboard = NSPasteboard(name: .init("hwp-editor-test-\(UUID().uuidString)"))
-            let window = KeyWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 700, height: 900),
-                styleMask: [.titled, .resizable], backing: .buffered, defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            view.layoutSubtreeIfNeeded()
-            window.makeFirstResponder(view)
-            addTeardownBlock { @MainActor in window.close() }
-            return Screen(editor: editor, view: view, window: window)
-        }
-
-        private func point(in rect: CGRect) -> CGPoint {
-            CGPoint(x: rect.minX + 1, y: rect.midY)
-        }
-
         // MARK: 마우스
 
         func testClickPlacesCaretAndTypingRepaintsThePage() async throws {
             for isHwpx in [false, true] {
-                let screen = try await makeScreen("noori", isHwpx: isHwpx)
+                let screen = try await HwpEditorNSScreen.make(self, "noori", isHwpx: isHwpx)
                 let target = try screen.caret(4, 8)
                 screen.view.scrollToPage(at: target.pageIndex)
-                try screen.click(page: target.pageIndex, point(in: target.rect))
+                try screen.click(page: target.pageIndex, HwpEditorNSScreen.point(in: target.rect))
                 expect(screen.editor.selection) == HwpEditorSelection(caret: HwpEditorPosition(
                     paragraph: HwpEditorFixture.path(4), offset: 8
                 ))
@@ -128,23 +35,23 @@
         }
 
         func testDoubleAndTripleClickSelectWordAndParagraph() async throws {
-            let screen = try await makeScreen("noori")
+            let screen = try await HwpEditorNSScreen.make(self, "noori")
             let target = try screen.caret(4, 4)
-            try screen.click(page: target.pageIndex, point(in: target.rect), clicks: 2)
+            try screen.click(page: target.pageIndex, HwpEditorNSScreen.point(in: target.rect), clicks: 2)
             expect(screen.editor.copy()).to(beginWith("과학기술정보통신부"))
             expect(screen.view.selectionLayers[target.pageIndex]).toNot(beNil())
             expect(screen.view.caretIndicator.isHidden) == true
-            try screen.click(page: target.pageIndex, point(in: target.rect), clicks: 3)
+            try screen.click(page: target.pageIndex, HwpEditorNSScreen.point(in: target.rect), clicks: 3)
             expect(screen.editor.copy()) == screen.editor.bodyText(4)
         }
 
         func testDragAndShiftClickExtendSelection() async throws {
-            let screen = try await makeScreen("noori")
+            let screen = try await HwpEditorNSScreen.make(self, "noori")
             let start = try screen.caret(4, 2)
             let end = try screen.caret(5, 6)
-            try screen.mouse(.leftMouseDown, page: start.pageIndex, point(in: start.rect))
-            try screen.mouse(.leftMouseDragged, page: end.pageIndex, point(in: end.rect))
-            try screen.mouse(.leftMouseUp, page: end.pageIndex, point(in: end.rect))
+            try screen.mouse(.leftMouseDown, page: start.pageIndex, HwpEditorNSScreen.point(in: start.rect))
+            try screen.mouse(.leftMouseDragged, page: end.pageIndex, HwpEditorNSScreen.point(in: end.rect))
+            try screen.mouse(.leftMouseUp, page: end.pageIndex, HwpEditorNSScreen.point(in: end.rect))
             expect(screen.editor.selection.anchor) == HwpEditorPosition(
                 paragraph: HwpEditorFixture.path(4), offset: 2
             )
@@ -152,14 +59,14 @@
                 paragraph: HwpEditorFixture.path(5), offset: 6
             )
             let shorter = try screen.caret(4, 5)
-            try screen.click(page: shorter.pageIndex, point(in: shorter.rect), modifiers: .shift)
+            try screen.click(page: shorter.pageIndex, HwpEditorNSScreen.point(in: shorter.rect), modifiers: .shift)
             expect(screen.editor.copy()) == "과학기"
         }
 
         // MARK: 자판
 
         func testKeyboardCommands() async throws {
-            let screen = try await makeScreen("noori")
+            let screen = try await HwpEditorNSScreen.make(self, "noori")
             screen.editor.placeCaret(4, 0)
             screen.view.doCommand(by: #selector(NSResponder.moveRight(_:)))
             screen.view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
@@ -177,7 +84,7 @@
         }
 
         func testRealKeyEventsReachTheEditor() async throws {
-            let screen = try await makeScreen("plain-text-minimal")
+            let screen = try await HwpEditorNSScreen.make(self, "plain-text-minimal")
             try screen.press("a", code: 0)
             try screen.press("b", code: 11)
             expect(screen.editor.bodyText(0)).to(beginWith("abHello"))
@@ -194,7 +101,7 @@
         // MARK: 입력기
 
         func testComposingHangulThroughInputClient() async throws {
-            let screen = try await makeScreen("noori", isHwpx: true)
+            let screen = try await HwpEditorNSScreen.make(self, "noori", isHwpx: true)
             let none = NSRange(location: NSNotFound, length: 0)
             screen.editor.placeCaret(4, 2)
             for text in ["ㅎ", "하", "한"] {
@@ -227,14 +134,14 @@
         }
 
         func testClickingAwayCommitsComposition() async throws {
-            let screen = try await makeScreen("noori")
+            let screen = try await HwpEditorNSScreen.make(self, "noori")
             screen.editor.placeCaret(4, 2)
             screen.view.setMarkedText(
                 "하", selectedRange: NSRange(location: 1, length: 0),
                 replacementRange: NSRange(location: NSNotFound, length: 0)
             )
             let target = try screen.caret(5, 3)
-            try screen.click(page: target.pageIndex, point(in: target.rect))
+            try screen.click(page: target.pageIndex, HwpEditorNSScreen.point(in: target.rect))
             expect(screen.view.hasMarkedText()) == false
             expect(screen.editor.bodyText(4)).to(beginWith("□ 하과학기술"))
             screen.window.makeFirstResponder(nil)
@@ -244,7 +151,7 @@
         // MARK: 메뉴
 
         func testCutCopyPasteThroughPasteboard() async throws {
-            let screen = try await makeScreen("plain-text-minimal")
+            let screen = try await HwpEditorNSScreen.make(self, "plain-text-minimal")
             let copy = NSMenuItem(title: "", action: #selector(NSText.copy(_:)), keyEquivalent: "")
             let undo = NSMenuItem(title: "", action: #selector(HwpDocumentEditorNSView.undo(_:)), keyEquivalent: "")
             expect(screen.view.validateUserInterfaceItem(copy)) == false
@@ -273,7 +180,7 @@
 
         /// 굵기만 바뀐 문서는 `==`로 같다고 나온다. 그래도 화면은 바뀌어야 한다.
         func testFormatOnlyChangeRepaints() async throws {
-            let screen = try await makeScreen("plain-text-minimal")
+            let screen = try await HwpEditorNSScreen.make(self, "plain-text-minimal")
             let layer = try XCTUnwrap(screen.view.pageLayers[0])
             screen.editor.selectAll()
             screen.editor.applyCharacterFormat(
@@ -308,7 +215,7 @@
         }
 
         func testTypingScrollsToCaret() async throws {
-            let screen = try await makeScreen("noori")
+            let screen = try await HwpEditorNSScreen.make(self, "noori")
             screen.editor.moveCaret(.documentEnd)
             let caret = try XCTUnwrap(screen.view.caretRect)
             expect(screen.view.scrollView.contentView.bounds.contains(
@@ -324,7 +231,7 @@
         }
 
         func testReadOnlyDocumentBehavesLikeViewer() async throws {
-            let screen = try await makeScreen("track-changes")
+            let screen = try await HwpEditorNSScreen.make(self, "track-changes")
             expect(screen.editor.readOnlyReason) == .containsDisplayText
             screen.view.insertText("글", replacementRange: NSRange(location: NSNotFound, length: 0))
             expect(screen.editor.hasUnsavedChanges) == false

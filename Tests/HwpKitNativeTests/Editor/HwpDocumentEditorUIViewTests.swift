@@ -263,7 +263,57 @@
             expect(screen.editor.selection.focus) == screen.editor.documentSelection.focus
         }
 
+        func testParagraphArrowsCrossParagraphs() async throws {
+            let screen = try await makeScreen("noori")
+            let commands = try XCTUnwrap(screen.view.keyCommands)
+            for (input, order) in [
+                (UIKeyCommand.inputUpArrow, [5, 4, 3]), (UIKeyCommand.inputDownArrow, [5, 6, 7]),
+            ] {
+                let command = try XCTUnwrap(commands.first {
+                    $0.input == input && $0.modifierFlags == [.alternate, .shift]
+                })
+                screen.editor.placeCaret(5, 6)
+                for paragraph in order {
+                    screen.view.arrowPressed(command)
+                    expect(screen.editor.selection.focus.paragraph)
+                        == HwpEditorFixture.path(paragraph)
+                }
+                expect(screen.editor.selection.anchor.offset) == 6
+            }
+        }
+
+        // MARK: 시스템의 실행 취소
+
+        /// 세 손가락 쓸기와 흔들기는 응답자의 `undoManager`를 부른다.
+        func testSystemUndoReachesTheEditor() async throws {
+            let screen = try await makeScreen("plain-text-minimal")
+            let undo = #selector(HwpDocumentEditorUIView.undo(_:))
+            let manager = try XCTUnwrap(screen.view.undoManager)
+            expect(manager.canUndo) == false
+            expect(screen.view.canPerformAction(undo, withSender: nil)) == false
+            screen.view.insertText("가")
+            expect(manager.canUndo) == true
+            expect(screen.view.canPerformAction(undo, withSender: nil)) == true
+            manager.undo()
+            expect(screen.editor.bodyText(0)) == "Hello CoreHwp plain text fixture."
+            expect(manager.canRedo) == true
+            manager.redo()
+            expect(screen.editor.bodyText(0)).to(beginWith("가Hello"))
+        }
+
         // MARK: 메뉴
+
+        func testCuttingAPictureKeepsTheClipboard() async throws {
+            let screen = try await makeScreen("inline-object-baseline")
+            screen.view.pasteboard.string = "이전 글"
+            expect(screen.editor.selectFirstObject()) == true
+            expect(screen.view.canPerformAction(#selector(UIView.cut(_:)), withSender: nil))
+                == false
+            screen.view.copy(nil)
+            screen.view.cut(nil)
+            expect(screen.view.pasteboard.string) == "이전 글"
+            expect(screen.editor.hasUnsavedChanges) == false
+        }
 
         func testCutCopyPaste() async throws {
             let screen = try await makeScreen("plain-text-minimal")
@@ -299,6 +349,10 @@
             expect(screen.view.canPerformAction(#selector(UIView.copy(_:)), withSender: nil)) == true
             expect(screen.view.canPerformAction(#selector(UIView.paste(_:)), withSender: nil))
                 == false
+            expect(screen.view.canPerformAction(
+                #selector(HwpDocumentEditorUIView.undo(_:)), withSender: nil
+            )) == false
+            expect(screen.view.undoManager).toNot(beAKindOf(HwpEditorUndoManager.self))
         }
     }
 #endif

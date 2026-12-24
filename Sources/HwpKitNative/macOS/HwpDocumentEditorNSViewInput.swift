@@ -10,7 +10,8 @@
         package func insertText(_ string: Any, replacementRange: NSRange) {
             guard editor.isEditable else { return }
             if !editor.isComposing, replacementRange.location != NSNotFound {
-                editor.selectInput(replacementRange)
+                // 한글 입력기는 자모를 칠 때마다 앞 글자를 바꿔 넣는다. 글자 하나를 치는 것이다.
+                editor.selectInput(replacementRange, isRewriting: true)
             }
             editor.insertText(Self.plainText(string))
         }

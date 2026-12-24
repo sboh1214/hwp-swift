@@ -46,6 +46,19 @@ extension HwpDocumentEditor {
         ))
     }
 
+    /// 글자가 아닌 첫 개체를 고른다. 지우기는 개체를 만나면 먼저 고른다.
+    func selectFirstObject() -> Bool {
+        moveCaret(.documentStart)
+        for _ in 0 ..< 500 {
+            if !deleteForward() {
+                return !selection.isCaret
+            }
+            undo()
+            moveCaret(.characterForward)
+        }
+        return false
+    }
+
     func bodyText(_ paragraph: Int) -> String? {
         text(of: HwpEditorFixture.path(paragraph))
     }
