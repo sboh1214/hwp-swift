@@ -47,9 +47,16 @@
         /// 강조색(빨강)으로 칠한 점의 개수.
         private func tintedPixels(in view: NSView) -> Int {
             view.layoutSubtreeIfNeeded()
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            // 화면 배율은 기기마다 다르므로 (CI 러너는 1배) 언제나 2배로 그린다.
+            guard let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(view.bounds.width) * 2, pixelsHigh: Int(view.bounds.height) * 2,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ) else {
                 return -1
             }
+            bitmap.size = view.bounds.size
             view.cacheDisplay(in: view.bounds, to: bitmap)
             var count = 0
             for x in 0 ..< bitmap.pixelsWide {
@@ -137,12 +144,13 @@
             let editor = try HwpDocumentEditor(newDocument: .hwp)
             let hosting = host(HwpEditorToolbar(editor: editor).tint(.red))
             hosting.frame.size.height = 60
+            let idle = tintedPixels(in: hosting)
             editor.toggleBold()
             // 켜진 버튼은 글자색뿐 아니라 바탕까지 칠해져 점이 크게 는다.
-            await expect(self.tintedPixels(in: hosting)).toEventually(beGreaterThan(2400))
-            let active = tintedPixels(in: hosting)
+            await expect(self.tintedPixels(in: hosting)).toEventually(beGreaterThan(idle + 800))
             editor.toggleBold()
-            await expect(self.tintedPixels(in: hosting)).toEventually(beLessThan(active - 400))
+            // 실행 취소 버튼이 살아난 몫은 남는다.
+            await expect(self.tintedPixels(in: hosting)).toEventually(beLessThan(idle + 400))
         }
 
         func testPaletteAndAlignmentsAreDistinct() {
