@@ -44,6 +44,9 @@
             return native(in: view)?.frame.height
         }
 
+        /// 테스트가 여럿 도는 기기에서는 화면 갱신이 기본 1초 안에 오지 않는다.
+        private static let patience = NimbleTimeInterval.seconds(10)
+
         /// 강조색(빨강)으로 칠한 점의 개수.
         private func tintedPixels(in view: NSView) -> Int {
             view.layoutSubtreeIfNeeded()
@@ -58,13 +61,12 @@
             }
             bitmap.size = view.bounds.size
             view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let bytes = bitmap.bitmapData else { return -1 }
             var count = 0
-            for x in 0 ..< bitmap.pixelsWide {
-                for y in 0 ..< bitmap.pixelsHigh {
-                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
-                        continue
-                    }
-                    if color.redComponent > color.greenComponent + 0.1 {
+            for y in 0 ..< bitmap.pixelsHigh {
+                for x in 0 ..< bitmap.pixelsWide {
+                    let pixel = bytes + y * bitmap.bytesPerRow + x * 4
+                    if Int(pixel[0]) > Int(pixel[1]) + 25 {
                         count += 1
                     }
                 }
@@ -98,7 +100,7 @@
             expect(self.native(in: hosting)?.editor) === first
             hosting.rootView = HwpDocumentEditorView(editor: second)
             hosting.layoutSubtreeIfNeeded()
-            await expect(self.native(in: hosting)?.editor).toEventually(beIdenticalTo(second))
+            await expect(self.native(in: hosting)?.editor).toEventually(beIdenticalTo(second), timeout: Self.patience)
         }
 
         func testBindingsDriveTheNativeView() async throws {
@@ -113,19 +115,19 @@
             }
             let hosting = host(make())
             let view = try XCTUnwrap(native(in: hosting))
-            await expect(view.currentVisiblePage()).toEventually(equal(1))
+            await expect(view.currentVisiblePage()).toEventually(equal(1), timeout: Self.patience)
             // 뷰가 받지 않는 배율과 쪽은 실제 값으로 되돌아온다.
             box.zoom = 9
             hosting.rootView = make()
             hosting.layoutSubtreeIfNeeded()
-            await expect(box.zoom).toEventually(equal(5))
+            await expect(box.zoom).toEventually(equal(5), timeout: Self.patience)
             expect(view.zoomScale) == 5
             box.page = 99
             box.fit = .page
             hosting.rootView = make()
             hosting.layoutSubtreeIfNeeded()
-            await expect(box.fit).toEventually(beNil())
-            await expect(box.page).toEventually(equal(editor.document.pages.count))
+            await expect(box.fit).toEventually(beNil(), timeout: Self.patience)
+            await expect(box.page).toEventually(equal(editor.document.pages.count), timeout: Self.patience)
         }
 
         func testRefusedCommandsAndReadOnlyDocumentsAreAnnounced() async throws {
@@ -135,9 +137,9 @@
             let height = try XCTUnwrap(native(in: plain)).frame.height
             editor.lastError = .readOnly(.recoveredFromDamage)
             // 띠가 생긴 만큼 문서 뷰가 줄고, 알림을 닫으면 되돌아온다.
-            await expect(self.documentHeight(in: plain)).toEventually(beLessThan(height))
+            await expect(self.documentHeight(in: plain)).toEventually(beLessThan(height), timeout: Self.patience)
             editor.lastError = nil
-            await expect(self.documentHeight(in: plain)).toEventually(equal(height))
+            await expect(self.documentHeight(in: plain)).toEventually(equal(height), timeout: Self.patience)
         }
 
         func testToolbarHighlightsTheActiveFormat() async throws {
@@ -147,10 +149,10 @@
             let idle = tintedPixels(in: hosting)
             editor.toggleBold()
             // 켜진 버튼은 글자색뿐 아니라 바탕까지 칠해져 점이 크게 는다.
-            await expect(self.tintedPixels(in: hosting)).toEventually(beGreaterThan(idle + 800))
+            await expect(self.tintedPixels(in: hosting)).toEventually(beGreaterThan(idle + 800), timeout: Self.patience)
             editor.toggleBold()
             // 실행 취소 버튼이 살아난 몫은 남는다.
-            await expect(self.tintedPixels(in: hosting)).toEventually(beLessThan(idle + 400))
+            await expect(self.tintedPixels(in: hosting)).toEventually(beLessThan(idle + 400), timeout: Self.patience)
         }
 
         func testPaletteAndAlignmentsAreDistinct() {
