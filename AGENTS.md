@@ -2,17 +2,17 @@
 
 ## 개요
 
-한글과컴퓨터의 한글 문서 파일(`.hwp`·`.hwpx`)을 파싱하고 렌더링하는 Swift
+한글과컴퓨터의 한글 문서 파일(`.hwp`·`.hwpx`)을 파싱하고 렌더링하고 편집하는 Swift
 package. HWP 파일은 OLE compound document이며, 그 안의 stream들은 record tree
 구조로 인코딩되어 있다. HWPX(OWPML)는 ZIP(OCF) + XML이고, `HwpFile` 진입점이
 선두 바이트로 두 포맷을 자동 감지해 **같은 모델로 변환 파싱**한다
 (`Sources/CoreHwp/Hwpx/AGENTS.md`). Swift 5.9+, macOS 14+/iOS 17+, LGPL.
 
 **4개 library target**:
-- `CoreHwp` — 파서 (read-only, binary HWP → typed model)
-- `HwpKitCore` — 렌더 코어 (platform-neutral, CoreGraphics/CoreText/Foundation only)
+- `CoreHwp` — 파서 (HWP·HWPX → typed model) + 편집 엔진 (원본 바이트를 고쳐 쓰기, `package` 접근 수준)
+- `HwpKitCore` — 렌더 코어와 편집기 `HwpDocumentEditor` (platform-neutral, CoreGraphics/CoreText/Foundation only)
 - `HwpKitNative` — 플랫폼 브릿지 (AppKit + UIKit)
-- `HwpKit` — SwiftUI 공개 API + PDF 내보내기·쪽 축소판
+- `HwpKit` — SwiftUI 공개 API (뷰어·편집기) + PDF 내보내기·쪽 축소판
 
 ## 구조
 
@@ -414,6 +414,37 @@ noori p2에서 비영 셀의 30%까지 지워도 양쪽 통과).
 `Sources/HwpKitCore/AGENTS.md`), 조판 **결과**는 `HwpPageLayer` 줄 배치 캐시
 (재드로 1.85x/1.53x — `Sources/HwpKitNative/AGENTS.md`). 문서 빌드와 draw로
 단계가 갈려 서로 독립이다.
+
+## 문서 편집
+
+`.hwp`와 `.hwpx`를 고쳐 **같은 포맷으로** 저장한다. 층은 넷이다.
+
+| 층 | 자리 | 맡는 일 |
+|---|---|---|
+| 엔진 | `Sources/CoreHwp/Editing/` (Linux 포함) | 원본 바이트를 문단 단위로 고쳐 쓰기, 실행 취소, 무결성 검사 — `Sources/CoreHwp/AGENTS.md` "문서 편집" |
+| 편집기 | `Sources/HwpKitCore/Editing/` | 공개 `HwpDocumentEditor`, 고친 쪽부터 다시 조판, 글자 자리 ↔ 화면 자리 — `Sources/HwpKitCore/AGENTS.md` "문서 편집기" |
+| 뷰 | `Sources/HwpKitNative/{macOS,iOS}/HwpDocumentEditor*` | 한글 조합·캐럿·키보드·메뉴·클립보드 — `Sources/HwpKitNative/AGENTS.md` "편집 뷰" |
+| SwiftUI | `Sources/HwpKit/Editor/` | `HwpDocumentEditorView`·`HwpEditorToolbar` — `Sources/HwpKit/AGENTS.md` |
+
+어느 층을 고치든 지킬 것:
+
+- **모델에서 파일을 만들지 않는다.** 모델은 해석한 것만 담으므로 그렇게 만든 파일은 내용을 잃는다.
+  저장 원본은 언제나 처음 연 바이트이고, 고친 문단의 레코드와 XML 범위만 바꿔 넣는다.
+- **화면의 모델은 고친 바이트를 다시 읽어 얻는다.** 모델과 바이트를 따로 고치면 언젠가 갈라진다.
+- **원본대로 되쓸 수 없는 문단은 고치지 않는다.** 손상시키는 대신 `HwpEditorError.cannotEdit`로
+  거절하고 문서는 그대로 둔다.
+- **CoreHwp로 다시 열린다는 것은 한글이 연다는 뜻이 아니다.** 한글은 글자 수·마지막 문단
+  비트·컨트롤 마스크·`ID_MAPPINGS` 개수가 어긋난 `.hwp`를 거부한다. 저장 직전에
+  `HwpDocumentIntegrity`가 이것을 검사하고, 검사기 자체는 일부러 망가뜨린 파일로 검증한다
+  (`Hwp5IntegrityCheckerTests`).
+- **줄 캐시는 고친 문단부터 구역 끝까지 지운다.** 남기면 한글이 옛 자리에 글자를 겹쳐 그린다. 셀이면
+  셀 끝까지와, 표를 품은 문단부터 구역 끝까지다. 문서를 열 때 미리 지우지는 않는다.
+- **입력은 조판을 기다리지 않는다.** 1,030쪽 전체 재조판은 십여 초가 걸린다. 화면은 고친 쪽부터
+  바뀌고, 캐럿은 아직 옛 모습인 쪽에서도 제자리를 찾는다.
+- 저장 패널·"저장할까요?"·파일 접근 권한은 앱 몫이다 (`Sample/HwpSwiftSample/EditorSession.swift`).
+
+편집하지 않는 것: 표 구조, 그림 삽입, 글상자·각주·머리말 안의 글자, 변경 추적, 포맷 변환 저장.
+ViewText가 있거나 복구된 문서는 `HwpEditorReadOnlyReason`을 달고 읽기 전용으로 열린다.
 
 ## 문서 내 검색 (#75)
 

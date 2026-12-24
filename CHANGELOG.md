@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **`.hwp`와 `.hwpx` 문서를 편집하고 같은 포맷으로 저장합니다** (#278). 호스트가 소유하는
+  `HwpDocumentEditor`(HwpKitCore)와 화면 `HwpDocumentEditorView`, 서식 막대 `HwpEditorToolbar`(HwpKit)를
+  더했습니다. 본문과 표 셀의 글자 입력·삭제, 문단 나누기·합치기, 여러 문단 선택 삭제·교체, 한글 조합
+  입력, 복사·잘라내기·평문 붙여넣기, 굵게·기울임·밑줄·취소선·글자 크기·글자 색, 문단 정렬, 실행
+  취소·다시 실행, 새 빈 문서를 지원합니다. `HwpDocumentLoader.loadEditor(from:)`로 열고
+  `HwpDocumentEditor.save(to:)`로 저장하며, 저장 패널로 고른 자리에 앱이 직접 쓸 때는
+  `fileForSaving()`과 `markSaved(_:)`를 씁니다. 저장은 원본 파일에서 고친 문단만 바꿔 쓰므로
+  라이브러리가 해석하지 못하는 내용도 남고, 표시용 본문(ViewText)이 있거나 일부가 손상된 문서는 이유
+  (`readOnlyReason`)를 알리고 읽기 전용으로 엽니다. 표 구조 변경, 그림 삽입, 글상자·각주·머리말
+  편집, 변경 추적, 포맷 변환 저장은 지원하지 않습니다.
+
+### Changed
+
+- `HwpDocumentNSView`와 `HwpDocumentUIView`가 `final`이 아닙니다. 편집 화면이 이 뷰들을 물려받기
+  위한 것이며, 모듈 밖에서 상속할 수 없는 것은 그대로입니다.
+
 ## 0.19.0 (2026-10-12)
 
 ### Breaking Changes

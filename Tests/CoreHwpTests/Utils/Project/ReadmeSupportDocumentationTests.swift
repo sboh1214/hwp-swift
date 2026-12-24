@@ -33,7 +33,7 @@ final class ReadmeSupportDocumentationTests: XCTestCase {
         expect(readme).to(contain("암호 문서"))
         expect(readme).to(contain("배포용 문서"))
         expect(readme).to(contain("DRM 문서"))
-        expect(readme).to(contain("쓰기/저장 | 미지원"))
+        expect(readme).to(contain("쓰기/저장 | 본문과 표 셀의 글자 편집을 원본 포맷으로 저장"))
         expect(readme).to(contain("Tests/CoreHwpTests/Fixtures/<fixture-id>/"))
         expect(readme).to(contain("저수준 corrupt/malformed 입력만 synthetic data 테스트를 허용"))
         expect(readme).to(contain("`HwpFile(fromPath:)`, `HwpFile(fromData:)`"))
