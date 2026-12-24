@@ -21,6 +21,7 @@ package actor HwpEditLayoutSession {
     let previewText: String?
     let loadToken: UUID
     let baseShapeCounts: HwpIndex.BaseCounts
+    let undefinedShapes: HwpUndefinedShapes
 
     // MARK: 조판 입력
 
@@ -88,6 +89,7 @@ package actor HwpEditLayoutSession {
         self.previewText = previewText
         self.loadToken = loadToken
         baseShapeCounts = index.baseCounts
+        undefinedShapes = HwpUndefinedShapes(in: sections, index: index)
         numbering = .generate(sections: sections, index: index)
         needsNumbering = numbering.isTruncated && Task.isCancelled
     }
@@ -204,18 +206,21 @@ private extension HwpEditLayoutSession {
             return nil
         }
         let old = HwpParagraphNumbering.Source(sections: sections, index: index)
-        let new = HwpParagraphNumbering.Source(
-            sections: request.sections, index: request.index ?? index
-        )
         revision = request.revision
-        sections = new.sections
-        index = new.index
-        if request.index != nil, !old.index.isExtended(by: new.index) {
-            attributeCache = HwpTextAttributeCache(paragraphFrames: HwpParagraphFrameMemo())
+        sections = request.sections
+        var keepsPages = old.sections.count == sections.count
+        if let replacement = request.index {
+            index = replacement
+            let sharesBase = old.index.sharesBase(with: index, counts: baseShapeCounts)
+            // 글꼴 이름과 탭 정의도 모양 번호로 캐시되므로 그 표가 바뀌어도 새로 만든다.
+            if !sharesBase || !old.index.isExtended(by: index) {
+                attributeCache = HwpTextAttributeCache(paragraphFrames: HwpParagraphFrameMemo())
+            }
+            keepsPages = keepsPages && sharesBase
+                && !undefinedShapes.areRedefined(from: old.index, to: index)
         }
-        guard old.sections.count == new.sections.count,
-              request.index == nil || old.index.sharesBase(with: new.index, counts: baseShapeCounts)
-        else {
+        let new = HwpParagraphNumbering.Source(sections: sections, index: index)
+        guard keepsPages else {
             numbering = .generate(sections: new.sections, index: new.index)
             needsNumbering = numbering.isTruncated && Task.isCancelled
             front = HwpLayoutSegment()

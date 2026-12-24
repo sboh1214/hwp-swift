@@ -32,7 +32,8 @@ struct HwpLayoutInvalidation: Hashable, Sendable {
 
 enum HwpLayoutEdit {
     /// 요청을 구역별로 합친다. 문단 수와 맞지 않는 요청은 믿지 않고 그 구역을 통째로 바뀐 것으로
-    /// 본다.
+    /// 본다. 기록에 없는데 문단 수가 달라진 구역도 그렇고, 없는 구역을 적은 기록은 어디가
+    /// 바뀌었는지 말해 주지 않으므로 모든 구역을 그렇게 본다.
     ///
     /// - Precondition: 두 배열의 구역 수가 같다.
     static func sectionEdits(
@@ -41,8 +42,14 @@ enum HwpLayoutEdit {
         to new: [CoreHwp.HwpSection]
     ) -> [HwpSectionEdit] {
         var bySection: [Int: HwpSectionEdit] = [:]
-        var malformed: Set<Int> = []
-        for change in changes where new.indices.contains(change.section) {
+        var malformed = Set(new.indices.filter {
+            old[$0].paragraph.count != new[$0].paragraph.count
+        }).subtracting(changes.map(\.section))
+        for change in changes {
+            guard new.indices.contains(change.section) else {
+                malformed.formUnion(new.indices)
+                continue
+            }
             guard isPlausible(change) else {
                 malformed.insert(change.section)
                 continue

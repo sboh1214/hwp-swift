@@ -47,6 +47,9 @@ import XCTest
             report("HwpIndex.sharesBase") {
                 _ = document.index.sharesBase(with: edited.index, counts: document.index.baseCounts)
             }
+            report("undefined shape scan") {
+                _ = HwpUndefinedShapes(in: document.sections, index: document.index)
+            }
             report("numbering generate") {
                 _ = HwpParagraphNumbering.generate(
                     sections: document.sections, index: document.index

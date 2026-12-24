@@ -103,9 +103,28 @@ struct EditedDocument {
     mutating func setCharShape(_ shape: CoreHwp.HwpCharShape?, id: UInt32) {
         var charShapes = index.charShapes
         charShapes[id] = shape
+        replaceIndex(charShapes: charShapes)
+    }
+
+    /// 모든 탭 정의를 `location` 하나에 서는 것으로 바꾼다.
+    mutating func setTabStops(at location: UInt32) {
+        var tabDef = CoreHwp.HwpTabDef(property: 0)
+        tabDef.tabInfoArray = [CoreHwp.HwpTabInfo(
+            rawPayload: Data(), location: location, type: 0, fillType: 0, reserved: 0
+        )]
+        replaceIndex(tabDefs: index.tabDefs.mapValues { _ in tabDef })
+    }
+
+    /// 준 표만 바꾼다.
+    mutating func replaceIndex(
+        charShapes: [UInt32: CoreHwp.HwpCharShape]? = nil,
+        paraShapes: [UInt32: CoreHwp.HwpParaShape]? = nil,
+        tabDefs: [UInt32: CoreHwp.HwpTabDef]? = nil
+    ) {
         index = HwpIndex(
-            charShapes: charShapes, paraShapes: index.paraShapes, borderFills: index.borderFills,
-            tabDefs: index.tabDefs, styles: index.styles, bullets: index.bullets,
+            charShapes: charShapes ?? index.charShapes, paraShapes: paraShapes ?? index.paraShapes,
+            borderFills: index.borderFills, tabDefs: tabDefs ?? index.tabDefs,
+            styles: index.styles, bullets: index.bullets,
             numberings: index.numberings, binData: index.binData,
             faceNamesKorean: index.faceNamesKorean, faceNamesEnglish: index.faceNamesEnglish,
             faceNamesChinese: index.faceNamesChinese, faceNamesJapanese: index.faceNamesJapanese,
@@ -157,14 +176,31 @@ extension CoreHwp.HwpParagraph {
         paraText = text
     }
 
-    /// 머리의 단·쪽 나누기 비트를 바꾼다. 저장 프로퍼티가 `let`이라 HWPX 합성 init으로 다시 만든다.
+    /// 머리의 단·쪽 나누기 비트를 바꾼다.
     mutating func setColumnType(_ columnType: UInt8) {
+        rebuildHeader(paraShapeId: paraHeader.paraShapeId, columnType: columnType)
+    }
+
+    mutating func setParaShape(_ id: UInt16) {
+        rebuildHeader(paraShapeId: id, columnType: paraHeader.columnType)
+    }
+
+    mutating func setParagraphId(_ id: UInt32) {
+        rebuildHeader(
+            paraShapeId: paraHeader.paraShapeId, columnType: paraHeader.columnType, paraId: id
+        )
+    }
+
+    /// 저장 프로퍼티가 `let`이라 HWPX 합성 init으로 다시 만든다.
+    private mutating func rebuildHeader(
+        paraShapeId: UInt16, columnType: UInt8, paraId: UInt32? = nil
+    ) {
         let old = paraHeader
         paraHeader = CoreHwp.HwpParaHeader(
             hwpxCharCount: old.charCount, controlMask: old.controlMask,
-            paraShapeId: old.paraShapeId, paraStyleId: old.paraStyleId, columnType: columnType,
+            paraShapeId: paraShapeId, paraStyleId: old.paraStyleId, columnType: columnType,
             charShapeInfoCount: old.charShapeInfoCount, alignInfoCount: old.alignInfoCount,
-            paraId: old.paraId, isLastInList: old.isLastInList
+            paraId: paraId ?? old.paraId, isLastInList: old.isLastInList
         )
     }
 }

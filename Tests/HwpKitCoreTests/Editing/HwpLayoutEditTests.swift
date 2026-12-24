@@ -58,7 +58,10 @@ import XCTest
             expect(HwpLayoutEdit.sectionEdits(
                 [Change(section: 9, firstParagraph: 0, oldCount: 1, newCount: 1)],
                 from: try self.sections([5]), to: try self.sections([5])
-            )).to(beEmpty())
+            )) == [HwpSectionEdit(section: 0, first: 0, oldCount: 5, newCount: 5)]
+            expect(HwpLayoutEdit.sectionEdits(
+                [], from: try self.sections([5, 4]), to: try self.sections([5, 6])
+            )) == [HwpSectionEdit(section: 1, first: 0, oldCount: 4, newCount: 6)]
         }
 
         func testInvalidationReachesTheLastChangedLineCache() throws {
@@ -110,10 +113,29 @@ import XCTest
                             $0.remove(section: section, paragraphs: paragraph ..< paragraph + 1)
                         }
                         shifted += removed.paths.count == numbering.paths.count ? 1 : 0
+                        for shape in try headingShapes(in: base.index) {
+                            _ = try check(base, numbering, "\(id) shape \(shape)") {
+                                $0.sections[section].paragraph[paragraph].setParaShape(shape)
+                                return Change(
+                                    section: section, firstParagraph: paragraph,
+                                    oldCount: 1, newCount: 1
+                                )
+                            }
+                        }
                     }
                 }
                 expect(reused) > 0
                 expect(shifted) > 0
+            }
+        }
+
+        /// 번호가 붙는 문단 모양과 안 붙는 문단 모양 하나씩.
+        private func headingShapes(in index: HwpIndex) throws -> [UInt16] {
+            try [[1, 2], [0]].map { types in
+                let shapes = index.paraShapes.filter {
+                    types.contains(Int($0.value.property1Info.headingTypeRawValue))
+                }
+                return UInt16(try XCTUnwrap(shapes.keys.min()))
             }
         }
 

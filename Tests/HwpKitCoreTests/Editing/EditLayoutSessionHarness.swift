@@ -93,8 +93,11 @@ import XCTest
         }
 
         private func reference() async throws -> ScratchLayout {
+            let index = document.index
             let known = references.last {
-                $0.document.index.charShapes == document.index.charShapes
+                $0.document.index.charShapes.count == index.charShapes.count
+                    && $0.document.index.paraShapes.count == index.paraShapes.count
+                    && index.sharesBase(with: $0.document.index, counts: index.baseCounts)
                     && $0.document.sections == document.sections
             }
             if let known {
