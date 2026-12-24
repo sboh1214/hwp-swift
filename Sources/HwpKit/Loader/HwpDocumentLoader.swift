@@ -79,8 +79,10 @@ extension HwpDocumentLoadError: LocalizedError {
 /// 첫 페이지가 확정되는 즉시 중간 스냅샷을 받을 수 있다.
 public struct HwpDocumentLoader: Sendable {
     private let actor: HwpDocumentActor
+    private let fontResolver: HwpFontResolver
 
     public init(fontResolver: HwpFontResolver = HwpFontResolver()) {
+        self.fontResolver = fontResolver
         actor = HwpDocumentActor(fontResolver: fontResolver)
     }
 
@@ -125,6 +127,36 @@ public struct HwpDocumentLoader: Sendable {
             throw HwpDocumentLoadError.invalidFileWrapper
         }
         return try await load(from: data)
+    }
+
+    /// 문서를 고칠 수 있게 연다. 첫 쪽이 조판되기 전에 돌아오며, 쪽은
+    /// `HwpDocumentEditor.document`에 차례로 채워진다.
+    ///
+    /// 손상되었거나 원본대로 되쓸 수 없는 문서도 던지지 않고 읽기 전용으로 연다
+    /// (`HwpDocumentEditor.readOnlyReason`).
+    @MainActor
+    public func loadEditor(from url: URL) async throws -> HwpDocumentEditor {
+        let data: Data
+        do {
+            data = try await Task.detached(priority: .userInitiated) {
+                try Data(contentsOf: url)
+            }.value
+        } catch {
+            throw Self.mapLoadFailure(error)
+        }
+        return try await loadEditor(from: data)
+    }
+
+    /// `loadEditor(from:)`의 메모리 바이트 판.
+    @MainActor
+    public func loadEditor(from data: Data) async throws -> HwpDocumentEditor {
+        do {
+            return try await HwpDocumentEditor.open(data, fontResolver: fontResolver)
+        } catch is CancellationError {
+            throw HwpDocumentLoadError.cancelled
+        } catch {
+            throw Self.mapLoadFailure(error)
+        }
     }
 
     /// 프로그레시브 로딩 — 첫 페이지 확정 즉시 스냅샷이 나오고, 이후
