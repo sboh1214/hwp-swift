@@ -986,6 +986,7 @@ private extension HwpPaginator {
         // 위치가 그 높이의 입력(단 폭·크기 해석기·셀 번호)도 정하므로 메모는 그대로 유효하다.
         var builder = textRunBuilder()
         builder.inlineTableHeights = inlineTableHeights(for: paragraph)
+        builder.inlineTableLineBoxes = inlineTableLineBoxes(for: paragraph)
         let attributedString = builder.build(
             paragraph: paragraph, controlReplacements: replacements,
             number: currentParagraphNumber
@@ -4118,6 +4119,24 @@ private extension HwpPaginator {
         return heights
     }
 
+    /// 폭을 적지 않은 캡션 표가 **이 단의** 줄에서 비울 상자 (`HwpTableLayout.reservesDrawnWidth`).
+    private func inlineTableLineBoxes(for paragraph: CoreHwp.HwpParagraph) -> [Int: CGSize] {
+        let scope = currentParagraphScope
+        var boxes: [Int: CGSize] = [:]
+        for (ordinal, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() where !Task.isCancelled {
+            guard case let .table(table) = ctrl,
+                  HwpTableLayout.reservesDrawnWidth(of: table, sizeResolver: objectSizeResolver),
+                  case let .success(frame) = layoutTable(
+                      table, numbering: scope.container(controlIndex: ordinal)
+                  )
+            else { continue }
+            boxes[ordinal] = HwpTableLayout.drawnLineBox(
+                of: table, frame: frame, tableHeight: frame.flowBlockHeight
+            )
+        }
+        return boxes
+    }
+
     /// `layoutTable`이 메모를 쓸 열쇠 — 문단 경로가 있는 글자처럼 취급 표만 (줄 예약과 배치가
     /// 같은 표를 두 번 조판하는 경우뿐이다).
     func inlineTableFrameKey(
@@ -4180,7 +4199,7 @@ private extension HwpPaginator {
     /// 상대 기준 표를 기준 폭 100%로만 다시 푸는데, 레이아웃(`HwpTableLayout.resolvedWidths`)은
     /// 칸이 1pt 하한에 걸리면 그보다 넓게 그린다(`coveringWidth`). 예약이 그리는 폭보다 좁으면 표가
     /// 뒤 글자를 덮고 앵커가 그려진 표와 갈린다. 여기 오는 마커는 줄을 잰 단에서 이미 예약을 받은
-    /// 표뿐이므로(빌더는 `reservedWidth`가 nil인 표를 예약하지 않는다) 조건 없이 그 단에서 그려질
+    /// 표뿐이므로(빌더는 `reservedWidth`가 nil인 표를 캡션이 있을 때만 예약한다) 조건 없이 그 단에서 그려질
     /// 폭을 싣는다 — 목적 단의 기준 폭이 1pt로 접혀 저작 폭을 풀 수 없으면 레이아웃은 가용 폭으로
     /// 그리는데, 다시 푼 예약은 1pt다.
     func rescaledInlineTableHeights(_ fragment: NSAttributedString) -> NSAttributedString {

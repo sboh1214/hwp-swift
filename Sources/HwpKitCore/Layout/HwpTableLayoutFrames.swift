@@ -53,12 +53,13 @@ extension HwpTableLayout {
                 return
             }
             let height = frame.totalHeight - spacingBefore
+            let anchors = Self.anchorOrigins(in: frame.lines)
             if cachedLineExtent == nil {
-                lineOrigins = Self.measuredOrigins(of: nestedTables, lines: frame.lines)
+                lineOrigins = Self.measuredOrigins(of: nestedTables, anchors: anchors)
                 outgrowsSavedLines = false
             } else {
                 lineOrigins = Self.savedOrigins(
-                    of: nestedTables, lines: frame.lines, height: height, trailingGap: trailingGap
+                    of: nestedTables, anchors: anchors, height: height, trailingGap: trailingGap
                 )
                 outgrowsSavedLines = Self.outgrowsSavedLines(
                     nestedTables, at: lineOrigins, measured: measured, height: height
@@ -163,10 +164,10 @@ extension HwpTableLayout {
 
         /// 우리가 조판한 줄에 놓는 표와 캡션의 왼쪽 위.
         private static func measuredOrigins(
-            of tables: [PlacedNestedTable], lines: [HwpLineFrame]
+            of tables: [PlacedNestedTable], anchors: [Int: CGPoint]
         ) -> [Int: CGPoint] {
             Dictionary(uniqueKeysWithValues: tables.filter(\.isHeldByLine).map { nested in
-                var origin = measuredOrigin(of: nested, lines: lines)
+                var origin = measuredOrigin(of: nested, anchors: anchors)
                 origin.y += nested.lineMargins.top
                 return (nested.controlIndex, origin)
             })
@@ -177,14 +178,14 @@ extension HwpTableLayout {
         /// 저마다 제 표를 담으므로(`SavedLine.holds`) 저장된 자리보다 위로는 올라가지 않는다. 마지막 줄은
         /// 저장된 자리에서부터 줄 상자에 안 들어갈 때만 줄 간격까지 쓴다. 표의 바깥 여백도 줄이 담는다.
         private static func savedOrigins(
-            of tables: [PlacedNestedTable], lines: [HwpLineFrame], height: CGFloat, trailingGap: CGFloat
+            of tables: [PlacedNestedTable], anchors: [Int: CGPoint], height: CGFloat, trailingGap: CGFloat
         ) -> [Int: CGPoint] {
             var origins: [Int: CGPoint] = [:]
             var limit = height
             let held = Dictionary(grouping: tables.filter(\.isHeldByLine)) { $0.heldLineTop ?? 0 }
             for (lineTop, tables) in held.sorted(by: { $0.key > $1.key }) {
                 for nested in tables {
-                    var origin = measuredOrigin(of: nested, lines: lines)
+                    var origin = measuredOrigin(of: nested, anchors: anchors)
                     let lowest = min(
                         max(height - max(0, trailingGap) - nested.lineBoxHeight, lineTop),
                         limit - nested.lineBoxHeight
@@ -201,20 +202,25 @@ extension HwpTableLayout {
 
         /// 우리가 조판한 줄에서 표와 캡션이 놓이는 왼쪽과, 바깥 여백까지 담은 상자의 위.
         private static func measuredOrigin(
-            of nested: PlacedNestedTable, lines: [HwpLineFrame]
+            of nested: PlacedNestedTable, anchors: [Int: CGPoint]
         ) -> CGPoint {
-            var origin = CGPoint.zero
-            for line in lines {
-                guard let anchor = line.inlineAnchors
-                    .first(where: { $0.controlIndex == nested.controlIndex })
-                else { continue }
-                origin = HwpObjectAnchorGeometry.inlineAnchorOrigin(
-                    paragraphOrigin: .zero, line: line, anchor: anchor
-                )
-                break
-            }
+            var origin = anchors[nested.controlIndex] ?? .zero
             origin.x += nested.lineMargins.left
             return origin
+        }
+
+        /// 줄에 놓인 개체마다 줄이 비운 상자의 왼쪽 위 (컨트롤 서수별 첫 자리). 표마다 줄을 다시 훑지 않게 한
+        /// 번만 만든다.
+        private static func anchorOrigins(in lines: [HwpLineFrame]) -> [Int: CGPoint] {
+            var origins: [Int: CGPoint] = [:]
+            for line in lines {
+                for anchor in line.inlineAnchors where origins[anchor.controlIndex] == nil {
+                    origins[anchor.controlIndex] = HwpObjectAnchorGeometry.inlineAnchorOrigin(
+                        paragraphOrigin: .zero, line: line, anchor: anchor
+                    )
+                }
+            }
+            return origins
         }
     }
 

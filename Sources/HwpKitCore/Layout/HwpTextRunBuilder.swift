@@ -32,8 +32,9 @@ public struct HwpTextRunBuilder {
     /// 글자처럼 취급 표가 그려지는 높이 (controlIndex → pt) — 줄 예약이 저작 높이 대신 쓴다
     /// (#214, `inlineObjectReservation`). 표를 조판한 호출부만 채운다.
     var inlineTableHeights: [Int: CGFloat] = [:]
-    /// 셀 안에서 줄에 놓는 표가 그 줄에서 쓸 자리 (controlIndex → pt) — 표의 폭과, 캡션과 바깥 여백까지 든
-    /// 높이다. 폭은 표에 적힌 폭이 없을 때만 쓴다.
+    /// 줄에 놓는 표가 그 줄에서 쓸 자리 (controlIndex → pt) — 표의 폭과, 캡션과 바깥 여백까지 든 높이다. 폭은
+    /// 표에 적힌 폭이 없을 때만 쓴다. 셀은 줄에 놓는 표마다, 본문과 각주는 폭을 적지 않은 캡션 표만 채운다
+    /// (`HwpTableLayout.reservesDrawnWidth`).
     var inlineTableLineBoxes: [Int: CGSize] = [:]
 
     public init(

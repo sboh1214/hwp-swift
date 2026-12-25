@@ -86,6 +86,55 @@ import XCTest
             expect(cell(atX: placed.image.maxX + 5)) == 1
         }
 
+        /// 캡션의 빈 자리로 비치는 글은 그대로 누른다. 글자처럼 놓인 표의 캡션에는 비치는 글이 없다.
+        func testCaretEntersTheTextSeenThroughACaption() async throws {
+            var table = try Support.table(caption: Support.caption(
+                .top, paragraphs: [HwpSynthetic.textParagraph("위")]
+            ))
+            table = HwpSynthetic.placed(table, treatAsChar: false, textWrap: .inFrontOfText)
+            var inline = table
+            inline.commonCtrlProperty.propertyInfo.treatAsChar = true
+            let text = String(repeating: "본문 ", count: 200)
+            var body = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: text)
+            body.ctrlHeaderArray = [.table(table)]
+            // 칸 안에서는 표가 뒤 문단 위에 놓인다.
+            let cell = [Support.host(table, suffix: ""), try HwpSynthetic.textParagraph(text)]
+            let nested = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[cell]]
+            ), treatAsChar: false))
+            for (name, paragraph, path) in [
+                ("body", body, [Int]()), ("cell", nested, [1]), ("inline", Support.host(inline), nil),
+            ] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([paragraph])], index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let caption = try captionRect(on: laid.document.pages[0])
+                func caret(atX x: CGFloat) -> HwpEditPath? {
+                    laid.locator.caret(at: CGPoint(x: x, y: caption.minY + 8), pageIndex: 0)
+                        .flatMap { laid.locator.editPosition(for: $0.position) }?.path
+                }
+                expect(caret(atX: caption.minX + 4)).to(beNil(), description: name)
+                let steps = caret(atX: caption.midX).map { $0.steps.map(\.paragraph) }
+                expect(steps == path).to(beTrue(), description: "\(name) \(String(describing: steps))")
+            }
+        }
+
+        /// 첫 캡션의 자리 (쪽 좌표).
+        private func captionRect(on page: HwpPage) throws -> CGRect {
+            for block in page.blocks {
+                if case .textbox = block.payload {
+                    return block.frame
+                }
+                if case let .table(table) = block.payload,
+                   let caption = table.rows.flatMap(\.cells).flatMap(\.nestedTables)
+                       .compactMap(\.caption).first
+                {
+                    return caption.rect.offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                }
+            }
+            return try XCTUnwrap(nil)
+        }
+
         /// 본문에 놓인 표의 캡션도 같다. 글 뒤로 보낸 표 위의 글은 그대로 눌린다.
         func testCaretDoesNotEnterTheBodyUnderACaptionObject() async throws {
             for (wrap, isCovered) in [

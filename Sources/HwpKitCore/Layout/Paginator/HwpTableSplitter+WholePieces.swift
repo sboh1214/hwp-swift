@@ -88,9 +88,11 @@ extension HwpTableSplitter {
 
     /// 여러 줄인 문단에서 쪽 끝을 넘으면 안 되는 부분. 캡션이 있는 표가 있는 칸에서는 마지막 줄의 줄 간격을
     /// 뺀다 — 표를 마지막 줄 바로 아래에 쌓으므로, 표 위로 끌어올린 절단선이 그 간격을 지난다.
-    static func visibleRect(of paragraph: HwpLaidOutParagraph, in cell: HwpTableCellFrame) -> CGRect {
+    static func visibleRect(
+        of paragraph: HwpLaidOutParagraph, besideCaptionedTable: Bool
+    ) -> CGRect {
         var rect = paragraph.rect
-        guard cell.holdsCaptionedTable,
+        guard besideCaptionedTable,
               let line = paragraph.frame.lines.last, line.boxHeight > 0,
               let last = lineAdvances(of: paragraph).last
         else { return rect }

@@ -182,7 +182,7 @@ extension HwpFootnoteLayout {
         sourceLayout: SourceLayout? = nil
     ) -> NoteMeasurement {
         let noteResolver = sizeResolver?.forFootnoteArea(width: width)
-        let tableHeights = inlineTableHeights(
+        let tableSizes = inlineTableSizes(
             of: paragraph, width: width, index: index, resolver: noteResolver, numbering: numbering
         )
         // 각주 첫머리의 자동 번호 (ext18) 마커를 번호 문자열로 치환한다 (번호는
@@ -209,7 +209,8 @@ extension HwpFootnoteLayout {
                     ),
                     preferCachedHeight: preferCachedHeight,
                     number: numbering?.number,
-                    inlineTableHeights: tableHeights
+                    inlineTableHeights: tableSizes.heights,
+                    inlineTableLineBoxes: tableSizes.lineBoxes
                 )
             )
         }
@@ -237,7 +238,7 @@ extension HwpFootnoteLayout {
         // 내려가므로 캐시 높이 대신 CT 높이로 잰다 (#214 리뷰, `HwpParagraphLayout.lineCacheIsStale`).
         let measured = layOut(
             preferCachedHeight: !HwpParagraphLayout.lineCacheIsStale(
-                paragraph, inlineTableHeights: tableHeights
+                paragraph, inlineTableHeights: tableSizes.heights
             )
         )
         // 각주 문단에 붙은 개체 (그림/도형/글상자/표)는 각주 영역 안 콘텐츠다 —
@@ -370,18 +371,18 @@ extension HwpFootnoteLayout {
         )
     }
 
-    /// 각주 문단의 글자처럼 취급 표가 수집기(`HwpParagraphObjectCollector.table`)에서 그려질 높이
+    /// 각주 문단의 글자처럼 취급 표가 수집기(`HwpParagraphObjectCollector.table`)에서 그려질 크기
     /// (controlIndex → pt, #214) — 줄 예약과 캐시 신선도 판정(`HwpParagraphLayout.lineCacheIsStale`)이
     /// 같이 쓴다.
-    private func inlineTableHeights(
+    private func inlineTableSizes(
         of paragraph: CoreHwp.HwpParagraph,
         width: CGFloat,
         index: HwpIndex,
         resolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope?
-    ) -> [Int: CGFloat] {
+    ) -> (heights: [Int: CGFloat], lineBoxes: [Int: CGSize]) {
         HwpTableLayout(fontResolver: fontResolver, attributeCache: attributeCache)
-            .inlineTableHeights(
+            .inlineTableSizes(
                 in: paragraph, availableWidth: width, index: index,
                 sizeResolver: resolver, numbering: numbering
             )

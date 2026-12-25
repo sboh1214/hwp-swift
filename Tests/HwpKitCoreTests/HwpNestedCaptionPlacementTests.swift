@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import CoreHwp
+import CoreText
 import Foundation
 @testable import HwpKitCore
 import Nimble
@@ -198,6 +199,67 @@ import XCTest
                 expect(top + line.boxHeight <= box.minY + 0.01 || top >= box.maxY - 0.01) == true
             }
             expect(paragraphs[1].rect.minY).to(beGreaterThanOrEqualTo(box.maxY - 0.01))
+        }
+
+        /// 글자가 그려진 자리 (`rect`와 같은 좌표).
+        private static func textRects(_ text: NSAttributedString, in rect: CGRect) -> [CGRect] {
+            HwpDrawnTextLayout.lines(
+                attributedString: text, origin: rect.origin, lineWidth: rect.width
+            ).flatMap { line -> [CGRect] in
+                let characters = text.string as NSString
+                return (CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []).compactMap { run in
+                    let range = CTRunGetStringRange(run)
+                    guard !characters.substring(with: NSRange(
+                        location: range.location, length: range.length
+                    )).contains("\u{FFFC}") else { return nil }
+                    let left = CTLineGetOffsetForStringIndex(line.line, range.location, nil)
+                    let right = CTLineGetOffsetForStringIndex(
+                        line.line, range.location + range.length, nil
+                    )
+                    return CGRect(
+                        x: line.baselineOrigin.x + left, y: line.baselineOrigin.y - 8,
+                        width: right - left, height: 9
+                    )
+                }
+            }
+        }
+
+        /// 본문과 각주의 줄도 폭을 적지 않은 캡션 표의 자리를 비운다.
+        func testUnsizedTableTakesItsRoomInTheBodyAndNotes() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                var table = try inner(height: 40)
+                table.caption = Support.caption(
+                    direction, paragraphs: [try HwpSynthetic.textParagraph("캡션")]
+                )
+                table.commonCtrlProperty.width = 0
+                table.cellArray[0].header.cellProperty?.width = 0
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: "앞글", suffix: "뒷글")
+                host.ctrlHeaderArray = [.table(table)]
+
+                let body = try await XCTUnwrapAsync(await Support.pages([host]).first).blocks
+                let boxes = body.filter { $0.kind == .table || $0.kind == .textbox }.map(\.frame)
+                expect(boxes.count).to(equal(2), description: "\(direction)")
+                let texts = body.compactMap { block in
+                    HwpBlockContentWalker.plainText(of: block).map { Self.textRects($0, in: block.frame) }
+                }.flatMap { $0 }
+                expect(texts.count).to(beGreaterThanOrEqualTo(2), description: "\(direction)")
+                expect(texts.contains { text in boxes.contains { $0.intersects(text) } })
+                    .to(beFalse(), description: "body \(direction)")
+
+                let noted = try Support.noted("본문", note: [host])
+                let blocks = try await XCTUnwrapAsync(await Support.pages([noted]).first).blocks
+                let note = try XCTUnwrap(blocks.lazy.compactMap { block -> HwpFootnoteBlock? in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return note
+                }.first)
+                let box = try XCTUnwrap(note.nestedTables.first).boxRect
+                let noteTexts = note.paragraphs.flatMap {
+                    Self.textRects($0.attributedString, in: $0.rect)
+                }
+                expect(noteTexts.count).to(beGreaterThanOrEqualTo(2), description: "\(direction)")
+                expect(noteTexts.contains(where: box.intersects))
+                    .to(beFalse(), description: "note \(direction)")
+            }
         }
 
         /// 문단에 제 글자가 없는 표는 줄에 자리가 없으므로 문단 아래에 쌓는다.

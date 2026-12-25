@@ -175,7 +175,7 @@ struct HwpParagraphObjectCollector {
     /// 높이는 **내용**이 정하므로 예약보다 크게 조판될 수 있고, 그때 줄은 그 초과분을
     /// 안 담는다 — `reservesSpace`(예약 > 0)만 보면 "줄이 담았다"로 접어 개체가 다음
     /// 각주·행 위로 흘러나간다. #91이 저작 셀 높이에서 겪은 것과 같은 함정이다. 각주·미주
-    /// 안 표는 줄이 그려지는 높이를 예약하므로(#214, `HwpTableLayout.inlineTableHeights`)
+    /// 안 표는 줄이 그려지는 높이를 예약하므로(#214, `HwpTableLayout.inlineTableSizes`)
     /// 예약 상자로는 걸리지 않지만, 문단 높이가 표보다 짧은 줄 캐시에서 왔으면 문단 rect를
     /// 넘친 만큼 걸린다(`textBottom`). 글상자와 높이를 넘기지 않는 경로의 안전망이기도 하다.
     ///

@@ -310,8 +310,9 @@ extension HwpTableSplitter {
         let frames = splitRect(cell.cellFrame, at: cutY)
         var topParagraphs: [HwpLaidOutParagraph] = []
         var bottomParagraphs: [HwpLaidOutParagraph] = []
+        let holdsCaptionedTable = cell.holdsCaptionedTable
         for paragraph in cell.paragraphs {
-            if visibleRect(of: paragraph, in: cell).maxY <= cutY + 0.5 {
+            if visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable).maxY <= cutY + 0.5 {
                 topParagraphs.append(paragraph)
             } else if paragraph.rect.minY >= cutY - 0.5 {
                 bottomParagraphs.append(paragraph)
@@ -598,12 +599,13 @@ extension HwpTableSplitter {
         // 전진량은 pass 불변이라 1회만 계산한다 — pass마다 재구축하면 상한 안에서도
         // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
         let cellCandidates = row.cells.map { cell in
-            cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
+            let holdsCaptionedTable = cell.holdsCaptionedTable
+            return cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
                 guard paragraph.rect.height > 0, paragraph.frame.lines.count > 1 else {
                     return nil
                 }
                 var advances = lineAdvances(of: paragraph)
-                let rect = visibleRect(of: paragraph, in: cell)
+                let rect = visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable)
                 advances[advances.count - 1] -= paragraph.rect.height - rect.height
                 return (rect, advances)
             }

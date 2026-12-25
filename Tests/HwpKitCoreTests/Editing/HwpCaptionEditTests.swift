@@ -59,7 +59,8 @@ import XCTest
             }
         }
 
-        /// 칸 안에서 겹치는 표는 위에 그려진 표의 칸을 누른다. 위에 그려진 캡션은 아래 표를 가린다.
+        /// 칸 안에서 겹치는 표는 위에 그려진 표의 칸을 누른다. 위에 그려진 캡션은 글이 있는 자리만 아래 표를
+        /// 가린다.
         func testCaretEntersTheTableDrawnOnTop() async throws {
             let captioned = HwpSynthetic.placed(
                 try Support.table(text: "캡션", caption: Support.caption(.top)), treatAsChar: false
@@ -90,9 +91,9 @@ import XCTest
                     let front = try XCTUnwrap(nested.first { $0.caption != nil })
                     let name = "\(wrap) \(order) \(overlayFirst)"
                     let caption = try XCTUnwrap(front.caption).rect
-                    func control(at rect: CGRect) -> Int? {
+                    func control(at rect: CGRect, x: CGFloat = 150) -> Int? {
                         laid.locator.caret(at: CGPoint(
-                            x: block.frame.minX + rect.minX + 150, y: block.frame.minY + rect.midY
+                            x: block.frame.minX + rect.minX + x, y: block.frame.minY + rect.midY
                         ), pageIndex: 0).flatMap { laid.locator.editPosition(for: $0.position) }?
                             .path.steps.last?.control
                     }
@@ -101,7 +102,8 @@ import XCTest
                     let covers = order == 1
                     expect(control(at: front.rect))
                         .to(equal(covers ? overlayIndex : 1 - overlayIndex), description: name)
-                    let inCaption = control(at: caption)
+                    expect(control(at: caption)).to(equal(overlayIndex), description: name)
+                    let inCaption = control(at: caption, x: 4)
                     if covers {
                         expect(inCaption).to(equal(overlayIndex), description: name)
                     } else {
