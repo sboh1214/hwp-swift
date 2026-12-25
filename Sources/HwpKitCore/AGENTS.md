@@ -1080,7 +1080,10 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   그 앞이나 뒤의 캡션을 누른 것이다(캡션의 빈 자리와 겹쳐도 같다. 그 뒤로 비치는 표는 눌린다). 캡션 링크가 눌리는 자리(줄 사이까지)는
   글자가 있는 자리가 아니다. 글자를 조판해야 아는 물음이므로 누른 자리를 담지 않은 칸에는 그 글 뒤에서 무엇을
   찾았을 때만 묻는다. 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려지므로, 보이는 글자를 누르면
-  캐럿은 자리가 거기 있는 문단이 아니라 그 글자의 문단과 줄에 선다. 글자가 있는 자리는 뷰어와 편집기가 같은 함수로
+  캐럿은 자리가 거기 있는 문단이 아니라 그 글자의 문단과 줄에 선다. 제 칸이나 표 밖으로 나간 글자도 캡션
+  위에 그려지거나 캡션의 빈 자리로 비치면 그 칸을 누른 것이다(`paintedText(at:in:origin:)`, 캡션을 만났을 때만 본다).
+  캡션이 없는 자리에서는 종전대로 점을 담은 칸이다. 캐럿을 찾을 때 쓰는 줄은 조판해 둔 것이다(`paintedLine`) —
+  끌어서 고르는 동안 거듭 불린다. 글자가 있는 자리는 뷰어와 편집기가 같은 함수로
   정한다(`HwpHitTester.textPaints`·`HwpDrawnTextLayout.textRegions`) — 글자 위치로 옮겨진 글자와 들여 쓰고 남은 캡션의
   폭보다 넓은 글자(폭을 적지 않은 옆 캡션은 1pt로 나뉜다)와 저장된 줄보다 많아 문단 자리 아래로 나간 줄의 글자
   (`HwpAttributedStringKey.linesBesideRect`·`linesBelowRect` — 나간 만큼을 조판할 때 적는다)는 들고, 글자처럼 놓인 개체의 자리는 바깥 여백까지 빠진다.
@@ -1173,7 +1176,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   (`remainingAfterCellNotes`·`appendWholeTable`). 온전한 단과 견줄 때는 이 쪽의 값이 아니라 각주가 없는 쪽에서
   쓸 높이를 뺀다(`TableNoteRoom.fresh`). 각주는 쪽의 폭으로 놓이므로 이 쪽의 뒤 단에 실릴 행의 각주 자리도
   앞 단에서 미리 비운다. 비우면 이 쪽에 더 실릴 때만이고, 그렇게 끝낸 조각 아래에는 다음 행을 잇지 않고 단을
-  넘긴다. 그래도 앞 단에 놓은 이 표의 조각이나 캡션을 덮을 각주는 그 행과 함께 다음 쪽으로 넘긴다(`noteRoom(besides:)`). 앞 단의 본문과 다른 표, 캡션이 없는 표는 종전대로 뒤 단의 각주에 덮일 수 있다.
+  넘긴다. 그래도 앞 단에 놓은 이 표의 조각(행 아래로 나간 줄까지)이나 캡션을 덮을 각주는 그 행과 함께 다음 쪽으로
+  넘긴다(`noteRoom(besides:)`). 나누지 않는 표가 위 캡션을 앞 단에 따로 놓았을 때도 같다. 앞 단의 본문과 다른 표, 캡션이 없는 표는 종전대로 뒤 단의 각주에 덮일 수 있다.
 - **한 단에는 제목을 한 번만 그린다** — 아래 캡션의 자리를 비우느라 조각을 끝냈는데 다음 덩어리가 어차피 그
   자리를 거두면, 자리를 비우지 않고 그 조각을 다시 채운다(`detachesCaption`). 그러고도 같은 단에 이어지는
   조각은 제목을 그리지 않는다(`ContinuationFit.startsColumn`). 다만 제목까지 들어갈 자리가 없으면 잇지 않고
@@ -1223,6 +1227,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 표의 차례), `HwpOverlaidCellTableTests`(겹치는 표와 개체의 앞뒤), `HwpCaptionedRowSplitTests`(합친 칸·한 줄 문단·안쪽 표를 가르지 않는 자리),
 `HwpCaptionedRowFitTests`(조각에 싣는 행과 반복 제목),
 `HwpTableCaptionPageTests`(쪽 넘김), `HwpTableCaptionNoteRoomTests`(셀 각주와 나눠 쓰는 자리),
+`HwpCaptionedColumnNoteTests`(뒤 단의 각주), `HwpCaptionGlyphHitTests`·`HwpCaptionOverflowingGlyphHitTests`(글자와 캡션이 겹친 자리를 누르기),
 `HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호와 캐럿, 겹친 표에서 누른 칸).
 
 ## Paint list
