@@ -221,8 +221,7 @@ import XCTest
             ).get()
             let column = CGRect(x: 0, y: 0, width: 400, height: 200)
             var carry = HwpFloatingTableCarry(
-                table: table, frame: frame, originX: 0, column: column, startPageIndex: 0,
-                fragmentLimit: 10
+                table: table, frame: frame, originX: 0, startPageIndex: 0, fragmentLimit: 10
             )
             let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty).vertical
             let block = try XCTUnwrap(carry.nextFragment(

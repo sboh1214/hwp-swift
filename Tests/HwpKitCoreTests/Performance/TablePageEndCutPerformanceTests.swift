@@ -38,18 +38,37 @@ import XCTest
         /// 한 칸을 쪽마다 다시 갈라도 남은 문단을 베끼거나 옮기지 않는다 (PR 리뷰) — 베끼면 쪽 수 × 문단 수가 된다.
         func testCarryingALongCellDoesNotCopyTheRemainingParagraphs() throws {
             let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
-            let count = full ? 20000 : 8000
-            var row = try Self.row(paragraphCount: count, hasNestedTables: false)
+            try Self.carry(paragraphCount: full ? 20000 : 8000, content: .text, limit: full ? 3 : 1.5)
+        }
+
+        /// 문단마다 붙은 중첩 표와 그림도 남은 것을 조각마다 거르거나 옮기지 않는다 (PR 리뷰).
+        func testCarryingALongCellDoesNotCopyTheRemainingObjects() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            for content in [CellContent.nestedTables, .lineImages, .floatingImages] {
+                try Self.carry(
+                    paragraphCount: full ? 20000 : 8000, content: content, limit: full ? 6 : 3
+                )
+            }
+        }
+
+        /// 칸 하나를 끝까지 이어 가르고, 내용이 모두 한 번씩 실렸는지와 걸린 시간을 본다.
+        private static func carry(
+            paragraphCount count: Int, content: CellContent, limit: Double
+        ) throws {
+            var row = try Self.row(paragraphCount: count, content: content)
             let clock = ContinuousClock()
             let start = clock.now
             var fragmentCount = 0
             var carried = 0
+            var objectCount = 0
             while true {
                 let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
                     rows: [row][...], remaining: 50
                 ))
                 fragmentCount += 1
                 carried += fill.segment.flatMap(\.cells).flatMap(\.paragraphs).count
+                objectCount += fill.segment.flatMap(\.cells)
+                    .reduce(0) { $0 + $1.nestedTables.count + $1.images.count }
                 guard let rest = fill.replacements.first else { break }
                 row = rest
             }
@@ -57,12 +76,13 @@ import XCTest
             let seconds = Double(elapsed.components.seconds)
                 + Double(elapsed.components.attoseconds) / 1e18
             print(
-                "HWP_PERF table cell carried: paragraphs=\(count) fragments=\(fragmentCount) "
-                    + "time=\(String(format: "%.3f", seconds))s"
+                "HWP_PERF table cell carried: \(content) paragraphs=\(count) "
+                    + "fragments=\(fragmentCount) time=\(String(format: "%.3f", seconds))s"
             )
             expect(carried) == count
+            expect(objectCount) == (content == .text ? 0 : count)
             expect(fragmentCount) >= count / 3
-            expect(seconds) < (full ? 3.0 : 1.5)
+            expect(seconds).to(beLessThan(limit), description: "\(content)")
         }
 
         /// 표 끝까지 뻗은 병합 칸이 많아도 조각마다 남은 행 전부를 다시 훑지 않는다 (PR 리뷰) — 칸마다 덮는 마지막
@@ -126,9 +146,14 @@ import XCTest
             }
         }
 
-        /// 한 줄짜리 문단 `paragraphCount`개와, 문단마다 하나씩 붙은 중첩 표를 담은 한 칸 행.
+        /// 문단마다 하나씩 붙는 내용 — 없음, 문단 아래에 쌓인 중첩 표, 줄 안 그림, 떠 있는 그림.
+        private enum CellContent {
+            case text, nestedTables, lineImages, floatingImages
+        }
+
+        /// 한 줄짜리 문단 `paragraphCount`개와, 문단마다 하나씩 붙은 `content`를 담은 한 칸 행.
         private static func row(
-            paragraphCount: Int, hasNestedTables: Bool = true
+            paragraphCount: Int, content: CellContent = .nestedTables
         ) throws -> HwpTableRowFrame {
             let table = HwpSynthetic.table(
                 cellWidth: 20000, rowHeights: [1000],
@@ -150,7 +175,7 @@ import XCTest
                     paragraphId: UInt32(index), hyperlinkURL: nil, heightIsMeasured: true
                 )
             }
-            let nested = (0 ..< (hasNestedTables ? paragraphCount : 0)).map { index in
+            let nested = (0 ..< (content == .nestedTables ? paragraphCount : 0)).map { index in
                 HwpNestedTableFrame(
                     rect: CGRect(x: 0, y: CGFloat(index) * pitch + 16, width: 10, height: 2),
                     table: HwpTableFrame(
@@ -163,11 +188,23 @@ import XCTest
                     paragraphId: UInt32(index)
                 )
             }
+            let hasImages = content == .lineImages || content == .floatingImages
+            let images = (0 ..< (hasImages ? paragraphCount : 0)).map { index in
+                HwpCellImage(
+                    rect: CGRect(x: 0, y: CGFloat(index) * pitch + 1, width: 5, height: 5),
+                    binItemId: 1, style: nil, sourceOrder: index, controlInstanceId: 0,
+                    controlIndex: 0, paragraphId: UInt32(index)
+                )
+            }
+            var placement = HwpTableCellContentPlacement()
+            for index in images.indices where content == .lineImages {
+                placement.lineObjects[index] = .init(paragraph: index, line: 0)
+            }
             return HwpTableRowFrame(rowFrame: frame, cells: [HwpTableCellFrame(
                 cellFrame: frame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
                 paragraphs: paragraphs, borders: cell.borders, fillColor: nil,
-                nestedTables: nested, images: [], shapes: [], textboxes: []
-            )])
+                nestedTables: nested, images: images, shapes: [], textboxes: []
+            ).withContentPlacement(placement)])
         }
     }
 #endif

@@ -32,10 +32,13 @@ public actor HwpPaginator {
     private var contentHeightUsed: CGFloat = 0
     private var didFinishPagination = false
     /// 취소를 보고 놓을 것을 덜 놓은 채 끝낸 조판인가 (`stopsForCancellation`). 그때까지 확정한 쪽은 그대로
-    /// 쓰지만 이 상태에서 이어 갈 수는 없다 — 뒤 쪽은 `restarted`가 낸다.
-    private var isCutShort = false
-    /// 끊긴 조판을 처음부터 다시 하는 paginator.
-    private var successor: HwpPaginator?
+    /// 쓰지만 이 상태에서 이어 갈 수는 없다 — 뒤 쪽은 `retry`가 낸다.
+    private(set) var isCutShort = false
+    /// 끊긴 조판을 처음부터 다시 하는 paginator — 하나만 둔다. 그것마저 끊기면 확정한 것만 `earlier`에 남기고
+    /// 버린다 (`retire`).
+    private(set) var retry: HwpPaginator?
+    /// 버린 재조판들이 확정한 것.
+    private var earlier = HwpPaginatorConfirmed()
     /// 문서 순서로 생성한 문단 번호·개요 번호 (#153). 조판과 무관한 순수 함수의
     /// 결과라 init에서 한 번 만들고 이후 바뀌지 않는다 — 불변 `Sendable` 값이라
     /// actor 밖에서도 동기로 읽는다(라벨 렌더 #154의 조판 문자열 조립·복사·
@@ -235,6 +238,9 @@ public actor HwpPaginator {
     /// (#165)과 흐름 배치 블록(#222 — 쪽 끝 적합이 줄 상자까지라 여분이 본문 하단을 넘을 수
     /// 있다)이 기록한다. 쪽이 확정되면 비운다.
     private var trailingSpacesBelowLineBox: [Int: CGFloat] = [:]
+    /// 이 쪽 앞쪽 블록 `blockCount`개까지 잰 본문 하한 (`footnoteBodyBottom`) — 글 앞·뒤로 표마다 묻는데 그때마다
+    /// 온 쪽을 다시 재면 표 수의 제곱이 든다 (PR 리뷰). 블록을 갈아 끼우면 처음부터 다시 잰다.
+    private var measuredBodyBottom: (blockCount: Int, bottom: CGFloat?) = (0, nil)
     /// 이번 배치가 **조각의 쪽에 이미 놓은** 글자처럼 취급 컨트롤의 서수 (#164).
     /// 쪽·단에 걸친 문단은 앞 조각의 줄 앵커가 있는 개체를 그 조각이 확정되기 전에
     /// 놓으므로, 배치 뒤 문단 단위 방출(`appendControlBlocks`)이 이 서수를 건너뛰어야
@@ -437,17 +443,31 @@ public actor HwpPaginator {
     }
 
     public func page(at index: Int) async throws -> HwpPage? {
-        guard index >= 0 else { return nil }
-        if let page = cachedPages[index] {
+        if let page = try await ownPage(at: index) {
             return page
         }
+        while isCutShort, index >= 0 {
+            if let page = earlier.pages[index] {
+                return page
+            }
+            let attempt = try restarted()
+            let page = try await attempt.ownPage(at: index)
+            await noteProgress(of: attempt)
+            if let page {
+                return page
+            }
+            guard await attempt.isCutShort else { return nil }
+            await retire(attempt)
+        }
+        return nil
+    }
 
+    /// 이 조판만으로 낸 쪽 — 끊겼으면 확정한 데까지다.
+    private func ownPage(at index: Int) async throws -> HwpPage? {
+        guard index >= 0 else { return nil }
         while cachedPages[index] == nil, !didFinishPagination {
             await Task.yield()
             try await computeNextPageSerialized()
-        }
-        if cachedPages[index] == nil, isCutShort {
-            return try await restarted().page(at: index)
         }
         return cachedPages[index]
     }
@@ -465,8 +485,8 @@ public actor HwpPaginator {
 
     /// 끊긴 조판을 같은 입력으로 다시 시작한 paginator. 부른 쪽도 취소됐으면 `CancellationError`다.
     private func restarted() throws -> HwpPaginator {
-        if let successor {
-            return successor
+        if let retry {
+            return retry
         }
         try Task.checkCancellation()
         let restarted = HwpPaginator(
@@ -474,8 +494,46 @@ public actor HwpPaginator {
         )
         // 번호 생성은 취소를 보면 걷다 만다 (`HwpParagraphNumbering`).
         try Task.checkCancellation()
-        successor = restarted
+        retry = restarted
         return restarted
+    }
+
+    /// 다시 하던 조판도 끊겼으면 확정한 것만 남기고 버린다 — 잇달아 이으면 취소할 때마다 쪽을 든 조판이 하나씩
+    /// 쌓인다 (PR 리뷰).
+    private func retire(_ attempt: HwpPaginator) async {
+        let confirmed = await attempt.ownConfirmed()
+        guard retry === attempt else { return }
+        earlier = earlier.merged(with: confirmed)
+        retry = nil
+    }
+
+    private func noteProgress(of attempt: HwpPaginator) async {
+        let progress = await attempt.ownProgress
+        earlier.progress = max(earlier.progress, progress)
+    }
+
+    /// 이 조판이 확정한 것.
+    private func ownConfirmed() -> HwpPaginatorConfirmed {
+        settleOutline()
+        return HwpPaginatorConfirmed(
+            pages: cachedPages,
+            // **확정된 쪽까지만** 낸다. 배치 도중 수집된 항목은 `cachedPages.count + 1`
+            // 을 가리키는데 그 쪽은 아직 캐시되지 않았고, 취소되면 끝내 만들어지지
+            // 않는다 — 그대로 내보내면 공개 API가 없는 쪽으로 안내한다.
+            // `filter`가 아니라 `prefix`인 것은 발행분이 최종 목록의 접두여야
+            // `ordinal`이 흔들리지 않기 때문이다 (`HwpDocumentActor`와 같은 술어).
+            outline: Array(outlineCollector.items.prefix { $0.pageNumber <= cachedPages.count }),
+            isOutlineTruncated: outlineCollector.didReachItemLimit,
+            unsupported: collectedUnsupported,
+            progress: ownProgress
+        )
+    }
+
+    /// 끊겼으면 다시 하는 조판까지 합친, 지금까지 확정한 것 — 물을 때마다 앞서 낸 것 이상이다.
+    private func confirmed() async -> HwpPaginatorConfirmed {
+        let confirmed = ownConfirmed().merged(with: earlier)
+        guard let retry else { return confirmed }
+        return await confirmed.merged(with: retry.ownConfirmed())
     }
 
     public func totalPages() async -> Int {
@@ -487,10 +545,11 @@ public actor HwpPaginator {
                 break
             }
         }
-        if isCutShort, let restarted = try? restarted() {
-            return await restarted.totalPages()
+        var count = max(cachedPages.count, earlier.pages.count)
+        while isCutShort, await (try? page(at: count)) != nil {
+            count += 1
         }
-        return max(1, cachedPages.count)
+        return max(1, count)
     }
 
     /// computeNextPage는 내부 suspension(Task.yield 등)에서 actor 재진입이
@@ -512,7 +571,7 @@ public actor HwpPaginator {
     }
 
     public func unsupportedElements() async -> [HwpUnsupportedElement] {
-        await successor?.unsupportedElements() ?? collectedUnsupported
+        await confirmed().unsupported
     }
 
     /// 지금까지 조판이 확정한 개요·책갈피 탐색 목록 (문서 순서, #77).
@@ -527,24 +586,11 @@ public actor HwpPaginator {
     /// 확정 쪽 접두로 잘린 것(`outline()`)은 여기 해당하지 않는다: 그쪽은 조판이
     /// 끝나면 나온다.
     public func outlineIsTruncated() async -> Bool {
-        if let successor {
-            return await successor.outlineIsTruncated()
-        }
-        settleOutline()
-        return outlineCollector.didReachItemLimit
+        await confirmed().isOutlineTruncated
     }
 
     public func outline() async -> [HwpOutlineItem] {
-        if let successor {
-            return await successor.outline()
-        }
-        settleOutline()
-        // **확정된 쪽까지만** 낸다. 배치 도중 수집된 항목은 `cachedPages.count + 1`
-        // 을 가리키는데 그 쪽은 아직 캐시되지 않았고, 취소되면 끝내 만들어지지
-        // 않는다 — 그대로 내보내면 공개 API가 없는 쪽으로 안내한다.
-        // `filter`가 아니라 `prefix`인 것은 발행분이 최종 목록의 접두여야
-        // `ordinal`이 흔들리지 않기 때문이다 (`HwpDocumentActor`와 같은 술어).
-        return Array(outlineCollector.items.prefix { $0.pageNumber <= cachedPages.count })
+        await confirmed().outline
     }
 }
 
@@ -880,6 +926,7 @@ private extension HwpPaginator {
             }
         }
         currentBlocks = kept + plan.newBlocks
+        measuredBodyBottom = (0, nil)
         trailingSpacesBelowLineBox = remapped
         floatingFragmentIndices = fragments
         bandUsedBottom = plan.maxBottom
@@ -2242,11 +2289,25 @@ private extension HwpPaginator {
     /// 전체에 바닥 정렬되고, 진행 보장으로 놓인 미주를 덮는다 (재현: 미주 하단 104.67pt
     /// 위 구분선 92.6pt).
     private func footnoteBodyBottom() -> CGFloat? {
-        currentBlocks.enumerated().compactMap { offset, block -> CGFloat? in
-            guard block.role == .body, !floatingFragmentIndices.contains(offset) else { return nil }
+        func bottom(at index: Int) -> CGFloat? {
+            let block = currentBlocks[index]
+            guard block.role == .body, !floatingFragmentIndices.contains(index) else { return nil }
             return HwpHitTester.paintedObjectBounds(of: block).maxY
-                - (trailingSpacesBelowLineBox[offset] ?? 0)
-        }.max()
+                - (trailingSpacesBelowLineBox[index] ?? 0)
+        }
+        func lower(_ lhs: CGFloat?, _ rhs: CGFloat?) -> CGFloat? {
+            guard let lhs, let rhs else { return lhs ?? rhs }
+            return max(lhs, rhs)
+        }
+        // 끝 블록은 남기지 않는다 — 줄 상자 아래 몫(`trailingSpacesBelowLineBox`)이 붙인 뒤에 적힌다.
+        while measuredBodyBottom.blockCount < currentBlocks.count - 1 {
+            measuredBodyBottom.bottom = lower(
+                measuredBodyBottom.bottom, bottom(at: measuredBodyBottom.blockCount)
+            )
+            measuredBodyBottom.blockCount += 1
+        }
+        guard !currentBlocks.isEmpty else { return nil }
+        return lower(measuredBodyBottom.bottom, bottom(at: currentBlocks.count - 1))
     }
 
     /// 문단에 붙은 구역 정의를 현재 페이지 지오메트리에 반영한다.
@@ -2309,8 +2370,13 @@ private extension HwpPaginator {
         return HwpParagraphFrame(totalHeight: frame.totalHeight, lines: [])
     }
 
-    /// 전체 문단 대비 처리 위치 (0...1 근사) — 프로그레시브 로딩 진행률
+    /// 전체 문단 대비 처리 위치 (0...1 근사) — 프로그레시브 로딩 진행률. 끊긴 조판을 다시 하는 동안에도 되돌아가지
+    /// 않는다.
     public func progressEstimate() -> Double {
+        max(ownProgress, earlier.progress)
+    }
+
+    private var ownProgress: Double {
         let total = sections.reduce(0) { $0 + $1.paragraph.count }
         guard total > 0 else { return 1 }
         let done = sections.prefix(min(nextSectionIndex, sections.count))
@@ -4217,7 +4283,7 @@ private extension HwpPaginator {
         var carry = HwpFloatingTableCarry(
             table: table, frame: frame,
             originX: flowTableOriginX(property, width: frame.outerFrame.width),
-            column: currentColumnFrame, startPageIndex: cachedPages.count,
+            paragraphMargins: currentParagraphMargins, startPageIndex: cachedPages.count,
             paragraphOrdinal: outlinedParagraphCount,
             fragmentLimit: maximumTableSegments
         )
@@ -4802,7 +4868,7 @@ private extension HwpPaginator {
         remaining = remainingAfterCellNotes(
             remaining, rows: rows, fit: &fit, headerRowCount: headerRowCount, notes: notes
         )
-        let fill = HwpTableSplitter.fillSegment(rows: rows, remaining: remaining) { group in
+        let fill = HwpTableSplitter.fillWholeRows(rows: rows, remaining: remaining) { group in
             keepsWhole(group, notes: notes)
         }
         return (fill, HwpTableSplitter.lastRow(of: fill))
@@ -5907,16 +5973,14 @@ private extension HwpPaginator {
     func horizontalReference(
         _ relativeTo: CoreHwp.HwpCommonCtrlHorizontalRelativeTo?
     ) -> (base: CGFloat, extent: CGFloat) {
-        let contentFrame = currentPageGeometry.contentFrame
-        return switch relativeTo {
-        case .paper: (0, currentPageGeometry.pageSize.width)
-        case .page, nil: (contentFrame.minX, contentFrame.width)
-        case .column: (currentColumnFrame.minX, currentColumnFrame.width)
-        case .paragraph: (
-                currentColumnFrame.minX + currentParagraphMargins.left,
-                currentParagraphWidth
-            )
+        if let reference = HwpObjectAnchorGeometry.columnReference(
+            relativeTo, in: currentColumnFrame, paragraphMargins: currentParagraphMargins
+        ) {
+            return reference
         }
+        let contentFrame = currentPageGeometry.contentFrame
+        return relativeTo == .paper
+            ? (0, currentPageGeometry.pageSize.width) : (contentFrame.minX, contentFrame.width)
     }
 
     /// 흐름을 차지하는 표(자리 차지·어울림 — 글자처럼 취급 아님)의 가로 자리 (#254).
@@ -5933,14 +5997,10 @@ private extension HwpPaginator {
     /// 헌법주석 인쇄 666·667쪽 표(바깥 여백 2.83pt)가 한글에서 96.48pt인 것도 이 여백이다
     /// (#161에서 남은 차이). 쪽·단을 넘긴 조각은 그 단에서 다시 잰다.
     func flowTableOriginX(_ property: CoreHwp.HwpCommonCtrlProperty, width: CGFloat) -> CGFloat {
-        let info = property.propertyInfo
-        let margins = HwpObjectAnchorGeometry.OuterMargins(property)
-        let reference = horizontalReference(info.horizontalRelativeTo)
-        let offset = HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.horizontalOffset))
-        return HwpObjectAnchorGeometry.aligned(
-            base: reference.base, extent: reference.extent,
-            size: width + margins.horizontal, alignment: info.horizontalAlignment
-        ) + margins.left + offset
+        HwpObjectAnchorGeometry.tableOriginX(
+            property, width: width,
+            reference: horizontalReference(property.propertyInfo.horizontalRelativeTo)
+        )
     }
 
     /// 가로 자리를 앵커 규칙(`flowTableOriginX`)으로 잡는 흐름 표인가 — 글자처럼 취급이 아니고
@@ -6331,7 +6391,7 @@ private extension HwpPaginator {
         keepsGroup: (ArraySlice<HwpTableRowFrame>) -> Bool = { _ in false }
     ) -> CGFloat {
         var maxRow = -1
-        let trial = HwpTableSplitter.fillSegment(
+        let trial = HwpTableSplitter.fillWholeRows(
             rows: remainingRows, remaining: remaining
         ) { group in
             guard keepsGroup(group) else { return false }
@@ -6561,6 +6621,7 @@ private extension HwpPaginator {
             memoPanel: memoPanel
         )
         currentBlocks = []
+        measuredBodyBottom = (0, nil)
         trailingSpacesBelowLineBox = [:]
         floatingFragmentIndices = []
         // 페이지가 넘어가면 이전 페이지 문단의 줄 앵커 좌표는 무효다.

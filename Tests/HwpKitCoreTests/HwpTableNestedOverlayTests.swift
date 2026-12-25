@@ -263,6 +263,53 @@ import XCTest
             }
         }
 
+        /// 셀 단위 표의 단보다 큰 행을 강제로 자를 때도 겹쳐 놓는 표는 앵커 문단과 함께 움직인다 — 표만 다음 조각으로
+        /// 가면 앵커와 떨어진다 (PR 리뷰). 앵커가 칸의 첫 문단이면 옮길 자리가 없어 종전대로 둔다.
+        func testForcedCutKeepsTheOverlayWithItsAnchorParagraph() throws {
+            var nested = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [2000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                ),
+                treatAsChar: false, verticalOffset: 2000, textWrap: .inFrontOfText,
+                margins: [300, 300, 400, 500]
+            )
+            nested.commonCtrlProperty.propertyInfo.restrictInPage = true
+            var anchor = try HwpSynthetic.textParagraph("앵커")
+            anchor.ctrlHeaderArray = [.table(nested)]
+            // 문단은 16pt씩, 앵커 앞에 `leading`개 (자르는 자리에 걸친 한 줄 문단은 위에 남는다). 표는 앵커 상단에서 24pt 아래 20pt, 아래 여백 5pt까지다.
+            for (leading, cut, kept) in [
+                (3, CGFloat(60), 3), (3, 70, 3), (3, 90, 3), (3, 98, 7), (0, 20, 2), (0, 30, 2),
+            ] {
+                let table = HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: [20000],
+                    cellParagraphs: [[(try TablePageBreakSupport.lines("앞", leading)) + [anchor]
+                            + (try TablePageBreakSupport.lines("뒤", 6))]]
+                )
+                let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                    table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+                ).get().rows
+                let fill = HwpTableSplitter.fillSegment(rows: rows[...], remaining: cut)
+                let top = try XCTUnwrap(fill.segment.first?.cells.first)
+                let bottom = try XCTUnwrap(fill.replacement?.cells.first)
+                let note = "앞 문단 \(leading)개, \(cut)pt"
+                expect(top.paragraphs.count).to(equal(kept), description: note)
+                expect(bottom.paragraphs.count).to(equal(leading + 7 - kept), description: note)
+                expect(top.nestedTables.count + bottom.nestedTables.count)
+                    .to(equal(1), description: note)
+                guard leading > 0 else { continue }
+                expect(top.nestedTables.count).to(equal(kept > leading ? 1 : 0), description: note)
+                expect(fill.segment[0].rowFrame.maxY)
+                    .to(beCloseTo(bottom.cellFrame.minY, within: 0.01), description: note)
+                if let moved = bottom.nestedTables.first {
+                    expect(moved.rect.minY - bottom.paragraphs[0].rect.minY)
+                        .to(beCloseTo(24, within: 0.01), description: note)
+                    expect(bottom.paragraphs[0].rect.minY)
+                        .to(beCloseTo(bottom.cellFrame.minY, within: 0.01), description: note)
+                }
+            }
+        }
+
         /// 이어지는 행을 내용만큼 늘릴 때도 칸 높이 상한을 지킨다 — 겹친 표의 세로 오프셋이 조작된 작은 문서가
         /// 빈 쪽 수천 장이 된다.
         func testContinuationKeepsTheCellHeightLimit() throws {

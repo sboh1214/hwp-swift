@@ -231,6 +231,45 @@ import XCTest
             }
         }
 
+        /// 제 각주 때문에 빈 쪽에도 통째로 안 들어가는 묶음은 병합 칸까지 함께 가른다 (PR 리뷰) — 첫 행만 담고 병합
+        /// 칸을 통째로 그리면 각주를 덮고 아래 조각이 없다. 가른 행의 각주도 비워 둔 자리 안에 놓인다. 셀 단위 나눔이라
+        /// 행은 자르지 않는다.
+        func testGroupPushedOutByItsNotesIsCutWithItsSpan() async throws {
+            for (columns, notedRow) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+                for lineCount in stride(from: 1, through: 24, by: 1) {
+                    var host = try Self.host(
+                        rowCount: 3, spans: [(1, 0)], wrap: .topAndBottom, heights: [7000, 7000, 2000]
+                    )
+                    guard case var .table(table)? = host.ctrlHeaderArray?.first else {
+                        return fail("표 컨트롤이 없다")
+                    }
+                    let index = try XCTUnwrap(table.cellArray.firstIndex {
+                        $0.header.cellProperty?.rowAddress == UInt16(notedRow)
+                    })
+                    table.cellArray[index].paragraphArray[0] = try Support.noted(
+                        table.cellArray[index].paragraphArray[0], lineCount: lineCount
+                    )
+                    let texts = table.cellArray.flatMap(\.paragraphArray).count
+                    host.ctrlHeaderArray = [.table(table)]
+                    let pages = try await Support.pages(columns: columns, bodyParagraphs: [host])
+                    let label = "\(columns)단, \(notedRow)행의 각주 \(lineCount)줄"
+                    for page in pages {
+                        let noteTop = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity
+                        for table in Support.tables(on: page) {
+                            Self.expectCellsInside(table.table, label)
+                            expect(table.frame.maxY)
+                                .to(beLessThanOrEqualTo(noteTop + 0.01), description: label)
+                        }
+                    }
+                    expect(pages.flatMap { Support.cellTexts(on: $0) }.count)
+                        .to(equal(texts), description: label)
+                    let heights = pages.flatMap { Support.tables(on: $0) }.flatMap(\.table.rows)
+                        .map { $0.rowFrame.height.rounded() }
+                    expect(heights).to(equal([70, 70, 20]), description: label)
+                }
+            }
+        }
+
         /// 묶음이 들어가는지와 조각을 채우는 것은 같은 여유로 본다 — 들어간다고 보고 첫 행만 담으면 병합 칸이
         /// 조각 밖으로 나간다.
         func testGroupThatFitsWithinRoundingIsPlacedWhole() throws {

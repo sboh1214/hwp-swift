@@ -304,8 +304,12 @@ enum HwpTableSplitter {
                 }
             }
         }
-        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY }
-        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY }
+        // 겹쳐 그리는 표는 앵커 문단이 아래로 가면 함께 간다 (`lineAlignedCut`이 그 문단 위로 절단선을 올린다).
+        func staysAbove(_ nested: HwpNestedTableFrame) -> Bool {
+            nested.rect.minY < cutY && !(nested.isOverlay && nested.anchorTop >= cutY - 0.5)
+        }
+        let topNested = cell.nestedTables.filter(staysAbove)
+        let bottomNested = cell.nestedTables.filter { !staysAbove($0) }
         let objects = partitionedObjects(
             of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
         )
@@ -592,6 +596,14 @@ extension HwpTableSplitter {
                 return (paragraph.rect, lineAdvances(of: paragraph))
             }
         }
+        // 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — 표가 절단선에 걸치거나 그 아래면 앵커 문단 위에서 자른다.
+        // 앵커가 칸의 첫 문단이면 위에 남길 것이 없어 그대로 둔다. 아래 앵커부터 보아, 서로 걸친 표들이 한 번에
+        // 올라간다.
+        let overlays = row.cells.flatMap { cell -> [(top: CGFloat, bottom: CGFloat)] in
+            guard let first = cell.paragraphList.first?.rect.minY else { return [] }
+            return cell.nestedTables.filter { $0.isOverlay && $0.anchorTop > first + 0.5 }
+                .map { ($0.anchorTop, $0.contentBottom) }
+        }.sorted { $0.top > $1.top }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
         // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
@@ -600,6 +612,12 @@ extension HwpTableSplitter {
             guard passes < Self.maxAlignmentPasses else { return cutY }
             passes += 1
             changed = false
+            for overlay in overlays
+                where overlay.top < aligned - 0.5 && overlay.bottom > aligned + 0.5
+            {
+                aligned = overlay.top
+                changed = true
+            }
             for candidates in cellCandidates {
                 for (rect, advances) in candidates {
                     guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5 else { continue }

@@ -33,6 +33,35 @@ enum HwpObjectAnchorGeometry {
         }
     }
 
+    /// 단·문단 기준(표 70 `horzRelTo`)의 기준 좌표와 여유 폭 — 놓이는 단마다 다르다. 종이·쪽 기준이면 nil이다.
+    static func columnReference(
+        _ relativeTo: CoreHwp.HwpCommonCtrlHorizontalRelativeTo?, in column: CGRect,
+        paragraphMargins: (left: CGFloat, right: CGFloat)
+    ) -> (base: CGFloat, extent: CGFloat)? {
+        switch relativeTo {
+        case .column: (column.minX, column.width)
+        case .paragraph: (
+                column.minX + paragraphMargins.left,
+                max(1, column.width - paragraphMargins.left - paragraphMargins.right)
+            )
+        case .paper, .page, nil: nil
+        }
+    }
+
+    /// 글자처럼 취급이 아닌 표의 가로 자리 — 바깥 여백까지의 상자를 `reference`에 정렬하고 왼쪽 여백과 오프셋만큼
+    /// 옮긴다. 근거는 `HwpPaginator.flowTableOriginX`.
+    static func tableOriginX(
+        _ property: CoreHwp.HwpCommonCtrlProperty, width: CGFloat,
+        reference: (base: CGFloat, extent: CGFloat)
+    ) -> CGFloat {
+        let margins = OuterMargins(property)
+        return aligned(
+            base: reference.base, extent: reference.extent,
+            size: width + margins.horizontal,
+            alignment: property.propertyInfo.horizontalAlignment
+        ) + margins.left + HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.horizontalOffset))
+    }
+
     /// 글자처럼 취급되는 개체의 줄 앵커 좌표 — 문단 rect 원점 기준.
     ///
     /// 세로는 줄 상자 모델(#178·#180)을 따른다: `line.origin.y`는 그 줄 **상자 상단**(문단

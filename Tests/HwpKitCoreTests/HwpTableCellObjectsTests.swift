@@ -1,0 +1,93 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽마다 다시 가르는 칸의 개체(`HwpTableCellObjects`) — 남은 것을 한데 보고 넘겨도(`HwpTableCellObjectExtent`)
+    /// 하나씩 본 것과 같은 조각에 간다.
+    final class HwpTableCellObjectsTests: XCTestCase {
+        /// 20pt 문단 `count`개와 문단마다 붙은 그림을 담은 한 칸 행. `top`은 `index`번째 문단의 그림이 그려진 자리다.
+        private func row(
+            count: Int, placement: HwpTableCellContentPlacement = .init(),
+            top: (Int) -> CGFloat
+        ) throws -> HwpTableRowFrame {
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [1000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("줄")]]]
+            )
+            let laidOut = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let cell = try XCTUnwrap(laidOut.rows.first?.cells.first)
+            let line = try XCTUnwrap(cell.paragraphs.first)
+            let frame = CGRect(x: 0, y: 0, width: 200, height: CGFloat(count) * 20)
+            return HwpTableRowFrame(rowFrame: frame, cells: [HwpTableCellFrame(
+                cellFrame: frame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                paragraphs: (0 ..< count).map { index in
+                    HwpLaidOutParagraph(
+                        attributedString: line.attributedString, frame: line.frame,
+                        rect: line.rect.offsetBy(dx: 0, dy: CGFloat(index) * 20),
+                        paragraphId: UInt32(index), heightIsMeasured: true
+                    )
+                },
+                borders: cell.borders, fillColor: nil,
+                images: (0 ..< count).map { index in
+                    HwpCellImage(
+                        rect: CGRect(x: 0, y: top(index), width: 5, height: 5), binItemId: 1,
+                        style: nil, sourceOrder: index, controlInstanceId: UInt32(index),
+                        paragraphId: UInt32(index)
+                    )
+                }
+            ).withContentPlacement(placement)])
+        }
+
+        /// `row`를 `remaining`씩 끝까지 가른 조각들의 그림 번호.
+        private func imagesByFragment(
+            _ row: HwpTableRowFrame, remaining: CGFloat
+        ) throws -> [[UInt32]] {
+            var row = row
+            var fragments: [[UInt32]] = []
+            while true {
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: [row][...], remaining: remaining)
+                )
+                let images = fill.segment[0].cells[0].images
+                // 조각에 든 그림은 그 조각의 행 안에 그려진다.
+                expect(images.allSatisfy {
+                    $0.rect.minY >= fill.segment[0].rowFrame.minY - 0.5
+                        && $0.rect.maxY <= fill.segment[0].rowFrame.maxY + 0.5
+                }) == true
+                fragments.append(images.map(\.controlInstanceId))
+                guard let rest = fill.replacements.first else { return fragments }
+                row = rest
+            }
+        }
+
+        /// 떠 있는 그림이 문단 순서와 다르게 그려져 있어도 저마다 그려진 자리의 조각에 한 번씩 실린다.
+        func testObjectsDrawnOutOfOrderGoWithTheirPlace() throws {
+            let inOrder = try imagesByFragment(
+                try row(count: 12) { CGFloat($0) * 20 + 1 }, remaining: 50
+            )
+            expect(inOrder) == [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]]
+            let reversed = try imagesByFragment(
+                try row(count: 12) { CGFloat(11 - $0) * 20 + 1 }, remaining: 50
+            )
+            expect(reversed) == [[10, 11], [8, 9], [6, 7], [4, 5], [2, 3], [0, 1]]
+        }
+
+        /// 줄 안 그림은 그려진 자리가 아니라 제 줄을 따라간다 — 조각을 거듭 갈라도 줄 번호가 이어진다.
+        func testLineObjectsFollowTheirLinesAcrossFragments() throws {
+            var placement = HwpTableCellContentPlacement()
+            for index in 0 ..< 12 {
+                placement.lineObjects[index] = .init(paragraph: index, line: 0)
+            }
+            let fragments = try imagesByFragment(
+                try row(count: 12, placement: placement) { CGFloat($0) * 20 + 1 }, remaining: 50
+            )
+            expect(fragments) == [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]]
+        }
+    }
+#endif

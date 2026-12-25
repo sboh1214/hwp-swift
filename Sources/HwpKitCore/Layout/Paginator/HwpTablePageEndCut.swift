@@ -48,13 +48,18 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
         )
     }
 
+    /// 이 조각의 줄이 나누기 전 칸에서 놓인 자리 (`linePosition(of:)`의 역).
+    func undroppedPosition(_ position: LinePosition) -> LinePosition {
+        LinePosition(
+            paragraph: dropped.paragraph + position.paragraph,
+            line: position.paragraph == 0 ? dropped.line + position.line : position.line
+        )
+    }
+
     /// 앞 문단 `paragraphs`개와 그 다음 문단의 앞줄 `lines`개를 다른 조각에 두고 온 조각의 자리.
     func dropping(paragraphs: Int, lines: Int) -> HwpTableCellContentPlacement {
         var copy = self
-        copy.dropped = LinePosition(
-            paragraph: dropped.paragraph + paragraphs,
-            line: paragraphs == 0 ? dropped.line + lines : lines
-        )
+        copy.dropped = undroppedPosition(LinePosition(paragraph: paragraphs, line: lines))
         return copy
     }
 
@@ -174,6 +179,23 @@ extension HwpTableSplitter {
         fillToPageEnd(rows: rows, remaining: remaining)
             ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
             ?? fillSegment(rows: rows, remaining: remaining)
+    }
+
+    /// '셀 단위로 나눔' 표의 조각 — 행을 자르지 않고 담는다 (`fillSegment`). 옮길 자리가 없어 가운데에서 끝내는 병합
+    /// 묶음은 들어가는 마지막 행 경계에서 병합 칸만 가른다: 조각 밖으로 뻗은 몫은 각주나 쪽 밖을 덮고 다음 조각에서
+    /// 사라진다. 한글은 묶음을 통째로 두어 쪽 밖으로 넘친다 (12.30 실측).
+    static func fillWholeRows(
+        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat,
+        keepsGroup: (ArraySlice<HwpTableRowFrame>) -> Bool
+    ) -> SegmentFill {
+        let fill = fillSegment(rows: rows, remaining: remaining, keepsGroup: keepsGroup)
+        guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY,
+              extent(of: fill.segment) > bottom + edgeTolerance
+        else { return fill }
+        let whole = rows.prefix { fits($0.rowFrame.maxY - top, in: remaining) }
+        return forcedPageEndFill(
+            rows: rows, remaining: whole.last.map { $0.rowFrame.maxY - top } ?? remaining
+        )
     }
 
     /// 행들이 차지하는 바닥 — 뒤 행까지 뻗은 병합 칸을 함께 센다.

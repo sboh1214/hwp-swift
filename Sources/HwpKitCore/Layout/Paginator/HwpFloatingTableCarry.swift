@@ -7,8 +7,9 @@ import Foundation
 /// 한글 12.30 실측(2026-12-25)의 규칙:
 ///
 /// - 나눔이 있는 표(표 76 bits 0-1)는 앵커 자리에서 시작해 본문 하단(그 쪽 각주 영역 상단)에서 아래
-///   바깥 여백을 뺀 자리까지 채우고, 나머지는 다음 단·쪽 본문 상단 + 위 바깥 여백에서 같은 가로
-///   자리로 잇는다. 세로 오프셋은 첫 조각에만 든다. 제목 줄 반복도 조각마다 든다.
+///   바깥 여백을 뺀 자리까지 채우고, 나머지는 다음 단·쪽 본문 상단 + 위 바깥 여백에서 잇는다. 가로 자리는
+///   단·문단 기준이면 그 단에서 다시 정렬하고 종이·쪽 기준이면 그대로다. 세로 오프셋은 첫 조각에만 든다. 제목
+///   줄 반복도 조각마다 든다.
 /// - 나눔이 없고 쪽 영역 안으로 제한된 표는 통째로 다음 단·쪽 본문 상단으로 간다 (빈 쪽보다 커도 같다 —
 ///   거기서 넘친다).
 /// - 본문 흐름은 어느 쪽이든 표를 못 본 듯 앵커 줄에서 이어진다. 글이 먼저 끝나거나 쪽 나누기·새
@@ -36,10 +37,11 @@ struct HwpFloatingTableCarry {
     /// 세로 기준이 쪽인 표인가 — 조각마다 다음 **쪽**으로 가고 가로 자리는 첫 조각 그대로다. 세로 기준이
     /// 문단이면 남은 단부터 잇는다.
     let isPageAnchored: Bool
-    /// 단 왼쪽에서 표까지의 거리 — 가로 기준이 단·문단인 표. 종이·쪽 기준이면 nil이고 `originX`를 쓴다:
-    /// 다음 단의 조각도 같은 자리라 앞 조각에 겹쳐 그려지는데, 한글이 그렇게 그린다.
-    private let columnOffsetX: CGFloat?
+    /// 첫 조각의 가로 자리 — 종이·쪽 기준인 표는 조각마다 이 자리다: 다음 단의 조각도 앞 조각에 겹쳐 그려지는데,
+    /// 한글이 그렇게 그린다. 단·문단 기준이면 옮겨 간 단의 폭에서 정렬을 다시 잰다 (`fragmentX`).
     private let originX: CGFloat
+    /// 앵커 문단의 왼쪽·오른쪽 여백 — 문단 기준의 폭에서 뺀다.
+    private let paragraphMargins: (left: CGFloat, right: CGFloat)
     private var rows: ArraySlice<HwpTableRowFrame>
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
     private var unplacedHeaderRows: Int
@@ -54,7 +56,7 @@ struct HwpFloatingTableCarry {
         table: CoreHwp.HwpTable,
         frame: HwpTableFrame,
         originX: CGFloat,
-        column: CGRect,
+        paragraphMargins: (left: CGFloat, right: CGFloat) = (0, 0),
         startPageIndex: Int,
         paragraphOrdinal: Int = 0,
         fragmentLimit: Int
@@ -64,14 +66,11 @@ struct HwpFloatingTableCarry {
         self.startPageIndex = startPageIndex
         self.paragraphOrdinal = paragraphOrdinal
         self.originX = originX
+        self.paragraphMargins = paragraphMargins
         original = frame
         rows = frame.rows[...]
         margins = Self.margins(of: table)
         isPageAnchored = table.commonCtrlProperty.propertyInfo.verticalRelativeTo == .page
-        columnOffsetX = switch table.commonCtrlProperty.propertyInfo.horizontalRelativeTo {
-        case .column, .paragraph: isPageAnchored ? nil : originX - column.minX
-        case .paper, .page, nil: nil
-        }
         repeatedRows = Array(
             frame.rows.prefix(HwpTableSplitter.repeatingHeaderRowCount(of: table))
         )
@@ -146,9 +145,7 @@ struct HwpFloatingTableCarry {
         let property = table.commonCtrlProperty
         return AnyHwpBlock(
             frame: CGRect(
-                origin: CGPoint(
-                    x: columnOffsetX.map { column.minX + $0 } ?? originX, y: top + taken.topMargin
-                ),
+                origin: CGPoint(x: fragmentX(in: column), y: top + taken.topMargin),
                 size: segment.outerFrame.size
             ),
             kind: .table,
@@ -156,6 +153,19 @@ struct HwpFloatingTableCarry {
             source: HwpBlockSource(controlInstanceId: property.instanceId),
             paintPlane: property.propertyInfo.textWrap == .behindText ? .behind : .front,
             zOrder: property.zOrder
+        )
+    }
+
+    /// `column`에 놓는 조각의 가로 자리. 한글은 폭이 다른 단으로 가면 왼쪽·가운데·오른쪽 정렬을 그 단에서 다시
+    /// 잰다 (12.30 실측 2026-12-26).
+    private func fragmentX(in column: CGRect) -> CGFloat {
+        let property = table.commonCtrlProperty
+        guard !isPageAnchored, let reference = HwpObjectAnchorGeometry.columnReference(
+            property.propertyInfo.horizontalRelativeTo, in: column,
+            paragraphMargins: paragraphMargins
+        ) else { return originX }
+        return HwpObjectAnchorGeometry.tableOriginX(
+            property, width: original.outerFrame.width, reference: reference
         )
     }
 
@@ -228,14 +238,9 @@ struct HwpFloatingTableCarry {
                 rows, headerRowCount: unplacedHeaderRows, limit: room
             ) != nil
             guard isWhole || forced else { return nil }
-            let fill = HwpTableSplitter.fillSegment(
+            return HwpTableSplitter.fillWholeRows(
                 rows: rows, remaining: room, keepsGroup: { _ in true }
             )
-            // 옮길 자리가 없는 묶음은 병합 칸까지 함께 가른다 — 조각 밖으로 나간 몫은 그려지지 않는다.
-            // 한글은 통째로 두어 쪽 밖으로 넘친다 (12.30 실측).
-            let bottom = fill.segment.last?.rowFrame.maxY ?? 0
-            return isWhole || HwpTableSplitter.extent(of: fill.segment) <= bottom + 0.5
-                ? fill : HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: room)
         }
     }
 }

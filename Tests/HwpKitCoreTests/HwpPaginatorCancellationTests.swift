@@ -101,7 +101,88 @@ import XCTest
             }
         }
 
+        /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
+        /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
+        func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {
+            let (paginator, setup) = try await Self.paginatorCutInsideATable()
+            let reported = await paginator.outline().map(\.title)
+            let progress = await paginator.progressEstimate()
+            expect(reported) == ["앞 0", "앞 1"]
+            // 다시 하는 조판이 첫 문단의 각주를 재는 동안 또 끊는다 — 낸 것이 아직 없다.
+            try await Self.cancelLayout(of: paginator, after: setup / 4)
+            let resumed = await paginator.outline().map(\.title)
+            expect(Array(resumed.prefix(reported.count))) == reported
+            let resumedProgress = await paginator.progressEstimate()
+            expect(resumedProgress) >= progress
+            _ = await paginator.totalPages()
+            let finished = await paginator.outline().map(\.title)
+            expect(finished) == ["앞 0", "앞 1", "뒤"]
+            let finishedProgress = await paginator.progressEstimate()
+            expect(finishedProgress) == 1
+        }
+
+        /// 다시 하던 조판까지 거듭 끊겨도 조판은 하나만 더 든다 (PR 리뷰) — 끊길 때마다 이으면 문서 하나에 쪽을 든
+        /// 조판이 취소 수만큼 쌓인다.
+        func testRepeatedCancellationKeepsOneRestartedLayout() async throws {
+            let (paginator, setup) = try await Self.paginatorCutInsideATable()
+            for round in 0 ..< 2 {
+                try await Self.cancelLayout(of: paginator, after: setup * 4 / 3)
+                let nested = await paginator.retry?.retry
+                expect(nested).to(beNil(), description: "\(round)")
+            }
+            let last = await paginator.totalPages() - 1
+            let isCut = await paginator.retry?.isCutShort
+            expect(isCut) == false
+            let nested = await paginator.retry?.retry
+            expect(nested).to(beNil())
+            let page = try await paginator.page(at: last)
+            expect(page.map { TablePageBreakSupport.cellTexts(on: $0) }) == ["행 0"]
+        }
+
         // MARK: 헬퍼
+
+        /// 여러 쪽을 넘기는 각주, 책갈피가 있는 두 쪽, 각주가 끝나야 들어가는 표, 책갈피 하나가 차례로 있는 문서를
+        /// 조판하다가 표의 자리를 찾는 동안 끊은 paginator와, 책갈피까지 놓는 데 걸린 시간.
+        private static func paginatorCutInsideATable() async throws -> (HwpPaginator, Duration) {
+            typealias Support = TablePageBreakSupport
+            func marked(
+                _ name: String, _ paragraph: CoreHwp.HwpParagraph
+            ) -> CoreHwp.HwpParagraph {
+                var paragraph = paragraph
+                paragraph.ctrlHeaderArray = [HwpSynthetic.bookmarkControl(name)]
+                return paragraph
+            }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [
+                    try Support.noted(HwpSynthetic.textParagraph("각주"), lineCount: 2000),
+                    marked("앞 0", try HwpSynthetic.pageBreakParagraph("앞 0")),
+                    marked("앞 1", try HwpSynthetic.pageBreakParagraph("앞 1")),
+                    try HwpSynthetic.pageBreakParagraph("새 쪽"),
+                    try Support.host(
+                        rowHeights: [12000], cells: [Support.lines("행", 1)], pageBreakProperty: 0
+                    ),
+                    marked("뒤", try HwpSynthetic.textParagraph("뒤")),
+                ]
+            )
+            let clock = ContinuousClock()
+            let start = clock.now
+            _ = try await paginator.page(at: 2)
+            let setup = clock.now - start
+            try await cancelLayout(of: paginator, after: setup / 3)
+            let isCut = await paginator.isCutShort
+            expect(isCut) == true
+            return (paginator, setup)
+        }
+
+        /// 문서 끝까지 조판하다가 `delay` 뒤에 취소한다.
+        private static func cancelLayout(
+            of paginator: HwpPaginator, after delay: Duration
+        ) async throws {
+            let task = Task { try await paginator.page(at: 100_000) }
+            try await Task.sleep(for: delay)
+            task.cancel()
+            _ = try? await task.value
+        }
 
         private let linesPerPage = 34
 
