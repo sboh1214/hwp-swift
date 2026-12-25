@@ -15,18 +15,31 @@ struct HwpxManifest {
         /// spine에 실린 이 항목이 본문 구역일 수 있는가 — XML이 아니라고
         /// **선언한** 항목만 아니라고 답한다. 구역은 정의상 XML(`hs:sec`)이다.
         ///
+        /// 관례 이름(`Contents/section{N}.xml`)은 형식과 무관하게 구역이다. 그
+        /// 이름의 엔트리는 여기서 빼도 아카이브 폴백(`HwpxDocumentAssembler`)이
+        /// spine 본문 **뒤에** 되살리므로, 빼면 문서 순서만 뒤집힌다.
+        ///
         /// 형식을 적지 않은 항목은 구역으로 둔다: 거르면 유효한 구역이 조용히
-        /// 사라지지만, 두면 틀렸을 때 구역 파싱 실패로 드러난다. 형식 이름은
-        /// 대소문자를 가리지 않고(RFC 2045), `application/xml`·`text/xml`·`…+xml`
-        /// 뒤에 `;charset=…` 매개변수가 붙을 수 있어 등식으로 견주지 않는다.
+        /// 사라지지만, 두면 틀렸을 때 구역 파싱 실패로 드러난다. 매개변수
+        /// (`;charset=…`)와 대소문자는 형식을 가르지 않는다(RFC 2045). XML 형식은
+        /// RFC 7303의 이름으로 견준다 — 부분 문자열 `xml`은 OOXML 형식
+        /// (`…openxmlformats…`)에도 들어 있다.
         var canBeSection: Bool {
-            mediaType.isEmpty || mediaType.lowercased().contains("xml")
+            guard HwpxContainer.sectionIndex(of: href) == nil else {
+                return true
+            }
+            let type = mediaType.prefix { $0 != ";" }
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return type.isEmpty || type == "application/xml" || type == "text/xml"
+                || type.hasSuffix("+xml")
         }
     }
 
     let items: [Item]
     /// spine 순서로 나열한 구역 엔트리 이름 — 헤더와 XML이 아닌 항목(스크립트)을
-    /// 뺀 나머지다. 이름은 관례(`Contents/section{N}.xml`)를 따르지 않을 수 있다.
+    /// 뺀 나머지다(`Item.canBeSection`). 이름은 관례(`Contents/section{N}.xml`)를
+    /// 따르지 않을 수 있다.
     let sectionHrefs: [String]
     /// 이 패키지 문서가 실제로 읽힌 엔트리 이름 — container.xml이 관례
     /// 경로가 아닌 rootfile을 지목할 수 있으므로 진단은 이것을 가리켜야 한다.
@@ -99,17 +112,22 @@ struct HwpxManifest {
         // media-type `application/x-javascript ;charset=utf-16`). 구역으로 받으면
         // 기본 로드는 문서 전체가 실패하고, 부분 복구는 손상 구역 둘을 문서 끝에
         // 빈 쪽으로 붙인다. 이름이 아니라 선언된 형식으로 거른다(`canBeSection`).
+        //
+        // 판정은 항목마다 한 번만 한다 — 같은 항목을 여러 itemref가 가리킬 수 있어
+        // itemref마다 형식 문자열을 훑으면 조작 문서에서 비용이 곱으로 는다.
         let headerHref = itemById["header"]?.href ?? HwpxContainer.EntryName.header
+        let sectionHrefById = itemById
+            .filter { $0.value.href != headerHref && $0.value.canBeSection }
+            .mapValues(\.href)
         var sectionHrefs: [String] = []
         if let spine = Self.opfChild(root, "spine") {
             for itemref in Self.opfChildren(spine, "itemref") {
                 guard let idref = itemref.attribute("idref"),
-                      let item = itemById[idref],
-                      item.href != headerHref, item.canBeSection
+                      let href = sectionHrefById[idref]
                 else {
                     continue
                 }
-                sectionHrefs.append(item.href)
+                sectionHrefs.append(href)
             }
         }
 

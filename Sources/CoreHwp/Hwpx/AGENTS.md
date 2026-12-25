@@ -59,7 +59,9 @@ HWPX(OCF ZIP + OWPML XML, KS X 6101)를 **기존 `Hwp*` 모델로 변환 파싱*
   일부는 문서 스크립트(`Scripts/*.js`, media-type `application/x-javascript
   ;charset=utf-16`)도 싣는다. `HwpxManifest.sectionHrefs`는 헤더와 **XML이 아니라고
   선언한** 항목만 뺀다 — 이름 관례로 거르면 관례 밖 경로의 유효한 구역이 조용히
-  사라진다. 형식을 적지 않은 항목은 거르지 않는다 (가드: `HwpxSpineResolutionTests`).
+  사라진다. 형식을 적지 않은 항목과 **관례 이름(`Contents/section{N}.xml`)의 항목은
+  거르지 않는다** — 관례 이름은 빼도 아카이브 폴백이 spine 본문 뒤에 되살려 문서 순서만
+  뒤집힌다 (가드: `HwpxSpineResolutionTests`).
 - 집계 예산은 `HwpxByteBudget` — `StreamReader`의 aggregate와 같은 역할.
 
 ## 1차 범위 밖 (미해석 강등 — 진단으로 보고됨)

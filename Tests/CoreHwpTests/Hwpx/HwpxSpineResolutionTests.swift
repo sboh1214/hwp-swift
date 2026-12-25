@@ -34,7 +34,9 @@ final class HwpxSpineResolutionTests: XCTestCase {
             )
     }
 
-    private func archive(manifest: String, sectionEntry: String) throws -> Data {
+    private func archive(
+        manifest: String, sectionEntry: String, extra: [ZipBuilder.Entry] = []
+    ) throws -> Data {
         // 스크립트 본문은 BOM 없는 UTF-16LE다 — XML로 읽으면 반드시 실패한다.
         let script = try XCTUnwrap(
             "var Documents = XHwpDocuments;".data(using: .utf16LittleEndian)
@@ -56,7 +58,7 @@ final class HwpxSpineResolutionTests: XCTestCase {
             ),
             .init(name: "Scripts/headerScripts.js", content: script, method: 8),
             .init(name: "Scripts/sourceScripts.js", content: script, method: 8),
-        ]
+        ] + extra
         return builder.build()
     }
 
@@ -94,6 +96,55 @@ final class HwpxSpineResolutionTests: XCTestCase {
         }
     }
 
+    /// 관례 이름의 구역은 형식이 잘못 적혀 있어도 **spine 자리에** 남는다 — 빼면
+    /// 아카이브 폴백이 뒤에 되살려 문서 순서가 뒤집힌다. 두 구역의 본문 길이를
+    /// 갈라 순서를 관측한다.
+    func testMislabeledConventionalSectionKeepsItsSpinePosition() throws {
+        let mislabeled = sectionItem
+            .replacingOccurrences(of: "application/xml", with: "text/plain")
+        let secondItem = sectionItem.replacingOccurrences(of: "section0", with: "section1")
+        let manifest = HwpxArchiveFixture.manifestXML
+            .replacingOccurrences(of: sectionItem, with: mislabeled + secondItem)
+            .replacingOccurrences(
+                of: "<opf:itemref idref=\"section0\"/>",
+                with: "<opf:itemref idref=\"section0\"/><opf:itemref idref=\"section1\"/>"
+            )
+        let second = HwpxArchiveFixture.sectionXML
+            .replacingOccurrences(of: "HWPX 본문", with: "둘째 구역")
+        let data = try archive(
+            manifest: manifest,
+            sectionEntry: "Contents/section0.xml",
+            extra: [
+                .init(name: "Contents/section1.xml", content: Data(second.utf8), method: 8),
+            ]
+        )
+
+        for options in [HwpLoadOptions.default, .viewer] {
+            let hwp = try HwpFile(fromData: data, options: options)
+
+            expect(hwp.sectionArray.compactMap(\.parseFailure)).to(beEmpty())
+            expect(hwp.sectionArray.map { $0.paragraph[0].paraText?.wcharCount }) == [24, 22]
+        }
+    }
+
+    /// 같은 id가 둘이면 **첫 항목**이 이긴다 — 형식 판정도 그 항목의 것이다.
+    func testFirstItemWinsWhenAScriptAndASectionShareAnId() throws {
+        let duplicate = "<opf:item id=\"section0\" href=\"Scripts/a.js\" "
+            + "media-type=\"text/javascript\"/>"
+        func sectionHrefs(_ items: String) throws -> [String] {
+            let manifest = HwpxArchiveFixture.manifestXML
+                .replacingOccurrences(of: sectionItem, with: items)
+            return try HwpxManifest.parse(
+                Data(manifest.utf8), entry: HwpxContainer.EntryName.manifest
+            ).sectionHrefs
+        }
+
+        let sectionFirst = try sectionHrefs(sectionItem + duplicate)
+        expect(sectionFirst) == ["Contents/section0.xml"]
+        let scriptFirst = try sectionHrefs(duplicate + sectionItem)
+        expect(scriptFirst).to(beEmpty())
+    }
+
     /// 거르는 기준은 "XML이 아니라고 **선언한** 항목"이다 — 형식을 적지 않았거나
     /// 표기가 다른 XML 형식을 거르면 유효한 구역이 조용히 사라진다.
     func testOnlyItemsDeclaredAsNonXMLAreExcluded() throws {
@@ -109,14 +160,18 @@ final class HwpxSpineResolutionTests: XCTestCase {
 
         for mediaType in [
             "application/xml", "text/xml", "application/xml ;charset=utf-8",
-            "Application/XML", "application/hwpml-section+xml", "",
+            "Application/XML", "application/hwpml-section+xml", "", " ", ";charset=utf-8",
         ] {
             expect(try sectionHrefs(mediaTypeAttribute: " media-type=\"\(mediaType)\""))
                 .to(equal(["Body/main"]), description: mediaType)
         }
         expect(try sectionHrefs(mediaTypeAttribute: "")) == ["Body/main"]
 
-        for mediaType in [Self.scriptMediaType, "text/javascript"] {
+        for mediaType in [
+            Self.scriptMediaType, "text/javascript", "text/javascript;name=xml.js",
+            // 부분 문자열로 견주면 통과하는 비-XML 형식 (OOXML은 ZIP이다).
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ] {
             expect(try sectionHrefs(mediaTypeAttribute: " media-type=\"\(mediaType)\""))
                 .to(beEmpty(), description: mediaType)
         }
