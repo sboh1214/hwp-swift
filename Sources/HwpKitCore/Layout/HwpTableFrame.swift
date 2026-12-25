@@ -26,6 +26,9 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     /// 그리는 차례(#246). 셀 혼자로는 알 수 없어 표가 셀 배치에서 셈해 싣는다 (`HwpTableFrame.init`,
     /// `HwpBorderChaining`). 기본은 맥락 없는 칸 혼자의 테두리.
     var borderContext: HwpBorderContext = .none
+    /// 내용이 칸 상자 안에 놓인 자리 — 쪽 끝에서 행을 자를 때 두 조각의 내용을 다시 놓는 데 쓴다
+    /// (`HwpTableSplitter.fillToPageEnd`). 기본은 여백 없는 위 정렬이다.
+    var contentPlacement: HwpTableCellContentPlacement = .init()
 
     public init(
         cellFrame: CGRect,
@@ -110,7 +113,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
                 $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
             }
         )
-        return copy.withBorderContext(borderContext)
+        return copy.withBorderContext(borderContext).withContentPlacement(contentPlacement)
     }
 
     /// 셀과 모든 콘텐츠 지오메트리를 deltaY만큼 이동한 사본 (분할 세그먼트 이동).
@@ -143,6 +146,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
         )
         // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
         .withBorderContext(borderContext)
+        .withContentPlacement(contentPlacement)
     }
 }
 

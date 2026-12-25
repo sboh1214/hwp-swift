@@ -23,7 +23,7 @@ extension HwpTableLayout {
         let nestedTables: [PlacedNestedTable]
 
         var totalHeight: CGFloat {
-            frame.totalHeight + nestedTables.reduce(CGFloat(0)) {
+            frame.totalHeight + stackedTables.reduce(CGFloat(0)) {
                 $0 + $1.frame.outerFrame.height
             }
         }
@@ -31,7 +31,7 @@ extension HwpTableLayout {
         /// 이 문단이 셀의 마지막 콘텐츠일 때 내용 범위 밖으로 빠지는 몫 — 중첩 표가 뒤에
         /// 붙으면 범위가 그 표 바닥에서 끝나므로 0이다.
         var trailingGapIfLast: CGFloat {
-            nestedTables.isEmpty ? trailingGap : 0
+            stackedTables.isEmpty ? trailingGap : 0
         }
     }
 
@@ -222,6 +222,12 @@ extension HwpTableLayout {
             shapes: laidOut.shapes,
             textboxes: laidOut.textboxes
         )
+        .withContentPlacement(HwpTableCellContentPlacement(
+            topMargin: margins.top,
+            bottomMargin: margins.bottom,
+            alignment: cell.cell.header.propertyInfo.verticalAlignment ?? .top,
+            alignmentOffset: laidOut.alignmentOffset
+        ))
     }
 
     /// laidOutContents 결과 묶음
@@ -234,6 +240,8 @@ extension HwpTableLayout {
         /// 문단 내용의 끝 — 마지막 문단의 마지막 줄 **상자** 아래 (문단 rect 바닥에서
         /// `PlacedCellContent.trailingGap`을 뺀 자리, #193). 문단이 없으면 nil.
         var paragraphContentBottom: CGFloat?
+        /// 세로 정렬이 내용을 내린 양 (`verticallyAligned`) — 위 정렬이면 0.
+        var alignmentOffset: CGFloat = 0
     }
 
     /// 셀 세로 정렬 (표 89 리스트 헤더 속성): 콘텐츠가 셀보다 작으면
@@ -282,7 +290,8 @@ extension HwpTableLayout {
             },
             textboxes: contents.textboxes.map {
                 $0.withRect($0.rect.offsetBy(dx: 0, dy: offset))
-            }
+            },
+            alignmentOffset: offset
         )
     }
 
@@ -348,7 +357,7 @@ extension HwpTableLayout {
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(
-                of: content, innerX: innerX, cursorY: &cursorY
+                of: content, innerX: innerX, paragraphTop: rect.minY, cursorY: &cursorY
             ))
         }
         return LaidOutCellContents(
@@ -361,27 +370,31 @@ extension HwpTableLayout {
         )
     }
 
-    /// 문단에 붙은 중첩 표를 문단 아래에 쌓는다 (커서 전진 포함).
+    /// 문단에 붙은 중첩 표를 문단 아래에 쌓는다 (커서 전진 포함). 겹쳐 그리는 표
+    /// (`NestedOverlay`)는 문단 상단 기준 제자리에 두고 커서를 옮기지 않는다.
     private func nestedFrames(
         of content: PlacedCellContent,
         innerX: CGFloat,
+        paragraphTop: CGFloat,
         cursorY: inout CGFloat
     ) -> [HwpNestedTableFrame] {
         content.nestedTables.map { nested in
-            let frame = HwpNestedTableFrame(
-                rect: CGRect(
-                    x: innerX,
-                    y: cursorY,
-                    width: nested.frame.outerFrame.width,
-                    height: nested.frame.outerFrame.height
-                ),
+            let size = nested.frame.outerFrame.size
+            let origin = nested.overlay.map {
+                CGPoint(x: innerX + $0.offset.x, y: paragraphTop + $0.offset.y)
+            } ?? CGPoint(x: innerX, y: cursorY)
+            if nested.overlay == nil {
+                cursorY += size.height
+            }
+            return HwpNestedTableFrame(
+                rect: CGRect(origin: origin, size: size),
                 table: nested.frame,
                 controlInstanceId: nested.instanceId,
+                paintsBehindText: nested.overlay?.paintsBehindText ?? false,
+                zOrder: nested.overlay?.zOrder ?? 0,
                 controlIndex: nested.controlIndex,
                 paragraphId: nested.paragraphId
             )
-            cursorY += nested.frame.outerFrame.height
-            return frame
         }
     }
 
