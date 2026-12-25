@@ -100,6 +100,58 @@ import XCTest
             expect(noted) > 0
         }
 
+        /// 뒤 단에서 제목 반복을 빼면 끝나는 표도 앞 단 조각부터 각주 자리를 비운다 — 앞보기가 제목을 빼 보지
+        /// 않으면 이 쪽에서 안 끝나는 줄 알고 앞 단을 바닥까지 채운다.
+        func testLookaheadDropsTheHeaderLikeThePlacement() async throws {
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            tall.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 5000, height: 8000)),
+            ]
+            var rows = try Support.lines("행", 4).map { [$0] }
+            rows[1][0] = try Support.noted(rows[1][0], lineCount: 1)
+            let host = try Support.host(
+                rowHeights: [12000, 5000, 3000, 6000], cells: rows, headerRowCount: 1
+            ) { table in
+                var span = table.cellArray[2]
+                span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                    columnAddress: 1, rowAddress: 2, rowSpan: 2, width: 10000, height: 9000
+                )
+                span.paragraphArray = [tall]
+                table.cellArray.insert(span, at: 3)
+                table.tableProperty.columnCount = 2
+            }
+            for before in 0 ... 2 {
+                let pages = try await Support.pages(
+                    columns: 2, bodyParagraphs: try Support.lines("앞", before) + [host]
+                )
+                for (index, page) in pages.enumerated() {
+                    Self.expectNotesBelowTables(on: page, "앞 \(before)줄, \(index)쪽")
+                }
+                expect(pages.flatMap(Support.notes(on:))).toNot(beEmpty())
+            }
+        }
+
+        /// 셀 단위 나눔에서 반복 제목 묶음은 제 각주만으로 자리를 잰다 — 뒤 본문 행의 큰 각주까지 미리 비우면
+        /// 빈 쪽에서도 제목이 갈린다.
+        func testHeaderGroupIsNotSplitByTheNotesOfLaterRows() async throws {
+            for before in [0, 3, 8] {
+                var rows = try Support.lines("행", 4).map { [$0] }
+                rows[2][0] = try Support.noted(rows[2][0], lineCount: 16)
+                let pages = try await Support.pages(
+                    bodyParagraphs: try Support.lines("앞", before) + [try Support.host(
+                        rowHeights: [6000, 6000, 3000, 3000], cells: rows, pageBreakProperty: 1,
+                        headerRowCount: 2
+                    )]
+                )
+                let first = try XCTUnwrap(pages.flatMap { Support.tables(on: $0) }.first)
+                expect(first.table.rows.count)
+                    .to(beGreaterThanOrEqualTo(2), description: "앞 \(before)줄")
+                for (index, page) in pages.enumerated() {
+                    Self.expectNotesBelowTables(on: page, "앞 \(before)줄, \(index)쪽")
+                }
+            }
+        }
+
         /// 되풀이한 제목 아래에 병합 칸의 다음 줄이 안 들어가면 그 조각만 제목 없이 채운다 — 제목을 둔 채
         /// 강제로 자르면 병합 칸이 조각 밖으로 넘친다.
         func testHeaderIsDroppedWhenASpanCannotContinueBelowIt() async throws {

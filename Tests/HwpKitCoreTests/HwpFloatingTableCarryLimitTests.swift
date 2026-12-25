@@ -64,10 +64,11 @@ import XCTest
 
         /// 조각·쪽 상한을 걸고 조판해, 그려진 칸 글에 든 행과 탐색 목록의 책갈피를 돌려준다.
         private static func drawnAndListed(
-            _ host: CoreHwp.HwpParagraph, segments: Int? = nil, pages: Int? = nil, columns: Int = 1
+            _ host: CoreHwp.HwpParagraph, before: [CoreHwp.HwpParagraph] = [],
+            segments: Int? = nil, pages: Int? = nil, columns: Int = 1
         ) async throws -> (drawn: [String], listed: [String]) {
             let paginator = FloatingTablePrecedesTextSupport.paginator(
-                columns: columns, pageHeight: 30000, bodyParagraphs: [host]
+                columns: columns, pageHeight: 30000, bodyParagraphs: before + [host]
             )
             if let segments {
                 await paginator.overrideMaximumTableSegments(segments)
@@ -199,6 +200,56 @@ import XCTest
             }
         }
 
+        /// 남은 자리에 꼭 맞는 병합 묶음은 셀 단위 나눔에서 통째로 놓인다 — 첫 행의 병합 칸이 자리를 채웠다고
+        /// 거기서 끝내면 가려진 행의 옆 칸만 다음 쪽으로 간다.
+        func testSpanGroupThatExactlyFitsStaysTogether() throws {
+            let host = try Support.host(rowHeights: [3000, 3000, 3000], cells: try Support.lines(
+                "행", 3
+            ).map { [$0] }, pageBreakProperty: 1, textWrap: .inFrontOfText) { table in
+                var span = table.cellArray[0]
+                span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                    columnAddress: 1, rowAddress: 0, rowSpan: 2, width: 10000, height: 6000
+                )
+                table.cellArray.insert(span, at: 1)
+                table.tableProperty.columnCount = 2
+            }
+            guard case let .table(table)? = host.ctrlHeaderArray?.first else {
+                return fail("표 컨트롤이 없다")
+            }
+            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let column = CGRect(x: 0, y: 0, width: 400, height: 200)
+            var carry = HwpFloatingTableCarry(
+                table: table, frame: frame, originX: 0, column: column, startPageIndex: 0,
+                fragmentLimit: 10
+            )
+            let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty).vertical
+            let block = try XCTUnwrap(carry.nextFragment(
+                top: 0, in: column, slot: .init(room: 60 + margins)
+            ))
+            expect(block.frame.height).to(beCloseTo(60, within: 0.01))
+            let rest = try XCTUnwrap(carry.nextFragment(top: 0, in: column, slot: .init(room: 200)))
+            expect(rest.frame.height).to(beCloseTo(30, within: 0.01))
+            expect(carry.isFinished) == true
+        }
+
+        /// 앵커 쪽의 긴 각주가 다음 쪽까지 이어지면 상한을 셀 때도 그 쪽의 자리를 줄인다 — 온 쪽으로 세면
+        /// 안 그린 행의 책갈피가 목록에 남는다.
+        func testPageCapCountsNotesContinuedFromTheAnchorPage() async throws {
+            for lineCount in [8, 14, 20] {
+                var host = try Self.headed(
+                    header: 3000, rowHeights: Array(repeating: 3000, count: 30),
+                    lineCounts: Array(repeating: 1, count: 30)
+                )
+                let noted = try Support.noted(HwpSynthetic.textParagraph("참조"), lineCount: lineCount)
+                host.paraHeader = noted.paraHeader
+                let result = try await Self.drawnAndListed(host, before: [noted], segments: 2)
+                expect(result.drawn.count).to(beGreaterThan(1), description: "\(lineCount)줄")
+                expect(result.listed).to(equal(result.drawn), description: "\(lineCount)줄")
+            }
+        }
+
         /// 취소된 로드는 조각 수를 끝까지 세지 않고, 세다 만 자리를 표가 잘린 자리로 적지 않는다.
         func testCancelledLoadStopsCountingFragments() async throws {
             let host = try Support.host(rowCount: 60)
@@ -218,7 +269,9 @@ import XCTest
                     if cancels {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
-                    return carry.drawnRowLimit(slots: [], laterSlots: 100, freshHeight: 200)
+                    return carry.drawnRowLimit(
+                        slots: [], laterPages: .init(count: 100, columnCount: 1, height: 200)
+                    )
                 }.value
                 expect(limit).to(cancels ? beNil() : beGreaterThan(10))
             }

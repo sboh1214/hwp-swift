@@ -23,6 +23,8 @@ extension HwpParagraphObjectCollector {
         /// 담지 않은 표(`collectsTables`가 거짓)의 원본 순서 — 컨트롤 서수별. 표 셀은 표를
         /// `HwpTableLayout`이 따로 놓으므로 순서만 여기서 받아 간다.
         var tableSourceOrders: [Int: Int] = [:]
+        /// 칸 높이에 들지 않는 겹침 개체(`floatsFreeOfContainer`)의 원본 순서.
+        var freeOverlays: Set<Int> = []
         /// 다음 문단의 `firstSourceOrder` — 원본 순서 ordinal이 컨테이너 전체에서 이어진다.
         var nextSourceOrder = 0
 
@@ -116,6 +118,19 @@ extension HwpParagraphObjectCollector {
         return !info.treatAsChar
             && info.verticalRelativeTo == .paragraph
             && consumesFlow(info)
+    }
+
+    /// 컨테이너가 담지 않는 겹침 개체인가 — 글 앞·뒤로 두고 쪽 영역 안으로 제한하지 않은(표 70 bit 13)
+    /// 개체와, 쪽·종이에 걸린 개체다. 한글 12.30은 이런 개체를 칸이 아니라 표에 붙여 놓아 칸을 키우지도, 쪽
+    /// 끝에서 행이 갈리는 것을 막지도 않는다 (2026-12-25 실측). 제한된 겹침 개체는 칸이 담는다 — 겹쳐 그리는
+    /// 중첩 표(`HwpTableLayout.NestedOverlay`)와 같다.
+    static func floatsFreeOfContainer(
+        _ commonProperty: CoreHwp.HwpCommonCtrlProperty?
+    ) -> Bool {
+        guard let info = commonProperty?.propertyInfo, !info.treatAsChar,
+              !growsContainer(commonProperty)
+        else { return false }
+        return !(info.restrictInPage && info.verticalRelativeTo == .paragraph)
     }
 
     /// 줄 상자가 자리를 예약하지 못한 개체 — 글자처럼 취급인데 줄 앵커

@@ -226,7 +226,8 @@ extension HwpTableLayout {
             topMargin: margins.top,
             bottomMargin: margins.bottom,
             alignment: cell.cell.header.propertyInfo.verticalAlignment ?? .top,
-            alignmentOffset: laidOut.alignmentOffset
+            alignmentOffset: laidOut.alignmentOffset,
+            freeOverlays: laidOut.freeOverlays
         ))
     }
 
@@ -242,6 +243,8 @@ extension HwpTableLayout {
         var paragraphContentBottom: CGFloat?
         /// 세로 정렬이 내용을 내린 양 (`verticallyAligned`) — 위 정렬이면 0.
         var alignmentOffset: CGFloat = 0
+        /// 칸이 담지 않는 겹침 개체의 원본 순서 (`HwpTableCellContentPlacement.freeOverlays`)
+        var freeOverlays: Set<Int> = []
     }
 
     /// 셀 세로 정렬 (표 89 리스트 헤더 속성): 콘텐츠가 셀보다 작으면
@@ -291,7 +294,8 @@ extension HwpTableLayout {
             textboxes: contents.textboxes.map {
                 $0.withRect($0.rect.offsetBy(dx: 0, dy: offset))
             },
-            alignmentOffset: offset
+            alignmentOffset: offset,
+            freeOverlays: contents.freeOverlays
         )
     }
 
@@ -356,6 +360,7 @@ extension HwpTableLayout {
             objects.images.append(contentsOf: collected.images)
             objects.shapes.append(contentsOf: collected.shapes)
             objects.textboxes.append(contentsOf: collected.textboxes)
+            objects.freeOverlays.formUnion(collected.freeOverlays)
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(
@@ -369,7 +374,8 @@ extension HwpTableLayout {
             images: objects.images,
             shapes: objects.shapes,
             textboxes: objects.textboxes,
-            paragraphContentBottom: paragraphContentBottom
+            paragraphContentBottom: paragraphContentBottom,
+            freeOverlays: objects.freeOverlays
         )
     }
 

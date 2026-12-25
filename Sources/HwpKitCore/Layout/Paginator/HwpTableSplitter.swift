@@ -84,7 +84,8 @@ enum HwpTableSplitter {
             segmentRows.append(row)
             segmentHeight = prospectiveHeight
             consumed += 1
-            if segmentHeight >= remaining {
+            // 꼭 찼으면 다음 행에서 멈춘다 — 이 높이가 병합 칸의 것이면 그 칸이 덮는 행이 아직 남았다.
+            if segmentHeight > remaining {
                 break
             }
         }

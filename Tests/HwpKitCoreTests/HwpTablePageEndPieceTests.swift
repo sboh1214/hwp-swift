@@ -14,19 +14,13 @@ import XCTest
         /// 통째로 다음 조각으로 가는 문단은 문단 위 간격을 조각 맨 위에서도 지킨다 — 한글 12.30 실측
         /// (2026-12-25, 간격 20pt). 문단 안에서 갈린 나머지 줄에는 간격이 없다.
         func testMovedParagraphKeepsItsSpacingBefore() throws {
-            let index = HwpIndex(
-                charShapes: [0: try HwpNumberingHeadingRenderTests.charShape(baseSize: 1000)],
-                // 저장값은 두 배다 — 1번은 문단 위 10pt
-                paraShapes: [0, 1].reduce(into: [:]) {
-                    $0[$1] = CoreHwp.HwpParaShape(
-                        property1: 0, marginLeft: 0, paragraphSpacingTop: Int32($1) * 2000,
-                        tabDefId: 0, lineSpacing2: 160
-                    )
-                },
-                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
-                binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
-                faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
-            )
+            // 저장값은 두 배다 — 1번은 문단 위 10pt
+            let index = try Self.index(shapes: [0, 1].reduce(into: [:]) {
+                $0[$1] = CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, paragraphSpacingTop: Int32($1) * 2000,
+                    tabDefId: 0, lineSpacing2: 160
+                )
+            })
             for (text, movesWhole) in [("간격", true), (String(repeating: "가", count: 60), false)] {
                 var spaced = try HwpSynthetic.textParagraph(text)
                 spaced.paraHeader = try HwpSynthetic.outlineParaHeader(
@@ -87,15 +81,153 @@ import XCTest
             }
         }
 
+        /// 300pt 도형을 `index`번째 문단에 단 세 문단 칸 하나짜리 행.
+        private static func rowsWithShape(
+            at index: Int, wrap: CoreHwp.HwpCommonCtrlTextWrap, restricted: Bool,
+            relativeTo: CoreHwp.HwpCommonCtrlVerticalRelativeTo = .paragraph
+        ) throws -> [HwpTableRowFrame] {
+            var shape = HwpSynthetic.floatingShapeObject(
+                width: 5000, height: 30000, verticalRelativeTo: relativeTo, textWrap: wrap
+            )
+            shape.commonCtrlProperty.propertyInfo.restrictInPage = restricted
+            var paragraphs = try Support.lines("줄", 3)
+            paragraphs[index].ctrlHeaderArray = [.genShapeObject(shape)]
+            return try rows(paragraphs, rowHeight: 4800)
+        }
+
+        /// 쪽 영역 안으로 제한하지 않은 글 앞·뒤로 개체와 쪽에 걸린 개체는 이어지는 조각을 키우지 않는다 —
+        /// 큰 워터마크 하나로 쪽이 늘었다. 제한한 겹침 개체와 자리를 차지하는 개체는 키운다 (한글 12.30 실측).
+        func testUnrestrictedOverlaysDoNotGrowTheContinuation() throws {
+            struct Placement {
+                let wrap: CoreHwp.HwpCommonCtrlTextWrap
+                let restricted: Bool
+                var relativeTo = CoreHwp.HwpCommonCtrlVerticalRelativeTo.paragraph
+                let grows: Bool
+            }
+            for placement in [
+                Placement(wrap: .behindText, restricted: false, grows: false),
+                Placement(wrap: .inFrontOfText, restricted: false, grows: false),
+                Placement(wrap: .behindText, restricted: true, relativeTo: .page, grows: false),
+                Placement(wrap: .behindText, restricted: true, grows: true),
+                Placement(wrap: .inFrontOfText, restricted: true, grows: true),
+                Placement(wrap: .topAndBottom, restricted: true, grows: true),
+            ] {
+                let label = "\(placement)"
+                let rows = try Self.rowsWithShape(
+                    at: 1, wrap: placement.wrap, restricted: placement.restricted,
+                    relativeTo: placement.relativeTo
+                )
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 14), label
+                )
+                let next = try XCTUnwrap(fill.replacement)
+                expect(fill.segment[0].cells[0].paragraphs.count).to(equal(1), description: label)
+                expect(next.cells[0].shapes.count + next.cells[0].textboxes.count)
+                    .to(equal(1), description: label)
+                expect(next.rowFrame.height > 290)
+                    .to(equal(placement.grows), description: label)
+            }
+        }
+
+        /// 그런 개체는 쪽 끝에 걸쳐도 행이 갈리는 것을 막지 않는다 — 한글은 글을 줄 단위로 나누고 개체를 앵커
+        /// 쪽에 넘친 채 둔다 (한글 12.30 실측). 칸이 담는 개체에 걸리면 행째 넘긴다.
+        func testUnrestrictedOverlaysDoNotKeepTheRowWhole() throws {
+            for (restricted, cuts) in [(false, true), (true, false)] {
+                let rows = try Self.rowsWithShape(at: 0, wrap: .behindText, restricted: restricted)
+                let fill = HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 14)
+                expect(fill != nil).to(equal(cuts), description: "제한 \(restricted)")
+                guard let fill else { continue }
+                let top = fill.segment[0].cells[0]
+                expect(top.shapes.count + top.textboxes.count) == 1
+                expect(top.cellFrame.height).to(beCloseTo(14, within: 0.01))
+            }
+        }
+
+        /// 줄 간격이 글자보다 좁은 문단은 마지막 줄 상자가 문단 바닥 아래로 나간다 — 아래 정렬한 조각도 그
+        /// 상자까지 담는다.
+        func testTightLastLineStaysInsideABottomAlignedPiece() throws {
+            let index = try Self.index(lineSpacing: 60)
+            for bottom in [true, false] {
+                var table = try HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [6000],
+                    cellParagraphs: [[try ["가", "나", "다"].map(HwpSynthetic.textParagraph)]]
+                )
+                if bottom {
+                    table.cellArray[0].header.propertyInfo.verticalAlignment = .bottom
+                }
+                let rows = try Self.rows(table, index: index)
+                let whole = rows[0].cells[0].paragraphs[0]
+                expect(whole.rect.height).to(beCloseTo(6, within: 0.01))
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 18)
+                )
+                for row in fill.segment + fill.replacements {
+                    guard let last = row.cells[0].paragraphs.last,
+                          let line = last.frame.lines.last else { continue }
+                    expect(last.rect.minY + line.boxHeight)
+                        .to(beLessThanOrEqualTo(row.cells[0].cellFrame.maxY + 0.01))
+                }
+            }
+        }
+
+        /// 병합 칸에 모두 가려져 시작하는 칸이 없는 행도 쪽 끝에서 갈린다 — 통째로 미루면 앞 행을 쪽 끝까지
+        /// 늘이고도 그 행의 높이를 다음 쪽에서 다시 다 쓴다.
+        func testFullyCoveredRowIsCutWithItsSpan() throws {
+            var table = try HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000, 30000],
+                cellParagraphs: [[try Support.lines("줄", 3)], [try Support.lines("빈", 1)]]
+            )
+            table.cellArray[0].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 0, rowAddress: 0, rowSpan: 2, width: 20000, height: 32000
+            )
+            table.cellArray.remove(at: 1)
+            let rows = try Self.rows(table)
+            let total = try XCTUnwrap(rows.last).rowFrame.maxY
+            let fill = try XCTUnwrap(
+                HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 200)
+            )
+            let top = try XCTUnwrap(fill.segment.last).rowFrame.maxY - rows[0].rowFrame.minY
+            expect(top).to(beCloseTo(200, within: 0.01))
+            var rest = rows[...]
+            fill.advance(&rest)
+            let first = try XCTUnwrap(rest.first)
+            let bottom = try XCTUnwrap(rest.last).rowFrame.maxY - first.rowFrame.minY
+            expect(top + bottom).to(beCloseTo(total, within: 0.01))
+            expect(first.cells.first?.cellFrame.maxY)
+                .to(beCloseTo(first.rowFrame.minY + bottom, within: 0.01))
+        }
+
+        private static func index(lineSpacing: UInt32) throws -> HwpIndex {
+            try index(shapes: [0: CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, lineSpacing: Int32(lineSpacing), tabDefId: 0,
+                lineSpacing2: lineSpacing
+            )])
+        }
+
+        private static func index(shapes: [UInt32: CoreHwp.HwpParaShape]) throws -> HwpIndex {
+            HwpIndex(
+                charShapes: [0: try HwpNumberingHeadingRenderTests.charShape(baseSize: 1000)],
+                paraShapes: shapes,
+                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
+                binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
+                faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+        }
+
         private static func rows(
-            _ paragraphs: [CoreHwp.HwpParagraph],
+            _ paragraphs: [CoreHwp.HwpParagraph], rowHeight: CoreHwp.HWPUNIT = 8000,
             index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
         ) throws -> [HwpTableRowFrame] {
+            try rows(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [rowHeight], cellParagraphs: [[paragraphs]]
+            ), index: index)
+        }
+
+        private static func rows(
+            _ table: CoreHwp.HwpTable, index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+        ) throws -> [HwpTableRowFrame] {
             try HwpTableLayout(fontResolver: .testDeterministic).layout(
-                table: HwpSynthetic.table(
-                    cellWidth: 20000, rowHeights: [8000], cellParagraphs: [[paragraphs]]
-                ),
-                availableWidth: 400, index: index
+                table: table, availableWidth: 400, index: index
             ).get().rows
         }
     }

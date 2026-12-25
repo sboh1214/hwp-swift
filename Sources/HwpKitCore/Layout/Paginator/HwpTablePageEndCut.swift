@@ -13,6 +13,9 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     var alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
     /// 세로 정렬이 내용을 내린 양 (pt) — 위 정렬이면 0.
     var alignmentOffset: CGFloat = 0
+    /// 칸이 담지 않는 겹침 개체의 원본 순서 (`HwpParagraphObjectCollector.floatsFreeOfContainer`) — 칸 안에서
+    /// 겹치지 않는 번호다. 조각의 높이에도, 행을 가를 수 있는지에도 들지 않는다.
+    var freeOverlays: Set<Int> = []
 }
 
 extension HwpTableCellFrame {
@@ -72,8 +75,10 @@ extension HwpTableSplitter {
         }
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
         var boundary = overflowing
-        var cut = cutPieces(of: rows[boundary], at: pageEnd)
         var spans = openSpans(in: rows[..<boundary], at: pageEnd)
+        // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다.
+        var cut = rows[boundary].cells.isEmpty && !spans.isEmpty
+            ? [] : cutPieces(of: rows[boundary], at: pageEnd)
         while let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row {
             boundary = blocked
             cut = nil
