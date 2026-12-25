@@ -1,0 +1,202 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// '나눔' 표가 쪽 끝에서 행을 자르는 규칙 (`HwpTableSplitter.fillToPageEnd`) — 한글 12.30
+    /// 실측(2026-12-25)의 임계를 합성 표로 잠근다. 칸 여백은 0이고 글줄은 줄 상자 10pt + 간격
+    /// 6pt다.
+    final class HwpTablePageEndCutTests: XCTestCase {
+        // MARK: 줄 단위로 자르기
+
+        /// 줄이 위 조각에 들어가려면 줄 상자에 더해 1.41pt가 남아야 한다 — 첫 줄이 못 들어가면
+        /// 자르지 않는다. 위 조각의 상자는 언제나 쪽 끝까지 찬다.
+        func testRowIsCutWhereTheNextLineNoLongerFits() throws {
+            let rows = try Self.rows(heights: [6000], lines: [[4]])
+            expect(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 11.3)).to(beNil())
+            for (remaining, expected) in [(11.5, 1), (27.3, 1), (27.5, 2), (43.5, 3)] {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                    rows: rows[...], remaining: CGFloat(remaining)
+                ))
+                expect(fill.consumed).to(equal(0), description: "\(remaining)")
+                let top = try XCTUnwrap(fill.segment.first)
+                let bottom = try XCTUnwrap(fill.replacement)
+                expect(top.rowFrame.height).to(beCloseTo(CGFloat(remaining), within: 0.01))
+                expect(top.cells[0].paragraphs.count).to(equal(expected))
+                expect(bottom.cells[0].paragraphs.count).to(equal(4 - expected))
+                // 아래 조각의 첫 줄은 조각 상단에서 다시 시작하고, 뒤 행들의 좌표는 그대로다.
+                expect(bottom.cells[0].paragraphs[0].rect.minY)
+                    .to(beCloseTo(bottom.rowFrame.minY, within: 0.01))
+                expect(bottom.rowFrame.maxY).to(beCloseTo(rows[0].rowFrame.maxY, within: 0.01))
+            }
+        }
+
+        /// 여러 줄 문단은 문단 안에서도 갈라진다 — 줄 수의 합이 보존된다.
+        func testOneParagraphIsCutBetweenItsLines() throws {
+            let text = String(repeating: "가", count: 60)
+            let rows = try Self.rows(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [1000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph(text)]]]
+            ))
+            let lineCount = rows[0].cells[0].paragraphs[0].frame.lines.count
+            expect(lineCount) > 2
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 28))
+            let top = try XCTUnwrap(fill.segment.first?.cells.first?.paragraphs.first)
+            let bottom = try XCTUnwrap(fill.replacement?.cells.first?.paragraphs.first)
+            expect(top.frame.lines.count) == 2
+            expect(bottom.frame.lines.count) == lineCount - 2
+            expect(top.attributedString.string + bottom.attributedString.string) == text
+        }
+
+        /// 한 칸이라도 첫 줄이 안 들어가면 행 전체가 다음 쪽으로 간다 — 앞 행까지만 담는다.
+        func testRowMovesWholeWhenOneCellCannotStart() throws {
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            tall.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 5000, height: 4000)),
+            ]
+            let rows = try Self.rows(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000, 4000],
+                cellParagraphs: [
+                    [[try HwpSynthetic.textParagraph("앞")], [try HwpSynthetic.textParagraph("앞")]],
+                    [[try HwpSynthetic.textParagraph("라벨")], [tall]],
+                ]
+            ))
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 50))
+            expect(fill.segment.count) == 1
+            expect(fill.consumed) == 1
+            expect(fill.replacement).to(beNil())
+            expect(HwpTableSplitter.fillToPageEnd(rows: rows[1...], remaining: 30)).to(beNil())
+        }
+
+        // MARK: 내용 없이 남은 높이
+
+        /// 글이 위 조각에 다 들어가면 남은 행 높이는 12pt까지 사라지고 그보다 크면 빈 조각이 된다.
+        func testShortRemainderWithoutContentIsDropped() throws {
+            let rows = try Self.rows(heights: [3000, 2000], lines: [[1], [1]])
+            let dropped = try XCTUnwrap(
+                HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 18.5)
+            )
+            expect(dropped.consumed) == 1
+            expect(dropped.replacement).to(beNil())
+            expect(dropped.segment.map(\.rowFrame.height)).to(equal([18.5]))
+
+            let kept = try XCTUnwrap(
+                HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 17)
+            )
+            expect(kept.consumed) == 0
+            expect(kept.replacement?.rowFrame.height).to(beCloseTo(13, within: 0.01))
+            expect(kept.replacement?.cells.first?.paragraphs).to(beEmpty())
+        }
+
+        // MARK: 정렬 · 병합
+
+        /// 가운데 정렬 칸은 조각마다 다시 가운데에 놓인다 — 한 줄짜리 라벨은 위 조각의 가운데다.
+        func testCenteredCellIsRealignedInTheTopPiece() throws {
+            var table = try HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [6000],
+                cellParagraphs: [[Self.paragraphs(1), Self.paragraphs(4)]]
+            )
+            table.cellArray[0].header.propertyInfo.verticalAlignment = .center
+            let rows = try Self.rows(table)
+            expect(rows[0].cells[0].paragraphs[0].rect.minY).to(beCloseTo(25, within: 0.5))
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 30))
+            let label = try XCTUnwrap(fill.segment[0].cells[0].paragraphs.first)
+            expect(label.rect.minY).to(beCloseTo(10, within: 0.5))
+            expect(fill.replacement?.cells[0].paragraphs).to(beEmpty())
+            expect(fill.replacement?.cells[1].paragraphs.count) == 2
+        }
+
+        /// 병합 칸이 걸친 행 사이에서도 갈라진다 — 아래 조각은 다음 행에 붙고 그 행부터 표 바닥까지다.
+        func testSpanningCellIsSplitWithTheRowsItCovers() throws {
+            var table = try HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [3000, 3000, 3000],
+                cellParagraphs: [
+                    [Self.paragraphs(1), Self.paragraphs(1)],
+                    [Self.paragraphs(1), Self.paragraphs(1)],
+                    [Self.paragraphs(1), Self.paragraphs(1)],
+                ]
+            )
+            // 첫 칸이 세 행을 병합한다 — 가려진 두 칸은 뺀다.
+            table.cellArray[0].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 0, rowAddress: 0, rowSpan: 3, width: 20000, height: 9000
+            )
+            table.cellArray.remove(at: 4)
+            table.cellArray.remove(at: 2)
+            let rows = try Self.rows(table)
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 45))
+            expect(fill.segment.count) == 2
+            expect(fill.consumed) == 1
+            let spanTop = try XCTUnwrap(fill.segment[0].cells.first { $0.rowSpan == 3 })
+            expect(spanTop.cellFrame.height).to(beCloseTo(45, within: 0.01))
+            let next = try XCTUnwrap(fill.replacement)
+            let spanBottom = try XCTUnwrap(next.cells.first { $0.rowSpan == 3 })
+            expect(spanBottom.cellFrame.minY).to(beCloseTo(next.rowFrame.minY, within: 0.01))
+            expect(spanBottom.cellFrame.maxY).to(beCloseTo(rows[2].rowFrame.maxY, within: 0.01))
+        }
+
+        // MARK: 조판
+
+        /// 흐름 표는 쪽 끝까지 차고 나머지 줄이 다음 쪽으로 간다. 행 사이에서만 나뉘는 셀 단위 나눔
+        /// 표는 행째 넘긴다.
+        func testOnlySplitTablesCutARowThatFitsTheNextPage() async throws {
+            for (mode, expected) in [(UInt32(2), [2, 2]), (UInt32(1), [0, 4])] {
+                var host = try HwpSynthetic.textParagraph("앵커")
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try HwpSynthetic.table(
+                        cellWidth: 20000, rowHeights: [6000], property: mode,
+                        cellParagraphs: [[Self.paragraphs(4)]]
+                    ), treatAsChar: false, textWrap: .square
+                ))]
+                // 본문 60.8pt + 글 두 줄 32pt → 표에 남는 자리 28.8pt
+                let pages = try await TablePageBreakSupport.pages(
+                    pageHeight: 16000, bodyParagraphs: [host]
+                )
+                expect(pages.map { TablePageBreakSupport.cellLineCount(on: $0) })
+                    .to(equal(expected), description: "나눔 \(mode)")
+            }
+        }
+
+        /// 빈 쪽에도 한 줄이 안 들어가는 행은 강제로 잘라 진행한다 — 쪽이 끝없이 늘지 않는다.
+        func testLineTallerThanThePageStillProgresses() async throws {
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            tall.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 5000, height: 15000)),
+            ]
+            var host = try HwpSynthetic.textParagraph("앵커")
+            host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [15000], cellParagraphs: [[[tall]]]
+                ), treatAsChar: false
+            ))]
+            let pages = try await TablePageBreakSupport.pages(
+                pageHeight: 16000, bodyParagraphs: [host]
+            )
+            expect(pages.count) <= 5
+            expect(pages.contains { !TablePageBreakSupport.tables(on: $0).isEmpty }) == true
+        }
+
+        // MARK: 도우미
+
+        private static func paragraphs(_ count: Int) throws -> [CoreHwp.HwpParagraph] {
+            try (0 ..< count).map { try HwpSynthetic.textParagraph("줄 \($0)") }
+        }
+
+        private static func rows(
+            heights: [UInt32], lines: [[Int]]
+        ) throws -> [HwpTableRowFrame] {
+            try rows(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: heights,
+                cellParagraphs: try lines.map { try $0.map { try paragraphs($0) } }
+            ))
+        }
+
+        private static func rows(_ table: CoreHwp.HwpTable) throws -> [HwpTableRowFrame] {
+            try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows
+        }
+    }
+#endif

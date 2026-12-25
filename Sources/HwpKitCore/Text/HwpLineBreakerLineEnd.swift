@@ -140,7 +140,8 @@ extension HwpLineBreaker {
                 in: context.attributedString,
                 range: NSRange(location: range.location, length: range.length)
             )
-            guard excess < 0 else { continue }
+            guard excess < 0, !isJoinedObjectLine(range, in: context.attributedString)
+            else { continue }
             let head = lineHeadIndent(at: range.location, in: context.attributedString)
             let available = lineAvailableWidth(
                 at: range.location, containerWidth: context.lineWidth, in: context.attributedString

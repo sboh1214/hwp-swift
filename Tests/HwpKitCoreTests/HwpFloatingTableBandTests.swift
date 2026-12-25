@@ -10,8 +10,8 @@ import XCTest
     ///
     /// 한컴오피스 한글 12.30 저장본은 세로 기준이 '문단'인 자리 차지 표를 그 문단의
     /// 글줄 **앞**에 두고 문단 줄을 표 높이 + 위·아래 바깥 여백만큼 내린다. 그 결정은
-    /// 줄 캐시의 간격으로 남는다. 2007 계열 저장본은 반대로 표를 글줄 **뒤**에 두고
-    /// 간격을 비우지 않는다 — 같은 술어가 두 저장본을 갈라야 한다.
+    /// 줄 캐시의 간격으로 남는다. 간격을 비우지 않은 저장본은 이 술어가 고르지 않는다 — 그 자리에
+    /// 쪽 끝을 넘는 표가 놓이는 규칙은 `HwpCachedTablePageEndTests`가 잠근다.
     /// 실물 핀은 `HwpKitTests`의 `FixtureFloatingTableBandTests`(numbering-sequence 쌍)다.
     final class HwpFloatingTableBandTests: XCTestCase {
         /// 캐시 줄 하나짜리 문단 (단위 HWPUNIT — 줄 높이 1000 + 줄 간격 600 = 16pt 전진)
@@ -137,10 +137,10 @@ import XCTest
             expect(blocks.map(\.kind)).to(equal([.text, .text, .text, .table, .text]))
         }
 
-        // MARK: 띠가 없는 저장본 (2007 계열) · 조건 미달
+        // MARK: 띠가 없는 저장본 · 조건 미달
 
-        /// 캐시가 간격을 비우지 않았으면(2007 계열) 표는 종전대로 문단 글줄 **뒤**에
-        /// 흐름 위치로 간다 — 그 저장본에서는 그 자리가 맞다.
+        /// 캐시가 간격을 비우지 않았고 표가 이 쪽에 들어가면 종전대로 문단 글줄 **뒤** 흐름 위치로
+        /// 간다. 한글은 이때도 문단 상단에 놓는다(합성 실측) — 실물 저장본 근거가 없어 남겨 둔 격차다.
         func testTableStaysAfterTheHostLineWhenTheCacheReservedNothing() async throws {
             let blocks = try await Self.blocks(of: try Self.paginator(hostLocation: 3200))
             let table = try XCTUnwrap(blocks.first { $0.kind == .table })
@@ -156,15 +156,40 @@ import XCTest
             expect(table.frame.minY).to(beGreaterThanOrEqualTo(host.frame.maxY - 0.01))
         }
 
-        /// 세로 오프셋이 0이 아니면 저작이 자리를 직접 지정한 것이라 띠 판정에서 뺀다.
-        func testTableWithVerticalOffsetIsNotBanded() async throws {
-            let host = try Self.tableHost(at: 10000, verticalOffset: 500)
-            let blocks = try await Self.blocks(of: try Self.paginator(
-                hostLocation: 10000, host: host
-            ))
-            let table = try XCTUnwrap(blocks.first { $0.kind == .table })
-            let hostBlock = try XCTUnwrap(blocks.first { $0.text == "\u{FFFC}" })
-            expect(table.frame.minY).to(beGreaterThanOrEqualTo(hostBlock.frame.maxY - 0.01))
+        /// 아래로 내린 표는 캐시 간격이 **오프셋까지** 비워 두었으면 띠 안에서 그만큼 내려 놓인다
+        /// — 공개 문서 `issue_157.hwpx` 2쪽: 간격 13,375 = 표 12,507 + 여백 566 + 오프셋 302.
+        func testTableWithVerticalOffsetSitsInTheBandBelowTheOffset() async throws {
+            func tableTop(offset: Int32) async throws -> CGFloat {
+                let host = try Self.tableHost(at: 10000, verticalOffset: offset)
+                let blocks = try await Self.blocks(of: try Self.paginator(
+                    hostLocation: 10000, host: host
+                ))
+                let table = try XCTUnwrap(blocks.first { $0.kind == .table })
+                let hostBlock = try XCTUnwrap(blocks.first { $0.text == "\u{FFFC}" })
+                expect(table.frame.maxY).to(beLessThan(hostBlock.frame.minY))
+                return table.frame.minY
+            }
+            let base = try await tableTop(offset: 0)
+            let lowered = try await tableTop(offset: 500)
+            expect(lowered - base).to(beCloseTo(5, within: 0.01))
+        }
+
+        /// 간격이 표 + 여백은 담아도 오프셋까지는 못 담으면, 또 위로 올린 표(음수 오프셋)면 띠로
+        /// 보지 않는다 — 저장본이 그 자리를 비워 두었다는 근거가 없다.
+        func testVerticalOffsetBeyondTheReservedGapIsNotBanded() async throws {
+            for offset: Int32 in [5000, -500] {
+                let host = try Self.tableHost(at: 10000, verticalOffset: offset)
+                let blocks = try await Self.blocks(of: try Self.paginator(
+                    hostLocation: 10000, host: host
+                ))
+                let table = try XCTUnwrap(blocks.first { $0.kind == .table })
+                let hostBlock = try XCTUnwrap(blocks.first { $0.text == "\u{FFFC}" })
+                expect(table.frame.minY)
+                    .to(
+                        beGreaterThanOrEqualTo(hostBlock.frame.maxY - 0.01),
+                        description: "\(offset)"
+                    )
+            }
         }
 
         /// 한 문단에 조건을 만족하는 표가 둘이면 띠를 **나눠** 쓴다 — 둘째 표는 첫째

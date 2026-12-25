@@ -268,10 +268,7 @@ extension HwpFieldControl: HwpTagValidatedRecord, HwpRawPayloadRestoringRecord {
             return nil
         }
         let parameterChars = length.isByteSwapped ? chars.map(\.byteSwapped) : chars
-        guard let value = parameterChars.stringIfValid else {
-            return nil
-        }
-        guard isSupportedFieldParameterText(value) else {
+        guard let value = parameterChars.stringIfValid, isSupportedFieldParameterText(value) else {
             return nil
         }
         let byteCount = length.characterCount * MemoryLayout<WCHAR>.size
@@ -405,10 +402,7 @@ extension HwpFieldControl: HwpTagValidatedRecord, HwpRawPayloadRestoringRecord {
         let extraPropertiesOffset = propertiesOffset + MemoryLayout<UInt32>.size
         let lengthOffset = extraPropertiesOffset + MemoryLayout<UInt8>.size
         let textOffset = lengthOffset + MemoryLayout<WORD>.size
-        guard data.count >= textOffset else {
-            return nil
-        }
-        guard let command = fieldParameter(
+        guard data.count >= textOffset, let command = fieldParameter(
             from: data,
             lengthOffset: lengthOffset,
             textOffset: textOffset

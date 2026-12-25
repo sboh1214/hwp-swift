@@ -139,7 +139,18 @@ public actor HwpPaginator {
         /// 이 문단의 앞선 표가 **글줄 자리**(흐름 분할·줄 안 앵커)로 갔는지 — 그 뒤 표를
         /// 띠로 되감으면 뒤 표가 앞 표보다 위에 그려져 문서 순서가 뒤집힌다.
         var bandClosed = false
+        /// 문단에 보이는 글이 없는지 — 한글은 자리 차지 표만 품은 빈 앵커 줄에 자리를 주지 않는다
+        /// (`appendTableFromParagraphTopIfNeeded`).
+        var holdsNoText = false
     }
+
+    /// 쪽 끝을 넘어 다음 쪽에 이을 조각이 남은 글 앞·뒤로 표 (문서 순). 본문 흐름과 따로 가므로
+    /// 쪽이 확정될 때(`cacheCurrentPage`) 그 쪽 몫을 얹는다 — 흐름이 쓰는 `currentBlocks`에 미리
+    /// 넣으면 빈 쪽 판정과 각주 자리 계산이 그 조각을 본문으로 센다.
+    private var floatingTableCarries: [HwpFloatingTableCarry] = []
+    /// 새 쪽이 열릴 때의 단 — 이어지는 조각이 설 자리다 (쪽 중간에 단이 바뀌어도 조각은 쪽 상단에서
+    /// 시작한다). 이을 표가 없으면 비어 있다.
+    private var floatingCarryColumns: [CGRect] = []
 
     private var paragraphEntryFlow: ParagraphEntryFlow?
     /// 직전에 배치한 문단의 저작 아래 간격 (pt) — 다음 문단의 띠 계산이 읽는다 (#161).
@@ -961,7 +972,8 @@ private extension HwpPaginator {
         // 마지막 페이지에서 넘친 각주가 있으면 빈 페이지를 이어 붙여 모두 배치한다.
         // 페이지 상한에 걸려 cacheCurrentPage가 캐시를 거부하면(didFinishPagination
         // = true, pendingFootnotes 불변) 무한 회전하므로 그때 멈춘다 (#4).
-        while !pendingFootnotes.isEmpty, !didFinishPagination {
+        // 쪽 끝을 넘은 글 앞·뒤로 표의 남은 조각도 같은 방식으로 다 낸다.
+        while !pendingFootnotes.isEmpty || !floatingTableCarries.isEmpty, !didFinishPagination {
             // 취소 시 각주 드레인이 페이지 상한까지 동기로 돌아 취소 관찰이
             // 늦어지지 않게 매 페이지 확인 (`processParagraph`의 문단 루프와
             // 같은 이유, P2b).
@@ -994,19 +1006,23 @@ private extension HwpPaginator {
             if currentSectionDef?.endNoteShape.placesEndnoteAtSectionEnd == true {
                 try appendPendingEndnotes()
             }
-            if !currentBlocks.isEmpty || contentHeightUsed > 0 {
+            if holdsUncommittedContent {
                 cacheCurrentPage()
                 return true
             }
         }
-        if paragraph.paraHeader.columnType & 0b100 != 0,
-           !currentBlocks.isEmpty || contentHeightUsed > 0
-        {
+        if paragraph.paraHeader.columnType & 0b100 != 0, holdsUncommittedContent {
             closeColumnBand()
             cacheCurrentPage()
             return true
         }
         return false
+    }
+
+    /// 새 구역·쪽 나누기 앞에서 확정할 것이 남았는가 — 이 쪽의 본문, 또는 앞 쪽에서 이어지는 글
+    /// 앞·뒤로 표의 조각(호출자가 같은 문단을 다시 처리하므로 조각이 다 나갈 때까지 쪽을 낸다).
+    private var holdsUncommittedContent: Bool {
+        !currentBlocks.isEmpty || contentHeightUsed > 0 || !floatingTableCarries.isEmpty
     }
 
     /// 문단 텍스트 블록을 흐름에 배치한다.
@@ -1609,17 +1625,15 @@ private extension HwpPaginator {
               !HwpParagraphLayout.lineCacheIsStale(
                   paragraph,
                   inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs)
-              )
-        else { return false }
-
-        guard let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
-            runs: runs,
-            rawTotal: rawTotal,
-            attributedLength: attributedString.length,
-            lines: paragraphFrame.lines,
-            // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
-            prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
-        ) else { return false }
+              ),
+              let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
+                  runs: runs,
+                  rawTotal: rawTotal,
+                  attributedLength: attributedString.length,
+                  lines: paragraphFrame.lines,
+                  // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
+                  prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
+              ) else { return false }
 
         // 문단은 첫 단 폭으로 재어졌다 (`columnIndex == 0` 가드) — 뒤 단이 그보다
         // 넓거나 좁으면 조각을 그 단 기하로 다시 푼다.
@@ -3643,11 +3657,13 @@ private extension HwpPaginator {
             }
             // 글 앞/뒤로 표는 흐름 소비·페이지 분할 없이 기준+오프셋에 통째로
             // 둔다 (개체와 동일 경로) — 흐름 경로로 보내면 밀리고 잘린다 (#2).
-            if appendFloatingTableIfNeeded(frame, table: table) {
+            if appendFloatingTableIfNeeded(frame, table: table, controlIndex: controlIndex) {
                 return
             }
             // 자리 차지 표는 저장본이 문단 글줄 **앞**에 비워 둔 띠에 놓는다 (#161).
             if appendBandedTableIfNeeded(
+                frame, table: table, controlIndex: controlIndex, numbering: numbering
+            ) || appendTableFromParagraphTopIfNeeded(
                 frame, table: table, controlIndex: controlIndex, numbering: numbering
             ) {
                 return
@@ -3793,12 +3809,19 @@ private extension HwpPaginator {
     /// 오프셋이 있으면 저작이 자리를 직접 지정한 것이다. 바깥 여백 넷이 있어야 위·아래
     /// 몫을 읽을 수 있다. 띠 판정(`floatingTableBand`)과 흐름 배치
     /// (`appendTablesPrecedingText`)가 **같은 술어**를 본다.
-    static func precedesParagraphText(_ property: CoreHwp.HwpCommonCtrlProperty) -> Bool {
+    ///
+    /// `atParagraphTop`이 거짓이면 아래로 내린 표(세로 오프셋 > 0)도 든다 — 띠 판정만 그렇게 부른다:
+    /// 저장본의 캐시 간격이 표 + 바깥 여백 + **오프셋**이면 한글이 그 자리에 놓은 것이다 (공개 문서
+    /// `issue_157.hwpx` 2쪽: 간격 13,375 = 표 12,507 + 여백 566 + 오프셋 302).
+    static func precedesParagraphText(
+        _ property: CoreHwp.HwpCommonCtrlProperty, atParagraphTop: Bool = true
+    ) -> Bool {
         let info = property.propertyInfo
+        let offset = Int32(bitPattern: property.verticalOffset)
         return !info.treatAsChar
             && info.textWrap == .topAndBottom
             && info.verticalRelativeTo == .paragraph
-            && property.verticalOffset == 0
+            && (atParagraphTop ? offset == 0 : offset >= 0)
             && property.marginArray.count == 4
     }
 
@@ -3975,40 +3998,164 @@ private extension HwpPaginator {
         return true
     }
 
-    /// 글 앞/뒤로 표 (behindText/inFrontOfText)를 기준+오프셋 위치에 통째로
-    /// 배치한다 (흐름 소비·페이지 분할 없음 — 일반 개체 appendFloatingBlock과
-    /// 동일 경로). 흐름을 소비하는 wrap (square/topAndBottom)이거나 treatAsChar면
-    /// false를 반환해 호출자가 흐름 분할 경로 (appendTableSegments)로 폴백한다 (#2).
+    /// 글 앞/뒤로 표 (behindText/inFrontOfText)를 기준+오프셋 위치에 배치한다 (흐름 소비
+    /// 없음). 쪽에 들어가는 표는 통째로 두고(일반 개체 appendFloatingBlock과 동일 경로), 쪽 끝을
+    /// 넘는 표는 나눠 잇는다(`startFloatingTableCarry`). 흐름을 소비하는 wrap
+    /// (square/topAndBottom)이거나 treatAsChar면 false를 반환해 호출자가 흐름 분할 경로
+    /// (appendTableSegments)로 폴백한다 (#2).
     private func appendFloatingTableIfNeeded(
         _ frame: HwpTableFrame,
-        table: CoreHwp.HwpTable
+        table: CoreHwp.HwpTable,
+        controlIndex: Int?
     ) -> Bool {
         let info = table.commonCtrlProperty.propertyInfo
         guard !info.treatAsChar,
               !HwpParagraphObjectCollector.consumesFlow(info) else { return false }
         let height = frame.flowBlockHeight
-        appendFloatingBlock(
-            ObjectBlockSpec(
-                kind: .table,
-                size: CGSize(width: frame.outerFrame.width, height: height),
-                payload: .table(frame),
-                attributedString: nil,
-                instanceId: table.commonCtrlProperty.instanceId,
-                zOrder: table.commonCtrlProperty.zOrder
-            ),
-            commonProperty: table.commonCtrlProperty
+        let spec = ObjectBlockSpec(
+            kind: .table,
+            size: CGSize(width: frame.outerFrame.width, height: height),
+            payload: .table(frame),
+            attributedString: nil,
+            instanceId: table.commonCtrlProperty.instanceId,
+            zOrder: table.commonCtrlProperty.zOrder
         )
+        // 컨테이너 안 문단의 표(controlIndex nil)는 앵커가 본문 문단이 아니라 종전대로 둔다.
+        if controlIndex != nil, startFloatingTableCarry(frame, table: table, spec: spec) {
+            return true
+        }
+        appendFloatingBlock(spec, commonProperty: table.commonCtrlProperty)
+        return true
+    }
+
+    /// 쪽 끝을 넘는 글 앞·뒤로 표를 이 쪽부터 나눠 놓는다 (`HwpFloatingTableCarry` — 한글 실측
+    /// 규칙). 쪽에 들어가거나, 한글이 넘친 채 두는 표(종이 기준, 나눔 없음 + 쪽 영역 제한 없음)면
+    /// false다. 종전에는 표가 본문 흐름째 다음 쪽으로 넘어가 이 쪽이 앵커 앞 글만 남았다
+    /// (`restrictedToPageFrame`).
+    private func startFloatingTableCarry(
+        _ frame: HwpTableFrame, table: CoreHwp.HwpTable, spec: ObjectBlockSpec
+    ) -> Bool {
+        let property = table.commonCtrlProperty
+        let info = property.propertyInfo
+        guard info.verticalRelativeTo != .paper,
+              table.tableProperty.pageBreakMode != .none
+              || (info.restrictInPage && info.verticalRelativeTo == .paragraph)
+        else { return false }
+        let anchored = anchoredObjectFrame(
+            spec, info: info,
+            offsetX: HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.horizontalOffset)),
+            offsetY: HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.verticalOffset))
+        )
+        let bodyBottom = currentPageGeometry.contentFrame.maxY
+        let margins = HwpObjectAnchorGeometry.OuterMargins(property)
+        guard anchored.maxY + margins.vertical > bodyBottom else { return false }
+        var carry = HwpFloatingTableCarry(
+            table: table, frame: frame,
+            originX: flowTableOriginX(property, width: frame.outerFrame.width),
+            column: currentColumnFrame, startPageIndex: cachedPages.count
+        )
+        let bottom = bodyBottom - footnoteReservedHeight
+        if let first = carry.nextFragment(
+            top: anchored.minY, bottom: bottom, column: currentColumnFrame, isFreshColumn: false
+        ) {
+            currentBlocks.append(first)
+        }
+        // 나눔 없는 표가 남은 단으로 가는지는 실측하지 않아 다음 쪽으로 보낸다.
+        if table.tableProperty.pageBreakMode != .none {
+            for column in columnFrames.dropFirst(columnIndex + 1) {
+                if let next = carry.nextFragment(
+                    top: column.minY, bottom: bottom, column: column, isFreshColumn: true
+                ) {
+                    currentBlocks.append(next)
+                }
+            }
+        }
+        bandHasNonTextContent = true
+        if !carry.isFinished {
+            floatingTableCarries.append(carry)
+        }
+        return true
+    }
+
+    /// 앞 쪽에서 이어지는 글 앞·뒤로 표의 이 쪽 몫 — 쪽이 확정될 때 한 번 부른다. `bottom`은 그 쪽
+    /// 각주 영역 상단(없으면 본문 하단)이다.
+    private func takeCarriedTableFragments(bottom: CGFloat) -> [AnyHwpBlock] {
+        guard !floatingTableCarries.isEmpty else { return [] }
+        var fragments: [AnyHwpBlock] = []
+        var remaining: [HwpFloatingTableCarry] = []
+        let columns = floatingCarryColumns.isEmpty
+            ? [currentPageGeometry.contentFrame] : floatingCarryColumns
+        for var carry in floatingTableCarries {
+            if carry.startPageIndex < cachedPages.count {
+                for column in columns where !carry.isTruncated(limit: maximumTableSegments) {
+                    if let fragment = carry.nextFragment(
+                        top: column.minY, bottom: bottom, column: column, isFreshColumn: true
+                    ) {
+                        fragments.append(fragment)
+                    }
+                }
+            }
+            if carry.isTruncated(limit: maximumTableSegments) {
+                truncatedTableRowLimits[carry.table.commonCtrlProperty.instanceId, default: []]
+                    .append((carry.table, carry.emittedRowLimit))
+            } else if !carry.isFinished {
+                remaining.append(carry)
+            }
+        }
+        floatingTableCarries = remaining
+        return fragments
+    }
+
+    /// 절대 캐시로 놓인 **빈** 문단의 자리 차지 표가 글줄 뒤에서는 이 쪽에 안 들어가면 문단
+    /// 상단부터 흘린다.
+    ///
+    /// 한글 12.30은 자리 차지 표를 언제나 문단 상단부터 놓고 쪽 끝에서 나누며, 보이는 글이 없는
+    /// 앵커 줄에는 자리를 주지 않는다 (2026-12-25 미리보기 실측 — 줄 캐시가 있든 없든 같다). 그런데
+    /// 줄 캐시가 띠를 비워 두지 않은 저장본(간격 0)은 띠 판정(`floatingTableBand`)에 걸리지 않아
+    /// 표가 빈 줄 **뒤**에서 시작했고, 쪽 높이에 가까운 표는 그 한 줄 때문에 통째로 다음 쪽으로 밀려
+    /// 1쪽이 백지가 되고 2쪽에서 캐시 자리의 글과 겹쳤다. 헌법주석의 자리 차지 표 둘(구역 22 문단
+    /// 201, 구역 25 문단 45)도 이 꼴이다 — 뒤 문단의 캐시 자리가 표를 문단 상단에서 시작해 나눈
+    /// 나머지 높이와 맞는다. 글줄 뒤에 들어가는 표는 실물 저장본이 없어 종전 자리 그대로 둔다.
+    private func appendTableFromParagraphTopIfNeeded(
+        _ frame: HwpTableFrame,
+        table: CoreHwp.HwpTable,
+        controlIndex: Int?,
+        numbering: HwpNumberingScope.Container?
+    ) -> Bool {
+        let property = table.commonCtrlProperty
+        guard controlIndex != nil, Self.precedesParagraphText(property),
+              table.tableProperty.pageBreakMode != .none,
+              let entry = paragraphEntryFlow,
+              entry.placedFromCache, entry.holdsNoText, !entry.bandClosed, entry.bandUsed == nil,
+              entry.pageIndex == cachedPages.count, entry.columnFrame == currentColumnFrame,
+              contentHeightUsed + frame.flowBlockHeight > effectiveContentHeight
+        else { return false }
+        let resumed = contentHeightUsed
+        let pageIndex = cachedPages.count
+        contentHeightUsed = min(
+            resumed, entry.top + entry.precedingSpacingBottom - currentColumnFrame.minY
+        )
+        appendFlowTableSegments(
+            frame, table: table, numbering: numbering,
+            margins: TableFlowMargins(outerMargins: property.marginArray),
+            anchorsHorizontally: true
+        )
+        paragraphEntryFlow?.bandClosed = true
+        if cachedPages.count == pageIndex {
+            contentHeightUsed = max(resumed, contentHeightUsed)
+        }
         return true
     }
 
     /// 문단 진입 시점의 흐름 위치·페이지·단을 잡아 둔다 — 자리 차지 표의 띠 판정
     /// 기준점이다 (#161). 구역·단 정의를 반영한 **뒤**에 불러야 한다.
-    func beginParagraphEntryFlow(for _: CoreHwp.HwpParagraph) {
+    func beginParagraphEntryFlow(for paragraph: CoreHwp.HwpParagraph) {
         paragraphEntryFlow = ParagraphEntryFlow(
             top: currentColumnFrame.minY + contentHeightUsed,
             pageIndex: cachedPages.count,
             columnFrame: currentColumnFrame,
-            precedingSpacingBottom: lastPlacedSpacingBottom
+            precedingSpacingBottom: lastPlacedSpacingBottom,
+            holdsNoText: HwpFloatingTableCarry.holdsNoText(paragraph)
         )
     }
 
@@ -4141,8 +4288,9 @@ private extension HwpPaginator {
         for property: CoreHwp.HwpCommonCtrlProperty,
         frame: HwpTableFrame
     ) -> FloatingTableBand? {
-        // 대상 표의 술어는 `precedesParagraphText` 하나다 (#190과 공유).
-        guard Self.precedesParagraphText(property),
+        // 대상 표의 술어는 `precedesParagraphText` 하나다 (#190과 공유). 띠에는 아래로 내린 표도
+        // 든다 — 캐시 간격이 그 오프셋까지 비워 두었는지로 확인한다.
+        guard Self.precedesParagraphText(property, atParagraphTop: false),
               let entry = paragraphEntryFlow,
               entry.placedFromCache,
               !entry.bandClosed,
@@ -4165,11 +4313,12 @@ private extension HwpPaginator {
         let bandTop = entry.bandUsed.map { currentColumnFrame.minY + $0 }
             ?? (entry.top + entry.precedingSpacingBottom)
         let gap = paragraphAnchorTop - bandTop
-        guard gap + Self.floatingBandTolerance >= height + margins.total else {
+        let offset = HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.verticalOffset))
+        guard gap + Self.floatingBandTolerance >= height + margins.total + offset else {
             return nil
         }
         return FloatingTableBand(
-            contentTop: bandTop - currentColumnFrame.minY + margins.top,
+            contentTop: bandTop - currentColumnFrame.minY + margins.top + offset,
             bottomMargin: margins.bottom
         )
     }
@@ -4225,6 +4374,7 @@ private extension HwpPaginator {
             of: frame, headerRowCount: headerRowCount, margins: margins
         )
 
+        let cutsRows = pageBreakMode == .split
         // 커서로 소비한다 — removeFirst의 배열 앞 반복 시프트(O(n²))를 피한다 (#5).
         // 잘린 행의 아래 조각은 커서 위치에 제자리 치환한다.
         var rows = frame.rows
@@ -4262,7 +4412,11 @@ private extension HwpPaginator {
             // 슬라이스로 폴백한다 (zero-height continuation 방지, round13 #1).
             let spanHeight = HwpTableSplitter.firstRowSpanningHeight(rows[cursor...])
             let deferForSpan = remaining < spanHeight && spanHeight <= freshPage
-            if contentHeightUsed > 0,
+            // '나눔' 표는 새 쪽에 들어가는 행이라도 여기서 잘라 쪽 끝을 채운다 (`fillToPageEnd`).
+            let startsHere = cutsRows && HwpTableSplitter.fillToPageEnd(
+                rows: rows[cursor...], remaining: remaining
+            ) != nil
+            if contentHeightUsed > 0, !startsHere,
                remaining < HwpTableSplitter.minimumRowHeight(rows[cursor...]) || deferForSpan
             {
                 advanceColumn()
@@ -4283,7 +4437,11 @@ private extension HwpPaginator {
             // 한 번 버린 여백은 남은 조각에도 없다.
             margins = fit.margins
 
-            let fill = HwpTableSplitter.fillSegment(rows: rows[cursor...], remaining: remaining)
+            // 빈 쪽에서도 자를 자리가 없는 행은 `fillSegment`가 남은 높이에서 강제로 자른다.
+            let cutFill = cutsRows
+                ? HwpTableSplitter.fillToPageEnd(rows: rows[cursor...], remaining: remaining) : nil
+            let fill = cutFill
+                ?? HwpTableSplitter.fillSegment(rows: rows[cursor...], remaining: remaining)
             let segmentRows = fill.segment
             guard !segmentRows.isEmpty else { break }
             cursor += fill.consumed
@@ -4298,16 +4456,14 @@ private extension HwpPaginator {
             if let maxRow = rowIndexes.max() {
                 highestEmittedRow = max(highestEmittedRow, maxRow)
             }
-            if table != nil {
-                if let maxRow = rowIndexes.max() {
-                    let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
-                    if startRow <= maxRow {
-                        collectTableCellFootnotes(
-                            cellsByRow: cellsByRow, rows: startRow ... maxRow,
-                            numbering: cellNumbering
-                        )
-                        highestCollectedRow = maxRow
-                    }
+            if table != nil, let maxRow = rowIndexes.max() {
+                let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
+                if startRow <= maxRow {
+                    collectTableCellFootnotes(
+                        cellsByRow: cellsByRow, rows: startRow ... maxRow,
+                        numbering: cellNumbering
+                    )
+                    highestCollectedRow = maxRow
                 }
             }
             contentHeightUsed += margins.top
@@ -5559,6 +5715,9 @@ private extension HwpPaginator {
         // 각주 자리를 먼저 잡는다 — 각주가 있는 쪽의 본문 하단은 각주 영역 상단이라 변경
         // 막대가 그 자리를 알아야 한다 (#222 PR 리뷰). 블록은 크롬 뒤에 붙인다(종전 순서).
         let footnotes = placePageFootnotes()
+        let carriedTables = takeCarriedTableFragments(
+            bottom: footnotes?.paintedTop ?? currentPageGeometry.contentFrame.maxY
+        )
         // 변경 추적 문단의 이 페이지 조각마다 변경 막대를 방출한다 — 페이지 걸친
         // 문단의 앞 조각도 자기 페이지에서 막대를 받는다 (#7).
         emitTrackChangeBars(footnoteTop: footnotes?.paintedTop)
@@ -5573,7 +5732,7 @@ private extension HwpPaginator {
         let page = HwpPage(
             size: currentPageGeometry.pageSize,
             margins: currentPageGeometry.margins,
-            blocks: currentBlocks,
+            blocks: carriedTables + currentBlocks,
             pageNumber: pageIndex + 1
         )
         let paintList = paintListBuilder.build(for: page)
@@ -5605,6 +5764,7 @@ private extension HwpPaginator {
         absoluteCacheStaleOffset = 0
         // 새 페이지: 현재 단 정의로 콘텐츠 상단부터 새 밴드를 연다.
         openColumnBand(top: currentPageGeometry.contentFrame.minY)
+        floatingCarryColumns = floatingTableCarries.isEmpty ? [] : columnFrames
         // 이월된 각주가 새 페이지에서 차지할 영역을 다시 예약한다.
         footnoteReservedHeight = reservedFootnoteHeight(for: pendingFootnotes)
         if currentSectionDef?.footNoteShape.numberingModeRawValue == 2 {

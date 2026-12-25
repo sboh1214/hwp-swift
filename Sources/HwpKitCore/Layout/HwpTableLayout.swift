@@ -173,6 +173,8 @@ extension HwpTableLayout {
         let controlIndex: Int
         let paragraphId: UInt32
         let frame: HwpTableFrame
+        /// 문단에 겹쳐 그리는 표의 자리 — nil이면 문단 줄 아래에 쌓는다.
+        let overlay: NestedOverlay?
     }
 
     struct PlacedCell {
@@ -359,7 +361,7 @@ extension HwpTableLayout {
         guard contents.contains(where: {
             HwpParagraphObjectCollector.hasFloatingObject(
                 in: $0.paragraph, collectsTextboxes: true
-            )
+            ) || $0.overlayBottom != nil
         }) else { return 0 }
         let collector = HwpParagraphObjectCollector(
             index: context.index,
@@ -384,6 +386,9 @@ extension HwpTableLayout {
             )
             if let floatingBottom = collected.floatingBottom {
                 bottom = max(bottom, floatingBottom)
+            }
+            if let overlayBottom = content.overlayBottom {
+                bottom = max(bottom, rect.minY + overlayBottom)
             }
             cursorY += content.totalHeight
         }
@@ -449,8 +454,7 @@ extension HwpTableLayout {
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
-            guard case let .table(nested) = ctrl else { return nil }
-            guard case let .success(frame) = layout(
+            guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
                 depth: context.depth + 1,
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
@@ -460,7 +464,8 @@ extension HwpTableLayout {
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
-                frame: frame
+                frame: frame,
+                overlay: NestedOverlay(nested.commonCtrlProperty)
             )
         }
     }

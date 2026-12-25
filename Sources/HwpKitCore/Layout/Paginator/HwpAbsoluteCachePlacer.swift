@@ -267,9 +267,8 @@ struct HwpAbsoluteCachePlacer {
     ) -> Bool {
         guard absoluteCacheMode, columnCount <= 1,
               let runs = Self.cacheRuns(for: paragraph),
-              runs.count == 1
-        else { return false }
-        guard !Self.hasControlIndexMarker(attributedString) else { return false }
+              runs.count == 1,
+              !Self.hasControlIndexMarker(attributedString) else { return false }
         return !Self.cacheIsStale(run: runs[0], attributedString: attributedString)
     }
 

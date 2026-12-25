@@ -1,0 +1,99 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 절대 캐시로 놓인 **빈** 문단의 자리 차지 표가 글줄 뒤에서는 쪽을 넘을 때 — 한글 12.30은 문단
+    /// 상단부터 놓고 쪽 끝에서 나눈다 (2026-12-25 실측: 공개 문서 `issue_157.hwpx`와 헌법주석 구역
+    /// 22 문단 201·구역 25 문단 45의 발췌본). 종전에는 표가 빈 줄 뒤로 밀려 다음 쪽에서 시작했다.
+    final class HwpCachedTablePageEndTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 캐시가 절대 y인 문서 — 본문 742.68pt, 앵커는 16pt 자리의 한 줄, 뒤 문단은 `follower` 자리.
+        /// 절대 캐시 판정은 첫 줄 위치가 0보다 큰 문단이 다수일 때라 꼬리 문단 셋을 붙인다.
+        private static func pages(
+            anchorText: String = "",
+            rowCount: Int,
+            pageBreakProperty: UInt32 = 2,
+            verticalOffset: Int32 = 0,
+            follower: Int32 = 0
+        ) async throws -> [HwpPage] {
+            var host = try HwpSynthetic.lineSegParagraph(
+                anchorText, segments: [(location: 1600, height: 1000)]
+            )
+            host.ctrlHeaderArray = try Support.host(
+                rowCount: rowCount, pageBreakProperty: pageBreakProperty,
+                textWrap: .topAndBottom, verticalOffset: verticalOffset
+            ).ctrlHeaderArray
+            let tail = try (1 ... 3).map {
+                try HwpSynthetic.lineSegParagraph(
+                    "꼬리 \($0)", segments: [(location: follower + 1600 * Int32($0), height: 1000)]
+                )
+            }
+            return try await Support.pages(pageHeight: 84188, bodyParagraphs: [
+                host,
+                try HwpSynthetic.lineSegParagraph(
+                    "뒤 문단", segments: [(location: follower, height: 1000)]
+                ),
+            ] + tail)
+        }
+
+        /// 표(24행 720pt + 여백 5.66)는 빈 앵커 줄(16pt) 뒤에는 안 들어가고 앵커 상단부터면 들어간다
+        /// — 쪽을 넘기지 않는다.
+        func testTableStartsAtTheEmptyAnchorLineInsteadOfTheNextPage() async throws {
+            let pages = try await Self.pages(rowCount: 24)
+            let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(table.frame.minY)
+                .to(beCloseTo(Support.bodyTop(of: pages[0]) + 16 + 2.83, within: 0.01))
+            expect(table.table.rows.count) == 24
+            expect(pages.count) == 2
+            expect(pages.dropFirst().flatMap { Support.tables(on: $0) }).to(beEmpty())
+        }
+
+        /// 문단 상단부터도 다 안 들어가면 쪽 끝에서 나누고, 뒤 문단은 캐시가 비워 둔 자리에 놓인다 —
+        /// 이어진 조각과 겹치지 않는다.
+        func testTableIsSplitAndTheFollowerKeepsItsCachedPlace() async throws {
+            // 첫 쪽 726.68 − 5.66 = 721.02pt → 24행(720pt). 남은 4행 120pt + 여백 5.66 = 125.66.
+            let pages = try await Self.pages(rowCount: 28, follower: 12566)
+            expect(pages.count) == 2
+            guard pages.count == 2 else { return }
+            expect(pages.map { Support.tables(on: $0).first?.table.rows.count }).to(equal([24, 4]))
+            let rest = try XCTUnwrap(Support.tables(on: pages[1]).first)
+            let follower = try XCTUnwrap(pages[1].blocks.first {
+                $0.attributedString?.string.contains("뒤 문단") == true
+            })
+            expect(follower.frame.minY).to(beCloseTo(rest.frame.maxY + 2.83, within: 0.02))
+        }
+
+        // MARK: 대상이 아닌 것
+
+        /// 글줄 뒤에 들어가는 표는 종전 자리다.
+        func testTableThatFitsBelowTheLineIsNotMoved() async throws {
+            let pages = try await Self.pages(rowCount: 5, follower: 20000)
+            let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
+        }
+
+        /// 앵커 줄에 글이 보이면 그 줄을 덮지 않는다.
+        func testVisibleAnchorTextIsNotCovered() async throws {
+            let pages = try await Self.pages(anchorText: "앵커", rowCount: 24)
+            let table = try XCTUnwrap(pages.lazy.compactMap { Support.tables(on: $0).first }.first)
+            expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
+        }
+
+        /// 나누지 않는 표와 위로 올린 표는 종전대로 둔다.
+        func testUnsplittableAndRaisedTablesAreNotMoved() async throws {
+            for (mode, offset) in [(UInt32(0), Int32(0)), (UInt32(2), Int32(-500))] {
+                let pages = try await Self.pages(
+                    rowCount: 24, pageBreakProperty: mode, verticalOffset: offset
+                )
+                let table = Support.tables(on: pages[0]).first
+                expect(table.map { $0.frame.minY >= Support.bodyTop(of: pages[0]) + 32 } ?? true)
+                    .to(beTrue(), description: "나눔 \(mode), 오프셋 \(offset)")
+            }
+        }
+    }
+#endif
