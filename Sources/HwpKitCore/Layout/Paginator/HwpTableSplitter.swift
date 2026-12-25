@@ -83,7 +83,9 @@ enum HwpTableSplitter {
                 return SegmentFill(
                     segment: segmentRows, consumed: consumed,
                     rest: rows.dropFirst(consumed).replacingFirst(
-                        with: fragments.bottom, carriedCount: fragments.bottom.cells.count
+                        with: fragments.bottom,
+                        carriedCount: weight(of: fragments.top) + weight(of: fragments.bottom)
+                            - weight(of: row)
                     )
                 )
             }
@@ -276,6 +278,11 @@ enum HwpTableSplitter {
             HwpTableRowFrame(rowFrame: rowFrames.top, cells: cellFragments.map(\.0)),
             HwpTableRowFrame(rowFrame: rowFrames.bottom, cells: cellFragments.map(\.1))
         )
+    }
+
+    /// `row`의 칸과 그림의 수 — 두 조각의 합에서 가르기 전의 것을 빼면 겹쳐 실린 수다.
+    private static func weight(of row: HwpTableRowFrame) -> Int {
+        row.cells.reduce(0) { $0 + 1 + $1.images.count }
     }
 
     private static func splitCell(

@@ -296,29 +296,48 @@ extension HwpFootnoteCoordinator {
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> CGFloat {
+        anticipatedTableCellFootnoteHeights(
+            cellsByRow: cellsByRow, from: rows.lowerBound, through: [rows.upperBound],
+            environment: environment, childParagraphs: childParagraphs, numbering: numbering
+        )[0]
+    }
+
+    /// `first` 행부터 `ends`(오름차순)의 각 행까지의 셀 각주가 예약할 높이들 — 여러 행을 견줄 때 각주를 한 번씩만 잰다.
+    mutating func anticipatedTableCellFootnoteHeights(
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+        from first: Int,
+        through ends: [Int],
+        environment: Environment,
+        childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.TableCells? = nil
+    ) -> [CGFloat] {
+        let metrics = footnoteReservationMetrics(environment: environment)
         var state = PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit)
         var body: CGFloat = 0
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
-            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
-                // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
-                body += anticipatedFootnoteBodyHeight(
-                    for: paragraph,
-                    depth: 1,
-                    includeTableCells: true,
-                    state: &state,
-                    environment: environment,
-                    childParagraphs: childParagraphs,
-                    numbering: numbering?.paragraph(
-                        cellIndex: cellIndex, paragraphIndex: paragraphIndex
+        var next = first
+        return ends.map { end in
+            for (cellIndex, cell) in next <= end ? Self.cellsInRows(cellsByRow, rows: next ... end) : [] {
+                for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
+                    // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
+                    body += anticipatedFootnoteBodyHeight(
+                        for: paragraph,
+                        depth: 1,
+                        includeTableCells: true,
+                        state: &state,
+                        environment: environment,
+                        childParagraphs: childParagraphs,
+                        numbering: numbering?.paragraph(
+                            cellIndex: cellIndex, paragraphIndex: paragraphIndex
+                        )
                     )
-                )
+                }
             }
+            next = max(next, end + 1)
+            return Self.preflightTotal(
+                body: body, landed: state.landed, metrics: metrics,
+                firstOnPage: pendingFootnotes.isEmpty
+            )
         }
-        return Self.preflightTotal(
-            body: body, landed: state.landed,
-            metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: pendingFootnotes.isEmpty
-        )
     }
 
     private mutating func anticipatedFootnoteBodyHeight(

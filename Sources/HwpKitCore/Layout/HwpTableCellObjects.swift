@@ -435,6 +435,8 @@ struct HwpTableCellObjectDivider {
     private(set) var bottomExtent = -CGFloat.greatestFiniteMagnitude
     /// 위에 남는 개체 가운데 가른 자리에 걸친 것이 있는가
     private(set) var straddles = false
+    /// 쪽 끝에서 잘려 위·아래 조각에 모두 실리는 개체의 수
+    private(set) var slicedCount = 0
 
     init(
         _ objects: HwpTableCellObjects, reader: HwpTableCellObjectReader, cut: HwpTableCellCut?,
@@ -513,7 +515,10 @@ struct HwpTableCellObjectDivider {
             if textCut?.moves(place.anchor) ?? false {
                 moved.append(object)
             } else if let sending, let share = crossing(object, at: place) {
-                kept += share.kept.map { [$0] } ?? []
+                if let piece = share.kept {
+                    kept.append(piece)
+                    slicedCount += 1
+                }
                 moved.append(share.isInLine ? share.sent : share.sent.offsetBy(deltaY: sending))
             } else {
                 kept.append(object)

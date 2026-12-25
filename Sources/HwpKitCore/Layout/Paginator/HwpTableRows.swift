@@ -86,7 +86,7 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     }
 
     /// 첫 행을 `row`로 바꾸고 `grown`의 행들을 늘린 것. `row`에는 늘어난 몫이 이미 들어 있다. `carriedCount`는 `row`의
-    /// 칸 가운데 앞 조각에서 이어진 것의 수다.
+    /// 칸과 그림 가운데 앞 조각에도 실린 것의 수다.
     func replacingFirst(
         with row: HwpTableRowFrame, carriedCount: Int, growing grown: HwpTableRowGrowth = .init([:])
     ) -> HwpTableRows {
@@ -96,8 +96,8 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         return copy
     }
 
-    /// 첫 행의 칸 가운데 앞 조각에도 그린 것의 수 — 쪽이 행 사이에서 끝났으면 걸친 병합 칸만이다. 그 행의 새 칸은 처음
-    /// 그린다 (PR 리뷰).
+    /// 첫 행의 칸과 그림 가운데 앞 조각에도 그린 것의 수 — 쪽이 행 사이에서 끝났으면 걸친 병합 칸만이다. 그 행의 새 칸은
+    /// 처음 그린다 (PR 리뷰). 쪽 끝에서 잘린 그림은 두 조각에 모두 실린다.
     var continuedCellCount: Int {
         head.map { $0.index == startIndex ? $0.carriedCount : 0 } ?? 0
     }

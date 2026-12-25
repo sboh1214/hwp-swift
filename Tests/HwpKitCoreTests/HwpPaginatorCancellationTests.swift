@@ -156,6 +156,44 @@ import XCTest
             expect(afterAll) > measured
         }
 
+        /// 문단의 표를 놓다가 취소되면 그 문단의 글과 각주는 조판하지 않는다 (PR 리뷰) — 버려질 쪽을 위해 각주 수천 개를
+        /// 재게 된다. 글자처럼 취급하는 표는 글줄의 높이를 재면서 조판한다.
+        func testCancelInsideATableSkipsTheHostTextAndNotes() async throws {
+            typealias Support = TablePageBreakSupport
+            for treatAsChar in [false, true] {
+                func paginator() throws -> HwpPaginator {
+                    var host = try Support.host(
+                        rowHeights: Array(repeating: 3000, count: treatAsChar ? 1 : 60),
+                        cells: Support.lines("행", treatAsChar ? 1 : 60).map { [$0] }
+                    ) { $0.commonCtrlProperty.propertyInfo.treatAsChar = treatAsChar }
+                    let table = host.ctrlHeaderArray ?? []
+                    let noted = try Support.noted(host, lineCount: 20)
+                    host.ctrlHeaderArray = table + (noted.ctrlHeaderArray ?? [])
+                    return FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: [host]
+                    )
+                }
+                func measured(_ paginator: HwpPaginator) async -> Int {
+                    await paginator.footnoteCoordinator.footnoteHeightCache.count
+                        + paginator.footnoteCoordinator.footnoteBlockHeightCache.count
+                }
+                let label = "글자처럼 \(treatAsChar)"
+                let whole = try paginator()
+                _ = await whole.totalPages()
+                let afterAll = await measured(whole)
+                expect(afterAll).to(beGreaterThan(0), description: label)
+
+                let cut = try paginator()
+                let probe = CancellationProbe()
+                await cut.observeCancellationChecks { probe.check() }
+                await Self.cancelLayout(of: cut, atCheck: treatAsChar ? 5 : 9, of: probe)
+                let isCut = await cut.isCutShort
+                expect(isCut).to(beTrue(), description: label)
+                let afterCancel = await measured(cut)
+                expect(afterCancel).to(equal(0), description: label)
+            }
+        }
+
         /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
         /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
         func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {

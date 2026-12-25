@@ -1,7 +1,8 @@
 /// 쪽 끝에서 나뉜 표들이 문서 하나에서 나눠 쓰는, 이어지는 조각의 몫.
 ///
-/// 이어지는 조각은 앞 조각에 있던 칸을 다시 만든다 — 되풀이한 제목의 칸과, 쪽 끝에서 갈린 행·병합 칸이다. 그래서 칸이
-/// 많은 행 하나나 병합 칸 1,000개가 걸친 큰 행 하나면 작은 문서도 쪽마다 그만큼을 새로 만든다. 표마다의 조각 상한
+/// 이어지는 조각은 앞 조각에 있던 것을 다시 만든다 — 되풀이한 제목의 칸과, 쪽 끝에서 갈린 행·병합 칸과, 쪽보다 커서
+/// 조각마다 잘리는 그림이다. 그래서 칸이 많은 행 하나나 병합 칸 1,000개가 걸친 큰 행 하나, 큰 그림 1,000개를 겹쳐 둔 칸
+/// 하나면 작은 문서도 쪽마다 그만큼을 새로 만든다. 표마다의 조각 상한
 /// (`HwpTableLayout.maximumTableSegments`)은 칸 수를 보지 않으므로 앞 조각과 겹치는 칸을 문서 전체에서 센다 (PR 리뷰 —
 /// 칸 1,024개짜리 제목과 큰 행 하나로 된 표가 3GB 가까이 썼다).
 ///
@@ -13,7 +14,7 @@ struct HwpTableContinuationBudget {
     var floatingFragments = 10000
     /// 되풀이한 제목에 더 쓸 수 있는 칸 수 (`cellCount`). 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
     var headerCells = 1 << 17
-    /// 앞 조각에서 이어진 칸에 더 쓸 수 있는 수. 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한(10,000쪽)까지
+    /// 앞 조각에서 이어진 칸과 그 칸에서 잘려 이어진 그림에 더 쓸 수 있는 수. 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한(10,000쪽)까지
     /// 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
 
@@ -47,7 +48,7 @@ struct HwpTableContinuationBudget {
 
 /// 자리 차지 표 하나가 앞으로 낼 수 있는 조각의 한도 — 표의 조각 상한과 문서의 몫.
 ///
-/// 실제 배치(`HwpPaginator.appendTableSegments`)와 이 쪽의 뒤 단을 내다보는 `lastRowOnThisPage`가 **같은 셈**을 쓴다.
+/// 실제 배치(`HwpPaginator.appendTableSegments`)와 이 쪽의 뒤 단을 내다보는 `reachOnThisPage`가 **같은 셈**을 쓴다.
 /// 내다보기가 한도를 하나라도 빠뜨리면 안 그릴 행의 각주를 싣거나, 이 쪽에서 끝날 표의 각주 자리를 비우지 않는다 (PR 리뷰).
 struct HwpTableSegmentLimits {
     /// 더 낼 수 있는 조각 수
@@ -55,8 +56,8 @@ struct HwpTableSegmentLimits {
     private(set) var budget: HwpTableContinuationBudget
     /// 되풀이할 제목의 칸 수
     let headerCells: Int
-    /// 조각 하나가 이어 받을 수 있는 가장 많은 칸 수 — 한 행을 함께 덮는 칸들이다. 열 수로는 모자란다: 배치는 같은
-    /// 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
+    /// 조각 하나가 이어 받을 수 있는 가장 많은 칸과 그림 수 — 한 행을 함께 덮는 칸들과 그 칸들의 그림이다. 열 수로는
+    /// 모자란다: 배치는 같은 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
     private let continuedCellLimit: Int
 
     /// `rows`는 표의 모든 행이고 `header`는 조각마다 되풀이할 제목 행이다.
@@ -67,12 +68,13 @@ struct HwpTableSegmentLimits {
         self.segments = segments
         self.budget = budget
         headerCells = HwpTableContinuationBudget.cellCount(of: header)
-        // 행마다 거기서 시작하는 칸 수에서 바로 앞 행까지만 덮는 칸 수를 뺀 것
+        // 행마다 거기서 시작하는 칸과 그림 수에서 바로 앞 행까지만 덮는 것의 수를 뺀 것
         var changes = Array(repeating: 0, count: rows.count + 1)
         for (index, row) in rows.enumerated() {
-            changes[index] += row.cells.count
             for cell in row.cells {
-                changes[min(index + max(1, cell.rowSpan), rows.count)] -= 1
+                let weight = 1 + cell.images.count
+                changes[index] += weight
+                changes[min(index + max(1, cell.rowSpan), rows.count)] -= weight
             }
         }
         var covering = 0
