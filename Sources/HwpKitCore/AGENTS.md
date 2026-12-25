@@ -1084,9 +1084,11 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   캡션과 표가 다음 행을 덮는다. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 캡션이 있어도 세지 않는다
   (`PlacedNestedTable.growsCell`, `growsContainer`와 같은 규칙). 높이를 재는 곳과 내용을 놓는 곳은 같은 `CellContentStack`을 쓴다 — 따로
   셈하면 놓은 표가 칸 밖으로 나간다. 그런 캡션 표를 쌓는 칸에서는 글 앞·뒤로 놓인 표가 뒤 내용을 밀지도
-  않는다(캡션이 없는 칸은 종전대로 함께 쌓는다). 그래서 뒤 글과 겹치므로 글 뒤로 놓인 표는 글보다 먼저
-  그리고(`CellContentStack.overlaysFloat`), 함께 겹치는 그림과는 저장된 차례를 지킨다
-  (`Objects.tableSourceOrders`). 표는 마지막 줄 상자 바로 아래에 놓고, 다음 문단의 저장된 줄 위치가
+  않는다(캡션이 없는 칸은 종전대로 함께 쌓는다). 그래서 뒤 내용과 겹치므로 그런 칸
+  (`CellContentStack.overlaysFloat`)의 표는 그림·도형·글상자와 한 차례로 그린다 — 글 뒤로 놓인 표는 글보다
+  먼저, 글 앞의 표도 z 순서와 저장된 차례를 지킨다(`HwpNestedTableFrame.sharesObjectOrder`·
+  `Objects.tableSourceOrders`). 히트와 편집기의 누르기는 그 거꾸로 찾는다
+  (`HwpBlockContentWalker.cellLayersInPaintOrder`). 표는 마지막 줄 상자 바로 아래에 놓고, 다음 문단의 저장된 줄 위치가
   표 자리만큼 내려가 있으면 그 비워 둔 자리에 놓는다(글이 없는 문단의 줄과는 겹쳐도 된다 —
   번호나 글머리표가 있으면 글이 있는 줄이다). 그 자리를 다시 세면 실제 문서의 쪽이 는다.
 - **줄에 놓인 표** — 저장된 줄이 줄 간격까지 써서 담은 글자처럼 취급 표는 그 줄에 놓는다
@@ -1097,7 +1099,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   줄 간격은 칸의 높이에 들지 않으므로, 표가 그 자리를 쓰면 그만큼 칸이 는다(`trailingGap`). 우리 줄이 저장된
   줄보다 길면 뒤 줄의 표부터 거꾸로 끌어올려 서로 겹치지 않게 한다(`savedOrigins`). 칸이 좁거나 글꼴이 달라
   저장된 한 줄이 우리 조판에서 여러 줄로 갈리면 끌어올릴 자리가 모자라 표가 앞의 글이나 표를 덮고 뒤 글줄이
-  문단 밖으로 나간다. 그때는 문단의 저장된 줄을 버리고 우리가 조판한 줄로 다시 잰다(`outgrowsSavedLines`·
+  문단 밖으로 나간다. 표가 저장된 줄 간격까지 썼는데 우리 줄 간격이 그보다 좁으면 다음 줄의 글과 표가 그
+  표에 걸린다. 그때는 문단의 저장된 줄을 버리고 우리가 조판한 줄로 다시 잰다(`outgrowsSavedLines`·
   `leaveSavedLine`) — 표는 우리 줄에 놓이고 칸은 그 높이만큼 커진다. 글이 없는 줄은 덮어도 되므로 따지지
   않는다. 캡션이 **없는** 표는 저장된 줄이 자리를 비웠어도 아직 문단 아래에
   쌓여 칸 밖으로 나간다 — 캡션 이전부터의 동작이다.
@@ -1113,7 +1116,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   캡션을 따로 놓는다(`appendDetachedCaption`). 덩어리는 한 줄이고, 우리가 나누지 못하는 것은 통째다 —
   나누지 않는 표는 표 전체, 세로로 합친 칸은 그 칸이 걸친 행 전부다(`mergedGroupHeight`). 걸친
   행이 서로 이어지는 합친 칸들은 한 덩어리로 보고, 행을 채울 때도 그 덩어리를 가르지 않는다
-  (`fillSegment(columnHeight:)`). 이어진 덩어리가 온전한 단보다 길면 첫 행의 칸들만 한 덩어리로 보고(그보다
+  (`fillSegment(columnHeight:)`). 이 규칙은 자리를 쓰지 않는 옆 캡션에도 쓴다 — 첫 조각이 합친 칸의 첫
+  행에서 끝나면 캡션이 그 행까지만 보인다(`HwpTableSegmentCaption.isPresent`). 이어진 덩어리가 온전한 단보다 길면 첫 행의 칸들만 한 덩어리로 보고(그보다
   더 내려가는 칸이 시작하는 행은 여느 행처럼 남은 자리와 견준다), 그것도 길면 캡션이 없는 표처럼 행마다
   나눈다. 꼭 맞는 덩어리가 소수점 오차로 갈리지 않게 `fitTolerance`를 두고
   견준다. 나누지 못하는 한 줄짜리 문단과 안쪽 표가 절단선에 걸리면 그 앞에서 자르고(줄 간격은 걸려도
@@ -1170,10 +1174,10 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 가드: `HwpTableCaptionLayoutTests`(자리·폭·정렬·줄·떠 있는 표·각주·탐색 목록), `HwpClippedCaptionTests`
 (표보다 긴 옆 캡션), `HwpCaptionOutlineTests`(그 캡션의 탐색 목록), `HwpNestedCaptionTests`(셀·각주 안),
 `HwpNestedCaptionCellTests`(저장된 줄이 있는 칸의 자리와 높이), `HwpNestedCaptionStackTests`(갈린 줄과 겹치는
-표의 차례), `HwpCaptionedRowSplitTests`(합친 칸·한 줄 문단·안쪽 표를 가르지 않는 자리),
+표의 차례), `HwpOverlaidCellTableTests`(겹치는 표와 개체의 앞뒤), `HwpCaptionedRowSplitTests`(합친 칸·한 줄 문단·안쪽 표를 가르지 않는 자리),
 `HwpCaptionedRowFitTests`(조각에 싣는 행과 반복 제목),
 `HwpTableCaptionPageTests`(쪽 넘김), `HwpTableCaptionNoteRoomTests`(셀 각주와 나눠 쓰는 자리),
-`HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호와 캐럿).
+`HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호와 캐럿, 겹친 표에서 누른 칸).
 
 ## Paint list
 
@@ -2296,13 +2300,13 @@ paraShape와 같은 값**이어야 한다.
   **표 셀은 반대다** (R48): 셀 생산자 (`HwpTableLayout`) 는 셀 표를 문단 아래에
   쌓아 글과 겹치지 않으므로, 셀 페인터 (`walkListedTable`) 는 셀 표를 정렬에서 빼고
   모든 개체 **뒤에** 그린다 — 셀 히트도 그 순서를 따라 표를 최상단으로 먼저 본다.
-  글 뒤로 놓인 표가 뒤 글과 겹치는 칸(아래 "표 캡션"의 `overlaysFloat`)에서만
-  그 표가 `paintsBehindText`를 달고 정렬에 합류한다. **감싼 링크 열쇠는
+  자리를 쓰지 않는 표가 뒤 내용과 겹치는 칸(위 "표 캡션"의 `overlaysFloat`)에서만
+  표가 `sharesObjectOrder`(글 뒤로 놓인 표는 `paintsBehindText`도)를 달고 정렬에 합류한다. **감싼 링크 열쇠는
   별개다** (R52): 그것은 페인트 순서가 아니라 링크 귀속용이라 셀 생산자도
   채운다 (`PlacedNestedTable` — `ctrls.enumerated()` 서수 + 문단 `paraId`).
   서수는 표 아닌 컨트롤까지 센 **원본 배열 위치**여야 U+FFFC run의
   `controlIndex` 와 이어진다 (수집기와 같은 산식).
-  각주와 셀이 갈리는 기준은 **생산자가 `paintsBehindText`를 채우느냐**이지 컨테이너 종류가
+  각주와 셀이 갈리는 기준은 **생산자가 그 두 값을 채우느냐**이지 컨테이너 종류가
   아니다. 히트가 두 경로를 공유하므로 (`containerHit`) 한쪽만 바꾸면 다른 쪽이
   페인터와 갈린다 — R47이 각주용으로 표를 정렬에 넣으면서 셀까지 딸려가 셀 표
   링크가 z 큰 개체에 가려졌다. 셀도 정렬에 합류시키려면 **생산자·페인터를 함께**
