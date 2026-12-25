@@ -266,8 +266,22 @@ public final class HwpSelectionGeometry {
         let paragraphId: UInt32?
         /// 본문 문단의 위치 열쇠 — 있으면 이것만이 "같은 문단"의 근거다 (#145)
         let paragraphKey: HwpParagraphKey?
+        /// 표 칸 문단이면 그 칸과 실린 블록
+        let cell: Cell?
         /// 이 조각이 '이어짐' 표식을 달아 다음 조각이 같은 문단의 연속인지
         let continuesNext: Bool
+
+        struct Cell {
+            let key: HwpTextUnit.CellKey
+            let pageIndex: Int
+            let blockIndex: Int
+
+            /// 같은 칸의 다음 조각인가 — 칸은 쪽·단마다 다른 표 블록으로 갈린다.
+            func continues(_ previous: Cell) -> Bool {
+                key == previous.key
+                    && (pageIndex, blockIndex) != (previous.pageIndex, previous.blockIndex)
+            }
+        }
     }
 
     /// 선택 범위의 기여 조각 수집 — 평문(`plainText`)·속성(`attributedText`) 두
@@ -334,6 +348,9 @@ public final class HwpSelectionGeometry {
                     unitText: unit.attributedString,
                     paragraphId: unit.paragraphId,
                     paragraphKey: unit.paragraphKey,
+                    cell: unit.cellKey.map {
+                        .init(key: $0, pageIndex: pageIndex, blockIndex: unit.blockIndex)
+                    },
                     continuesNext: upper == unit.attributedString.length
                         && Self.isContinuedFragment(unit.attributedString)
                 ))
@@ -345,18 +362,25 @@ public final class HwpSelectionGeometry {
     /// 앞 조각과 개행 없이 이어지는가 (#9, #145): 본문 조각은 **위치 열쇠**
     /// 동일성으로 판정한다 — 열/쪽에 걸친 조각·다단 재분배 블록이 모두 같은
     /// 열쇠를 물려받는다. 열쇠가 없는 조각(표 셀·글상자·각주 문단)은 '이어짐'
-    /// 표식이 있을 때만 잇되, 분할 표 행에선 다른 셀의 top 조각이 연달아 오므로
-    /// paraId가 있고 서로 다르면 표식이 있어도 잇지 않는다 (#7).
+    /// 표식이 있을 때만 잇되, paraId가 있고 서로 다르면 표식이 있어도 잇지 않는다 (#7).
+    /// 분할 표 행에선 다른 셀의 조각이 연달아 오고 그 paraId는 같을 때가 많으므로
+    /// (0·0x80000000), 표 칸의 조각은 다른 블록의 **같은 칸**에만 잇는다.
     ///
     /// 종전의 "같은 paraId면 같은 문단" 갈래는 뺐다 — 한글.app 저장본은 paraId가
     /// 문단마다 고유하지 않아(noori HWP·HWPX 65문단 중 고유 값 0·0x80000000 둘)
     /// 서로 다른 본문 문단·같은 셀의 문단들이 개행 없이 붙었다. 그 값은 반복
     /// 머리행 클론 dedup의 출처 식별에만 남는다.
     static func joinsWithPrevious(_ previous: Fragment, _ piece: Fragment) -> Bool {
-        if let previousKey = previous.paragraphKey, let key = piece.paragraphKey {
-            return previousKey == key
+        // 한쪽만 열쇠가 있으면 본문과 컨테이너의 문단이다 (갈린 본문 문단 뒤의 각주 등).
+        guard previous.paragraphKey == nil, piece.paragraphKey == nil else {
+            return previous.paragraphKey == piece.paragraphKey
         }
-        return previous.continuesNext
+        let isSameContainer = switch (previous.cell, piece.cell) {
+        case let (previousCell?, cell?): cell.continues(previousCell)
+        case (nil, nil): true
+        default: false
+        }
+        return previous.continuesNext && isSameContainer
             && (previous.paragraphId == nil || piece.paragraphId == nil
                 || previous.paragraphId == piece.paragraphId)
     }

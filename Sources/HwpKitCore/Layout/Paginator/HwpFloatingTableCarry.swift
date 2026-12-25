@@ -29,6 +29,9 @@ struct HwpFloatingTableCarry {
     private let original: HwpTableFrame
     private let margins: HwpObjectAnchorGeometry.OuterMargins
     private let repeatedRows: [HwpTableRowFrame]
+    /// 되풀이한 제목과 첫 본문 행 사이의 셀 간격
+    private let headerGap: CGFloat
+    /// 되풀이한 제목이 차지하는 높이 (`headerGap`까지)
     private let repeatedHeight: CGFloat
     /// 세로 기준이 쪽인 표인가 — 조각마다 다음 **쪽**으로 가고 가로 자리는 첫 조각 그대로다. 세로 기준이
     /// 문단이면 남은 단부터 잇는다.
@@ -72,18 +75,23 @@ struct HwpFloatingTableCarry {
         repeatedRows = Array(
             frame.rows.prefix(HwpTableSplitter.repeatingHeaderRowCount(of: table))
         )
-        repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows)
+        headerGap = Self.cellSpacing(of: table)
+        repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows) + headerGap
         unplacedHeaderRows = repeatedRows.count
     }
 
     /// 조각의 위·아래에 두는 자리 — 바깥 여백과, 셀 간격이 있는 표면 첫 행 앞과 끝 행 뒤의 간격이다. 한글은 그
-    /// 간격을 조각마다 두고 쪽에 들어가는지도 그 높이로 본다 (12.30 실측).
+    /// 간격을 조각마다 두고 쪽에 들어가는지도 그 높이로 본다 (12.30 실측). 되풀이한 제목 아래의 간격도 그렇다.
     static func margins(of table: CoreHwp.HwpTable) -> HwpObjectAnchorGeometry.OuterMargins {
         var margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
-        let spacing = max(0, HwpUnits.points(fromHwpUnit16: table.tableProperty.cellSpacing))
+        let spacing = cellSpacing(of: table)
         margins.top += spacing
         margins.bottom += spacing
         return margins
+    }
+
+    private static func cellSpacing(of table: CoreHwp.HwpTable) -> CGFloat {
+        max(0, HwpUnits.points(fromHwpUnit16: table.tableProperty.cellSpacing))
     }
 
     /// 남은 행이 없거나 조각 상한에 걸렸다.
@@ -126,7 +134,8 @@ struct HwpFloatingTableCarry {
         guard !isFinished,
               let taken = takeFill(slot),
               let segment = HwpTableSplitter.segmentFrame(
-                  rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header
+                  rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header,
+                  headerGap: headerGap
               )
         else { return nil }
         remainingFragments -= 1
@@ -156,7 +165,11 @@ struct HwpFloatingTableCarry {
     ) -> (fill: HwpTableSplitter.SegmentFill, header: [HwpTableRowFrame], topMargin: CGFloat)? {
         guard !rows.isEmpty else { return nil }
         var margins = margins
-        if slot.isFresh, slot.room - margins.vertical < HwpTableSplitter.droppedRowRemainder {
+        // 여백이 단을 거의 다 차지하면 버린다 — 자투리마다 자른 조각만 내면 쪽이 폭주한다. 그 자투리에 통째로
+        // 들어가는 행이 있으면 한글처럼 여백을 지킨다 (12.30 실측).
+        if slot.isFresh, slot.room - margins.vertical < HwpTableSplitter.droppedRowRemainder,
+           nextFill(room: slot.room - margins.vertical, forced: false).map(\.consumed) ?? 0 == 0
+        {
             margins = .zero
         }
         let room = slot.room - margins.vertical
@@ -228,12 +241,13 @@ struct HwpFloatingTableCarry {
 }
 
 extension HwpFloatingTableCarry {
-    /// 문단에 줄 위에 보이는 것이 없는가 — 공백·문단 끝과 폭 0 컨트롤 표식뿐이고 글자처럼 취급
+    /// 문단에 줄 위에 보이는 것이 없는가 — 공백·문단 끝·그리지 않는 글자(`HwpTextRunBuilder.controlText`의
+    /// 묶음 빈칸 30·고정폭 빈칸 31·하이픈 24)와 폭 0 컨트롤 표식뿐이고 글자처럼 취급
     /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글과 탭의 점선은 부르는 쪽이 본다. 책갈피·찾아보기 표시·새 번호만 든
     /// 문단을 한글이 빈 문단과 같게 놓는 것은 실측했다 (12.30, 2026-12-25).
     static func holdsNoText(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
         let characters = paragraph.paraText?.charArray ?? []
-        let blanks: Set<CoreHwp.WCHAR> = [0x09, 0x0A, 0x0D, 0x20, 0xA0, 0x3000]
+        let blanks: Set<CoreHwp.WCHAR> = [9, 10, 13, 24, 30, 31, 0x20, 0xA0, 0x3000]
         guard characters.allSatisfy({ $0.type != .char || blanks.contains($0.value) }) else {
             return false
         }

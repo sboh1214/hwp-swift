@@ -7,7 +7,7 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 폭 0 컨트롤 표식 줄과 단보다 넓은 개체 줄을 합친 줄(`HwpLineBreaker.joiningControlOnlyLines`)의 자리와
+    /// 구역·단 정의 표식 줄과 단보다 넓은 개체 줄을 합친 줄(`HwpLineBreaker.joiningControlOnlyLines`)의 자리와
     /// 담는 것. 한글 12.30 미리보기 실측(2026-12-25): 줄보다 넓은 개체는 정렬과 무관하게 줄머리(첫 줄
     /// 들여쓰기) 자리에서 시작해 오른쪽으로 넘치고, 뒤 글은 다음 줄에서 새로 조판된다.
     extension HwpTextRunBuilderTests {
@@ -15,24 +15,28 @@ import XCTest
             case both = 0, left, right, center
         }
 
-        /// 표식 `markers`개, 폭 `objectWidth` HWPUNIT의 글자처럼 취급 개체, `suffix`를 이은 문단. 글꼴은
-        /// Menlo 12pt다.
+        /// 구역·단 정의 표식 `markers`개, 다른 컨트롤 `controls`, 폭 `objectWidth` HWPUNIT의 글자처럼 취급
+        /// 개체, `suffix`를 이은 문단. 글꼴은 Menlo 12pt다.
         private func objectParagraph(
             objectWidth: UInt32, suffix: String = "", markers: Int = 2,
+            controls: [CoreHwp.WCHAR] = [],
             alignment: ObjectLineAlignment = .both, indent: Int32 = 0, spacing: Int8 = 0,
             prefix: String = ""
         ) throws -> NSAttributedString {
             var paragraph = CoreHwp.HwpParagraph()
             var text = CoreHwp.HwpParaText()
-            text.charArray = prefix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) } + Array(
-                repeating: CoreHwp.HwpChar(type: .extended, value: 2), count: markers
-            ) + [CoreHwp.HwpChar(type: .extended, value: 11)]
-                + suffix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
-                + [CoreHwp.HwpChar(type: .char, value: 13)]
+            func chars(_ type: CoreHwp.HwpCharType, _ values: [CoreHwp.WCHAR]) -> [CoreHwp.HwpChar] {
+                values.map { CoreHwp.HwpChar(type: type, value: $0) }
+            }
+            text.charArray = chars(.char, Array(prefix.utf16))
+                + chars(.extended, Array(repeating: 2, count: markers) + controls + [11])
+                + chars(.char, Array(suffix.utf16) + [13])
             paragraph.paraText = text
             paragraph.ctrlHeaderArray = Array(
                 repeating: .column(HwpSynthetic.column(count: 1, spacing: 0)), count: markers
-            ) + [.genShapeObject(HwpSynthetic.inlineShapeObject(width: objectWidth, height: 3000))]
+            ) + controls.map { _ in HwpSynthetic.bookmarkControl("표식") } + [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: objectWidth, height: 3000)),
+            ]
             let index = HwpIndex(
                 charShapes: [0: try charShape(
                     faceSpacing: Array(repeating: spacing, count: 7)
@@ -86,6 +90,20 @@ import XCTest
                         description: "\(alignment) \(width) \(indent)"
                     )
                 }
+            }
+        }
+
+        /// 구역·단 정의가 아닌 컨트롤은 폭이 없어도 제 줄을 남기고 개체는 다음 줄에 놓인다 — 한글 12.30 미리보기
+        /// 실측 (2026-12-25): 링크 시작·머리말·쪽 감추기·책갈피. 정의 뒤에 섞여도 그렇다.
+        func testOtherControlsBeforeTheObjectKeepTheirOwnLine() throws {
+            for (markers, control) in [(2, 3), (2, 16), (2, 21), (2, 22), (0, 22)] {
+                let lines = drawnLines(try objectParagraph(
+                    objectWidth: 43000, markers: markers, controls: [CoreHwp.WCHAR(control)]
+                ))
+                expect(lines.map(\.range)).to(equal([
+                    NSRange(location: 0, length: markers + 1),
+                    NSRange(location: markers + 1, length: 1),
+                ]), description: "정의 \(markers), 코드 \(control)")
             }
         }
 

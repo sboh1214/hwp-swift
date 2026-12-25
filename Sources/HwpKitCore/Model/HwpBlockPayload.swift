@@ -10,7 +10,7 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
     public let attributedString: NSAttributedString
     public let frame: HwpParagraphFrame
     /// 블록 로컬 좌표계에서 이 문단이 차지하는 영역
-    public let rect: CGRect
+    public private(set) var rect: CGRect
     /// 원본 CoreHwp 문단의 paraId (편집용 모델 참조)
     public let paragraphId: UInt32
     /// 이 문단을 감싸는 하이퍼링크(%hlk) URL — 표 셀/글상자 안 링크를 히트
@@ -37,6 +37,12 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         self.paragraphId = paragraphId
         self.hyperlinkURL = hyperlinkURL
         self.heightIsMeasured = heightIsMeasured
+    }
+
+    func offsetBy(deltaY: CGFloat) -> HwpLaidOutParagraph {
+        var copy = self
+        copy.rect = rect.offsetBy(dx: 0, dy: deltaY)
+        return copy
     }
 }
 

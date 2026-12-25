@@ -94,6 +94,18 @@ import XCTest
             }
         }
 
+        /// 그리지 않는 글자만 든 앵커도 빈 문단이다 — 하이픈(24)·묶음 빈칸(30)·고정폭 빈칸(31).
+        func testBlankCharactersLeaveTheAnchorEmpty() async throws {
+            for blank in ["\u{18}", "\u{1E}", "\u{1F}", " \u{1E}\u{3000}"] {
+                let pages = try await Self.pages(anchorText: blank, rowCount: 24)
+                let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+                expect(table.frame.minY).to(
+                    beCloseTo(Support.bodyTop(of: pages[0]) + 16 + 2.83, within: 0.01),
+                    description: blank.unicodeScalars.map { String($0.value) }.joined(separator: ",")
+                )
+            }
+        }
+
         // MARK: 대상이 아닌 것
 
         /// 글줄 뒤에 들어가는 표는 종전 자리다.

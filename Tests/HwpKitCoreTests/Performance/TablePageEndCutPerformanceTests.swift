@@ -35,6 +35,36 @@ import XCTest
             expect(seconds) < (full ? 3.0 : 1.5)
         }
 
+        /// 한 칸을 쪽마다 다시 갈라도 남은 문단을 베끼거나 옮기지 않는다 (PR 리뷰) — 베끼면 쪽 수 × 문단 수가 된다.
+        func testCarryingALongCellDoesNotCopyTheRemainingParagraphs() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 20000 : 8000
+            var row = try Self.row(paragraphCount: count, hasNestedTables: false)
+            let clock = ContinuousClock()
+            let start = clock.now
+            var fragmentCount = 0
+            var carried = 0
+            while true {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                    rows: [row][...], remaining: 50
+                ))
+                fragmentCount += 1
+                carried += fill.segment.flatMap(\.cells).flatMap(\.paragraphs).count
+                guard let rest = fill.replacements.first else { break }
+                row = rest
+            }
+            let elapsed = clock.now - start
+            let seconds = Double(elapsed.components.seconds)
+                + Double(elapsed.components.attoseconds) / 1e18
+            print(
+                "HWP_PERF table cell carried: paragraphs=\(count) fragments=\(fragmentCount) "
+                    + "time=\(String(format: "%.3f", seconds))s"
+            )
+            expect(carried) == count
+            expect(fragmentCount) >= count / 3
+            expect(seconds) < (full ? 3.0 : 1.5)
+        }
+
         /// 표 끝까지 뻗은 병합 칸이 많아도 조각마다 남은 행 전부를 다시 훑지 않는다 (PR 리뷰) — 칸마다 덮는 마지막
         /// 행을 앞에서부터 찾으면 칸 수 × 행 수 × 쪽 수가 된다.
         func testCarryingSpansDoesNotRescanTheRemainingRows() throws {
@@ -97,7 +127,9 @@ import XCTest
         }
 
         /// 한 줄짜리 문단 `paragraphCount`개와, 문단마다 하나씩 붙은 중첩 표를 담은 한 칸 행.
-        private static func row(paragraphCount: Int) throws -> HwpTableRowFrame {
+        private static func row(
+            paragraphCount: Int, hasNestedTables: Bool = true
+        ) throws -> HwpTableRowFrame {
             let table = HwpSynthetic.table(
                 cellWidth: 20000, rowHeights: [1000],
                 cellParagraphs: [[[try HwpSynthetic.textParagraph("줄")]]]
@@ -118,7 +150,7 @@ import XCTest
                     paragraphId: UInt32(index), hyperlinkURL: nil, heightIsMeasured: true
                 )
             }
-            let nested = (0 ..< paragraphCount).map { index in
+            let nested = (0 ..< (hasNestedTables ? paragraphCount : 0)).map { index in
                 HwpNestedTableFrame(
                     rect: CGRect(x: 0, y: CGFloat(index) * pitch + 16, width: 10, height: 2),
                     table: HwpTableFrame(

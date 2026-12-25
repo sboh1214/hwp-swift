@@ -281,5 +281,76 @@ import XCTest
                 }
             }
         }
+
+        /// 되풀이한 제목과 그 아래 첫 본문 행 사이에도 셀 간격을 둔다 — 나누는 자리도 그 높이로 정한다 (한글
+        /// 12.30 실측 2026-12-25).
+        func testRepeatedHeaderKeepsTheCellSpacingBelowIt() async throws {
+            for mode in [UInt32(1), 2] {
+                let host = try Support.host(
+                    rowHeights: Array(repeating: 2000, count: 13),
+                    cells: Support.lines("칸", 13).map { [$0] },
+                    pageBreakProperty: mode, headerRowCount: 1, textWrap: .inFrontOfText
+                ) { $0.tableProperty.cellSpacing = 1500 }
+                let pages = try await Support.pages(bodyParagraphs: [host])
+                let continued = pages.dropFirst().flatMap { page in
+                    Support.tables(on: page).map { (page, $0) }
+                }
+                expect(continued.count) >= 2
+                for (page, table) in continued {
+                    let rows = table.table.rows.map(\.rowFrame)
+                    expect(rows.count) >= 2
+                    for (row, next) in zip(rows, rows.dropFirst()) {
+                        expect(next.minY - row.maxY)
+                            .to(beCloseTo(15, within: 0.01), description: "나눔 \(mode)")
+                    }
+                    // 끝 행 뒤의 간격과 바깥 여백까지 쪽 안이다.
+                    expect(table.frame.maxY + 15 + 2.83) <= Support.bodyBottom(of: page) + 0.02
+                }
+            }
+        }
+
+        /// 바깥 여백이 빈 쪽을 거의 다 차지해도 남은 자리에 표가 들어가면 여백을 지킨다 (한글 12.30 실측
+        /// 2026-12-25). 아무 행도 안 들어갈 때만 버린다.
+        func testWideMarginsAreKeptWhileARowFits() async throws {
+            // 본문 200.8pt, 여백 95 + 95pt — 남는 자리는 10.8pt다.
+            for (rowHeight, top) in [(UInt32(1000), CGFloat(95)), (3000, 0)] {
+                for mode in [UInt32(0), 1, 2] {
+                    let host = try Support.host(
+                        rowHeights: [rowHeight], cells: [Support.lines("칸", 1)],
+                        pageBreakProperty: mode, textWrap: .inFrontOfText
+                    ) { $0.commonCtrlProperty.marginArray = [283, 283, 9500, 9500] }
+                    let pages = try await Support.pages(
+                        bodyParagraphs: Support.lines("앞", 5) + [host]
+                    )
+                    let (page, table) = try XCTUnwrap(pages.lazy.compactMap { page in
+                        Support.tables(on: page).first.map { (page, $0) }
+                    }.first)
+                    expect(table.frame.minY - Support.bodyTop(of: page)).to(
+                        beCloseTo(top, within: 0.02), description: "행 \(rowHeight), 나눔 \(mode)"
+                    )
+                }
+            }
+        }
+
+        /// 첫 행이 안 들어가 통째로 다음 쪽으로 간 표는 앵커가 있는 쪽의 단 균형에 끼지 않는다 — 그 쪽의 글은
+        /// 표가 없을 때와 같은 자리다.
+        func testTableCarriedWholeLeavesTheColumnsBalanced() async throws {
+            func frames(_ anchor: CoreHwp.HwpParagraph) async throws -> [CGRect] {
+                let pages = try await Support.pages(
+                    columns: 2,
+                    bodyParagraphs: Support.lines("앞", 3) + [anchor] + Support.lines("뒤", 3)
+                )
+                let page = try XCTUnwrap(pages.first)
+                expect(Support.tables(on: page).count) == 0
+                return page.blocks.filter { $0.role == .body && $0.kind == .text }.map(\.frame)
+            }
+            let host = try Self.host(
+                rowCount: 3, verticalRelativeTo: .page, verticalOffset: 19000
+            )
+            let expected = try await frames(HwpSynthetic.textParagraph("앵커"))
+            expect(Set(expected.map(\.minX)).count) == 2
+            let actual = try await frames(host)
+            expect(actual) == expected
+        }
     }
 #endif

@@ -114,11 +114,12 @@ enum HwpTableSplitter {
 
     /// 세그먼트 row들을 표-로컬 원점으로 올려 붙인 표 프레임을 만든다.
     /// repeatedHeaderRows가 있으면 (표 76 bit 2 제목 줄 반복) 세그먼트 위에
-    /// 제목 행 사본을 얹은 뒤 본문 행을 그 아래로 이어 붙인다. rows가 비면 nil.
+    /// 제목 행 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. rows가 비면 nil.
     static func segmentFrame(
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
-        repeatedHeaderRows: [HwpTableRowFrame]
+        repeatedHeaderRows: [HwpTableRowFrame],
+        headerGap: CGFloat = 0
     ) -> HwpTableFrame? {
         guard let firstRow = rows.first else { return nil }
         var shiftedRows: [HwpTableRowFrame] = []
@@ -138,7 +139,7 @@ enum HwpTableSplitter {
                     cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
                 }
                 return max(partial, rowExtent)
-            }
+            } + headerGap
             shiftedRows.append(contentsOf: shiftedHeader)
         }
         let yShift = firstRow.rowFrame.minY - headerHeight

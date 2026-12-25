@@ -11,7 +11,11 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     public let rowSpan: Int
     public let columnSpan: Int
     /// 셀 안 문단 (텍스트 + 지오메트리 + paraId)
-    public let paragraphs: [HwpLaidOutParagraph]
+    public var paragraphs: [HwpLaidOutParagraph] {
+        paragraphList.array
+    }
+
+    let paragraphList: HwpTableCellParagraphs
     public let borders: HwpBorderSet
     public let fillColor: HwpRGBColor?
     /// 셀 안 중첩 표 (문단 뒤에 쌓인다)
@@ -44,12 +48,34 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
         shapes: [HwpCellShape] = [],
         textboxes: [HwpCellTextbox] = []
     ) {
+        self.init(
+            cellFrame: cellFrame, row: row, column: column, rowSpan: rowSpan,
+            columnSpan: columnSpan, paragraphList: HwpTableCellParagraphs(paragraphs),
+            borders: borders, fillColor: fillColor, nestedTables: nestedTables, images: images,
+            shapes: shapes, textboxes: textboxes
+        )
+    }
+
+    init(
+        cellFrame: CGRect,
+        row: Int,
+        column: Int,
+        rowSpan: Int,
+        columnSpan: Int,
+        paragraphList: HwpTableCellParagraphs,
+        borders: HwpBorderSet,
+        fillColor: HwpRGBColor?,
+        nestedTables: [HwpNestedTableFrame],
+        images: [HwpCellImage],
+        shapes: [HwpCellShape],
+        textboxes: [HwpCellTextbox]
+    ) {
         self.cellFrame = cellFrame
         self.row = row
         self.column = column
         self.rowSpan = rowSpan
         self.columnSpan = columnSpan
-        self.paragraphs = paragraphs
+        self.paragraphList = paragraphList
         self.borders = borders
         self.fillColor = fillColor
         self.nestedTables = nestedTables
@@ -102,7 +128,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             column: column,
             rowSpan: rowSpan,
             columnSpan: columnSpan,
-            paragraphs: paragraphs,
+            paragraphList: paragraphList,
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.map {
@@ -122,24 +148,35 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     }
 
     /// 셀과 모든 콘텐츠 지오메트리를 deltaY만큼 이동한 사본 (분할 세그먼트 이동).
-    /// 새 콘텐츠 종류가 누락되지 않게 이동 산식은 여기 한 곳에만 둔다.
     public func offsetBy(deltaY: CGFloat) -> HwpTableCellFrame {
+        moved(
+            by: deltaY, frame: cellFrame.offsetBy(dx: 0, dy: deltaY),
+            // 쪽에 실리는 조각이 남은 칸의 문단까지 붙들지 않게 제 문단만 담는다.
+            paragraphs: .init(paragraphList.offsetBy(deltaY: deltaY).array)
+        )
+        // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
+        .withBorderContext(borderContext)
+    }
+
+    /// 상자는 두고 내용만 옮긴 사본.
+    func movingContents(by deltaY: CGFloat) -> HwpTableCellFrame {
+        guard deltaY != 0 else { return self }
+        return moved(
+            by: deltaY, frame: cellFrame, paragraphs: paragraphList.offsetBy(deltaY: deltaY)
+        )
+    }
+
+    /// 새 콘텐츠 종류가 누락되지 않게 이동 산식은 여기 한 곳에만 둔다.
+    private func moved(
+        by deltaY: CGFloat, frame: CGRect, paragraphs: HwpTableCellParagraphs
+    ) -> HwpTableCellFrame {
         HwpTableCellFrame(
-            cellFrame: cellFrame.offsetBy(dx: 0, dy: deltaY),
+            cellFrame: frame,
             row: row,
             column: column,
             rowSpan: rowSpan,
             columnSpan: columnSpan,
-            paragraphs: paragraphs.map { paragraph in
-                HwpLaidOutParagraph(
-                    attributedString: paragraph.attributedString,
-                    frame: paragraph.frame,
-                    rect: paragraph.rect.offsetBy(dx: 0, dy: deltaY),
-                    paragraphId: paragraph.paragraphId,
-                    hyperlinkURL: paragraph.hyperlinkURL,
-                    heightIsMeasured: paragraph.heightIsMeasured
-                )
-            },
+            paragraphList: paragraphs,
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.map {
@@ -149,8 +186,6 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             shapes: shapes.map { $0.withRect($0.rect.offsetBy(dx: 0, dy: deltaY)) },
             textboxes: textboxes.map { $0.withRect($0.rect.offsetBy(dx: 0, dy: deltaY)) }
         )
-        // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
-        .withBorderContext(borderContext)
         .withContentPlacement(contentPlacement)
     }
 }

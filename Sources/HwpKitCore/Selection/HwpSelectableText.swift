@@ -17,6 +17,15 @@ public struct HwpTextUnit {
     /// 판정해 복사 텍스트에 헛개행을 넣지 않는 데 쓴다. 컨테이너(표 셀·글상자·
     /// 각주) 문단과 손으로 만든 블록은 nil이다.
     public let paragraphKey: HwpParagraphKey?
+    /// 표 칸 문단이 든 칸 — 쪽 끝에서 갈린 문단의 짝을 찾는 열쇠다. 칸 안 글상자·중첩 표의 문단은 nil이다.
+    var cellKey: CellKey?
+
+    /// 표와 그 칸의 격자 자리.
+    struct CellKey: Hashable {
+        let tableId: UInt32?
+        let row: Int
+        let column: Int
+    }
 
     public init(
         blockIndex: Int,
@@ -49,21 +58,30 @@ public enum HwpSelectableText {
             // 걸친 연속 판정에, 표/글상자/각주 셀 문단은 반복 머리행 복사
             // dedup의 출처 식별에 쓴다 (#8). 서로 다른 셀은 서로 다른 paraId.
             // 본문 `.text` 블록은 블록 자체가 단위 하나라 위치 열쇠를 블록 source에서
-            // 바로 싣는다 (#145). 컨테이너 문단은 열쇠가 없어 이어짐 표식으로만
+            // 바로 싣는다 (#145). 컨테이너 문단은 열쇠가 없어 이어짐 표식과 칸으로
             // 접합을 판정한다 (`HwpSelectionGeometry.joinsWithPrevious`).
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
-            HwpBlockContentWalker.walkText(block: block) { attributed, rect, paragraphId in
-                units.append(HwpTextUnit(
+            var cellKey: HwpTextUnit.CellKey?
+            HwpBlockContentWalker.walkListedText(block: block, onCell: { cell in
+                cellKey = cell.map {
+                    HwpTextUnit.CellKey(
+                        tableId: block.source?.controlInstanceId, row: $0.row, column: $0.column
+                    )
+                }
+            }, visit: { attributed, rect, paragraphId, _ in
+                var unit = HwpTextUnit(
                     blockIndex: blockIndex,
                     unitIndex: unitIndex,
                     attributedString: attributed,
                     rect: rect,
                     paragraphId: paragraphId,
                     paragraphKey: paragraphKey
-                ))
+                )
+                unit.cellKey = cellKey
+                units.append(unit)
                 unitIndex += 1
-            }
+            })
         }
         return units
     }

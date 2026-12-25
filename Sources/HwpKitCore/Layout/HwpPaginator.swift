@@ -31,6 +31,11 @@ public actor HwpPaginator {
     private var trackChangeParagraphIds: Set<UInt32> = []
     private var contentHeightUsed: CGFloat = 0
     private var didFinishPagination = false
+    /// 취소를 보고 놓을 것을 덜 놓은 채 끝낸 조판인가 (`stopsForCancellation`). 그때까지 확정한 쪽은 그대로
+    /// 쓰지만 이 상태에서 이어 갈 수는 없다 — 뒤 쪽은 `restarted`가 낸다.
+    private var isCutShort = false
+    /// 끊긴 조판을 처음부터 다시 하는 paginator.
+    private var successor: HwpPaginator?
     /// 문서 순서로 생성한 문단 번호·개요 번호 (#153). 조판과 무관한 순수 함수의
     /// 결과라 init에서 한 번 만들고 이후 바뀌지 않는다 — 불변 `Sendable` 값이라
     /// actor 밖에서도 동기로 읽는다(라벨 렌더 #154의 조판 문자열 조립·복사·
@@ -441,7 +446,36 @@ public actor HwpPaginator {
             await Task.yield()
             try await computeNextPageSerialized()
         }
+        if cachedPages[index] == nil, isCutShort {
+            return try await restarted().page(at: index)
+        }
         return cachedPages[index]
+    }
+
+    /// 취소됐는가 — 문단 하나를 놓는 도중에 묻고, 참이면 남은 몫을 놓지 않은 채 조판을 끝낸다.
+    ///
+    /// 문단을 절반만 놓은 상태로는 이어 갈 수 없다 (PR 리뷰): 커서를 넘기면 남은 표가 문서에서 사라지고, 안
+    /// 넘기면 놓은 몫이 두 번 그려진다. 그래서 뒤이은 요청은 처음부터 다시 조판한다 (`restarted`).
+    private func stopsForCancellation() -> Bool {
+        guard Task.isCancelled else { return false }
+        isCutShort = true
+        didFinishPagination = true
+        return true
+    }
+
+    /// 끊긴 조판을 같은 입력으로 다시 시작한 paginator. 부른 쪽도 취소됐으면 `CancellationError`다.
+    private func restarted() throws -> HwpPaginator {
+        if let successor {
+            return successor
+        }
+        try Task.checkCancellation()
+        let restarted = HwpPaginator(
+            sections: sections, index: index, fontResolver: fontResolver, imageStore: imageStore
+        )
+        // 번호 생성은 취소를 보면 걷다 만다 (`HwpParagraphNumbering`).
+        try Task.checkCancellation()
+        successor = restarted
+        return restarted
     }
 
     public func totalPages() async -> Int {
@@ -452,6 +486,9 @@ public actor HwpPaginator {
             } catch {
                 break
             }
+        }
+        if isCutShort, let restarted = try? restarted() {
+            return await restarted.totalPages()
         }
         return max(1, cachedPages.count)
     }
@@ -475,7 +512,7 @@ public actor HwpPaginator {
     }
 
     public func unsupportedElements() async -> [HwpUnsupportedElement] {
-        collectedUnsupported
+        await successor?.unsupportedElements() ?? collectedUnsupported
     }
 
     /// 지금까지 조판이 확정한 개요·책갈피 탐색 목록 (문서 순서, #77).
@@ -490,11 +527,17 @@ public actor HwpPaginator {
     /// 확정 쪽 접두로 잘린 것(`outline()`)은 여기 해당하지 않는다: 그쪽은 조판이
     /// 끝나면 나온다.
     public func outlineIsTruncated() async -> Bool {
+        if let successor {
+            return await successor.outlineIsTruncated()
+        }
         settleOutline()
         return outlineCollector.didReachItemLimit
     }
 
     public func outline() async -> [HwpOutlineItem] {
+        if let successor {
+            return await successor.outline()
+        }
         settleOutline()
         // **확정된 쪽까지만** 낸다. 배치 도중 수집된 항목은 `cachedPages.count + 1`
         // 을 가리키는데 그 쪽은 아직 캐시되지 않았고, 취소되면 끝내 만들어지지
@@ -960,6 +1003,8 @@ private extension HwpPaginator {
             numbering: currentParagraphScope,
             skipping: controlsPlacedBeforeParagraphEnd
         )
+        // 덜 놓인 문단은 목록에도 담지 않는다.
+        guard !isCutShort else { return .yieldToCaller }
         collectUnsupported(from: paragraph, firstPage: paragraphFirstPage)
         collectOutline(from: paragraph, firstPage: paragraphFirstPage)
         advanceParagraph()
@@ -3041,6 +3086,7 @@ private extension HwpPaginator {
     /// 어림하면 그리지 않은 행의 책갈피가 목록에 남는다. 뒤 문단도 함께 기다린다 — 이미 낸 목록은 언제나 최종
     /// 목록의 앞부분이다.
     private func settleOutline() {
+        guard !isCutShort else { return }
         if didFinishPagination {
             floatingTableCarries.forEach(recordDrawnRows)
             floatingTableCarries = []
@@ -3856,7 +3902,7 @@ private extension HwpPaginator {
         else { return }
         // 취소된 로드가 표를 많이 품은 문단을 처리 중이면 남은 표의 레이아웃을 돌리지 않는다 —
         // 조각 루프는 자기 취소를 보지만 이 루프가 이어 돌면 교체 로드가 그만큼 늦는다 (PR 리뷰).
-        for (ordinal, ctrl) in ctrls.enumerated() where !Task.isCancelled {
+        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
             guard case let .table(table) = ctrl,
                   Self.precedesParagraphText(table.commonCtrlProperty),
                   case let .success(frame) = layoutTable(
@@ -3982,7 +4028,7 @@ private extension HwpPaginator {
         let scope = currentParagraphScope
         var heights: [Int: CGFloat] = [:]
         // 취소된 로드는 남은 표를 조판하지 않는다 (`appendTablesPrecedingText`와 같은 이유).
-        for (ordinal, ctrl) in ctrls.enumerated() where !Task.isCancelled {
+        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
             guard case let .table(table) = ctrl,
                   table.commonCtrlProperty.propertyInfo.treatAsChar,
                   case let .success(frame) = layoutTable(
@@ -4027,7 +4073,7 @@ private extension HwpPaginator {
         let runColumns = columnFrames.prefix(runs.count)
         let scope = currentParagraphScope
         var heights: [Int: CGFloat] = [:]
-        for (ordinal, ctrl) in ctrls.enumerated() where !Task.isCancelled {
+        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
             guard case let .table(table) = ctrl,
                   table.commonCtrlProperty.propertyInfo.treatAsChar
             else { continue }
@@ -4185,11 +4231,12 @@ private extension HwpPaginator {
                     nextPageHeight: pageHeight
                 )
             }
-        // 조각을 싣고 각주가 피하지 않을 블록으로 적어 둔다.
+        // 조각을 싣고 각주가 피하지 않을 블록으로 적어 둔다. 이 쪽에 조각이 없으면 표를 못 본 글만의 단 띠다.
         func place(_ fragment: AnyHwpBlock?) {
             guard let fragment else { return }
             floatingFragmentIndices.insert(currentBlocks.count)
             currentBlocks.append(fragment)
+            bandHasNonTextContent = true
         }
         place(nextFragment(
             of: &carry, top: anchored.minY, in: currentColumnFrame, slot: slots[0]
@@ -4197,7 +4244,6 @@ private extension HwpPaginator {
         for (column, slot) in zip(laterColumns, slots.dropFirst()) {
             place(nextFragment(of: &carry, top: column.minY, in: column, slot: slot))
         }
-        bandHasNonTextContent = true
         floatingTableCarries.append(carry)
         if carry.isFinished || floatingContinuationsLeft <= 0 {
             retireFloatingCarries()
@@ -4581,7 +4627,7 @@ private extension HwpPaginator {
         // 취소된 로드가 병적 표를 분할 중이면 최대 4,096 세그먼트를 만들기 전에
         // 빠져 옛·새 로드가 동시에 CPU/메모리를 소비하지 않게 조기 탈출한다 (#6).
         while cursor < rows.count, segmentCount < maximumTableSegments,
-              !Task.isCancelled
+              !stopsForCancellation()
         {
             // 이어지는 세그먼트는 제목 행 반복 높이를 미리 차감한다. 위·아래 바깥
             // 여백도 조각마다 든다 (#190) — 위 여백은 조각 앞에서 커서로 소비한다.
@@ -4606,7 +4652,7 @@ private extension HwpPaginator {
             margins = fit.margins
             let segmentRows = next.fill.segment
             // 자리를 찾던 중에 취소됐으면 그 자리에 억지로 놓지 않는다.
-            guard !segmentRows.isEmpty, !Task.isCancelled else { break }
+            guard !segmentRows.isEmpty, !stopsForCancellation() else { break }
             // 조각을 낸 단에는 더 놓지 않는다 — 다음 조각은 앞 셀 간격을 지워서, 간격까지는 안 들어가던 행이
             // 그 자리에 간격 없이 붙는다. 각주 자리를 비우거나 병합 묶음 앞에서 끝내느라 덜 채운 단도 같다.
             if !next.fill.finishes(rows[cursor...]) {
@@ -4781,7 +4827,7 @@ private extension HwpPaginator {
     /// 표를 놓을 자리를 더 찾지 않을 때인가 — 쪽 상한에 걸렸거나 취소됐다. 이어진 각주가 길면 문단 하나 안에서
     /// 몇천 쪽을 넘기므로, 문단마다 하는 취소 확인으로는 늦다 (PR 리뷰).
     private var stopsAdvancing: Bool {
-        didFinishPagination || Task.isCancelled
+        didFinishPagination || stopsForCancellation()
     }
 
     /// 다음 단으로 넘긴다. 이 쪽의 각주 때문에(또는 단이 짧아서) 뒤 단에도 `height`가 안 들어가고 빈
@@ -6465,8 +6511,8 @@ private extension HwpPaginator {
 
     func cacheCurrentPage() {
         // 문서 전역 페이지 상한 초과 시 더 캐시하지 않고 페이지네이션을 종료한다 —
-        // page(at:) 루프가 nil을 관찰하고 멈춘다 (#1).
-        guard cachedPages.count < maximumPages else {
+        // page(at:) 루프가 nil을 관찰하고 멈춘다 (#1). 취소로 끊긴 쪽도 덜 놓인 쪽이라 확정하지 않는다.
+        guard cachedPages.count < maximumPages, !isCutShort else {
             didFinishPagination = true
             return
         }

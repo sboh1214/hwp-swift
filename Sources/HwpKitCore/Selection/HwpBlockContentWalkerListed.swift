@@ -15,22 +15,42 @@ extension HwpBlockContentWalker {
         NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd
     ) -> Void
 
+    /// `onCell`은 뒤이어 방문할 문단이 든 **최상위 칸**을 알린다 — 칸 안 글상자·중첩 표의 문단 앞에서는 nil이다.
+    /// 표가 쪽 끝에서 갈리면 갈라지는 문단은 그 칸의 것뿐이다.
     static func walkListedText(
         block: AnyHwpBlock,
+        onCell: (HwpTableCellFrame?) -> Void = { _ in },
         visit: ListedParagraphVisit
     ) {
         switch block.payload {
         case let .table(table):
+            var cell: HwpTableCellFrame?
+            var nesting = 0
             // 셀 글상자 문단도 선택/복사 단위에 실어야 한다 — 렌더와 같은
             // 평면 순서 (글 뒤로 → 셀 텍스트 → 나머지)라 paint parity 유지 (R33 #1)
             walkListedTable(
                 table,
                 origin: block.frame.origin,
+                onCellStart: { started, _ in
+                    guard nesting == 0 else { return }
+                    cell = started
+                    onCell(started)
+                },
                 onParagraphText: visit,
                 onCellTextbox: { textbox, rect in
+                    onCell(nil)
                     walkListedParagraphs(
                         textbox.textbox.paragraphs, offset: rect.origin, visit: visit
                     )
+                    onCell(nesting == 0 ? cell : nil)
+                },
+                onNestedTable: { _, _ in
+                    nesting += 1
+                    onCell(nil)
+                },
+                onNestedTableEnd: { _, _ in
+                    nesting -= 1
+                    onCell(nesting == 0 ? cell : nil)
                 }
             )
         case let .textbox(textbox):

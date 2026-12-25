@@ -136,7 +136,7 @@ extension HwpLineBreaker {
     }
 
     /// 커밋할 줄(`0 ..< keepCount`) 중 마지막 글자의 음수 자간을 빼면 가용 폭을 넘고, 더 짧게
-    /// 나눌 수 있는 첫 줄과 그 새 길이. 컨트롤 표식만 담은 줄 뒤에 넘치는 개체가 오면 둘을 합친 길이다
+    /// 나눌 수 있는 첫 줄과 그 새 길이. 구역·단 정의 표식만 담은 줄 뒤에 넘치는 개체가 오면 둘을 합친 길이다
     /// (`joiningControlOnlyLines`).
     private static func firstLineEndOverflow(
         in lines: [CTLine], keepCount: Int, context: RefitContext

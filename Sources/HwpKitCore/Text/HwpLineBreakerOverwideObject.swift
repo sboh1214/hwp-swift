@@ -2,18 +2,22 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-// MARK: - 줄보다 넓은 개체 앞의 컨트롤 표식
+// MARK: - 줄보다 넓은 개체 앞의 구역·단 정의 표식
 
 extension HwpLineBreaker {
-    /// 폭 0 컨트롤 표식만 담은 줄을 뒤따르는 글자처럼 취급 개체의 줄에 합친 줄과 origin.
+    /// 구역·단 정의 표식만 담은 줄을 뒤따르는 글자처럼 취급 개체의 줄에 합친 줄과 origin.
     ///
     /// CoreText는 줄에 글자가 하나라도 있으면 가용 폭을 넘는 개체 앞에서 줄을 나눈다 — 구역·단
     /// 정의처럼 폭 0인 표식(U+FFFC)도 글자로 센다. 그래서 문서 첫 문단이 단보다 넓은 표를 글자처럼
     /// 싣고 있으면 표식만 있는 빈 줄이 한 줄 생기고, 표가 쪽 높이에 가까우면 그 줄만 1쪽에 남고 표는
-    /// 2쪽으로 밀린다. 한글은 **보이는 글자가 없으면** 줄을 나누지 않는다 — 한컴오피스 한글 12.30(build
-    /// 6523) 미리보기 실측(2026-12-25): 구역 정의만 앞선 문단의 본문 폭 + 1.3pt 표는 본문 첫 줄에 놓이고
+    /// 2쪽으로 밀린다. 한글은 그 줄을 만들지 않는다 — 한컴오피스 한글 12.30(build 6523) 미리보기
+    /// 실측(2026-12-25): 구역 정의만 앞선 문단의 본문 폭 + 1.3pt 표는 본문 첫 줄에 놓이고
     /// (빈 쪽보다 높아도 1쪽), 앞에 글자가 있으면 글자 줄 다음 줄에 놓인다. 공개 문서
     /// `licbyl-18269889.hwpx`(표 폭 486.0pt, 본문 481.9pt)가 그 꼴이다.
+    ///
+    /// **다른 컨트롤은 폭이 없어도 제 줄을 남긴다** (같은 날 실측): 책갈피·찾아보기 표시·새 번호·쪽 감추기·쪽
+    /// 번호 위치·머리말·꼬리말·링크 시작·글 앞으로 표가 하나라도 앞에 있으면, 구역 정의 뒤라도 표는 다음 줄이다.
+    /// 표 뒤의 그 컨트롤들도 제 줄에 선다. 그래서 CoreText가 나눈 대로 둔다.
     ///
     /// 표식 줄이 줄 나눔·문단 구분자로 끝나면 저작된 줄이라 합치지 않는다. 합친 줄이 담는 것은 표식과 개체,
     /// 거기 매달리는 공백·줄 나눔까지다 (`joinedObjectLength`) — 개체 줄에 글이 이어지면(첫 줄 들여쓰기 때문에만
@@ -88,7 +92,7 @@ extension HwpLineBreaker {
         return range.location + range.length
     }
 
-    /// `line`이 폭 0 컨트롤 표식뿐이고 다음 줄이 글자처럼 취급 개체로 시작하면, 둘을 합친 줄이 담을 길이.
+    /// `line`이 구역·단 정의 표식뿐이고 다음 줄이 글자처럼 취급 개체로 시작하면, 둘을 합친 줄이 담을 길이.
     static func separatedObjectLength(
         _ line: CTLine, followedBy next: CTLine, in attributedString: NSAttributedString
     ) -> Int? {
@@ -143,15 +147,14 @@ extension HwpLineBreaker {
         return end - start
     }
 
-    /// `start`부터 이어지는 폭 0 컨트롤 표식의 수.
+    /// `start`부터 이어지는 구역·단 정의 표식의 수.
     private static func markerCount(
         from start: Int, in attributedString: NSAttributedString
     ) -> Int {
-        let text = attributedString.string as NSString
         var end = start
-        while end < text.length, HwpLetterSpacing.isZeroWidthControlMarker(
-            text.character(at: end), in: attributedString, at: end
-        ) {
+        while end < attributedString.length, attributedString.attribute(
+            HwpAttributedStringKey.definitionMarker, at: end, effectiveRange: nil
+        ) != nil {
             end += 1
         }
         return end - start

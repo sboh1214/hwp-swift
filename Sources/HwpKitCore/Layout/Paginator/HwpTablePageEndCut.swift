@@ -24,6 +24,11 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 앞 조각에 두고 온 문단 수와, 지금 첫 문단에서 두고 온 줄 수
     private(set) var dropped = LinePosition(paragraph: 0, line: 0)
 
+    /// 앞 조각에 내용을 두고 온 아래 조각인가.
+    var isContinuation: Bool {
+        dropped > LinePosition(paragraph: 0, line: 0)
+    }
+
     /// 칸 안의 줄 하나 — 몇 번째 문단의 몇 번째 줄인가.
     struct LinePosition: Sendable, Hashable, Comparable {
         var paragraph: Int

@@ -93,6 +93,11 @@ import XCTest
                 _ = try? await task.value
                 expect(clock.now - cancelled)
                     .to(beLessThan(setup * 0.75), description: "나눔 \(mode)")
+                // 끊긴 조판은 이어 가지 않는다 — 다시 부르면 놓다 만 표의 행이 빠지지 않는다.
+                let last = await paginator.totalPages() - 1
+                let page = try await paginator.page(at: last)
+                expect(page.map { Support.cellTexts(on: $0) })
+                    .to(equal(["행 0"]), description: "나눔 \(mode)")
             }
         }
 

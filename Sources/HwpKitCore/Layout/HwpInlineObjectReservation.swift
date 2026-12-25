@@ -33,6 +33,9 @@ extension HwpAttributedStringKey {
     /// extended 컨트롤에만 있어(필드 끝은 inline 코드 4) 그 열쇠가 못 되고, delegate의 refcon은 호스트
     /// delegate에서 타입이 달라 읽을 수 없다 (`HwpLetterSpacing.isZeroWidthControlMarker`).
     static let controlMarker = NSAttributedString.Key("hwp.controlMarker")
+    /// 구역·단 정의(글자 코드 2)의 마커 (NSNumber true) — 단보다 넓은 개체와 한 줄에 놓이는 표식이다
+    /// (`HwpLineBreaker.joiningControlOnlyLines`). 책갈피·머리말·필드 시작 같은 다른 컨트롤은 한글에서도 제 줄을 남긴다.
+    static let definitionMarker = NSAttributedString.Key("hwp.definitionMarker")
 }
 
 /// treatAsChar 개체의 줄 공간 예약 값 (CTRunDelegate refCon)

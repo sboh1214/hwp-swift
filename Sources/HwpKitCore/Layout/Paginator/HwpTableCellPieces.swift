@@ -14,7 +14,7 @@ struct HwpTableCellPieces {
     /// 아래 조각 맨 위에 남길 문단 위 간격 — 통째로 옮긴 문단의 것이다 (한글 12.30 실측). 문단 안에서
     /// 갈랐으면 0이다.
     private let bottomLead: CGFloat
-    private let bottomParagraphs: [HwpLaidOutParagraph]
+    private let bottomParagraphs: HwpTableCellParagraphs
     /// 정렬을 걷은 원래 칸 — 아래 조각의 개체를 여기서 고른다.
     private let topAligned: HwpTableCellFrame
     /// 아래 내용의 높이 (문단 위 간격부터 마지막 줄 상자 아래까지)
@@ -56,7 +56,7 @@ struct HwpTableCellPieces {
 
     /// 위·아래 문단과 가른 자리 (아래가 없으면 nil).
     private typealias Division = (
-        top: [HwpLaidOutParagraph], bottom: [HwpLaidOutParagraph], cut: Cut?
+        top: HwpTableCellParagraphs, bottom: HwpTableCellParagraphs, cut: Cut?
     )
 
     var hasBottomContent: Bool {
@@ -64,10 +64,12 @@ struct HwpTableCellPieces {
     }
 
     init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat) {
-        // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableSplitter.splitCell`과 같다, R58).
         source = cell
         let placement = cell.contentPlacement
-        let aligned = cell.resolvingWrapperURLs()
+        // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableSplitter.splitCell`과 같다, R58). 아래 조각은
+        // 이미 고정했다 — 다시 찾으면 쪽마다 남은 문단의 글자 속성을 모두 훑는다.
+        let resolved = placement.isContinuation ? cell : cell.resolvingWrapperURLs()
+        let aligned = resolved
             .movingContents(by: -placement.alignmentOffset)
         topAligned = aligned
         let limit = cutY - placement.bottomMargin - HwpTableSplitter.rowCutSlack
@@ -93,7 +95,7 @@ struct HwpTableCellPieces {
             cut.map { $0.isCrossed(by: object, cutY: cutY) }
                 ?? (!object.isFree && object.bottom > cutY + 0.5)
         }
-        startsAboveCut = !straddles && (!division.top.isEmpty || cell.paragraphs.isEmpty)
+        startsAboveCut = !straddles && (!division.top.isEmpty || cell.paragraphList.isEmpty)
     }
 
     /// 아래 조각이 담을 높이 — 아래 내용이 없으면 0. 칸 높이 상한은 표를 놓을 때와 같다.
@@ -113,7 +115,7 @@ struct HwpTableCellPieces {
             width: source.cellFrame.width, height: max(0, maxY - minY)
         )
         guard let cut else {
-            return topAligned.piece(frame: frame, paragraphs: []) { _ in false }
+            return topAligned.piece(frame: frame, paragraphs: .init([])) { _ in false }
                 .realigned(source.contentPlacement)
         }
         let placement = source.contentPlacement
@@ -131,9 +133,9 @@ struct HwpTableCellPieces {
     private static func divide(
         _ cell: HwpTableCellFrame, limit: CGFloat
     ) -> Division {
-        let paragraphs = cell.paragraphs
-        // 중첩 표를 문단과 나란히 위에서부터 한 번만 짚는다 — 문단마다 다시 훑거나 남은 문단을 베끼면
-        // 문단 많은 칸이 쪽마다 이차가 된다.
+        let paragraphs = cell.paragraphList
+        // 중첩 표를 문단과 나란히 위에서부터 한 번만 짚는다 — 문단마다 다시 훑으면 문단 많은 칸이 쪽마다 이차가
+        // 된다.
         let nested = cell.nestedTables.sorted { $0.anchorTop < $1.anchorTop }
         var nextNested = 0
         for (index, paragraph) in paragraphs.enumerated() {
@@ -144,10 +146,10 @@ struct HwpTableCellPieces {
                 nestedBottom = max(nestedBottom, nested[nextNested].contentBottom)
                 nextNested += 1
             }
-            // 이 문단부터 통째로 아래로 가는 나눔. 남은 문단은 나누는 자리에서 한 번만 베낀다.
+            // 이 문단부터 통째로 아래로 가는 나눔.
             var movingWhole: Division {
                 (
-                    Array(paragraphs[..<index]), Array(paragraphs[index...]),
+                    .init(Array(paragraphs.prefix(index))), paragraphs.dropping(index),
                     Cut(start: paragraph.rect.minY, line: .init(paragraph: index, line: 0))
                 )
             }
@@ -163,14 +165,15 @@ struct HwpTableCellPieces {
                 of: paragraph, topLineCount: fitting.count, cutY: fitting.bottom
             )
             return (
-                paragraphs[..<index] + [pieces.top], [pieces.bottom] + paragraphs[(index + 1)...],
+                .init(paragraphs.prefix(index) + [pieces.top]),
+                paragraphs.dropping(index, head: pieces.bottom),
                 Cut(
                     start: fitting.bottom, line: .init(paragraph: index, line: fitting.count),
                     firstLine: fitting.drawnBottom
                 )
             )
         }
-        return (paragraphs, [], nil)
+        return (paragraphs, .init([]), nil)
     }
 }
 
@@ -265,7 +268,7 @@ extension HwpTableCellFrame {
             x: cellFrame.minX, y: cellFrame.minY,
             width: cellFrame.width, height: max(0, maxY - cellFrame.minY)
         )
-        return aligned.piece(frame: frame, paragraphs: aligned.paragraphs) { _ in true }
+        return aligned.piece(frame: frame, paragraphs: aligned.paragraphList) { _ in true }
             .realigned(contentPlacement)
     }
 }
@@ -302,8 +305,8 @@ private extension HwpTableCellFrame {
             if let end = ends[index] {
                 return end
             }
-            let end = paragraphs.indices ~= index && paragraphs[index].overrunsCache
-                ? paragraphs[index].textBottom : .greatestFiniteMagnitude
+            let end = paragraphList.indices ~= index && paragraphList[index].overrunsCache
+                ? paragraphList[index].textBottom : .greatestFiniteMagnitude
             ends[index] = end
             return end
         }
@@ -332,17 +335,10 @@ private extension HwpTableCellFrame {
 
     /// `paragraphs`와 고른 개체의 바닥 — 문단은 표를 놓을 때처럼 마지막 줄 상자 아래까지다 (#193).
     func contentBottom(
-        of paragraphs: [HwpLaidOutParagraph], including: (UncutObject) -> Bool
+        of paragraphs: HwpTableCellParagraphs, including: (UncutObject) -> Bool
     ) -> CGFloat {
         (objects.filter(including).map(\.bottom)
             + [paragraphs.last?.lastLineBottom].compactMap { $0 }).max() ?? 0
-    }
-
-    /// 상자는 두고 내용만 옮긴 사본.
-    func movingContents(by deltaY: CGFloat) -> HwpTableCellFrame {
-        guard deltaY != 0 else { return self }
-        let moved = offsetBy(deltaY: deltaY)
-        return moved.piece(frame: cellFrame, paragraphs: moved.paragraphs) { _ in true }
     }
 
     /// `index`번째 문단의 줄 안 개체만 `distance`만큼 올린 사본.
@@ -357,7 +353,7 @@ private extension HwpTableCellFrame {
             column: column,
             rowSpan: rowSpan,
             columnSpan: columnSpan,
-            paragraphs: paragraphs,
+            paragraphList: paragraphList,
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables,
@@ -372,7 +368,7 @@ private extension HwpTableCellFrame {
 
     /// 상자와 문단을 바꾸고 딸린 자리(`objects`의 `anchor`)가 맞는 개체만 남긴 사본.
     func piece(
-        frame: CGRect, paragraphs: [HwpLaidOutParagraph], keeping keeps: (ObjectAnchor) -> Bool
+        frame: CGRect, paragraphs: HwpTableCellParagraphs, keeping keeps: (ObjectAnchor) -> Bool
     ) -> HwpTableCellFrame {
         HwpTableCellFrame(
             cellFrame: frame,
@@ -380,7 +376,7 @@ private extension HwpTableCellFrame {
             column: column,
             rowSpan: rowSpan,
             columnSpan: columnSpan,
-            paragraphs: paragraphs,
+            paragraphList: paragraphs,
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.filter { keeps(ObjectAnchor(top: $0.anchorTop)) },
@@ -396,9 +392,9 @@ private extension HwpTableCellFrame {
     func realigned(_ placement: HwpTableCellContentPlacement) -> HwpTableCellFrame {
         var placement = placement
         placement.alignmentOffset = 0
-        let bottom = contentBottom(of: paragraphs) { _ in true }
+        let bottom = contentBottom(of: paragraphList) { _ in true }
         let slack = cellFrame.maxY - placement.bottomMargin - bottom
-        if placement.alignment != .top, slack > 0.5, !paragraphs.isEmpty {
+        if placement.alignment != .top, slack > 0.5, !paragraphList.isEmpty {
             placement.alignmentOffset = placement.alignment == .center ? slack / 2 : slack
         }
         return movingContents(by: placement.alignmentOffset).withContentPlacement(placement)
