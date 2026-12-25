@@ -62,5 +62,163 @@ import XCTest
                 expect(cell.paragraphs[2].rect.minY) >= nested.rect.maxY
             }
         }
+
+        // MARK: 그리기 순서와 바깥 여백
+
+        /// 1×1 표의 칸 하나 — 첫 문단에 `controls`를 달고 세로 정렬을 준다.
+        private static func cell(
+            height: CoreHwp.HWPUNIT = 1000,
+            alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top,
+            controls: [CoreHwp.HwpCtrlId]
+        ) throws -> HwpTableCellFrame {
+            var anchor = try HwpSynthetic.textParagraph("앵커")
+            anchor.ctrlHeaderArray = controls
+            var table = HwpSynthetic.table(
+                cellWidth: 30000, rowHeights: [height],
+                cellParagraphs: [[[anchor, try HwpSynthetic.textParagraph("뒤")]]]
+            )
+            table.cellArray[0].header.propertyInfo.verticalAlignment = alignment
+            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            return try XCTUnwrap(frame.rows.first?.cells.first)
+        }
+
+        private static func nested(
+            _ wrap: CoreHwp.HwpCommonCtrlTextWrap, height: UInt32 = 2000, zOrder: Int32 = 0,
+            margins: [CoreHwp.HWPUNIT16] = [0, 0, 0, 0]
+        ) throws -> CoreHwp.HwpCtrlId {
+            var nested = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [height],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                ),
+                treatAsChar: false, textWrap: wrap, margins: margins
+            )
+            nested.commonCtrlProperty.propertyInfo.restrictInPage = true
+            nested.commonCtrlProperty.zOrder = zOrder
+            return .table(nested)
+        }
+
+        /// 칸 하나를 그리는 순서 — 표·도형·글.
+        private static func paintOrder(_ cell: HwpTableCellFrame) -> [String] {
+            var order: [String] = []
+            HwpBlockContentWalker.walkTable(
+                HwpTableFrame(
+                    outerFrame: cell.cellFrame,
+                    rows: [HwpTableRowFrame(rowFrame: cell.cellFrame, cells: [cell])],
+                    borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: 1
+                ),
+                origin: .zero,
+                onParagraphText: { text, _, _ in
+                    order.append(text.string.trimmingCharacters(in: .whitespacesAndNewlines))
+                },
+                onCellShape: { _, _ in order.append("도형") },
+                onNestedTable: { _, _ in order.append("표") }
+            )
+            return order
+        }
+
+        /// 글 뒤로 표는 칸 글보다 먼저, 글 앞으로 표는 글 뒤에 그린다.
+        func testOverlayTableIsPaintedInItsOwnPlane() throws {
+            expect(Self.paintOrder(try Self.cell(controls: [try Self.nested(.behindText)])))
+                .to(equal(["표", "안", "앵커", "뒤"]))
+            expect(Self.paintOrder(try Self.cell(controls: [try Self.nested(.inFrontOfText)])))
+                .to(equal(["앵커", "뒤", "표", "안"]))
+        }
+
+        /// 같은 평면의 도형과는 zOrder, 같으면 문서 순서로 겹친다.
+        func testOverlayTableIsSortedWithTheObjectsOfItsPlane() throws {
+            func shape(zOrder: Int32) -> CoreHwp.HwpCtrlId {
+                var object = HwpSynthetic.floatingShapeObject(
+                    width: 5000, height: 2000, textWrap: .inFrontOfText
+                )
+                object.commonCtrlProperty.zOrder = zOrder
+                return .genShapeObject(object)
+            }
+            for (controls, expected) in [
+                ([try Self.nested(.inFrontOfText, zOrder: 1), shape(zOrder: 2)], ["표", "도형"]),
+                ([shape(zOrder: 1), try Self.nested(.inFrontOfText, zOrder: 2)], ["도형", "표"]),
+                ([try Self.nested(.inFrontOfText, zOrder: 2), shape(zOrder: 1)], ["도형", "표"]),
+                ([try Self.nested(.inFrontOfText), shape(zOrder: 0)], ["표", "도형"]),
+                ([shape(zOrder: 0), try Self.nested(.inFrontOfText)], ["도형", "표"]),
+            ] {
+                let order = Self.paintOrder(try Self.cell(controls: controls))
+                expect(order.filter { $0 == "표" || $0 == "도형" }).to(equal(expected))
+            }
+        }
+
+        /// 히트도 그 순서다 — 글 뒤로 표가 덮은 칸 글의 링크는 살아 있고, 글 앞으로 표는 가린다.
+        func testHitFollowsThePaintOrder() throws {
+            for (wrap, isLink) in [
+                (CoreHwp.HwpCommonCtrlTextWrap.behindText, true), (.inFrontOfText, false),
+            ] {
+                let cell = try Self.cell(controls: [try Self.nested(wrap)])
+                let linked = HwpTableCellFrame(
+                    cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                    paragraphs: cell.paragraphs.map {
+                        HwpLaidOutParagraph(
+                            attributedString: $0.attributedString, frame: $0.frame, rect: $0.rect,
+                            paragraphId: $0.paragraphId,
+                            hyperlinkURL: "https://example.com/cell"
+                        )
+                    },
+                    borders: cell.borders, fillColor: nil,
+                    nestedTables: cell.nestedTables.map { $0.withTable(Self.filled($0.table)) }
+                )
+                let table = HwpTableFrame(
+                    outerFrame: cell.cellFrame,
+                    rows: [HwpTableRowFrame(rowFrame: cell.cellFrame, cells: [linked])],
+                    borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: 1
+                )
+                let page = HwpPage(
+                    size: CGSize(width: 595, height: 842),
+                    margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0),
+                    blocks: [AnyHwpBlock(
+                        frame: cell.cellFrame, kind: .table, payload: .table(table)
+                    )],
+                    pageNumber: 1
+                )
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: 5, y: 5))
+                expect(hit).to(equal(
+                    isLink ? .hyperlink(url: "https://example.com/cell", blockIndex: 0)
+                        : .table(blockIndex: 0, row: 0, col: 0)
+                ), description: "\(wrap)")
+            }
+        }
+
+        private static func filled(_ table: HwpTableFrame) -> HwpTableFrame {
+            HwpTableFrame(
+                outerFrame: table.outerFrame,
+                rows: table.rows.map { row in
+                    HwpTableRowFrame(rowFrame: row.rowFrame, cells: row.cells.map {
+                        HwpTableCellFrame(
+                            cellFrame: $0.cellFrame, row: $0.row, column: $0.column,
+                            rowSpan: 1, columnSpan: 1, paragraphs: [], borders: $0.borders,
+                            fillColor: HwpRGBColor(red: 255, green: 255, blue: 0)
+                        )
+                    })
+                },
+                borderColor: table.borderColor, borderWidth: table.borderWidth
+            )
+        }
+
+        /// 칸 세로 정렬은 표의 아래 바깥 여백까지 내용으로 센다 — 쪽 끝에서 잘라 다시 놓아도 같다.
+        func testVerticalAlignmentCountsTheBottomOuterMargin() throws {
+            // 칸 100pt, 표 30pt + 아래 여백 10pt
+            for (alignment, minY) in [
+                (CoreHwp.HwpListHeaderVerticalAlignment.bottom, CGFloat(60)), (.center, 30),
+            ] {
+                let cell = try Self.cell(height: 10000, alignment: alignment, controls: [
+                    try Self.nested(.inFrontOfText, height: 3000, margins: [0, 0, 0, 1000]),
+                ])
+                expect(cell.nestedTables.first?.rect.minY).to(beCloseTo(minY, within: 0.01))
+                // 바닥을 20pt 늘려 다시 놓는다 (쪽 끝에 걸친 병합 칸이 쓰는 길).
+                let stretched = cell.stretched(toBottom: 120)
+                expect(stretched.nestedTables.first?.rect.minY).to(beCloseTo(
+                    alignment == .bottom ? minY + 20 : minY + 10, within: 0.01
+                ))
+            }
+        }
     }
 #endif

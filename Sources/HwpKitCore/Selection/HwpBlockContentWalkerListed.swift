@@ -124,9 +124,7 @@ extension HwpBlockContentWalker {
                         onCellShape(shape, shape.rect.offsetBy(dx: origin.x, dy: origin.y))
                     case let .textbox(textbox):
                         onCellTextbox(textbox, textbox.rect.offsetBy(dx: origin.x, dy: origin.y))
-                    // 셀 개체 정렬(`sortedCellObjects`)은 중첩 표를 싣지 않는다 — 셀 중첩 표는
-                    // 아래 `cell.nestedTables` 순회가 문단 뒤에 걷는다. 갈래는 망라성 때문에
-                    // 두되 같은 산식을 쓴다.
+                    // 문단에 겹쳐 그리는 표만 온다 — 문단 아래에 쌓은 표는 아래에서 맨 뒤에 걷는다.
                     case let .nestedTable(nested):
                         walkNested(nested)
                     }
@@ -138,7 +136,7 @@ extension HwpBlockContentWalker {
                 for object in objects where !object.paintsBehindText {
                     emit(object)
                 }
-                for nested in cell.nestedTables {
+                for nested in cell.nestedTables where !nested.isOverlay {
                     walkNested(nested)
                 }
             }

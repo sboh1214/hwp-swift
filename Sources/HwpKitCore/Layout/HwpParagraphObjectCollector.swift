@@ -118,7 +118,12 @@ struct HwpParagraphObjectCollector {
                 paragraphId: paragraph.paraHeader.paraId,
                 numbering: numbering?.container(controlIndex: controlIndex)
             )
-            if collectsTables, case let .table(nested) = ctrl {
+            if case let .table(nested) = ctrl {
+                guard collectsTables else {
+                    collected.tableSourceOrders[controlIndex] = state.sourceOrder
+                    state.sourceOrder += 1
+                    continue
+                }
                 let marker = collected.marker
                 if let table = table(nested, placement: placement, state: &state) {
                     collected.nestedTables.append(table)
@@ -159,6 +164,7 @@ struct HwpParagraphObjectCollector {
                 commonProperty, placement: placement, since: marker, into: &collected
             )
         }
+        collected.nextSourceOrder = state.sourceOrder
         return collected
     }
 

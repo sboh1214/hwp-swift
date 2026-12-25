@@ -20,10 +20,13 @@ extension HwpParagraphObjectCollector {
         /// (#91). 배치와 같은 origin/size 산식에서 뽑아야 측정과 어긋나지 않아
         /// 여기서 함께 낸다.
         var floatingBottom: CGFloat?
+        /// 담지 않은 표(`collectsTables`가 거짓)의 원본 순서 — 컨트롤 서수별. 표 셀은 표를
+        /// `HwpTableLayout`이 따로 놓으므로 순서만 여기서 받아 간다.
+        var tableSourceOrders: [Int: Int] = [:]
+        /// 다음 문단의 `firstSourceOrder` — 원본 순서 ordinal이 컨테이너 전체에서 이어진다.
+        var nextSourceOrder = 0
 
-        /// 수집 총량 — 다음 문단의 firstSourceOrder (원본 순서 ordinal 연속).
-        /// 표도 평면·정렬 키를 가지므로 (R47 #1) 함께 센다 — 빼면 표 뒤에 오는
-        /// 개체의 ordinal이 표와 겹쳐 같은 zOrder에서 순서가 뒤집힌다.
+        /// 수집 총량. 표도 평면·정렬 키를 가지므로 (R47 #1) 함께 센다.
         var count: Int {
             images.count + shapes.count + textboxes.count + nestedTables.count
         }
