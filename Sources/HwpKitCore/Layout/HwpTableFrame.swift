@@ -20,7 +20,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     public let fillColor: HwpRGBColor?
     /// 셀 안 중첩 표 (문단 뒤에 쌓인다)
     public var nestedTables: [HwpNestedTableFrame] {
-        objects.nestedTables.array
+        objects.nestedTables
     }
 
     /// 셀 안 그림 (문단 줄 위치에 배치)

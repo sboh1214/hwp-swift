@@ -396,10 +396,9 @@ extension HwpTableSplitter {
         let growth = rowGrowth(rows, top: top, pieces: pieces)
         // `maxY`에서 끝나던 칸의 새 바닥
         func bottom(endingAt maxY: CGFloat) -> CGFloat {
-            let last = rows.lastRow(endingAt: maxY)
-            return growth.reduce(maxY) { $1.row > last ? $0 - $1.height : $0 }
+            maxY - growth.lift(from: rows.lastRow(endingAt: maxY) + 1)
         }
-        let raised = growth.reduce(0) { $0 + $1.height }
+        let raised = growth.lift(from: rows.startIndex)
         let minY = top - raised
         let kept = (own == nil ? source.cells : []).map { cell in
             cell.shifted(by: -raised).stretched(toBottom: bottom(endingAt: cell.cellFrame.maxY))
@@ -407,35 +406,30 @@ extension HwpTableSplitter {
         let continued = pieces.map {
             $0.bottomFrame(minY: minY, maxY: bottom(endingAt: $0.source.cellFrame.maxY))
         }
-        let ownGrowth = growth.first { $0.row == rows.startIndex }?.height ?? 0
         return rows.replacingFirst(with: HwpTableRowFrame(
             rowFrame: CGRect(
                 x: source.rowFrame.minX, y: minY, width: source.rowFrame.width,
-                height: source.rowFrame.maxY - (raised - ownGrowth) - minY
+                height: source.rowFrame.maxY - growth.lift(from: rows.startIndex + 1) - minY
             ),
             // 표 배치(`HwpTableLayout.rows`)와 같은 열 순서 — 선택·복사가 이 순서를 따른다.
             cells: (continued + kept).sorted { $0.column < $1.column }
         ), carriedCount: continued.count, growing: growth)
     }
 
-    /// 아래 조각들의 내용을 담으려면 늘려야 하는 행과 그 높이 — 행 순서.
+    /// 아래 조각들의 내용을 담으려면 늘려야 하는 행들
     private static func rowGrowth(
         _ rows: HwpTableRows, top: CGFloat, pieces: [HwpTableCellPieces]
-    ) -> [HwpTableRows.Growth] {
-        var growth: [HwpTableRows.Growth] = []
+    ) -> HwpTableRowGrowth {
         let demands = pieces.map { piece -> (row: Int, lacking: CGFloat) in
             let end = piece.source.cellFrame.maxY
             return (rows.lastRow(endingAt: end), piece.bottomHeight - (end - top))
         }
-        for demand in demands.sorted(by: { $0.row < $1.row }) {
-            let lacking = demand.lacking - growth.reduce(0) { $0 + $1.height }
-            guard lacking > 0 else { continue }
-            if growth.last?.row == demand.row {
-                growth[growth.count - 1].height += lacking
-            } else {
-                growth.append(.init(row: demand.row, height: lacking))
-            }
+        var heights: [Int: CGFloat] = [:]
+        var total: CGFloat = 0
+        for demand in demands.sorted(by: { $0.row < $1.row }) where demand.lacking > total {
+            heights[demand.row, default: 0] += demand.lacking - total
+            total = demand.lacking
         }
-        return growth
+        return HwpTableRowGrowth(heights)
     }
 }

@@ -38,12 +38,12 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
     private var first = 0
     /// `base`의 내용을 옮긴 거리
     private var offset: CGFloat = 0
-    /// `base`의 남은 내용 앞에 오는 것들 — 문단 안에서 갈랐으면 그 문단의 아래 조각, 갈린 자리에서 순서가 섞인
-    /// 개체들. `offset`과 `lift`는 이미 들어 있다.
+    /// `base`의 남은 내용 앞에 오는 것들 — 문단 안에서 갈랐으면 그 문단의 아래 조각, 쪽 끝에 걸려 보낸 개체들.
+    /// `offset`과 `lift`는 이미 들어 있다.
     private var head: [Element] = []
     /// 갈린 문단의 줄 안 개체를 `offset`보다 더 올린 거리
     private var lift: HwpTableCellLineLift?
-    /// `base`의 각 자리부터 끝까지를 한데 본 값 (개체만, `indexed(by:)`)
+    /// `base`의 각 자리부터 끝까지를 한데 본 값 (개체만, `HwpTableCellObjectList.indexed(by:)`)
     private var extents: [HwpTableCellObjectExtent] = []
 
     init(_ elements: [Element]) {
@@ -71,15 +71,40 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
 
     /// 앞의 `count`개를 뺀 나머지. `head`가 있으면 남은 첫 내용을 대신한다.
     func dropping(_ count: Int, head: Element? = nil) -> HwpTableCellContentList {
-        head.map { dropping(count + 1, keeping: [$0]) } ?? dropping(count, keeping: [])
+        if let head {
+            return dropping(count + 1).prepending([head])
+        }
+        var copy = self
+        copy.first += Swift.max(0, count - self.head.count)
+        copy.head = Array(self.head.dropFirst(count))
+        return copy
     }
 
-    /// 앞의 `count`개를 `kept`로 바꾼 목록.
-    func dropping(_ count: Int, keeping kept: [Element]) -> HwpTableCellContentList {
+    /// 앞에 `elements`를 둔 목록
+    func prepending(_ elements: [Element]) -> HwpTableCellContentList {
         var copy = self
-        copy.first += Swift.max(0, count - head.count)
-        copy.head = kept + head.dropFirst(count)
+        copy.head = elements + head
         return copy
+    }
+
+    /// `position`번째부터 이어지는, `belongs`가 참인 내용의 끝. `base`의 내용은 앞에서부터 참인 것이 이어져 있어야
+    /// 한다 (이분 탐색).
+    func end(from position: Int, while belongs: (Element) -> Bool) -> Int {
+        var lower = position
+        while lower < head.count {
+            guard belongs(self[lower]) else { return lower }
+            lower += 1
+        }
+        var upper = count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if belongs(self[middle]) {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return lower
     }
 
     func offsetBy(deltaY: CGFloat) -> HwpTableCellContentList {
@@ -120,17 +145,22 @@ extension HwpTableCellContentList: Hashable {
 // MARK: - 남은 개체를 한데 보기
 
 extension HwpTableCellContentList where Element: HwpTableCellObject {
-    /// 남은 개체를 한데 본 값을 갖춘 목록. 값은 배열과 함께 물려받으므로 칸을 처음 가를 때 한 번 만들고, 따로 든
-    /// 개체(`head`)가 남은 것에 견줘 많아졌을 때만 다시 만든다.
-    func indexed(by reader: inout HwpTableCellObjectReader) -> HwpTableCellContentList {
-        guard extents.count != base.count || head.count * 4 > count else { return self }
-        var copy = flattened
+    /// 뒤를 한데 본 값을 갖춘 목록. 값은 배열과 함께 조각마다 물려받는다.
+    init(
+        indexing objects: [(element: Element, place: HwpUncutCellObject)],
+        placement: HwpTableCellContentPlacement
+    ) {
+        self.init(objects.map(\.element))
         var extent = HwpTableCellObjectExtent()
-        copy.extents = copy.base.reversed().map { element in
-            extent.add(element.uncut(in: &reader), placement: reader.placement)
+        extents = objects.reversed().map { object in
+            extent.add(object.place, placement: placement)
             return extent
         }.reversed()
-        return copy
+    }
+
+    /// 따로 든 개체(`head`)가 남은 것에 견줘 많은가
+    var hasManyLeading: Bool {
+        head.count * 4 > count
     }
 
     /// `index`번째부터 끝까지를 한데 본 값. 하나씩 봐야 하면 nil.

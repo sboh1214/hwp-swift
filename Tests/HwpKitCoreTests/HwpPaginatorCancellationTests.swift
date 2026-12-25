@@ -119,6 +119,43 @@ import XCTest
             expect(reserved) == 0
         }
 
+        /// 셀 단위로 나누는 표를 놓을 자리를 찾다가 취소되면 그 표의 칸 각주를 미리 재지 않는다 (PR 리뷰) — 버려질 쪽에
+        /// 몇 행이 들어가는지 보려고, 취소한 뒤에 각주 수천 개를 조판한다.
+        func testCancelWhileAdvancingDoesNotMeasureCellNotes() async throws {
+            typealias Support = TablePageBreakSupport
+            func paginator() throws -> HwpPaginator {
+                FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [
+                        try Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 2000),
+                        try HwpSynthetic.pageBreakParagraph("새 쪽"),
+                        try Support.host(
+                            rowHeights: [12000],
+                            cells: Support.lines("행", 1).map { [try Support.noted($0)] },
+                            pageBreakProperty: 1
+                        ),
+                    ]
+                )
+            }
+            func measuredNotes(_ paginator: HwpPaginator) async -> Int {
+                await paginator.footnoteCoordinator.footnoteHeightCache.count
+            }
+            let cut = try paginator()
+            _ = try await cut.page(at: 0)
+            let measured = await measuredNotes(cut)
+            let probe = CancellationProbe()
+            await cut.observeCancellationChecks { probe.check() }
+            await Self.cancelLayout(of: cut, atCheck: 5, of: probe)
+            let isCut = await cut.isCutShort
+            expect(isCut) == true
+            let afterCancel = await measuredNotes(cut)
+            expect(afterCancel) == measured
+
+            let whole = try paginator()
+            _ = await whole.totalPages()
+            let afterAll = await measuredNotes(whole)
+            expect(afterAll) > measured
+        }
+
         /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
         /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
         func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {

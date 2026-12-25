@@ -19,7 +19,7 @@ public actor HwpPaginator {
     private let tableLayout: HwpTableLayout
     private let textboxLayout: HwpTextboxLayout
     /// 각주/미주 수집·측정·예약 상태 — 카운터·pending·예약 높이·측정 캐시를 소유한다.
-    private var footnoteCoordinator: HwpFootnoteCoordinator
+    private(set) var footnoteCoordinator: HwpFootnoteCoordinator
     private var nextSectionIndex = 0
     private var nextParagraphIndex = 0
     private var currentPageGeometry: HwpPageGeometry
@@ -189,9 +189,10 @@ public actor HwpPaginator {
         /// 이 문단의 앞선 표가 **글줄 자리**(흐름 분할·줄 안 앵커)로 갔는지 — 그 뒤 표를
         /// 띠로 되감으면 뒤 표가 앞 표보다 위에 그려져 문서 순서가 뒤집힌다.
         var bandClosed = false
-        /// 문단에 보이는 글도 번호·글머리표도 없는지 — 한글은 자리 차지 표만 품은 빈 앵커 줄에 자리를 주지 않는다
-        /// (`appendTableFromParagraphTopIfNeeded`).
-        var holdsNoText = false
+        /// 보이는 글도 번호·글머리표도 없으면 그 문단 — 한글은 자리 차지 표만 품은 빈 앵커 줄에 자리를 주지 않는다
+        /// (`appendTableFromParagraphTopIfNeeded`). 빈칸에 장식이 그려지는지는 줄을 놓아 봐야 알아 표를 옮길 때만
+        /// 본다 — 미리 보면 표 없는 문서도 빈칸뿐인 문단을 두 번씩 조판한다 (PR 리뷰).
+        var blankParagraph: CoreHwp.HwpParagraph?
     }
 
     /// 쪽 끝을 넘어 다음 쪽에 이을 조각이 남은 글 앞·뒤로 표 (문서 순). 본문 흐름과 따로 가므로
@@ -4409,7 +4410,8 @@ private extension HwpPaginator {
         guard controlIndex != nil, Self.precedesParagraphText(property),
               table.tableProperty.pageBreakMode != .none,
               let entry = paragraphEntryFlow,
-              entry.placedFromCache, entry.holdsNoText, !entry.bandClosed, entry.bandUsed == nil,
+              entry.placedFromCache, let paragraph = entry.blankParagraph,
+              !entry.bandClosed, entry.bandUsed == nil,
               entry.pageIndex == cachedPages.count, entry.columnFrame == currentColumnFrame
         else { return false }
         let notes = anticipatedNotes(
@@ -4417,9 +4419,9 @@ private extension HwpPaginator {
             numbering: numbering?.tableCells(of: table)
         )
         let height = HwpTableSplitter.emittedHeight(of: frame) + min(notes, footnoteRoom)
-        guard !HwpTableSplitter.fits(contentHeightUsed + height, in: tableContentHeight) else {
-            return false
-        }
+        guard !HwpTableSplitter.fits(contentHeightUsed + height, in: tableContentHeight),
+              !drawsDecoratedBlanks(in: paragraph)
+        else { return false }
         let resumed = contentHeightUsed
         let pageIndex = cachedPages.count
         contentHeightUsed = min(
@@ -4440,15 +4442,15 @@ private extension HwpPaginator {
     /// 문단 진입 시점의 흐름 위치·페이지·단을 잡아 둔다 — 자리 차지 표의 띠 판정
     /// 기준점이다 (#161). 구역·단 정의를 반영한 **뒤**에 불러야 한다.
     func beginParagraphEntryFlow(for paragraph: CoreHwp.HwpParagraph) {
+        let isBlank = HwpFloatingTableCarry.holdsNoText(paragraph)
+            && currentParagraphNumber?.text.isEmpty != false
+            && index.headingBullet(of: paragraph) == nil
         paragraphEntryFlow = ParagraphEntryFlow(
             top: currentColumnFrame.minY + contentHeightUsed,
             pageIndex: cachedPages.count,
             columnFrame: currentColumnFrame,
             precedingSpacingBottom: lastPlacedSpacingBottom,
-            holdsNoText: HwpFloatingTableCarry.holdsNoText(paragraph)
-                && currentParagraphNumber?.text.isEmpty != false
-                && index.headingBullet(of: paragraph) == nil
-                && !drawsDecoratedBlanks(in: paragraph)
+            blankParagraph: isBlank ? paragraph : nil
         )
     }
 
@@ -4884,6 +4886,8 @@ private extension HwpPaginator {
             refitContinuation(&fit, rows: rows)
             remaining = tableContentHeight - contentHeightUsed - fit.headerAllowance
         }
+        // 자리를 찾던 중에 취소됐으면 버려질 쪽을 채워 보지 않는다.
+        guard !isCutShort else { return (.init(segment: [], consumed: 0), nil) }
         // 후보 행의 셀 각주 예약 높이를 미리 반영해 세그먼트를 맞춘다 (#6).
         remaining = remainingAfterCellNotes(
             remaining, rows: rows, fit: &fit, headerRowCount: headerRowCount, notes: notes
@@ -6406,13 +6410,15 @@ private extension HwpPaginator {
         )
     }
 
-    /// 표 세그먼트 크기 산정 전 후보 행의 셀 각주 예약 높이 (HwpFootnoteCoordinator 참조)
+    /// 표 세그먼트 크기 산정 전 후보 행의 셀 각주 예약 높이 (HwpFootnoteCoordinator 참조). 싣기
+    /// (`collectTableCellFootnotes`)와 같이 취소로 끊긴 조판에서는 재지 않는다.
     func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> CGFloat {
-        footnoteCoordinator.anticipatedTableCellFootnoteHeight(
+        guard !isCutShort else { return 0 }
+        return footnoteCoordinator.anticipatedTableCellFootnoteHeight(
             cellsByRow: cellsByRow,
             rows: rows,
             environment: noteEnvironment,

@@ -3,59 +3,141 @@ import Foundation
 
 /// 칸의 문단이 아닌 내용 — 중첩 표·그림·도형·글상자. 종류마다 원래 배열을 함께 쓴다.
 struct HwpTableCellObjects: Sendable, Hashable {
-    var nestedTables: HwpTableCellContentList<HwpNestedTableFrame>
-    var images: HwpTableCellContentList<HwpCellImage>
-    var shapes: HwpTableCellContentList<HwpCellShape>
-    var textboxes: HwpTableCellContentList<HwpCellTextbox>
+    /// 종류별 목록 — 개체가 있는 칸에만 둔다. 칸은 대부분 개체가 없는데, 칸마다 빈 목록 여럿을 들면 칸을 옮겨 담는
+    /// 비용이 커진다.
+    private final class Lists: Sendable, Hashable {
+        let stackedTables: HwpTableCellObjectList<HwpNestedTableFrame>
+        let overlayTables: HwpTableCellObjectList<HwpNestedTableFrame>
+        let images: HwpTableCellObjectList<HwpCellImage>
+        let shapes: HwpTableCellObjectList<HwpCellShape>
+        let textboxes: HwpTableCellObjectList<HwpCellTextbox>
+
+        init(
+            _ stackedTables: HwpTableCellObjectList<HwpNestedTableFrame>,
+            _ overlayTables: HwpTableCellObjectList<HwpNestedTableFrame>,
+            _ images: HwpTableCellObjectList<HwpCellImage>,
+            _ shapes: HwpTableCellObjectList<HwpCellShape>,
+            _ textboxes: HwpTableCellObjectList<HwpCellTextbox>
+        ) {
+            self.stackedTables = stackedTables
+            self.overlayTables = overlayTables
+            self.images = images
+            self.shapes = shapes
+            self.textboxes = textboxes
+        }
+
+        static func == (lhs: Lists, rhs: Lists) -> Bool {
+            lhs.stackedTables == rhs.stackedTables && lhs.overlayTables == rhs.overlayTables
+                && lhs.images == rhs.images && lhs.shapes == rhs.shapes
+                && lhs.textboxes == rhs.textboxes
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(stackedTables)
+            hasher.combine(overlayTables)
+            hasher.combine(images)
+            hasher.combine(shapes)
+            hasher.combine(textboxes)
+        }
+    }
+
+    private let lists: Lists?
+
+    init(
+        stackedTables: HwpTableCellObjectList<HwpNestedTableFrame>,
+        overlayTables: HwpTableCellObjectList<HwpNestedTableFrame>,
+        images: HwpTableCellObjectList<HwpCellImage>,
+        shapes: HwpTableCellObjectList<HwpCellShape>,
+        textboxes: HwpTableCellObjectList<HwpCellTextbox>
+    ) {
+        let isEmpty = stackedTables.isEmpty && overlayTables.isEmpty && images.isEmpty
+            && shapes.isEmpty && textboxes.isEmpty
+        lists = isEmpty ? nil : Lists(stackedTables, overlayTables, images, shapes, textboxes)
+    }
 
     init(
         nestedTables: [HwpNestedTableFrame] = [], images: [HwpCellImage] = [],
         shapes: [HwpCellShape] = [], textboxes: [HwpCellTextbox] = []
     ) {
-        self.nestedTables = .init(nestedTables)
-        self.images = .init(images)
-        self.shapes = .init(shapes)
-        self.textboxes = .init(textboxes)
-    }
-
-    func offsetBy(deltaY: CGFloat) -> HwpTableCellObjects {
-        var copy = self
-        copy.nestedTables = nestedTables.offsetBy(deltaY: deltaY)
-        copy.images = images.offsetBy(deltaY: deltaY)
-        copy.shapes = shapes.offsetBy(deltaY: deltaY)
-        copy.textboxes = textboxes.offsetBy(deltaY: deltaY)
-        return copy
-    }
-
-    /// 제 개체만 담은 배열로 편 사본 (`HwpTableCellContentList.flattened`)
-    var flattened: HwpTableCellObjects {
-        var copy = self
-        copy.nestedTables = nestedTables.flattened
-        copy.images = images.flattened
-        copy.shapes = shapes.flattened
-        copy.textboxes = textboxes.flattened
-        return copy
-    }
-
-    /// 남은 개체를 한데 본 값을 갖춘 사본 (`HwpTableCellContentList.indexed(by:)`)
-    func indexed(by reader: inout HwpTableCellObjectReader) -> HwpTableCellObjects {
-        var copy = self
-        copy.nestedTables = nestedTables.indexed(by: &reader)
-        copy.images = images.indexed(by: &reader)
-        copy.shapes = shapes.indexed(by: &reader)
-        copy.textboxes = textboxes.indexed(by: &reader)
-        return copy
+        self.init(
+            stackedTables: .init(nestedTables.filter { !$0.isOverlay }),
+            overlayTables: .init(nestedTables.filter(\.isOverlay)),
+            images: .init(images), shapes: .init(shapes), textboxes: .init(textboxes)
+        )
     }
 
     var isEmpty: Bool {
-        nestedTables.isEmpty && images.isEmpty && shapes.isEmpty && textboxes.isEmpty
+        lists == nil
+    }
+
+    /// 문단 아래에 쌓은 중첩 표
+    var stackedTables: HwpTableCellObjectList<HwpNestedTableFrame> {
+        lists?.stackedTables ?? .init([])
+    }
+
+    /// 문단에 겹쳐 그리는 중첩 표
+    var overlayTables: HwpTableCellObjectList<HwpNestedTableFrame> {
+        lists?.overlayTables ?? .init([])
+    }
+
+    /// 중첩 표 모두 — 원래 순서
+    var nestedTables: [HwpNestedTableFrame] {
+        guard !overlayTables.isEmpty else { return stackedTables.array }
+        return HwpTableCellObjectList(unordered: stackedTables.array + overlayTables.array).array
+    }
+
+    var images: HwpTableCellObjectList<HwpCellImage> {
+        lists?.images ?? .init([])
+    }
+
+    var shapes: HwpTableCellObjectList<HwpCellShape> {
+        lists?.shapes ?? .init([])
+    }
+
+    var textboxes: HwpTableCellObjectList<HwpCellTextbox> {
+        lists?.textboxes ?? .init([])
+    }
+
+    func offsetBy(deltaY: CGFloat) -> HwpTableCellObjects {
+        guard let lists else { return self }
+        return HwpTableCellObjects(
+            stackedTables: lists.stackedTables.offsetBy(deltaY: deltaY),
+            overlayTables: lists.overlayTables.offsetBy(deltaY: deltaY),
+            images: lists.images.offsetBy(deltaY: deltaY),
+            shapes: lists.shapes.offsetBy(deltaY: deltaY),
+            textboxes: lists.textboxes.offsetBy(deltaY: deltaY)
+        )
+    }
+
+    /// 제 개체만 담은 배열로 편 사본 (`HwpTableCellObjectList.flattened`)
+    var flattened: HwpTableCellObjects {
+        guard let lists else { return self }
+        return HwpTableCellObjects(
+            stackedTables: lists.stackedTables.flattened,
+            overlayTables: lists.overlayTables.flattened,
+            images: lists.images.flattened, shapes: lists.shapes.flattened,
+            textboxes: lists.textboxes.flattened
+        )
+    }
+
+    /// 가를 차례로 늘어놓은 사본 (`HwpTableCellObjectList.indexed(by:)`)
+    func indexed(by reader: inout HwpTableCellObjectReader) -> HwpTableCellObjects {
+        guard let lists else { return self }
+        return HwpTableCellObjects(
+            stackedTables: lists.stackedTables.indexed(by: &reader),
+            overlayTables: lists.overlayTables.indexed(by: &reader),
+            images: lists.images.indexed(by: &reader), shapes: lists.shapes.indexed(by: &reader),
+            textboxes: lists.textboxes.indexed(by: &reader)
+        )
     }
 
     /// 개체들의 가장 낮은 바닥 — 칸이 담지 않는 겹침 개체까지 센다.
     func bottom(by reader: inout HwpTableCellObjectReader) -> CGFloat {
-        max(
-            reader.bottoms(of: nestedTables).all, reader.bottoms(of: images).all,
-            reader.bottoms(of: shapes).all, reader.bottoms(of: textboxes).all
+        guard let lists else { return -.greatestFiniteMagnitude }
+        return max(
+            reader.bottoms(of: lists.stackedTables).all, reader.bottoms(of: lists.overlayTables).all,
+            reader.bottoms(of: lists.images).all, reader.bottoms(of: lists.shapes).all,
+            reader.bottoms(of: lists.textboxes).all
         )
     }
 }
@@ -84,6 +166,8 @@ struct HwpUncutCellObject {
     var overlaps = false
     /// 칸이 담지 않는가 (`HwpTableCellContentPlacement.freeOverlays`)
     var isFree = false
+    /// 앞 조각에서 잘라 이은 줄 안 그림인가 (`HwpTableCellContentPlacement.isLineRemainder`)
+    var isLineRemainder = false
 }
 
 protocol HwpTableCellObject: HwpTableCellContent {
@@ -196,7 +280,8 @@ struct HwpTableCellObjectReader {
         return HwpUncutCellObject(
             anchor: HwpTableCellObjectAnchor(top: rect.minY, line: line ?? overlay),
             bottom: min(rect.maxY, line.map { end(of: $0.paragraph) } ?? rect.maxY),
-            drawnBottom: rect.maxY, isInLine: line != nil, isFree: overlay != nil
+            drawnBottom: rect.maxY, isInLine: line != nil, isFree: overlay != nil,
+            isLineRemainder: line == nil && placement.isLineRemainder(order)
         )
     }
 
@@ -213,6 +298,14 @@ struct HwpTableCellObjectReader {
 
     /// `list`의 가장 낮은 바닥 — 칸이 담는 것들(`held`)과 담지 않는 것까지(`all`).
     mutating func bottoms(
+        of list: HwpTableCellObjectList<some HwpTableCellObject>
+    ) -> (held: CGFloat, all: CGFloat) {
+        let lined = bottoms(of: list.lined)
+        let placed = bottoms(of: list.placed)
+        return (max(lined.held, placed.held), max(lined.all, placed.all))
+    }
+
+    private mutating func bottoms(
         of list: HwpTableCellContentList<some HwpTableCellObject>
     ) -> (held: CGFloat, all: CGFloat) {
         var held = -CGFloat.greatestFiniteMagnitude
@@ -231,72 +324,6 @@ struct HwpTableCellObjectReader {
             }
         }
         return (held, all)
-    }
-}
-
-/// 개체 여럿을 한데 본 값 — 조각마다 남은 개체를 모두 다시 훑지 않게 한다.
-struct HwpTableCellObjectExtent {
-    /// 한 문단의 줄 안 개체들
-    struct Lines {
-        /// 나누기 전 칸에서 그 문단의 순번
-        let paragraph: Int
-        /// 그려진 가장 낮은 바닥
-        var drawnBottom: CGFloat
-        /// 칸의 높이에 드는 가장 낮은 바닥 (`HwpUncutCellObject.bottom`)
-        fileprivate var bottom: CGFloat
-    }
-
-    /// 줄에 딸리지 않은 것들의 가장 높은 상단
-    private(set) var anchorTop = CGFloat.greatestFiniteMagnitude
-    /// 줄에 딸린 것들의 가장 앞 줄 — 나누기 전 칸에서의 자리
-    private(set) var line: HwpTableCellContentPlacement.LinePosition?
-    /// 줄 안 개체가 있는 첫 문단의 것들. 그 문단 안에서 가르면 나머지 내용과 다르게 옮겨지고
-    /// (`HwpTableCellLineLift`) 문단 바닥까지의 거리도 바뀌어, 바닥을 따로 들고 있다가 물을 때 견준다.
-    private(set) var lines: Lines?
-    /// 나머지 가운데 칸이 담는 것들의 가장 낮은 바닥
-    private(set) var heldBottom = -CGFloat.greatestFiniteMagnitude
-    /// 나머지의, 칸이 담지 않는 것까지 센 가장 낮은 바닥
-    private(set) var bottom = -CGFloat.greatestFiniteMagnitude
-
-    mutating func add(_ object: HwpUncutCellObject, placement: HwpTableCellContentPlacement) {
-        let owner = object.anchor.line.map(placement.undroppedPosition)
-        if let owner {
-            line = min(line ?? owner, owner)
-        } else {
-            anchorTop = min(anchorTop, object.anchor.top)
-        }
-        guard object.isInLine, let owner, owner.paragraph <= lines?.paragraph ?? .max else {
-            bottom = max(bottom, object.bottom)
-            if !object.isFree {
-                heldBottom = max(heldBottom, object.bottom)
-            }
-            return
-        }
-        var own = Lines(
-            paragraph: owner.paragraph, drawnBottom: object.drawnBottom, bottom: object.bottom
-        )
-        if let lines, lines.paragraph == owner.paragraph {
-            own.drawnBottom = max(own.drawnBottom, lines.drawnBottom)
-            own.bottom = max(own.bottom, lines.bottom)
-        } else if let lines {
-            bottom = max(bottom, lines.bottom)
-            heldBottom = max(heldBottom, lines.bottom)
-        }
-        lines = own
-    }
-
-    /// `deltaY`만큼 옮긴 값 — `lift`가 든 문단의 줄 안 개체는 그만큼 더 올린다.
-    func offsetBy(deltaY: CGFloat, lift: HwpTableCellLineLift?) -> HwpTableCellObjectExtent {
-        var copy = self
-        copy.anchorTop += deltaY
-        copy.heldBottom += deltaY
-        copy.bottom += deltaY
-        if let lines {
-            let rise = lift?.line.paragraph == lines.paragraph ? lift?.distance ?? 0 : 0
-            copy.lines?.drawnBottom += deltaY - rise
-            copy.lines?.bottom += deltaY - rise
-        }
-        return copy
     }
 }
 
@@ -418,10 +445,12 @@ struct HwpTableCellObjectDivider {
         lift = cut.flatMap { HwpTableCellLineLift($0, placement: reader.placement) }
         self.cutY = cutY
         self.reader = reader
+        guard !objects.isEmpty else { return }
         if sendsCrossing {
             let start = min(
-                crossingTop(of: objects.nestedTables), crossingTop(of: objects.images),
-                crossingTop(of: objects.shapes), crossingTop(of: objects.textboxes)
+                crossingTop(of: objects.stackedTables), crossingTop(of: objects.overlayTables),
+                crossingTop(of: objects.images), crossingTop(of: objects.shapes),
+                crossingTop(of: objects.textboxes)
             )
             if start < .greatestFiniteMagnitude {
                 var cut = cut ?? HwpTableCellCut(
@@ -434,23 +463,51 @@ struct HwpTableCellObjectDivider {
                 sending = cut.start - start
             }
         }
-        (top.nestedTables, bottom.nestedTables) = divided(objects.nestedTables)
-        (top.images, bottom.images) = divided(objects.images)
-        (top.shapes, bottom.shapes) = divided(objects.shapes)
-        (top.textboxes, bottom.textboxes) = divided(objects.textboxes)
+        let stackedTables = divided(objects.stackedTables)
+        let overlayTables = divided(objects.overlayTables)
+        let images = divided(objects.images)
+        let shapes = divided(objects.shapes)
+        let textboxes = divided(objects.textboxes)
+        top = HwpTableCellObjects(
+            stackedTables: stackedTables.top, overlayTables: overlayTables.top,
+            images: images.top, shapes: shapes.top, textboxes: textboxes.top
+        )
+        bottom = HwpTableCellObjects(
+            stackedTables: stackedTables.bottom, overlayTables: overlayTables.bottom,
+            images: images.bottom, shapes: shapes.bottom, textboxes: textboxes.bottom
+        )
     }
 
     private mutating func divided<Object: HwpTableCellObject>(
-        _ list: HwpTableCellContentList<Object>
-    ) -> (HwpTableCellContentList<Object>, HwpTableCellContentList<Object>) {
+        _ list: HwpTableCellObjectList<Object>
+    ) -> (top: HwpTableCellObjectList<Object>, bottom: HwpTableCellObjectList<Object>) {
         guard textCut != nil || sending != nil else {
             straddles = straddles || reader.bottoms(of: list).held > cutY + 0.5
             return (list, .init([]))
         }
+        let lined = division(of: list.lined)
+        let placed = division(of: list.placed)
+        // 걸쳐서 보낸 개체는 줄에 딸렸던 것이라도 이제 그려진 자리로 가른다.
+        let rest = list.replacing(
+            lined: lined.rest, placed: placed.rest.prepending(lined.moved + placed.moved)
+        ).lifting(lift)
+        bottomExtent = max(bottomExtent, reader.bottoms(of: rest).held)
+        return (.init(unordered: lined.kept + placed.kept), rest)
+    }
+
+    /// 아래로 가는 차례로 늘어선 `list`에서 위에 남는 것과 하나씩 아래로 옮긴 것, 통째로 아래로 가는 나머지
+    private mutating func division<Object: HwpTableCellObject>(
+        of list: HwpTableCellContentList<Object>
+    ) -> (kept: [Object], moved: [Object], rest: HwpTableCellContentList<Object>) {
         var kept: [Object] = []
         var moved: [Object] = []
-        var index = 0
-        while index < list.count, !movesAll(of: list, from: index) {
+        for index in list.indices {
+            if tail(of: list, from: index) != nil {
+                let rest = list.dropping(index)
+                return (
+                    kept, moved, textCut == nil ? rest.offsetBy(deltaY: sending ?? 0) : rest
+                )
+            }
             let object = list[index]
             let place = object.uncut(in: &reader)
             if textCut?.moves(place.anchor) ?? false {
@@ -462,19 +519,26 @@ struct HwpTableCellObjectDivider {
                 kept.append(object)
                 straddles = straddles || textCut?.isCrossed(by: place, cutY: cutY) ?? false
             }
-            index += 1
         }
-        let rest = list.dropping(index, keeping: moved).lifting(lift)
-        bottomExtent = max(bottomExtent, reader.bottoms(of: rest).held)
-        return (.init(kept), rest)
+        return (kept, moved, .init([]))
     }
 
-    /// `index`번째부터의 개체가 모두 글을 따라 아래로 가는가.
-    private func movesAll(
+    /// `index`번째부터의 개체가 모두 아래로 가면 그것들을 한데 본 값 — 글을 따라가거나, 글이 모두 위에 남는
+    /// 조각에서는 쪽 끝보다 아래에 놓여 모두 걸친다(`crossing`).
+    private func tail(
         of list: HwpTableCellContentList<some HwpTableCellObject>, from index: Int
-    ) -> Bool {
-        guard let textCut, let rest = list.rest(from: index) else { return false }
-        return textCut.movesAll(rest, placement: reader.placement)
+    ) -> HwpTableCellObjectExtent? {
+        guard let rest = list.rest(from: index) else { return nil }
+        let moves = textCut?.movesAll(rest, placement: reader.placement)
+            ?? (rest.line == nil && !rest.holdsLineRemainder
+                && rest.anchorTop > max(cutY, reader.contentTop) + 0.5)
+        return moves ? rest : nil
+    }
+
+    private mutating func crossingTop(
+        of list: HwpTableCellObjectList<some HwpTableCellObject>
+    ) -> CGFloat {
+        min(crossingTop(of: list.lined), crossingTop(of: list.placed))
     }
 
     /// 쪽 끝에 걸린, 아래로 보낼 떠 있는 개체들의 가장 높은 상단
@@ -483,8 +547,8 @@ struct HwpTableCellObjectDivider {
     ) -> CGFloat {
         var top = CGFloat.greatestFiniteMagnitude
         for index in list.indices {
-            if movesAll(of: list, from: index) {
-                break
+            if let rest = tail(of: list, from: index) {
+                return textCut == nil ? min(top, rest.anchorTop) : top
             }
             let place = list[index].uncut(in: &reader)
             if !(textCut?.moves(place.anchor) ?? false),
@@ -511,7 +575,7 @@ struct HwpTableCellObjectDivider {
     ) -> Share<Object>? {
         guard !place.isFree, place.bottom > cutY + 0.5 else { return nil }
         let isContinuation = reader.placement.isContinuation
-        let isInLine = place.isInLine || reader.placement.isLineRemainder(object.sourceOrder)
+        let isInLine = place.isInLine || place.isLineRemainder
         if isInLine {
             guard isContinuation,
                   !place.isInLine || place.anchor.line == .init(paragraph: 0, line: 0)

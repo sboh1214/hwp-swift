@@ -58,8 +58,7 @@ struct HwpTableCellPieces {
         let limit = cutY - placement.bottomMargin - HwpTableSplitter.rowCutSlack
         let mode: Mode = sendsCrossing ? (placement.isContinuation ? .advancing : .sending) : .fitting
         let division = Self.divide(
-            aligned.paragraphList, nestedTables: objects.nestedTables,
-            reader: reader, limit: limit, mode: mode
+            aligned.paragraphList, objects: objects, reader: reader, limit: limit, mode: mode
         )
         let divided = HwpTableCellObjectDivider(
             objects, reader: reader, cut: division.cut, cutY: cutY, sendsCrossing: sendsCrossing
@@ -124,8 +123,7 @@ struct HwpTableCellPieces {
     /// 강제로 가를 때는 첫 문단을 남기고 문단 아래에 쌓인 표부터 보낸다 (겹쳐 그리는 표는
     /// `HwpTableCellObjectDivider`가 보낸다) — 문단째 보내면 행이 끝날 때까지 빈 칸만 이어진다.
     private static func divide(
-        _ paragraphs: HwpTableCellParagraphs,
-        nestedTables nested: HwpTableCellContentList<HwpNestedTableFrame>,
+        _ paragraphs: HwpTableCellParagraphs, objects: HwpTableCellObjects,
         reader: HwpTableCellObjectReader, limit: CGFloat, mode: Mode
     ) -> Division {
         /// 앞 문단의 개체가 맨 위에 있으면 그 개체가 조각을 채우므로 뒤 내용은 안 들어가는 대로 넘긴다.
@@ -138,17 +136,17 @@ struct HwpTableCellPieces {
                 reader.placement.firstLine(ofParagraph: $0).paragraph <= index
             } ?? (table.anchorTop < nextTop - 0.5)
         }
-        // 중첩 표는 문단 순서로 들어 있어 문단과 나란히 위에서부터 한 번만 짚는다 — 문단마다 다시 훑으면 문단 많은
-        // 칸이 쪽마다 이차가 된다.
-        var nextNested = 0
+        var stacks = NestedTableCursor(objects.stackedTables.placed, limit: limit)
+        var overlays = [objects.overlayTables.lined, objects.overlayTables.placed]
+            .map { NestedTableCursor($0, limit: limit) }
         // 앞 조각에 두고 온 문단의 표가 첫 문단보다 위에 쌓여 있으면 그 표들도 위에서부터 담는다. 남은 문단이 없으면
         // 쌓인 표가 모두 그렇다.
         let firstTop = paragraphs.first?.rect.minY ?? .greatestFiniteMagnitude
         var keepsLeadingTable = false
-        while nextNested < nested.count, belongs(nested[nextNested], through: -1, before: firstTop) {
-            let table = nested[nextNested]
-            nextNested += 1
-            guard !table.isOverlay else { continue }
+        for index in overlays.indices {
+            overlays[index].skip { belongs($0, through: -1, before: firstTop) }
+        }
+        while let table = stacks.next(where: { belongs($0, through: -1, before: firstTop) }) {
             guard table.contentBottom <= limit || (!keepsLeadingTable && staysAtTop(table.rect)) else {
                 return Division(
                     top: .init([]), bottom: paragraphs,
@@ -161,17 +159,15 @@ struct HwpTableCellPieces {
         for (index, paragraph) in paragraphs.enumerated() {
             let nextTop = index + 1 < paragraphs.count
                 ? paragraphs[index + 1].rect.minY : .greatestFiniteMagnitude
-            var isBlocked = false
-            var blockedStack: CGFloat?
-            while nextNested < nested.count,
-                  belongs(nested[nextNested], through: index, before: nextTop)
-            {
-                let table = nested[nextNested]
-                if table.contentBottom > limit {
-                    isBlocked = true
-                    blockedStack = blockedStack ?? (table.isOverlay ? nil : table.rect.minY)
+            let blockedStack = stacks.firstBlocked {
+                belongs($0, through: index, before: nextTop)
+            }?.rect.minY
+            var isBlocked = blockedStack != nil
+            for kind in overlays.indices {
+                let blocked = overlays[kind].firstBlocked {
+                    belongs($0, through: index, before: nextTop)
                 }
-                nextNested += 1
+                isBlocked = isBlocked || blocked != nil
             }
             let isFirst = index == 0 && !keepsLeadingTable
             let keepsFirstLine = isFirst && staysAtTop(paragraph.rect)
@@ -229,6 +225,46 @@ struct HwpTableCellPieces {
             }
         }
         return Division(top: paragraphs, keepsLeadingTable: keepsLeadingTable)
+    }
+}
+
+/// 문단과 나란히 위에서부터 짚어 가는 중첩 표들 — 문단마다 처음부터 훑으면 문단 많은 칸이 쪽마다 이차가 된다.
+private struct NestedTableCursor {
+    private let tables: HwpTableCellContentList<HwpNestedTableFrame>
+    private let limit: CGFloat
+    private var index = 0
+
+    init(_ tables: HwpTableCellContentList<HwpNestedTableFrame>, limit: CGFloat) {
+        self.tables = tables
+        self.limit = limit
+    }
+
+    /// `belongs`인 다음 표. 없으면 nil.
+    mutating func next(where belongs: (HwpNestedTableFrame) -> Bool) -> HwpNestedTableFrame? {
+        guard index < tables.count else { return nil }
+        let table = tables[index]
+        guard belongs(table) else { return nil }
+        index += 1
+        return table
+    }
+
+    /// `belongs`인 표들을 지난다.
+    mutating func skip(while belongs: (HwpNestedTableFrame) -> Bool) {
+        index = tables.end(from: index, while: belongs)
+    }
+
+    /// `belongs`인 표들을 지나고, 그 가운데 안 들어가는 첫 표를 낸다. 그 뒤의 표는 하나씩 보지 않는다 — 긴 문단에
+    /// 딸린 표가 많으면 그 문단이 끝날 때까지 쪽마다 모두 다시 훑는다.
+    mutating func firstBlocked(
+        while belongs: (HwpNestedTableFrame) -> Bool
+    ) -> HwpNestedTableFrame? {
+        while let table = next(where: belongs) {
+            if table.contentBottom > limit {
+                skip(while: belongs)
+                return table
+            }
+        }
+        return nil
     }
 }
 
