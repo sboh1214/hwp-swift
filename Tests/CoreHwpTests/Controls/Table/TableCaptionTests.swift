@@ -73,22 +73,35 @@ final class TableCaptionTests: XCTestCase {
 
     /// 캡션만 있고 셀이 없는 표는 셀 없는 표로 거절된다.
     func testCaptionDoesNotStandInForMissingCells() {
-        let children = Samples.captionRecords(level: 2).filter { $0.level == 2 }.map {
-            HwpRecord(tagId: $0.tag.rawValue, level: 2, payload: $0.payload)
-        } + [HwpRecord(
+        var children: [HwpRecord] = []
+        for record in Samples.captionRecords(level: 2) {
+            let child = HwpRecord(
+                tagId: record.tag.rawValue, level: UInt32(record.level),
+                payload: record.payload
+            )
+            if record.level == 2 {
+                children.append(child)
+            } else {
+                children.last?.children.append(child)
+            }
+        }
+        children.append(HwpRecord(
             tagId: HwpSectionTag.table.rawValue, level: 2,
             payload: Samples.bytes(
                 UInt32(0), UInt16(1), UInt16(1), UInt64(0), UInt32(0), UInt32(0), UInt16(0)
             )
-        )]
+        ))
         let control = HwpRecord(
             tagId: HwpSectionTag.ctrlHeader.rawValue, level: 1,
             payload: Samples.bytes(HwpCommonCtrlId.table.rawValue) + Data(repeating: 0, count: 42)
         )
         control.children = children
-        expect { try HwpTable.load(control, HwpVersion(5, 1, 0, 1)) }.to(throwError(
-            HwpError.recordDoesNotExist(tag: HwpSectionTag.listHeader.rawValue)
-        ))
+        expect { try HwpTable.load(control, HwpVersion(5, 1, 0, 1)) }.to(throwError { error in
+            guard case let HwpError.recordDoesNotExist(tag) = error else {
+                return fail("Expected recordDoesNotExist, got \(error)")
+            }
+            expect(tag) == HwpSectionTag.listHeader.rawValue
+        })
     }
 
     /// 캡션 자리에 리스트가 더 있으면 첫째만 캡션이고 나머지는 해석하지 않은 레코드로 보고한다.

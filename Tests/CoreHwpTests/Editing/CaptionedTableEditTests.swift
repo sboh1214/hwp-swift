@@ -90,4 +90,22 @@ final class CaptionedTableEditTests: XCTestCase {
                 .to(equal(expected), description: side)
         }
     }
+
+    /// 글이 없는 캡션이나 칸은 빈 줄을 남기지 않는다.
+    func testPlainTextSkipsEmptyPartsOfACaptionedTable() throws {
+        let file = try HwpFile(fromData: Samples.hwpx())
+        var (path, control, table) = try Samples.firstTable(in: file)
+        var paragraph = file.sectionArray[0].paragraph[path.paragraph]
+        func plainText(caption: [HwpParagraph], cells: [HwpTableCell]) -> String {
+            table.caption?.paragraphArray = caption
+            table.cellArray = cells
+            paragraph.ctrlHeaderArray?[control] = .table(table)
+            return paragraph.plainText(in: 0 ..< .max)
+        }
+        let caption = try XCTUnwrap(table.caption).paragraphArray
+        let cells = table.cellArray
+        expect(plainText(caption: [], cells: cells)) == "가\t나"
+        expect(plainText(caption: caption, cells: [])) == "표 "
+        expect(plainText(caption: [], cells: [])).to(beEmpty())
+    }
 }
