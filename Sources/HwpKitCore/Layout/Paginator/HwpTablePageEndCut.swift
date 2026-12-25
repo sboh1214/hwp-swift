@@ -147,9 +147,10 @@ extension HwpTableSplitter {
         var boundary = overflowing
         var spans = openSpans(in: rows[..<boundary], at: pageEnd, sendsCrossing: cutsBlockedSpans)
         // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
-        let cutsCoveredRow = rows[boundary].cells.isEmpty && !spans.isEmpty
-            && pageEnd > rows[boundary].rowFrame.minY + roundingTolerance
-        var cut = cutsCoveredRow ? [] : cutPieces(of: rows[boundary], at: pageEnd)
+        let crossing = rows[boundary]
+        let cutsCoveredRow = crossing.cells.isEmpty && !spans.isEmpty
+            && pageEnd > crossing.rowFrame.minY + roundingTolerance
+        var cut = cutsCoveredRow ? [] : cutPieces(of: crossing, at: pageEnd)
         while !cutsBlockedSpans,
               let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row
         {
@@ -161,7 +162,7 @@ extension HwpTableSplitter {
         // 행 앞에서 끝나면 그 경계와 견주고, 행을 가르면 쪽 끝에 들어가는지를 본다 — 여유를 섞으면 거의 들어가는
         // 제목 행이 갈린다.
         let bottom = cut == nil
-            ? rows[boundary - 1].rowFrame.maxY + edgeTolerance : pageEnd + roundingTolerance
+            ? rows.rowFrame(at: boundary - 1).maxY + edgeTolerance : pageEnd + roundingTolerance
         guard headerRowCount == 0 || extent(of: rows.prefix(headerRowCount)) <= bottom else {
             return nil
         }
@@ -223,9 +224,8 @@ extension HwpTableSplitter {
         in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool = false
     ) -> [OpenSpan] {
         guard let bottom = rows.last?.rowFrame.maxY else { return [] }
-        return rows.indices.flatMap { row in
-            rows[row].cells.indices.compactMap { index in
-                let cell = rows[row].cells[index]
+        return zip(rows.indices, rows).flatMap { row, frame in
+            frame.cells.enumerated().compactMap { index, cell in
                 guard cell.rowSpan > 1, cell.cellFrame.maxY > bottom + edgeTolerance else {
                     return nil
                 }
@@ -258,13 +258,13 @@ extension HwpTableSplitter {
     ) -> [HwpTableRowFrame] {
         guard !spans.isEmpty else { return Array(rows) }
         let byRow = Dictionary(grouping: spans, by: \.row)
-        return rows.indices.map { index in
-            guard let spans = byRow[index] else { return rows[index] }
-            var cells = rows[index].cells
+        return zip(rows.indices, rows).map { index, row in
+            guard let spans = byRow[index] else { return row }
+            var cells = row.cells
             for span in spans {
                 cells[span.cell] = span.pieces.top
             }
-            return HwpTableRowFrame(rowFrame: rows[index].rowFrame, cells: cells)
+            return HwpTableRowFrame(rowFrame: row.rowFrame, cells: cells)
         }
     }
 
@@ -304,7 +304,7 @@ extension HwpTableSplitter {
         _ rows: HwpTableRows, at boundary: Int,
         pieces: [HwpTableCellPieces], spans: [OpenSpan], pageEnd: CGFloat
     ) -> SegmentFill {
-        let row = rows[boundary].rowFrame
+        let row = rows.rowFrame(at: boundary)
         let above = rows[..<boundary]
         let segment = topRows(above, spans: spans) + [HwpTableRowFrame(
             rowFrame: CGRect(

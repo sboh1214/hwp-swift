@@ -245,6 +245,29 @@ import XCTest
             }
         }
 
+        /// 쪽보다 큰 제목 묶음도 글 앞으로 표는 앵커 쪽에 가르지 않고 다음 쪽에서 시작한다 — 한글 12.30 실측
+        /// (2026-12-26, 나눔 두 방식)은 거기 통째로 두어 넘치게 하고, 우리는 거기서 보통 행처럼 가른다.
+        func testHeaderGroupTallerThanThePageLeavesTheAnchorPage() async throws {
+            for mode in [UInt32(2), 1] {
+                let host = try Support.host(
+                    rowHeights: [14000, 14000, 2000],
+                    cells: try ["제목 가", "제목 나", "본문"].map {
+                        [try HwpSynthetic.textParagraph($0)]
+                    },
+                    pageBreakProperty: mode, headerRowCount: 2, textWrap: .inFrontOfText
+                )
+                // 본문 200.8pt에서 32pt 내려온 자리 — 제목 첫 행(140pt)은 들어간다.
+                let pages = try await Support.pages(
+                    bodyParagraphs: try Support.lines("앞", 1) + [host]
+                )
+                expect(Support.tables(on: pages[0])).to(beEmpty(), description: "나눔 \(mode)")
+                expect(Support.cellTexts(on: pages[1]).first)
+                    .to(equal("제목 가"), description: "나눔 \(mode)")
+                expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { !$0.isEmpty })
+                    .to(equal(["제목 가", "제목 나", "본문"]), description: "나눔 \(mode)")
+            }
+        }
+
         /// 쪽 맨 위에서 시작해도 묶음은 갈리지 않는다. 자리 차지 표는 그 자리에서 여백을 버린다 — 행 하나일 때
         /// 종전부터 그랬다. 글 앞으로 표는 한글처럼 다음 쪽에 놓는다 (12.30 실측 — 한글은 자리 차지 표도 그런다).
         func testGroupAsTallAsThePageStaysWholeAtThePageTop() async throws {

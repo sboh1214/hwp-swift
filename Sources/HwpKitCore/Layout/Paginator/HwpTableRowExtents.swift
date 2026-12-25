@@ -25,8 +25,8 @@ extension HwpTableSplitter {
     /// 표를 통째로 낼 때의 블록 높이. 레이아웃 높이(`flowBlockHeight`)는 셀 간격이 있는 표에서 첫 행 앞 간격
     /// 한 칸을 더 담는데 `segmentFrame`이 그것을 지우므로, 들어가는지는 이 값으로 본다.
     static func emittedHeight(of frame: HwpTableFrame) -> CGFloat {
-        segmentFrame(rows: frame.rows, original: frame, repeatedHeaderRows: [])?
-            .outerFrame.height ?? frame.flowBlockHeight
+        guard let top = frame.rows.first?.rowFrame.minY else { return frame.flowBlockHeight }
+        return frame.rows.reduce(0) { max($0, $1.rowFrame.maxY - top) }
     }
 
     /// 조각에 실린 가장 아래 행 번호 — 갈라진 행도 센다.
@@ -80,12 +80,18 @@ extension HwpTableSplitter {
     }
 
     /// 행을 자르지 않는 나눔에서 다음 조각이 적어도 담아야 하는 높이 — `mergedGroupHeight`. 그 묶음이 빈 쪽
-    /// (`limit`)보다 크면 첫 행의 병합 칸과 제목 행까지만 본다.
+    /// (`limit`)보다 크면 첫 행의 병합 칸과 제목 행까지만, 그것도 크면 첫 행만 본다: 어느 쪽에서든 병합 칸을 행
+    /// 경계에서 가르므로, 넘겨서 지킬 것은 그 행뿐이다.
     static func unsplittableHeight(
         _ rows: HwpTableRows, headerRowCount: Int, limit: CGFloat
     ) -> CGFloat {
-        mergedGroupHeight(rows, headerRowCount: headerRowCount, limit: limit)
-            ?? max(firstRowSpanningHeight(rows), repeatedHeaderHeight(rows.prefix(headerRowCount)))
+        if let group = mergedGroupHeight(rows, headerRowCount: headerRowCount, limit: limit) {
+            return group
+        }
+        let start = max(
+            firstRowSpanningHeight(rows), repeatedHeaderHeight(rows.prefix(headerRowCount))
+        )
+        return fits(start, in: limit) ? start : minimumRowHeight(rows)
     }
 
     /// 첫 행부터 각 행까지 담는 데 드는 높이(병합 칸 포함) 가운데 `lower`부터 `upper`까지의 것 — 오름차순이고
@@ -98,6 +104,19 @@ extension HwpTableSplitter {
         for row in rows {
             let height = max(heights[heights.count - 1], extent(of: CollectionOfOne(row)) - top)
             guard height <= upper else { break }
+            heights.append(height)
+        }
+        return heights
+    }
+
+    /// 첫 행부터 각 행의 바닥까지의 높이 가운데 `upper`까지의 것 — 뒤 행까지 뻗은 병합 칸은 세지 않는다. 오름차순이다.
+    static func rowBottoms(_ rows: HwpTableRows, through upper: CGFloat) -> [CGFloat] {
+        guard let first = rows.indices.first else { return [] }
+        let top = rows.rowFrame(at: first).minY
+        var heights: [CGFloat] = []
+        for row in rows.indices {
+            let height = rows.rowFrame(at: row).maxY - top
+            guard fits(height, in: upper) else { break }
             heights.append(height)
         }
         return heights

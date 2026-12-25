@@ -43,7 +43,9 @@ struct HwpFloatingTableCarry {
     /// 앵커 문단의 왼쪽·오른쪽 여백 — 문단 기준의 폭에서 뺀다.
     private let paragraphMargins: (left: CGFloat, right: CGFloat)
     private var rows: HwpTableRows
-    /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
+    /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다. 묶음이 쪽보다
+    /// 커도 앵커 단에서는 가르지 않는다: 한글은 그 단을 비우고 다음 단에서 시작한다 (12.30 실측 2026-12-26). 한글은
+    /// 거기 통째로 두어 넘치게 하는데, 우리는 거기서 강제로 갈라 잇는다.
     private var unplacedHeaderRows: Int
     /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)에서 센다.
     private var remainingFragments: Int
@@ -192,7 +194,9 @@ struct HwpFloatingTableCarry {
         // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같다.
         let dropsMargins = table.tableProperty.pageBreakMode != .none
         if fill == nil, slot.isFresh, slot.nextPageHeight.map({
-            nextFill(room: $0 - (dropsMargins ? 0 : margins.vertical), forced: false) == nil
+            let next = $0 - (dropsMargins ? 0 : margins.vertical)
+            return nextFill(room: next, forced: false) == nil
+                && firstRowKept(from: slot.room, in: next) == nil
         }) ?? true {
             let overNotes = slot.roomOverNotes ?? slot.room
             if dropsMargins, let whole = nextFill(room: slot.room, forced: false) {
@@ -203,6 +207,11 @@ struct HwpFloatingTableCarry {
             } else if dropsMargins, let whole = nextFill(room: overNotes, forced: false) {
                 fill = whole
                 margins = .zero
+            } else if let height = firstRowKept(from: room, in: overNotes) {
+                fill = nextFill(room: height, forced: true)
+                if !HwpTableSplitter.fits(height, in: overNotes - margins.vertical) {
+                    margins = .zero
+                }
             } else {
                 fill = nextFill(room: room, forced: true)
             }
@@ -211,6 +220,14 @@ struct HwpFloatingTableCarry {
         fill.advance(&rows)
         unplacedHeaderRows = max(0, unplacedHeaderRows - fill.consumed)
         return (fill, header, margins.top)
+    }
+
+    /// 빈 단에도 안 들어가는 묶음을 행 경계에서 가를 때, `room`에는 안 들어가고 `taller`에는 들어가는 첫 행의 높이.
+    /// '셀 단위로 나눔'은 행을 자르지 않으므로 그 행은 묶음처럼 여백을 버리거나 각주에 겹쳐서라도 통째로 놓는다.
+    private func firstRowKept(from room: CGFloat, in taller: CGFloat) -> CGFloat? {
+        let height = HwpTableSplitter.minimumRowHeight(rows)
+        return table.tableProperty.pageBreakMode == .byCell && !HwpTableSplitter.fits(height, in: room)
+            && HwpTableSplitter.fits(height, in: taller) ? height : nil
     }
 
     /// 되풀이한 제목 뒤의 조각이 표를 줄이는가 — 행을 끝내거나, 줄이 나가거나, 빈 조각이라도 버리는 높이보다

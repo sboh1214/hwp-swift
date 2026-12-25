@@ -249,10 +249,30 @@ import XCTest
             expect(seconds) < Double(rowCount) / 6000 * 2
         }
 
-        /// 20pt 행 `rowCount`개 — 첫 열은 행마다 한 칸이고 나머지 `spanCount`열은 첫 행에서 표 끝까지 뻗은 칸이다.
-        /// — 그 칸의 글은 30pt 줄 `spanLineCount`개다.
+        /// 자라는 병합 칸 때문에 올라간 행에 칸이 많아도, 병합 칸을 찾느라 그 행을 칸마다 다시 만들지 않는다 (PR 리뷰).
+        func testWideRowsBesideAGrowingSpanAreLinearInCellCount() throws {
+            let cellCount = ProcessInfo.processInfo.environment["HWP_PERF"] != nil ? 4000 : 1000
+            var rows = HwpTableRows(try Self.spannedRows(
+                rowCount: 40, spanCount: 1, spanLineCount: 26, cellCount: cellCount
+            ))
+            let clock = ContinuousClock()
+            let start = clock.now
+            var texts = 0
+            while !rows.isEmpty {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 100))
+                texts += fill.segment.flatMap(\.cells).flatMap(\.paragraphs).count
+                fill.advance(&rows)
+            }
+            let seconds = (clock.now - start) / .seconds(1)
+            print("HWP_PERF wide rows beside a growing span: cells=\(cellCount) time=\(seconds)s")
+            expect(texts) == 40 * cellCount + 26
+            expect(seconds) < Double(cellCount) / 1000 * 2
+        }
+
+        /// 20pt 행 `rowCount`개 — 행마다 한 줄짜리 칸 `cellCount`개가 있고, `spanCount`열은 첫 행에서 표 끝까지 뻗은
+        /// 칸이다. 그 칸의 글은 30pt 줄 `spanLineCount`개다.
         private static func spannedRows(
-            rowCount: Int, spanCount: Int, spanLineCount: Int = 1
+            rowCount: Int, spanCount: Int, spanLineCount: Int = 1, cellCount: Int = 1
         ) throws -> [HwpTableRowFrame] {
             let model = try XCTUnwrap(Self.row(paragraphCount: 1).cells.first)
             let line = try XCTUnwrap(model.paragraphs.first)
@@ -283,7 +303,8 @@ import XCTest
                     rowFrame: CGRect(x: 0, y: CGFloat(row) * 20, width: 400, height: 20),
                     cells: [cell(row: row, column: 0, rowSpan: 1)] + (row > 0 ? [] : (
                         1 ... spanCount
-                    ).map { cell(row: 0, column: $0, rowSpan: rowCount) })
+                    ).map { cell(row: 0, column: $0, rowSpan: rowCount) }) + (1 ..< cellCount)
+                        .map { cell(row: row, column: spanCount + $0, rowSpan: 1) }
                 )
             }
         }

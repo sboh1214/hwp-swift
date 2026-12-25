@@ -253,12 +253,16 @@ import XCTest
 
         /// 제 각주 때문에 빈 쪽에도 통째로 안 들어가는 묶음은 병합 칸까지 함께 가른다 (PR 리뷰) — 첫 행만 담고 병합
         /// 칸을 통째로 그리면 각주를 덮고 아래 조각이 없다. 가른 행의 각주도 비워 둔 자리 안에 놓인다. 셀 단위 나눔이라
-        /// 행은 자르지 않는다.
+        /// 행은 자르지 않는다 — 뒤 행의 각주까지 비우면 안 들어가는 큰 첫 행도 제 각주만 보고 통째로 놓는다.
         func testGroupPushedOutByItsNotesIsCutWithItsSpan() async throws {
-            for (columns, notedRow) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+            for (columns, notedRow, heights) in [
+                (1, 0, [CoreHwp.HWPUNIT(7000), 7000, 2000]), (1, 1, [7000, 7000, 2000]),
+                (2, 0, [7000, 7000, 2000]), (2, 1, [7000, 7000, 2000]),
+                (1, 1, [12000, 6000, 2000]), (2, 1, [12000, 6000, 2000]),
+            ] {
                 for lineCount in stride(from: 1, through: 24, by: 1) {
                     var host = try Self.host(
-                        rowCount: 3, spans: [(1, 0)], wrap: .topAndBottom, heights: [7000, 7000, 2000]
+                        rowCount: 3, spans: [(1, 0)], wrap: .topAndBottom, heights: heights
                     )
                     guard case var .table(table)? = host.ctrlHeaderArray?.first else {
                         return fail("표 컨트롤이 없다")
@@ -272,7 +276,7 @@ import XCTest
                     let texts = table.cellArray.flatMap(\.paragraphArray).count
                     host.ctrlHeaderArray = [.table(table)]
                     let pages = try await Support.pages(columns: columns, bodyParagraphs: [host])
-                    let label = "\(columns)단, \(notedRow)행의 각주 \(lineCount)줄"
+                    let label = "\(columns)단, \(heights), \(notedRow)행의 각주 \(lineCount)줄"
                     for page in pages {
                         let noteTop = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity
                         for table in Support.tables(on: page) {
@@ -283,10 +287,71 @@ import XCTest
                     }
                     expect(pages.flatMap { Support.cellTexts(on: $0) }.count)
                         .to(equal(texts), description: label)
-                    let heights = pages.flatMap { Support.tables(on: $0) }.flatMap(\.table.rows)
+                    let drawn = pages.flatMap { Support.tables(on: $0) }.flatMap(\.table.rows)
                         .map { $0.rowFrame.height.rounded() }
-                    expect(heights).to(equal([70, 70, 20]), description: label)
+                    expect(drawn).to(equal(heights.map { CGFloat($0) / 100 }), description: label)
                 }
+            }
+        }
+
+        /// 앞 문단의 각주가 이어진 쪽에서도 같다 — 묶음이 빈 쪽에도 안 들어가면 첫 행이 들어갈 쪽까지 넘기고, 이어진
+        /// 각주 위의 좁은 자리에서 그 행을 가르지 않는다. 병합 없는 행은 원래 그렇게 넘긴다. 글 앞·뒤로 표는 보통 묶음처럼
+        /// 각주에 겹쳐 놓는다.
+        func testGroupTallerThanThePageKeepsItsFirstRowBelowContinuedNotes() async throws {
+            for (heights, ownNote, wrap) in [
+                ([CoreHwp.HWPUNIT(16600), 11900, 2000], 0, Self.wraps[1]),
+                ([12000, 6000, 2000], 8, Self.wraps[1]), ([16600, 11900, 2000], 0, Self.wraps[0]),
+            ] {
+                for lineCount in stride(from: 1, through: 24, by: 1) {
+                    var host = try Self.host(
+                        rowCount: 3, spans: [(1, 0)], wrap: wrap, heights: heights
+                    )
+                    if ownNote > 0, case var .table(table)? = host.ctrlHeaderArray?.first {
+                        let index = try XCTUnwrap(table.cellArray.firstIndex {
+                            $0.header.cellProperty?.rowAddress == 1
+                        })
+                        table.cellArray[index].paragraphArray[0] = try Support.noted(
+                            table.cellArray[index].paragraphArray[0], "칸", lineCount: ownNote
+                        )
+                        host.ctrlHeaderArray = [.table(table)]
+                    }
+                    let before = try Support.noted(
+                        HwpSynthetic.textParagraph("앞"), "앞", lineCount: lineCount
+                    )
+                    let pages = try await Support.pages(bodyParagraphs: [before, host])
+                    let drawn = pages.flatMap { Support.tables(on: $0) }.flatMap(\.table.rows)
+                        .map { $0.rowFrame.height.rounded() }
+                    expect(drawn).to(
+                        equal(heights.map { CGFloat($0) / 100 }),
+                        description: "\(wrap), \(heights), 앞 각주 \(lineCount)줄"
+                    )
+                }
+            }
+        }
+
+        /// 빈 쪽보다 큰 묶음을 가를 때도 제 각주와 함께 들어가는 행은 다 담는다 — 첫 행만 담고 자리를 남기지 않는다.
+        func testGroupTallerThanThePageFillsThePageBesideItsNotes() async throws {
+            for (columns, notedRow) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+                var cells = try Support.lines("행", 4).map { [$0] }
+                cells[notedRow][0] = try Support.noted(cells[notedRow][0], lineCount: 2)
+                let host = try Support.host(
+                    rowHeights: [5000, 5000, 12000, 3000], cells: cells, pageBreakProperty: 1
+                ) { table in
+                    // 앞의 세 행(220pt)을 덮는 병합 칸
+                    var span = table.cellArray[0]
+                    span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                        columnAddress: 1, rowAddress: 0, rowSpan: 3, width: 10000, height: 22000
+                    )
+                    span.paragraphArray = (try? Support.lines("병합", 1)) ?? []
+                    table.cellArray.insert(span, at: 1)
+                    table.tableProperty.columnCount = 2
+                }
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [host])
+                let drawn = pages.flatMap { Support.tables(on: $0) }
+                    .map { $0.table.rows.map { $0.rowFrame.height.rounded() } }
+                expect(drawn).to(
+                    equal([[50, 50], [120, 30]]), description: "\(columns)단, \(notedRow)행의 각주"
+                )
             }
         }
 
