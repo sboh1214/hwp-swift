@@ -141,5 +141,79 @@ import XCTest
                 }
             }
         }
+
+        /// 되풀이한 제목과 함께는 안 들어가고 제목 없이는 들어가는 병합 묶음은, 그 조각만 제목을 빼고 통째로
+        /// 놓는다 — 행 하나일 때와 같다. 첫 행만 보고 제목을 남기면 병합 칸이 조각 밖으로 나간다. 한글은 제목을
+        /// 되풀이하고 묶음을 쪽 밖으로 넘긴다 (12.30 실측).
+        func testMergedGroupDropsTheRepeatedHeaderThatDoesNotFit() async throws {
+            for wrap in Self.wraps {
+                for before in 0 ... 9 {
+                    // 제목 80, 앞 행 `before`개 × 15, 묶음 60 + 60, 끝 행 15
+                    let leading = Array(repeating: CoreHwp.HWPUNIT(1500), count: before)
+                    let heights = [8000] + leading + [6000, 6000, 1500]
+                    let host = try Support.host(
+                        rowHeights: heights,
+                        cells: try Support.lines("행", heights.count).map { [$0] },
+                        pageBreakProperty: 1, headerRowCount: 1, textWrap: wrap
+                    ) { table in
+                        var merged = table.cellArray[before + 1]
+                        merged.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                            columnAddress: 1, rowAddress: UInt16(before + 1), rowSpan: 2,
+                            width: 10000, height: 12000
+                        )
+                        merged.paragraphArray = (try? Support.lines("병합", 1)) ?? []
+                        table.cellArray.insert(merged, at: before + 2)
+                        table.tableProperty.columnCount = 2
+                    }
+                    let pages = try await Support.pages(bodyParagraphs: [host])
+                    let tables = pages.flatMap { Support.tables(on: $0) }
+                    let label = "\(wrap), 앞 \(before)행"
+                    for table in tables {
+                        Self.expectCellsInside(table.table, label)
+                    }
+                    let texts = pages.map { Support.cellTexts(on: $0) }
+                    let group = texts.filter { $0.contains("병합 0") }
+                    expect(group.count).to(equal(1), description: label)
+                    expect(group.first).to(
+                        contain("행 \(before + 1)", "행 \(before + 2)"), description: label
+                    )
+                    // 나머지 조각은 제목을 되풀이한다.
+                    let others = tables.filter {
+                        !$0.table.rows.flatMap(\.cells).flatMap(\.paragraphs)
+                            .contains { $0.attributedString.string == "병합 0" }
+                    }
+                    expect(others.allSatisfy { $0.table.rows[0].rowFrame.height > 79 })
+                        .to(beTrue(), description: label)
+                }
+            }
+        }
+
+        /// 묶음이 들어가는지와 조각을 채우는 것은 같은 여유로 본다 — 들어간다고 보고 첫 행만 담으면 병합 칸이
+        /// 조각 밖으로 나간다.
+        func testGroupThatFitsWithinRoundingIsPlacedWhole() throws {
+            var table = try HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: [4500, 4502, 3000],
+                cellParagraphs: try Support.lines("행", 3).map { [[$0]] }
+            )
+            var merged = table.cellArray[0]
+            merged.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 1, rowAddress: 0, rowSpan: 2, width: 10000, height: 9002
+            )
+            table.cellArray.insert(merged, at: 1)
+            table.tableProperty.columnCount = 2
+            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let rows = frame.rows[...]
+            let group = try XCTUnwrap(HwpTableSplitter.mergedGroupHeight(rows, limit: 200))
+            expect(group).to(beCloseTo(90.02, within: 0.001))
+            for short in [CGFloat(0), 0.004, 0.008, 0.02] {
+                let room = group - short
+                let fits = HwpTableSplitter.mergedGroupHeight(rows, limit: room) != nil
+                let fill = HwpTableSplitter.fillSegment(rows: rows, remaining: room)
+                expect(fits).to(equal(short < 0.01), description: "\(short)")
+                expect(fill.consumed).to(equal(fits ? 2 : 1), description: "\(short)")
+            }
+        }
     }
 #endif

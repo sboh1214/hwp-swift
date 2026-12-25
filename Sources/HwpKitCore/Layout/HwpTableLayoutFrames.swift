@@ -227,7 +227,8 @@ extension HwpTableLayout {
             bottomMargin: margins.bottom,
             alignment: cell.cell.header.propertyInfo.verticalAlignment ?? .top,
             alignmentOffset: laidOut.alignmentOffset,
-            freeOverlays: laidOut.freeOverlays
+            freeOverlays: laidOut.freeOverlays,
+            lineObjects: laidOut.lineObjects
         ))
     }
 
@@ -245,6 +246,8 @@ extension HwpTableLayout {
         var alignmentOffset: CGFloat = 0
         /// 칸이 담지 않는 겹침 개체 (`HwpTableCellContentPlacement.freeOverlays`)
         var freeOverlays: [Int: CGFloat] = [:]
+        /// 줄 안 개체 (`HwpTableCellContentPlacement.lineObjects`)
+        var lineObjects: [Int: Int] = [:]
     }
 
     /// 셀 세로 정렬 (표 89 리스트 헤더 속성): 콘텐츠가 셀보다 작으면
@@ -295,7 +298,8 @@ extension HwpTableLayout {
                 $0.withRect($0.rect.offsetBy(dx: 0, dy: offset))
             },
             alignmentOffset: offset,
-            freeOverlays: contents.freeOverlays
+            freeOverlays: contents.freeOverlays,
+            lineObjects: contents.lineObjects
         )
     }
 
@@ -327,6 +331,7 @@ extension HwpTableLayout {
         var paragraphs: [HwpLaidOutParagraph] = []
         var nestedTables: [HwpNestedTableFrame] = []
         var objects = HwpParagraphObjectCollector.Objects()
+        var lineObjects: [Int: Int] = [:]
         var nextSourceOrder = 0
         var paragraphContentBottom: CGFloat?
         for content in cell.contents {
@@ -361,6 +366,9 @@ extension HwpTableLayout {
             objects.shapes.append(contentsOf: collected.shapes)
             objects.textboxes.append(contentsOf: collected.textboxes)
             objects.freeOverlays.merge(collected.freeOverlays) { _, new in new }
+            for order in collected.lineObjects {
+                lineObjects[order] = paragraphs.count - 1
+            }
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(
@@ -375,7 +383,8 @@ extension HwpTableLayout {
             shapes: objects.shapes,
             textboxes: objects.textboxes,
             paragraphContentBottom: paragraphContentBottom,
-            freeOverlays: objects.freeOverlays
+            freeOverlays: objects.freeOverlays,
+            lineObjects: lineObjects
         )
     }
 

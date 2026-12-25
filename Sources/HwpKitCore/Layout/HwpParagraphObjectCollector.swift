@@ -165,6 +165,8 @@ struct HwpParagraphObjectCollector {
             )
             if Self.floatsFreeOfContainer(commonProperty) {
                 collected.noteFreeOverlays(since: marker, anchoredAt: paragraphRect.minY)
+            } else if placement.anchor != nil, commonProperty?.propertyInfo.treatAsChar ?? true {
+                collected.noteLineObjects(since: marker)
             }
         }
         collected.nextSourceOrder = state.sourceOrder

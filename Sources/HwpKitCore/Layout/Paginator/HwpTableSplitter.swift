@@ -69,7 +69,7 @@ enum HwpTableSplitter {
                 cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
             }
             let prospectiveHeight = rowExtent - segmentStartY
-            if segmentHeight > 0, prospectiveHeight > remaining {
+            if segmentHeight > 0, !fits(prospectiveHeight, in: remaining) {
                 break
             }
             // 물리 행 높이로 슬라이스 여부를 판정한다 — rowExtent(rowspan 셀 몫
@@ -77,7 +77,7 @@ enum HwpTableSplitter {
             // 행 아래로 내려가 height 0 continuation 행이 생겨 비진행·콘텐츠
             // 손실이 난다 (round13 #1). rowspan 셀이 페이지를 넘는 경우는 caller
             // (appendTableSegments)가 스팬 그룹을 통째로 다음 페이지에 유지한다 (#3).
-            if segmentHeight == 0, row.rowFrame.height > remaining {
+            if segmentHeight == 0, !fits(row.rowFrame.height, in: remaining) {
                 // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
                 let fragments = sliced(
                     row: row,
@@ -96,7 +96,7 @@ enum HwpTableSplitter {
                 wholeCount = consumed
             }
             // 꼭 찼으면 다음 행에서 멈춘다 — 이 높이가 병합 칸의 것이면 그 칸이 덮는 행이 아직 남았다.
-            if segmentHeight > remaining {
+            if !fits(segmentHeight, in: remaining) {
                 break
             }
         }
@@ -323,7 +323,7 @@ enum HwpTableSplitter {
         let bottomPlacement = placement(
             leaving: offset - frames.top.height,
             whole: topParagraphs.isEmpty && topNested.isEmpty && objects.top.count == 0
-        )
+        ).droppingParagraphs(cell.paragraphs.count - bottomParagraphs.count)
         func fragment(
             _ frame: CGRect,
             _ paragraphs: [HwpLaidOutParagraph],

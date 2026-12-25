@@ -25,6 +25,8 @@ extension HwpParagraphObjectCollector {
         var tableSourceOrders: [Int: Int] = [:]
         /// 칸 높이에 들지 않는 겹침 개체(`floatsFreeOfContainer`)의 원본 순서 → 앵커 문단 상단에서의 거리.
         var freeOverlays: [Int: CGFloat] = [:]
+        /// 줄 안에 놓인 개체들의 원본 순서.
+        var lineObjects: Set<Int> = []
         /// 다음 문단의 `firstSourceOrder` — 원본 순서 ordinal이 컨테이너 전체에서 이어진다.
         var nextSourceOrder = 0
 
@@ -54,6 +56,13 @@ extension HwpParagraphObjectCollector {
             for textbox in textboxes[marker.textboxes...] {
                 freeOverlays[textbox.sourceOrder] = textbox.rect.minY - top
             }
+        }
+
+        /// 표식 이후 추가된 개체들을 줄 안 개체(`lineObjects`)로 적는다.
+        mutating func noteLineObjects(since marker: ObjectMarker) {
+            lineObjects.formUnion(images[marker.images...].map(\.sourceOrder))
+            lineObjects.formUnion(shapes[marker.shapes...].map(\.sourceOrder))
+            lineObjects.formUnion(textboxes[marker.textboxes...].map(\.sourceOrder))
         }
 
         /// 표식 이후 추가된 개체들의 하단 최대값을 떠 있는 개체 하단으로 기록한다.

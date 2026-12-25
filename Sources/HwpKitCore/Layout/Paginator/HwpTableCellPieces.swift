@@ -9,8 +9,8 @@ import Foundation
 struct HwpTableCellPieces {
     let source: HwpTableCellFrame
     let top: HwpTableCellFrame
-    /// 아래로 가는 내용이 시작하는 자리 (정렬을 걷은 좌표). 없으면 nil.
-    private let bottomStart: CGFloat?
+    /// 가른 자리. 아래로 가는 내용이 없으면 nil.
+    private let cut: Cut?
     /// 아래 조각 맨 위에 남길 문단 위 간격 — 통째로 옮긴 문단의 것이다 (한글 12.30 실측). 문단 안에서
     /// 갈랐으면 0이다.
     private let bottomLead: CGFloat
@@ -22,13 +22,48 @@ struct HwpTableCellPieces {
     /// 첫 줄이 위 조각에 들어가고 잘린 자리에 걸친 개체가 없다 — 이 칸이 행을 자르게 두는가.
     let startsAboveCut: Bool
 
-    /// 위·아래 문단과 아래 내용이 시작하는 자리 (아래가 없으면 nil).
+    /// 칸 내용을 가른 자리 (정렬을 걷은 좌표).
+    private struct Cut {
+        /// 아래로 가는 내용이 시작하는 자리
+        let start: CGFloat
+        /// 아래로 가는 첫 문단 — 문단 안에서 갈랐으면 그 문단이다.
+        let paragraph: Int
+        /// 문단 안에서 갈랐으면, 아래로 가는 첫 줄이 **그려진** 자리. 저장본 줄 캐시가 우리 줄들보다 낮으면
+        /// `start`는 그 비율로 줄인 자리라 이보다 위다.
+        var firstLine: CGFloat?
+
+        /// 가른 문단의 줄 안 개체를 줄과 함께 옮기려면 나머지 내용보다 더 올려야 하는 양
+        var lineLift: CGFloat {
+            firstLine.map { $0 - start } ?? 0
+        }
+
+        /// 아래로 가는가. 줄 안 개체는 제 줄을 따라간다.
+        func moves(_ anchor: ObjectAnchor) -> Bool {
+            guard let owner = anchor.paragraph else { return anchor.top >= start - 0.5 }
+            guard owner == paragraph, let firstLine else { return owner >= paragraph }
+            return anchor.top >= firstLine - 0.5
+        }
+
+        /// 위에 남는 `object`가 가른 자리나 쪽 끝(`cutY`)을 넘는가.
+        func isCrossed(by object: UncutObject, cutY: CGFloat) -> Bool {
+            guard !object.isFree, !moves(object.anchor) else { return false }
+            if object.overlaps {
+                return object.bottom > cutY + 0.5
+            }
+            if let firstLine, object.anchor.paragraph == paragraph {
+                return object.drawnBottom > min(firstLine, cutY) + 0.5
+            }
+            return object.bottom > min(start, cutY) + 0.5
+        }
+    }
+
+    /// 위·아래 문단과 가른 자리 (아래가 없으면 nil).
     private typealias Division = (
-        top: [HwpLaidOutParagraph], bottom: [HwpLaidOutParagraph], bottomStart: CGFloat?
+        top: [HwpLaidOutParagraph], bottom: [HwpLaidOutParagraph], cut: Cut?
     )
 
     var hasBottomContent: Bool {
-        bottomStart != nil
+        cut != nil
     }
 
     init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat) {
@@ -40,24 +75,24 @@ struct HwpTableCellPieces {
         topAligned = aligned
         let limit = cutY - placement.bottomMargin - HwpTableSplitter.rowCutSlack
         let division = Self.divide(aligned, limit: limit)
-        bottomStart = division.bottomStart
+        let cut = division.cut
+        self.cut = cut
         bottomParagraphs = division.bottom
         bottomLead = division.bottom.first.map(\.spacingBefore) ?? 0
-        let split = division.bottomStart ?? .greatestFiniteMagnitude
         let topFrame = CGRect(
             x: cell.cellFrame.minX, y: cell.cellFrame.minY,
             width: cell.cellFrame.width, height: max(0, cutY - cell.cellFrame.minY)
         )
-        top = aligned.piece(frame: topFrame, paragraphs: division.top) { $0 < split - 0.5 }
+        top = aligned.piece(frame: topFrame, paragraphs: division.top) { cut?.moves($0) != true }
             .realigned(placement)
-        bottomContentHeight = division.bottomStart.map { start in
+        bottomContentHeight = cut.map { cut in
             max(0, aligned.contentBottom(of: division.bottom) {
-                !$0.isFree && $0.anchor >= start - 0.5
-            } - start)
+                !$0.isFree && cut.moves($0.anchor)
+            } - cut.start)
         }.map { [bottomLead] in $0 + bottomLead } ?? 0
         let straddles = aligned.objects.contains { object in
-            !object.isFree && object.anchor < split - 0.5
-                && object.bottom > (object.overlaps ? cutY : min(split, cutY)) + 0.5
+            cut.map { $0.isCrossed(by: object, cutY: cutY) }
+                ?? (!object.isFree && object.bottom > cutY + 0.5)
         }
         startsAboveCut = !straddles && (!division.top.isEmpty || cell.paragraphs.isEmpty)
     }
@@ -78,16 +113,17 @@ struct HwpTableCellPieces {
             x: source.cellFrame.minX, y: minY,
             width: source.cellFrame.width, height: max(0, maxY - minY)
         )
-        guard let bottomStart else {
+        guard let cut else {
             return topAligned.piece(frame: frame, paragraphs: []) { _ in false }
                 .realigned(source.contentPlacement)
         }
-        let shift = minY + source.contentPlacement.topMargin + bottomLead - bottomStart
-        return topAligned.piece(frame: frame, paragraphs: bottomParagraphs) {
-            $0 >= bottomStart - 0.5
-        }
-        .movingContents(by: shift)
-        .realigned(source.contentPlacement)
+        let placement = source.contentPlacement.droppingParagraphs(cut.paragraph)
+        let shift = minY + placement.topMargin + bottomLead - cut.start
+        return topAligned.piece(frame: frame, paragraphs: bottomParagraphs) { cut.moves($0) }
+            .withContentPlacement(placement)
+            .liftingLineObjects(ofParagraph: 0, by: cut.lineLift)
+            .movingContents(by: shift)
+            .realigned(placement)
     }
 
     /// 줄 상자 아래가 `limit`을 넘지 않는 줄까지 위, 나머지는 아래. 중첩 표는 제 문단에 딸려 있어
@@ -110,7 +146,10 @@ struct HwpTableCellPieces {
             }
             // 이 문단부터 통째로 아래로 가는 나눔. 남은 문단은 나누는 자리에서 한 번만 베낀다.
             var movingWhole: Division {
-                (Array(paragraphs[..<index]), Array(paragraphs[index...]), paragraph.rect.minY)
+                (
+                    Array(paragraphs[..<index]), Array(paragraphs[index...]),
+                    Cut(start: paragraph.rect.minY, paragraph: index)
+                )
             }
             guard nestedBottom <= limit else { return movingWhole }
             if let blankLine = paragraph.blankLineBottom {
@@ -125,7 +164,7 @@ struct HwpTableCellPieces {
             )
             return (
                 paragraphs[..<index] + [pieces.top], [pieces.bottom] + paragraphs[(index + 1)...],
-                fitting.bottom
+                Cut(start: fitting.bottom, paragraph: index, firstLine: fitting.drawnBottom)
             )
         }
         return (paragraphs, [], nil)
@@ -156,12 +195,21 @@ private extension HwpLaidOutParagraph {
         return min(measured, rect.maxY - min(rect.height, frame.trailingGap ?? 0))
     }
 
-    /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리.
+    /// 줄 전진량의 합이 저장본 줄 캐시로 잰 높이보다 큰가 — 줄이 문단 상자 밖에 그려진다.
+    var drawsBelowItsRect: Bool {
+        !heightIsMeasured
+            && HwpTableSplitter.lineAdvances(of: self).reduce(0, +) > rect.height + 0.01
+    }
+
+    /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리(`bottom`), 그 줄이 그려진
+    /// 자리(`drawnBottom`).
     ///
     /// 줄 전진량의 합이 캐시 높이보다 크면 자리는 그 비율로 줄인다 — 더한 값 그대로 자르면 문단 바닥을
     /// 넘어 아래 조각의 높이가 음수가 된다.
-    func fittingLines(limit: CGFloat) -> (count: Int, bottom: CGFloat) {
-        guard textBottom > limit else { return (frame.lines.count, rect.maxY) }
+    func fittingLines(
+        limit: CGFloat
+    ) -> (count: Int, bottom: CGFloat, drawnBottom: CGFloat) {
+        guard textBottom > limit else { return (frame.lines.count, rect.maxY, rect.maxY) }
         let advances = HwpTableSplitter.lineAdvances(of: self)
         var count = 0
         var height: CGFloat = 0
@@ -173,7 +221,10 @@ private extension HwpLaidOutParagraph {
             count += 1
         }
         let total = advances.reduce(0, +)
-        return (count, rect.minY + (total > rect.height ? height * rect.height / total : height))
+        return (
+            count, rect.minY + (total > rect.height ? height * rect.height / total : height),
+            rect.minY + height
+        )
     }
 }
 
@@ -191,11 +242,21 @@ extension HwpTableCellFrame {
     }
 }
 
+/// 칸의 문단이 아닌 내용이 어느 조각에 딸리는지 가르는 자리.
+private struct ObjectAnchor {
+    let top: CGFloat
+    /// 줄 안 개체면 몇 번째 문단의 것인가 (`HwpTableCellContentPlacement.lineObjects`)
+    var paragraph: Int?
+}
+
 /// 칸의 문단이 아닌 내용 하나 — 쪽 끝에서 가르지 않는다.
 private struct UncutObject {
-    /// 어느 조각에 딸리는지 가르는 자리
-    let anchor: CGFloat
+    let anchor: ObjectAnchor
+    /// 조각의 높이에 드는 바닥. 줄이 문단 상자 밖에 그려지는 문단의 줄 안 개체는 문단 바닥까지다 — 저장본이 적은
+    /// 문단 높이가 정본이다.
     let bottom: CGFloat
+    /// 그려진 바닥
+    let drawnBottom: CGFloat
     /// 뒤 문단과 나란히 놓이는가 (겹쳐 그리는 중첩 표)
     var overlaps = false
     /// 칸이 담지 않는가 (`HwpTableCellContentPlacement.freeOverlays`)
@@ -207,19 +268,32 @@ private extension HwpTableCellFrame {
         let drawn = images.map { ($0.visibleRect, $0.sourceOrder) }
             + shapes.map { ($0.rect, $0.sourceOrder) }
             + textboxes.map { ($0.rect, $0.sourceOrder) }
+        // 줄이 상자 밖에 그려지는 문단의 바닥 — 줄 안 개체가 있는 문단만 한 번씩 잰다.
+        var ends: [Int: CGFloat] = [:]
+        for index in Set(contentPlacement.lineObjects.values) where paragraphs.indices ~= index {
+            ends[index] = paragraphs[index].drawsBelowItsRect ? paragraphs[index].textBottom : nil
+        }
         return nestedTables.map {
-            UncutObject(anchor: $0.anchorTop, bottom: $0.contentBottom, overlaps: $0.isOverlay)
-        } + drawn.map { rect, order in
             UncutObject(
-                anchor: anchor(of: rect, order: order), bottom: rect.maxY,
-                isFree: contentPlacement.freeOverlays[order] != nil
+                anchor: ObjectAnchor(top: $0.anchorTop), bottom: $0.contentBottom,
+                drawnBottom: $0.contentBottom, overlaps: $0.isOverlay
+            )
+        } + drawn.map { rect, order in
+            let anchor = anchor(of: rect, order: order)
+            return UncutObject(
+                anchor: anchor,
+                bottom: min(rect.maxY, anchor.paragraph.flatMap { ends[$0] } ?? rect.maxY),
+                drawnBottom: rect.maxY, isFree: contentPlacement.freeOverlays[order] != nil
             )
         }
     }
 
     /// 그려진 개체가 딸린 자리 — 칸이 담지 않는 겹침 개체는 앵커 문단의 상단, 나머지는 그려진 상단이다.
-    private func anchor(of rect: CGRect, order: Int) -> CGFloat {
-        rect.minY - (contentPlacement.freeOverlays[order] ?? 0)
+    private func anchor(of rect: CGRect, order: Int) -> ObjectAnchor {
+        ObjectAnchor(
+            top: rect.minY - (contentPlacement.freeOverlays[order] ?? 0),
+            paragraph: contentPlacement.lineObjects[order]
+        )
     }
 
     /// `paragraphs`와 고른 개체의 바닥 — 문단은 마지막 줄 상자 아래까지다 (#193).
@@ -237,9 +311,34 @@ private extension HwpTableCellFrame {
         return moved.piece(frame: cellFrame, paragraphs: moved.paragraphs) { _ in true }
     }
 
+    /// `index`번째 문단의 줄 안 개체만 `distance`만큼 올린 사본.
+    func liftingLineObjects(ofParagraph index: Int, by distance: CGFloat) -> HwpTableCellFrame {
+        guard distance > 0 else { return self }
+        func lift(_ order: Int) -> CGFloat {
+            contentPlacement.lineObjects[order] == index ? -distance : 0
+        }
+        return HwpTableCellFrame(
+            cellFrame: cellFrame,
+            row: row,
+            column: column,
+            rowSpan: rowSpan,
+            columnSpan: columnSpan,
+            paragraphs: paragraphs,
+            borders: borders,
+            fillColor: fillColor,
+            nestedTables: nestedTables,
+            images: images.map { $0.offsetBy(deltaX: 0, deltaY: lift($0.sourceOrder)) },
+            shapes: shapes.map { $0.withRect($0.rect.offsetBy(dx: 0, dy: lift($0.sourceOrder))) },
+            textboxes: textboxes.map {
+                $0.withRect($0.rect.offsetBy(dx: 0, dy: lift($0.sourceOrder)))
+            }
+        )
+        .withContentPlacement(contentPlacement)
+    }
+
     /// 상자와 문단을 바꾸고 딸린 자리(`objects`의 `anchor`)가 맞는 개체만 남긴 사본.
     func piece(
-        frame: CGRect, paragraphs: [HwpLaidOutParagraph], keeping keeps: (CGFloat) -> Bool
+        frame: CGRect, paragraphs: [HwpLaidOutParagraph], keeping keeps: (ObjectAnchor) -> Bool
     ) -> HwpTableCellFrame {
         HwpTableCellFrame(
             cellFrame: frame,
@@ -250,7 +349,7 @@ private extension HwpTableCellFrame {
             paragraphs: paragraphs,
             borders: borders,
             fillColor: fillColor,
-            nestedTables: nestedTables.filter { keeps($0.anchorTop) },
+            nestedTables: nestedTables.filter { keeps(ObjectAnchor(top: $0.anchorTop)) },
             images: images.filter { keeps(anchor(of: $0.visibleRect, order: $0.sourceOrder)) },
             shapes: shapes.filter { keeps(anchor(of: $0.rect, order: $0.sourceOrder)) },
             textboxes: textboxes.filter { keeps(anchor(of: $0.rect, order: $0.sourceOrder)) }

@@ -192,5 +192,29 @@ import XCTest
                 expect(table.frame.maxY).to(beLessThanOrEqualTo(top + 0.01), description: label)
             }
         }
+
+        /// 뒤 단에서 끝날 표인지는 조각마다 지워질 셀 간격을 빼고 본다 — 간격째 세면 이 쪽에서 안 끝난다고 보고
+        /// 앞 단에 각주 자리를 안 비워, 각주가 앞 단의 조각을 덮는다.
+        func testCellSpacingDoesNotHideTheClosingColumn() async throws {
+            for spacing in [CoreHwp.HWPUNIT16(0), 3000, 11000] {
+                for height in [CoreHwp.HWPUNIT(15000), 15500, 16000, 16500, 17000] {
+                    // 첫 행이 첫 단을 채우고 `height`만큼 둘째 단에 남는다.
+                    var cells = try Support.lines("행", 2).map { [$0] }
+                    cells[1][0] = try Support.noted(cells[1][0])
+                    let pages = try await Support.pages(columns: 3, bodyParagraphs: [
+                        try Support.host(
+                            rowHeights: [17900 + height, height], cells: cells
+                        ) { table in
+                            table.tableProperty.cellSpacing = spacing
+                        },
+                    ])
+                    for (index, page) in pages.enumerated() {
+                        Self.expectNotesBelowTables(
+                            on: page, "간격 \(spacing), 행 \(height), \(index)쪽"
+                        )
+                    }
+                }
+            }
+        }
     }
 #endif

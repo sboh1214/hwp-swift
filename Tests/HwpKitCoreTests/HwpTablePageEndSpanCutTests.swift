@@ -218,5 +218,42 @@ import XCTest
                 table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
             ).get().rows
         }
+
+        /// 쪽 끝이 앞 행과 병합 칸에 가려진 행 사이의 셀 간격에 걸리면 앞 행에서 끝낸다 — 가려진 행을 거기서
+        /// 가르면 높이가 음수인 행이 생긴다.
+        func testPageEndInTheGapAboveACoveredRow() throws {
+            var table = try HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [3000, 30000],
+                cellParagraphs: [[try TablePageBreakSupport.lines("줄", 1)], [try TablePageBreakSupport.lines("빈", 1)]]
+            )
+            table.cellArray[0].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 0, rowAddress: 0, rowSpan: 2, width: 20000, height: 33000
+            )
+            // 첫 행의 높이는 둘째 열의 한 행짜리 칸이 정하고, 둘째 행에서 시작하는 칸은 없다.
+            table.cellArray[1].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 1, rowAddress: 0, width: 20000, height: 3000
+            )
+            table.tableProperty.columnCount = 2
+            table.tableProperty.cellSpacing = 500
+            let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows
+            let top = rows[0].rowFrame.minY
+            let first = rows[0].rowFrame.maxY - top
+            expect(rows[1].cells).to(beEmpty())
+            expect(rows[1].rowFrame.minY - top).to(beCloseTo(first + 5, within: 0.01))
+            for room in [first + 2, first + 5, first + 7] {
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: room)
+                )
+                let label = "\(room)"
+                expect(fill.segment.allSatisfy { $0.rowFrame.height > 0 })
+                    .to(beTrue(), description: label)
+                expect(fill.segment.last?.rowFrame.maxY)
+                    .to(beCloseTo(top + room, within: 0.01), description: label)
+                expect(fill.replacements.allSatisfy { $0.rowFrame.height > 0 })
+                    .to(beTrue(), description: label)
+            }
+        }
     }
 #endif

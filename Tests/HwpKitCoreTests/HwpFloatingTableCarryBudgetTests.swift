@@ -98,5 +98,27 @@ import XCTest
                 }
             }
         }
+
+        /// 절대 캐시 배치의 각주는 본문이 없는 쪽에서 절반 상한 없이 놓인다 — 상한이 있다고 보면 자리를 크게
+        /// 어림해 안 그린 행의 책갈피가 목록에 남는다.
+        func testCarriedNotesInCachedDocumentsFillThePageWithoutBody() async throws {
+            for count in [12, 16, 20, 24, 30] {
+                var noted = try HwpSynthetic.lineSegParagraph("참조", segments: [(1600, 1000)])
+                noted.ctrlHeaderArray = [.footnote(HwpSynthetic.listControl(
+                    ctrlId: .footnote, paragraphs: try Support.lines("각주", count)
+                ))]
+                var host = try HwpSynthetic.lineSegParagraph("앵커", segments: [(3200, 1000)])
+                host.ctrlHeaderArray = try Self.host(table: 0, rowCount: 40).ctrlHeaderArray
+                for cap in [2, 3, 4] {
+                    let paginator = FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: [noted, host]
+                    )
+                    await paginator.overrideMaximumTableSegments(cap)
+                    let result = try await Self.result(of: paginator)
+                    expect(result.listed)
+                        .to(equal(result.drawn), description: "각주 \(count)줄, 상한 \(cap)")
+                }
+            }
+        }
     }
 #endif

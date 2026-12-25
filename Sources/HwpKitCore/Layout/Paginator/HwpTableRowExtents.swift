@@ -62,7 +62,7 @@ extension HwpTableSplitter {
         for (offset, row) in rows.enumerated() {
             guard offset < max(1, headerRowCount) || row.rowFrame.minY < bottom - 0.5 else { break }
             bottom = max(bottom, extent(of: CollectionOfOne(row)))
-            guard bottom - top <= limit + 0.01 else { return nil }
+            guard fits(bottom - top, in: limit) else { return nil }
         }
         return max(1, bottom - top)
     }

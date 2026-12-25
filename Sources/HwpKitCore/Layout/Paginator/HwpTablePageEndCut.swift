@@ -17,6 +17,17 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 겹치지 않는 번호) → 앵커 문단 상단에서 그려진 자리까지의 거리. 조각의 높이에도, 행을 가를 수 있는지에도
     /// 들지 않고 앵커 문단을 따라간다.
     var freeOverlays: [Int: CGFloat] = [:]
+    /// 줄 안 개체의 원본 순서 → 칸에서 몇 번째 문단인가. 저장본 줄 캐시가 우리 줄들보다 낮으면 개체가 문단의
+    /// 상자 밖에 그려져, 그려진 자리만으로는 어느 문단의 것인지 모른다.
+    var lineObjects: [Int: Int] = [:]
+
+    /// 앞 문단 `count`개를 다른 조각에 두고 온 조각의 자리.
+    func droppingParagraphs(_ count: Int) -> HwpTableCellContentPlacement {
+        guard count > 0, !lineObjects.isEmpty else { return self }
+        var copy = self
+        copy.lineObjects = lineObjects.compactMapValues { $0 >= count ? $0 - count : nil }
+        return copy
+    }
 }
 
 extension HwpTableCellFrame {
@@ -59,6 +70,12 @@ extension HwpTableSplitter {
     /// 행 높이를 도로 더해 만든 쪽 끝이 그 행의 바닥과 어긋나는 몫 (pt)
     private static let roundingTolerance: CGFloat = 0.01
 
+    /// `height`가 `room`에 들어가는가 — 들어가는지 묻는 쪽과 채우는 쪽이 같은 여유로 본다. 갈리면 들어간다고 본
+    /// 병합 묶음을 첫 행에서 끊어 병합 칸이 조각 밖으로 나간다.
+    static func fits(_ height: CGFloat, in room: CGFloat) -> Bool {
+        height <= room + roundingTolerance
+    }
+
     /// `remaining` 높이를 쪽 끝까지 채운 조각. 첫 행을 이 자리에서 시작할 수 없으면 nil —
     /// 호출자가 새 쪽으로 넘기고, 빈 쪽에서도 nil이면 `fillSegment`의 강제 절단으로 진행한다.
     ///
@@ -77,9 +94,10 @@ extension HwpTableSplitter {
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
         var boundary = overflowing
         var spans = openSpans(in: rows[..<boundary], at: pageEnd)
-        // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다.
-        var cut = rows[boundary].cells.isEmpty && !spans.isEmpty
-            ? [] : cutPieces(of: rows[boundary], at: pageEnd)
+        // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
+        let cutsCoveredRow = rows[boundary].cells.isEmpty && !spans.isEmpty
+            && pageEnd > rows[boundary].rowFrame.minY + roundingTolerance
+        var cut = cutsCoveredRow ? [] : cutPieces(of: rows[boundary], at: pageEnd)
         while let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row {
             boundary = blocked
             cut = nil
