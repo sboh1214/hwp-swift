@@ -307,6 +307,43 @@ import XCTest
             }
         }
 
+        /// 캡션이나 글상자 속 표는 흐름에 새로 놓이므로 바깥 표의 깊이를 물려받지 않는다.
+        func testTableInACaptionStartsAtItsOwnDepth() async throws {
+            func nested(_ paragraph: CoreHwp.HwpParagraph, _ depth: Int) throws
+                -> CoreHwp.HwpParagraph
+            {
+                try (0 ..< depth).reduce(paragraph) { inner, _ in
+                    Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: nil, cell: [inner]), treatAsChar: false
+                    ))
+                }
+            }
+            for inTextbox in [false, true] {
+                for outer in 0 ... 2 {
+                    for inner in 1 ... 5 {
+                        let deep = try nested(Support.bookmarked("깊은 글"), inner)
+                        var host = Support.host(HwpSynthetic.placed(try Support.table(
+                            caption: Support.caption(.bottom, paragraphs: [deep])
+                        ), treatAsChar: false))
+                        if inTextbox {
+                            var textbox = try HwpSynthetic.inlineTextboxObject(
+                                width: 2000, height: 1000, text: "글상자"
+                            )
+                            textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [deep]
+                            host = try HwpSynthetic.textParagraph("글")
+                            host.ctrlHeaderArray = [.genShapeObject(textbox)]
+                        }
+                        host = try nested(host, outer)
+                        let drawn = try await Support.texts(on: Support.pages([host]))
+                            .contains("깊은 글")
+                        let listed = try await Support.bookmarks([host]).contains("깊은 글")
+                        expect(listed)
+                            .to(equal(drawn), description: "\(inTextbox) \(outer) \(inner)")
+                    }
+                }
+            }
+        }
+
         /// 글보다 먼저 놓인 표가 쪽을 채워 글이 다음 쪽으로 간 문단에서 이어 조판해도 목록이 같다.
         func testVisiblePartSurvivesACheckpoint() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

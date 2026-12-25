@@ -12,13 +12,16 @@ import XCTest
 
         /// 문단들을 담은 한 칸짜리 표의 칸.
         private func cell(
-            _ paragraphs: [CoreHwp.HwpParagraph], storedHeight: UInt32
+            _ paragraphs: [CoreHwp.HwpParagraph], storedHeight: UInt32,
+            index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
         ) async throws -> HwpTableCellFrame {
             var table = HwpSynthetic.placed(
                 try Support.table(caption: nil, cell: paragraphs), treatAsChar: false
             )
             table.cellArray[0].header.cellProperty?.height = storedHeight
-            let blocks = try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+            let blocks = try await Support.pages(
+                in: [Support.section([Support.host(table)])], index: index
+            ).flatMap(\.blocks)
             return try XCTUnwrap(blocks.lazy.compactMap { block -> HwpTableCellFrame? in
                 guard case let .table(frame) = block.payload else { return nil }
                 return frame.rows.first?.cells.first
@@ -130,6 +133,85 @@ import XCTest
                 expect(cell.paragraphs[1].rect.minY + 10)
                     .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
             }
+        }
+
+        /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 캡션이 있어도 칸을 키우지 않는다.
+        func testOverlaidTableDoesNotGrowTheCell() async throws {
+            func height(
+                _ relativeTo: CoreHwp.HwpCommonCtrlVerticalRelativeTo,
+                _ wrap: CoreHwp.HwpCommonCtrlTextWrap
+            ) async throws -> CGFloat {
+                var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                    segments: [(location: 0, height: 1000)]
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.top)), treatAsChar: false,
+                    verticalRelativeTo: relativeTo, textWrap: wrap
+                ))]
+                return try await cell([paragraph], storedHeight: 2000).cellFrame.height
+            }
+            for (relativeTo, wrap, expected) in [
+                (.paragraph, .topAndBottom, 48), (.paragraph, .square, 48),
+                (.paragraph, .behindText, 20), (.paragraph, .inFrontOfText, 20),
+                (.page, .topAndBottom, 20), (.paper, .topAndBottom, 20),
+            ] as [(CoreHwp.HwpCommonCtrlVerticalRelativeTo, CoreHwp.HwpCommonCtrlTextWrap, CGFloat)] {
+                let height = try await height(relativeTo, wrap)
+                expect(height)
+                    .to(beCloseTo(expected, within: 0.01), description: "\(relativeTo) \(wrap)")
+            }
+        }
+
+        /// 글머리표만 있는 줄도 빈 줄이 아니다 — 다음 문단이 비워 둔 자리가 좁아도 표가 그 줄을 덮지 않는다.
+        func testBulletIsNotCoveredByTheTable() async throws {
+            let index = try HwpNumberingHeadingRenderTests.index(
+                paraShape: CoreHwp.HwpParaShape(
+                    property1: 3 << 23, marginLeft: 0, tabDefId: 0, numberingOrBulletId: 1
+                ),
+                bullets: [0: CoreHwp.HwpBullet(
+                    hwpxInfo: [UInt8](repeating: 0, count: 8), headCharShapeId: -1,
+                    char: "□", checkChar: ""
+                )]
+            )
+            for bullet in [false, true] {
+                var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 1000, width: 20000),
+                ], paraShapeId: bullet ? 1 : 0)
+                host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom)), treatAsChar: false
+                ))]
+                let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                    .init(textIndex: 0, location: 4500, height: 1000, width: 20000),
+                ])
+                let cell = try await cell([host, after], storedHeight: 100, index: index)
+                expect(Support.text(of: cell.paragraphs[0]).contains("□")) == bullet
+                // 줄은 10pt다. 빈 줄이면 표가 줄 위로 올라간다.
+                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                let isCovered = box.minY < cell.paragraphs[0].rect.minY + 9.99
+                expect(isCovered) == !bullet
+            }
+        }
+
+        /// 병적으로 높은 표도 저장된 줄과 견줄 수 있다.
+        func testHugeTableIsComparedWithItsLine() async throws {
+            var inner = HwpSynthetic.placed(try Support.table(
+                rows: 110, caption: Support.caption(.bottom)
+            ))
+            for index in inner.cellArray.indices {
+                inner.cellArray[index].header.cellProperty?.height = 20_000_000
+            }
+            var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                segments: [(location: 0, height: 1000)]
+            )
+            paragraph.ctrlHeaderArray = [.table(inner)]
+            let pages = try await Support.pages([Support.host(HwpSynthetic.placed(
+                try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
+            ))])
+            let nested = pages.flatMap(\.blocks).flatMap { block -> [HwpNestedTableFrame] in
+                guard case let .table(table) = block.payload else { return [] }
+                return table.rows.flatMap(\.cells).flatMap(\.nestedTables)
+            }
+            expect(nested.count) == 1
         }
 
         /// 저장된 줄마다 놓인 표는 저마다의 줄에 그려져 서로 겹치지 않는다. 줄이 담지 못하는 표는

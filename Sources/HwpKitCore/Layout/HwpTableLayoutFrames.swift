@@ -24,6 +24,8 @@ extension HwpTableLayout {
         /// 문단 위 간격 절반 — `frame.totalHeight`에 들어 있다.
         let spacingBefore: CGFloat
         let nestedTables: [PlacedNestedTable]
+        /// 글도 줄에 놓인 개체도 없는가. 표가 없는 문단은 따지지 않고 거짓이다.
+        let isBlank: Bool
 
         init(
             paragraph: CoreHwp.HwpParagraph,
@@ -39,6 +41,7 @@ extension HwpTableLayout {
             trailingGap = measured.trailingGap
             self.spacingBefore = spacingBefore
             self.nestedTables = nestedTables
+            isBlank = !nestedTables.isEmpty && Self.isBlank(measured)
             let rect = CGRect(
                 x: 0, y: spacingBefore, width: 0, height: frame.totalHeight - spacingBefore
             )
@@ -53,12 +56,13 @@ extension HwpTableLayout {
             nestedTables.filter { !$0.isHeldByLine }
         }
 
-        /// 글도 줄에 놓인 개체도 없는가.
-        var isBlank: Bool {
-            numbering?.number == nil
-                && !frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
-                && !(paragraph.paraText?.charArray ?? []).contains {
-                    $0.type == .char && $0.value > 32
+        /// 조판한 글로 본다 — 문단 번호와 글머리표는 문단의 글자에 없다.
+        private static func isBlank(_ measured: HwpParagraphMeasurer.Result) -> Bool {
+            !measured.frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
+                && measured.attributed.string.unicodeScalars.allSatisfy {
+                    $0 == "\u{FFFC}" || $0.properties.isWhitespace
+                        || $0.properties.isDefaultIgnorableCodePoint
+                        || $0.properties.generalCategory == .control
                 }
         }
 
@@ -114,7 +118,7 @@ extension HwpTableLayout {
         private(set) var tops: [(paragraph: CGFloat, tables: CGFloat)] = []
         /// 마지막 줄 상자나 그 아래 표의 끝.
         private(set) var bottom: CGFloat
-        /// 위·아래 캡션이 있는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
+        /// 위·아래 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
         private(set) var captionedBottom: CGFloat?
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
@@ -125,13 +129,20 @@ extension HwpTableLayout {
                 cursorY += content.frame.totalHeight
                 var tablesTop = cursorY
                 bottom = cursorY - content.trailingGap
+                // 칸이 담아야 하는 것의 끝.
+                var held = bottom
                 let tables = content.stackedTables
                 for nested in tables {
                     cursorY += nested.boxHeight
                     bottom = cursorY
+                    if nested.growsCell {
+                        held = cursorY
+                    }
                 }
-                if tables.contains(where: { $0.frame.captionRooms.vertical > 0 }) {
+                let captioned = tables.filter { $0.frame.captionRooms.vertical > 0 }
+                if !captioned.isEmpty {
                     let height = cursorY - tablesTop
+                    let stackedTop = tablesTop
                     // 줄 간격은 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다.
                     tablesTop -= max(0, content.trailingGap)
                     // 한글이 다음 문단을 내려 비워 둔 자리가 있으면 거기에 놓는다.
@@ -145,9 +156,12 @@ extension HwpTableLayout {
                         cursorY = tablesTop + height
                     }
                     bottom = tablesTop + height
-                    captionedBottom = bottom
-                } else if captionedBottom != nil {
-                    captionedBottom = bottom
+                    if tables.contains(where: \.growsCell) {
+                        held += tablesTop - stackedTop
+                    }
+                }
+                if captionedBottom != nil || captioned.contains(where: \.growsCell) {
+                    captionedBottom = held
                 }
                 tops.append((paragraphTop, tablesTop))
             }

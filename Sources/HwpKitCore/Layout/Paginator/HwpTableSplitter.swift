@@ -33,14 +33,20 @@ enum HwpTableSplitter {
     /// `rows`를 ArraySlice로 받고 소비 개수(`consumed`)만 돌려줘 배열 앞을
     /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
+    ///
+    /// `isCaptioned`이면 (위·아래 캡션이 있는 표) 걸친 행이 이어지는 합친 칸들을 한 덩어리로 싣고, 한
+    /// 줄짜리 문단도 절단선에 걸치지 않게 한다 — 캡션이 자리를 줄인 조각에서 글이 넘치지 않게.
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
-        remaining: CGFloat
+        remaining: CGFloat,
+        isCaptioned: Bool = false
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
-        for row in rows {
+        // 이미 들어간다고 본 합친 칸 묶음의 끝.
+        var groupBottom = -CGFloat.greatestFiniteMagnitude
+        for (index, row) in zip(rows.indices, rows) {
             // 세그먼트 높이는 row 사이 cellSpacing까지 포함해
             // (첫 row 상단 ~ 이 row 하단) 실제 블록 높이로 판정한다.
             let segmentStartY = segmentRows.first?.rowFrame.minY ?? row.rowFrame.minY
@@ -54,6 +60,17 @@ enum HwpTableSplitter {
             if segmentHeight > 0, prospectiveHeight > remaining {
                 break
             }
+            if isCaptioned, row.rowFrame.minY >= groupBottom - 0.01,
+               row.cells.contains(where: { $0.rowSpan > 1 })
+            {
+                let group = mergedGroupHeight(
+                    rows[index...], capacity: remaining - (row.rowFrame.minY - segmentStartY)
+                )
+                if segmentHeight > 0, group == nil {
+                    break
+                }
+                groupBottom = row.rowFrame.minY + (group ?? 0)
+            }
             // 물리 행 높이로 슬라이스 여부를 판정한다 — rowExtent(rowspan 셀 몫
             // 포함)로 판정하면 물리 행은 들어가는데 rowspan 셀만 넘칠 때 컷이
             // 행 아래로 내려가 height 0 continuation 행이 생겨 비진행·콘텐츠
@@ -63,7 +80,8 @@ enum HwpTableSplitter {
                 // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
                 let fragments = sliced(
                     row: row,
-                    at: row.rowFrame.minY + max(1, remaining)
+                    at: row.rowFrame.minY + max(1, remaining),
+                    keepsSingleLines: isCaptioned
                 )
                 segmentRows.append(fragments.top)
                 return (segmentRows, consumed, fragments.bottom)
@@ -228,9 +246,11 @@ enum HwpTableSplitter {
             cells: row.cells.map { $0.offsetBy(deltaY: deltaY) }
         )
     }
+}
 
-    // MARK: row/셀/문단 절단
+// MARK: - row/셀/문단 절단
 
+extension HwpTableSplitter {
     /// rect를 y = cutY에서 위/아래로 나눈다 (표-로컬 좌표).
     private static func splitRect(
         _ rect: CGRect,
@@ -254,9 +274,12 @@ enum HwpTableSplitter {
     /// 한 조각에 남는다.
     private static func sliced(
         row: HwpTableRowFrame,
-        at cutY: CGFloat
+        at cutY: CGFloat,
+        keepsSingleLines: Bool
     ) -> (top: HwpTableRowFrame, bottom: HwpTableRowFrame) {
-        let alignedCut = lineAlignedCut(for: row, proposed: cutY)
+        let alignedCut = lineAlignedCut(
+            for: row, proposed: cutY, keepsSingleLines: keepsSingleLines
+        )
         let rowFrames = splitRect(row.rowFrame, at: alignedCut)
         let cellFragments = row.cells.map { splitCell($0, at: alignedCut) }
         return (
@@ -541,10 +564,12 @@ extension HwpTableSplitter {
     private static let maxAlignmentPasses = 32
 
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
-    /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
+    /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다. 한 줄짜리 문단은
+    /// `keepsSingleLines`일 때만 본다 — 아니면 통째로 위 조각에 남아 절단선 아래로 넘친다.
     static func lineAlignedCut(
         for row: HwpTableRowFrame,
-        proposed cutY: CGFloat
+        proposed cutY: CGFloat,
+        keepsSingleLines: Bool = false
     ) -> CGFloat {
         var aligned = cutY
         var changed = true
@@ -552,10 +577,11 @@ extension HwpTableSplitter {
         // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
         let cellCandidates = row.cells.map { cell in
             cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
-                guard paragraph.frame.lines.count > 1, paragraph.rect.height > 0 else {
-                    return nil
-                }
-                return (paragraph.rect, lineAdvances(of: paragraph))
+                guard keepsSingleLines || paragraph.frame.lines.count > 1,
+                      paragraph.rect.height > 0
+                else { return nil }
+                let advances = lineAdvances(of: paragraph)
+                return (paragraph.rect, advances.isEmpty ? [paragraph.rect.height] : advances)
             }
         }
         // 캡션이 있는 안쪽 표는 끊지 않는다 — 한글처럼 캡션과 표를 함께 아래 조각으로 보낸다.

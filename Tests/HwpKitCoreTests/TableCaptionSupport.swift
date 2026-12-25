@@ -169,10 +169,12 @@ import XCTest
             try await pages(in: [section(paragraphs, sectionDef: sectionDef)])
         }
 
-        static func pages(in sections: [CoreHwp.HwpSection]) async throws -> [HwpPage] {
+        static func pages(
+            in sections: [CoreHwp.HwpSection], index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+        ) async throws -> [HwpPage] {
             let paginator = HwpPaginator(
                 sections: sections,
-                index: HwpIndex(from: CoreHwp.HwpFile()),
+                index: index,
                 fontResolver: .testDeterministic
             )
             var pages: [HwpPage] = []

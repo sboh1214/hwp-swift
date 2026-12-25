@@ -180,6 +180,9 @@ extension HwpTableLayout {
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
         /// 아래에 쌓는다.
         let heldLineTop: CGFloat?
+        /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
+        /// (`growsContainer`와 같은 규칙).
+        let growsCell: Bool
 
         var isHeldByLine: Bool {
             heldLineTop != nil
@@ -476,7 +479,9 @@ extension HwpTableLayout {
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
-                heldLineTop: line.flatMap { $0.holds(height: boxHeight) ? $0.top : nil }
+                heldLineTop: line.flatMap { $0.holds(height: boxHeight) ? $0.top : nil },
+                growsCell: nested.commonCtrlProperty.propertyInfo.treatAsChar
+                    || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty)
             )
         }
     }

@@ -4563,7 +4563,9 @@ private extension HwpPaginator {
                 continue
             }
 
-            let fill = HwpTableSplitter.fillSegment(rows: rows[cursor...], remaining: remaining)
+            let fill = HwpTableSplitter.fillSegment(
+                rows: rows[cursor...], remaining: remaining, isCaptioned: fit.isCaptioned
+            )
             let segmentRows = fill.segment
             guard !segmentRows.isEmpty else { break }
             cursor += fill.consumed
@@ -4682,7 +4684,7 @@ private extension HwpPaginator {
         cellNumbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
         anticipatedNotesForNextSegment(
-            cellsByRow: cellsByRow, remainingRows: frame.rows[...],
+            cellsByRow: cellsByRow, remainingRows: frame.rows[...], isCaptioned: false,
             remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
             numbering: cellNumbering
         )
@@ -4840,9 +4842,9 @@ private extension HwpPaginator {
         let height = HwpTableSplitter.minimumSegmentHeight(
             rows, overhead: fit.headerAllowance - fit.captionRoom, capacity: capacity
         )
-        let cutsFirstLine = !HwpTableSplitter.keepsFirstLines(rows, at: capacity - fit.captionRoom)
-            && HwpTableSplitter.keepsFirstLines(rows, at: capacity)
-        if fit.captionRoom + height > capacity || cutsFirstLine {
+        let cutsLine = !HwpTableSplitter.keepsLines(rows, at: capacity - fit.captionRoom)
+            && HwpTableSplitter.keepsLines(rows, at: capacity)
+        if fit.captionRoom + height > capacity || cutsLine {
             fit.captionRoom = 0
         }
     }
@@ -4918,7 +4920,7 @@ private extension HwpPaginator {
     ) -> CGFloat {
         func anticipated(_ remaining: CGFloat) -> CGFloat {
             anticipatedNotesForNextSegment(
-                cellsByRow: cellsByRow, remainingRows: rows,
+                cellsByRow: cellsByRow, remainingRows: rows, isCaptioned: fit.isCaptioned,
                 remaining: remaining, highestCollectedRow: highestCollectedRow, numbering: numbering
             )
         }
@@ -5842,11 +5844,14 @@ private extension HwpPaginator {
     private func anticipatedNotesForNextSegment(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         remainingRows: ArraySlice<HwpTableRowFrame>,
+        isCaptioned: Bool,
         remaining: CGFloat,
         highestCollectedRow: Int,
         numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
-        let trial = HwpTableSplitter.fillSegment(rows: remainingRows, remaining: remaining)
+        let trial = HwpTableSplitter.fillSegment(
+            rows: remainingRows, remaining: remaining, isCaptioned: isCaptioned
+        )
         let rows = trial.segment.flatMap(\.cells).map(\.row)
         guard let maxRow = rows.max() else { return 0 }
         let startRow = max(rows.min() ?? maxRow, highestCollectedRow + 1)

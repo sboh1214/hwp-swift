@@ -62,6 +62,23 @@ struct HwpOutlineCollector {
         }
     }
 
+    /// 순회가 내려온 깊이. 조판의 세 카운터를 따라 센다.
+    struct Depth {
+        /// 표가 아닌 컨테이너.
+        var container = 0
+        /// `HwpTableLayout`이 한 번에 조판하는 표 안의 표.
+        var table = 0
+        /// 흐름 (`appendNestedControlBlocks`) — 표와 컨테이너를 가리지 않는다.
+        var flow = 0
+
+        func descending(intoTable isTable: Bool) -> Depth {
+            Depth(
+                container: isTable ? container : container + 1,
+                table: isTable ? table + 1 : table, flow: flow + 1
+            )
+        }
+    }
+
     /// 자식 문단 하나.
     struct ChildParagraph {
         let paragraph: CoreHwp.HwpParagraph
@@ -186,8 +203,7 @@ struct HwpOutlineCollector {
         collectBookmarks(
             ctrls: ctrls,
             page: bookmarkPage,
-            depth: 0,
-            tableDepth: 0,
+            depth: Depth(),
             context: .flow,
             scope: scope,
             rendersText: true,
@@ -302,8 +318,7 @@ private extension HwpOutlineCollector {
     mutating func collectBookmarks(
         ctrls: [CoreHwp.HwpCtrlId],
         page: Int,
-        depth: Int,
-        tableDepth: Int,
+        depth: Depth,
         context: RenderContext,
         scope: HwpNumberingScope?,
         rendersText: Bool,
@@ -323,8 +338,14 @@ private extension HwpOutlineCollector {
             // 자기 카운터로 조판한 depth 3 표의 셀 앵커가 **조용히** 빠진다
             // (렌더에서 빠진 것이 없으니 진단도 안 뜬다).
             let isTable = Self.isTable(ctrl)
+            var depth = depth
             if isTable {
-                guard tableDepth <= HwpTableLayout.maximumNestingDepth else { continue }
+                // 컨테이너가 그리지 않는 자리(캡션·글상자)의 표는 흐름에 새로 놓여 조판이 깊이를 처음부터
+                // 센다 (`appendTableBlocks`).
+                if !context.containerDraws {
+                    depth.table = 0
+                }
+                guard depth.table <= HwpTableLayout.maximumNestingDepth else { continue }
             } else {
                 // 경계는 "이 컨트롤이 렌더되는가"다. depth d 컨트롤은 d ≤ 상한일 때
                 // 레이아웃되고 (`appendNestedControlBlocks`가 `depth < 상한`에서
@@ -332,13 +353,13 @@ private extension HwpOutlineCollector {
                 // **자기 문단**은 `HwpTextboxLayout`이 그린다. `<`로 두면 그려진
                 // 최심 글상자의 문단을 방문하지 않아 그 안 앵커가 조용히 빠진다
                 // (실측: 4겹 글상자의 가장 안쪽 텍스트는 렌더되는데 목록은 비었다).
-                guard depth <= Self.maximumContainerDepth else { continue }
+                guard depth.container <= Self.maximumContainerDepth else { continue }
             }
             // 표 셀·각주 안 개체는 `HwpParagraphObjectCollector`가 전 컴포넌트를
             // 그린다 — 그 문맥을 자식에게 알려야 순회 범위가 렌더와 같아진다.
             let nestedContext = Self.childContext(of: ctrl, in: context)
             // 흐름은 컨테이너와 표를 가리지 않고 한 카운터로 내려간다 (`appendNestedControlBlocks`).
-            let flowReachesChildren = depth + tableDepth < Self.maximumContainerDepth
+            let flowReachesChildren = depth.flow < Self.maximumContainerDepth
             for child in childParagraphs(ctrl, context, scope?.container(controlIndex: index)) {
                 guard let nestedCtrls = child.paragraph.ctrlHeaderArray else { continue }
                 var context = child.context ?? nestedContext
@@ -352,8 +373,7 @@ private extension HwpOutlineCollector {
                 collectBookmarks(
                     ctrls: nestedCtrls,
                     page: page,
-                    depth: isTable ? depth : depth + 1,
-                    tableDepth: isTable ? tableDepth + 1 : tableDepth,
+                    depth: depth.descending(intoTable: isTable),
                     context: context,
                     scope: child.scope,
                     rendersText: child.rendersText,

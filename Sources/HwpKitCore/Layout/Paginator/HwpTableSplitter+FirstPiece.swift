@@ -24,22 +24,23 @@ extension HwpTableSplitter {
             ?? minimumSliceHeight(rows)
     }
 
-    /// 첫 행을 높이 `height`에서 자를 때 글이 제자리에 실리는가 — 어느 칸이든 첫 줄이 실리고, 절단선이
-    /// 한 줄짜리 첫 문단을 지나지 않는다. 그런 문단은 통째로 위 조각에 남아 절단선 아래로 넘친다
-    /// (`slicedParagraph`). 여러 줄이면 아래 조각으로 내려간다.
-    static func keepsFirstLines(_ rows: ArraySlice<HwpTableRowFrame>, at height: CGFloat) -> Bool {
+    /// 첫 행을 높이 `height`에서 자를 때 글이 제자리에 실리는가 — 어느 칸이든 첫 줄이 실리고, 줄에 맞춘
+    /// 절단선이 한 줄짜리 문단을 지나지 않는다. 그런 문단은 통째로 위 조각에 남아 절단선 아래로 넘친다
+    /// (`slicedParagraph`).
+    static func keepsLines(_ rows: ArraySlice<HwpTableRowFrame>, at height: CGFloat) -> Bool {
         guard let row = rows.first, row.rowFrame.height > height else { return true }
-        let cut = row.rowFrame.minY + height
-        let lines = row.cells.compactMap { cell in
+        let cut = lineAlignedCut(
+            for: row, proposed: row.rowFrame.minY + height, keepsSingleLines: true
+        )
+        let holdsAFirstLine = row.cells.contains { cell in
             cell.paragraphs.first.map { paragraph in
-                (isSingle: paragraph.frame.lines.count <= 1,
-                 top: paragraph.rect.minY,
-                 bottom: paragraph.rect.minY
-                     + (lineAdvances(of: paragraph).first ?? paragraph.rect.height))
-            }
+                paragraph.rect.minY + (lineAdvances(of: paragraph).first ?? paragraph.rect.height)
+                    <= cut + 0.5
+            } ?? false
         }
-        return lines.contains { $0.bottom <= cut + 0.5 }
-            && !lines.contains { $0.isSingle && $0.top < cut - 0.5 && $0.bottom > cut + 0.5 }
+        return holdsAFirstLine && !row.cells.flatMap(\.paragraphs).contains {
+            $0.frame.lines.count <= 1 && $0.rect.minY < cut - 0.5 && $0.rect.maxY > cut + 0.5
+        }
     }
 
     /// 첫 행에서 시작하는 합친 칸들이 걸친 행들의 높이. 그 행들에서 시작하는 합친 칸이 더 아래로 이어지면

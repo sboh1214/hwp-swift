@@ -154,7 +154,8 @@ enum HwpSynthetic {
     static func columnCacheParagraph(
         _ text: String,
         segments: [ColumnCacheSegment],
-        charCount: UInt32? = nil
+        charCount: UInt32? = nil,
+        paraShapeId: UInt16 = 0
     ) throws -> CoreHwp.HwpParagraph {
         var paragraph = try textParagraph(text)
         var payload = Data()
@@ -175,7 +176,7 @@ enum HwpSynthetic {
             headerPayload.append(contentsOf: $0)
         }
         withUnsafeBytes(of: UInt32(0).littleEndian) { headerPayload.append(contentsOf: $0) }
-        withUnsafeBytes(of: UInt16(0).littleEndian) { headerPayload.append(contentsOf: $0) }
+        withUnsafeBytes(of: paraShapeId.littleEndian) { headerPayload.append(contentsOf: $0) }
         headerPayload.append(0) // paraStyleId
         headerPayload.append(0) // columnType
         withUnsafeBytes(of: UInt16(1).littleEndian) { headerPayload.append(contentsOf: $0) }

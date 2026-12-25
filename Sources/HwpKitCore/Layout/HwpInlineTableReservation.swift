@@ -126,9 +126,9 @@ extension HwpParagraphLayout {
         let advance: Int
 
         /// 줄 간격까지 써서 높이가 `height`(pt)인 상자를 담는가. HWPUNIT으로 견준다 — pt로 견주면 꼭 맞는
-        /// 상자가 부동소수 오차로 떨어진다.
+        /// 상자가 부동소수 오차로 떨어진다. 정수로 바꾸지는 않는다 — 병적으로 높은 표는 `Int32`를 넘는다.
         func holds(height: CGFloat) -> Bool {
-            advance >= Int(HwpUnits.hwpUnit(fromPoints: height))
+            CGFloat(advance) >= (height * 100).rounded()
         }
     }
 
