@@ -11,13 +11,15 @@ import XCTest
         private typealias Support = TablePageBreakSupport
         private static let wraps: [CoreHwp.HwpCommonCtrlTextWrap] = [.inFrontOfText, .topAndBottom]
 
-        /// 30pt 행 `rowCount`개, 세 열. 첫 열은 행마다 한 칸이고 `spans`(열, 시작 행)의 두 행짜리 병합 칸이
-        /// 나머지 열에 선다 — 빈 자리는 보통 칸이 채운다.
+        /// 30pt 행(또는 `heights`) `rowCount`개, 세 열. 첫 열은 행마다 한 칸이고 `spans`(열, 시작 행)의 두 행짜리
+        /// 병합 칸이 나머지 열에 선다 — 빈 자리는 보통 칸이 채운다.
         private static func host(
-            rowCount: Int, spans: [(column: Int, row: Int)], wrap: CoreHwp.HwpCommonCtrlTextWrap
+            rowCount: Int, spans: [(column: Int, row: Int)], wrap: CoreHwp.HwpCommonCtrlTextWrap,
+            heights: [CoreHwp.HWPUNIT]? = nil
         ) throws -> CoreHwp.HwpParagraph {
-            try Support.host(
-                rowHeights: Array(repeating: 3000, count: rowCount),
+            let heights = heights ?? Array(repeating: 3000, count: rowCount)
+            return try Support.host(
+                rowHeights: heights,
                 cells: try Support.lines("행", rowCount).map { [$0] },
                 pageBreakProperty: 1, textWrap: wrap
             ) { table in
@@ -26,7 +28,8 @@ import XCTest
                     var cell = model
                     cell.header.cellProperty = CoreHwp.HwpTableCellProperty(
                         columnAddress: UInt16(column), rowAddress: UInt16(row),
-                        rowSpan: UInt16(span), width: 10000, height: UInt32(span) * 3000
+                        rowSpan: UInt16(span), width: 10000,
+                        height: heights[row ..< row + span].reduce(0, +)
                     )
                     cell.paragraphArray = (try? Support.lines("칸 \(column)-\(row)", span)) ?? []
                     return cell
@@ -82,6 +85,36 @@ import XCTest
                     .to(equal([[1], [4]]), description: "\(wrap)")
                 for table in pages.flatMap({ Support.tables(on: $0) }) {
                     Self.expectCellsInside(table.table, "\(wrap)")
+                }
+            }
+        }
+
+        /// 뒤 단으로 넘긴 묶음의 각주도 앞 단에서 자리를 비운다 — 각주는 쪽 전체 폭이라 앞 단의 조각을 덮는다.
+        func testNotesOfAGroupMovedToTheNextColumnStayBelowTheFirst() async throws {
+            for lineCount in 1 ... 8 {
+                var host = try Self.host(
+                    rowCount: 6, spans: [(1, 3), (2, 4)], wrap: .topAndBottom,
+                    heights: [4000, 4000, 4000, 2500, 2500, 2500]
+                )
+                guard case var .table(table)? = host.ctrlHeaderArray?.first else {
+                    return fail("표 컨트롤이 없다")
+                }
+                let index = try XCTUnwrap(table.cellArray.firstIndex {
+                    $0.header.cellProperty?.rowAddress == 3
+                })
+                table.cellArray[index].paragraphArray = try Support.lines("행", 1).map {
+                    try Support.noted($0, lineCount: lineCount)
+                }
+                host.ctrlHeaderArray = [.table(table)]
+                let pages = try await Support.pages(columns: 2, bodyParagraphs: [host])
+                for (number, page) in pages.enumerated() {
+                    let noteTop = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity
+                    for table in Support.tables(on: page) {
+                        expect(table.frame.maxY).to(
+                            beLessThanOrEqualTo(noteTop + 0.01),
+                            description: "각주 \(lineCount)줄, \(number)쪽"
+                        )
+                    }
                 }
             }
         }

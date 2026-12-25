@@ -56,6 +56,29 @@ import XCTest
             }
         }
 
+        /// 문서의 몫이 다하면 남은 표를 그 자리에서 접는다 — 그릴 것 없는 빈 쪽을 하나 더 만들지 않는다.
+        func testExhaustedBudgetAddsNoBlankPage() async throws {
+            for tableCount in [1, 2] {
+                for budget in 0 ... 4 {
+                    let paginator = FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: try (0 ..< tableCount).map {
+                            try Self.host(table: $0, rowCount: 60)
+                        }
+                    )
+                    await paginator.overrideMaximumFloatingContinuations(budget)
+                    let label = "표 \(tableCount)개, 예산 \(budget)"
+                    for number in await 0 ..< paginator.totalPages() {
+                        let rendered = try await paginator.page(at: number)
+                        let page = try XCTUnwrap(rendered)
+                        expect(page.blocks).toNot(beEmpty(), description: "\(label), \(number)쪽")
+                    }
+                    let result = try await Self.result(of: paginator)
+                    expect(result.fragments).to(equal(tableCount + budget), description: label)
+                    expect(result.listed).to(equal(result.drawn), description: label)
+                }
+            }
+        }
+
         /// 뒤에 온 각주로 쪽이 좁아져 모의보다 조각이 더 들어도 문서 예산을 넘지 않는다.
         func testContinuationsBeyondTheEstimateDrawOnTheBudget() async throws {
             for budget in [4, 6, 9] {

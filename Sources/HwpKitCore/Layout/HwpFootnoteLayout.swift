@@ -194,6 +194,8 @@ public struct HwpFootnoteLayout {
         /// 크다)은 센다 (#165 리뷰): 배치가 그 몫을 자리에서 빼므로 (`placeBelowBody`의
         /// `areaFloor`·본문 하한) 예약이 같은 몫을 빼야 본문이 그 자리를 먹어 조각이 밀리지 않는다.
         public let separatorOverhead: CGFloat
+        /// `separatorOverhead` 가운데 구분선의 획이 각주 영역 위로 나가는 몫 — 영역의 상한(본문 절반)에 안 든다.
+        let separatorOverhang: CGFloat
         /// 서로 다른 번호의 노트 사이 간격 (같은 번호의 이어지는 문단은 0)
         public let spacingBetweenNotes: CGFloat
     }
@@ -206,9 +208,10 @@ public struct HwpFootnoteLayout {
             from: footnoteShape?.dividerInfo,
             contentWidth: contentWidth
         )
+        let overhang = Self.separatorOverhang(divider)
         return ReservationMetrics(
-            separatorOverhead: divider.marginTop + divider.marginBottom
-                + Self.separatorOverhang(divider),
+            separatorOverhead: divider.marginTop + divider.marginBottom + overhang,
+            separatorOverhang: overhang,
             spacingBetweenNotes: divider.betweenNotes
         )
     }

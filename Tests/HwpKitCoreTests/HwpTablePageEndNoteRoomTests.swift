@@ -53,6 +53,96 @@ import XCTest
             }
         }
 
+        /// 앞 쪽에서 이어진 각주 때문에 안 들어가는 묶음·행은 쪽 맨 위여도 자르지 않고 각주가 끝난 쪽에 통째로
+        /// 놓는다 — 한글 12.30은 다음 단에 통째로 놓는다 (실측 2026-12-25, 제목 묶음·병합 묶음·한 행).
+        func testCarriedNoteDoesNotCutTheFirstGroup() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, headers, heights) in [
+                    (UInt32(2), 2, [CoreHwp.HWPUNIT(7000), 7000, 1500]), (1, 2, [7000, 7000, 1500]),
+                    (1, 0, [14000, 1500]), (0, 0, [14000, 1500]),
+                ] {
+                    for noteLines in [13, 14, 15, 30] {
+                        let pages = try await Support.pages(bodyParagraphs: [
+                            try Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: noteLines),
+                            try HwpSynthetic.pageBreakParagraph("새 쪽"),
+                            try Support.host(
+                                rowHeights: heights,
+                                cells: Support.lines("행", heights.count).map { [$0] },
+                                pageBreakProperty: mode, headerRowCount: headers, textWrap: wrap
+                            ),
+                        ])
+                        let label = "\(wrap), 나눔 \(mode), 제목 \(headers)행, 각주 \(noteLines)줄"
+                        // 되풀이한 제목을 빼면 저작한 행 그대로다 — 가른 행도, 제목이 덜 찬 조각도 없다.
+                        let tables = pages.flatMap { Support.tables(on: $0) }.map(\.table.rows)
+                        let rows = (tables.first ?? []) + tables.dropFirst().flatMap {
+                            $0.dropFirst(headers)
+                        }
+                        expect(rows.map { ($0.rowFrame.height * 100).rounded() })
+                            .to(equal(heights.map { CGFloat($0) }), description: label)
+                        // 글 앞으로 표는 앵커 쪽만 비우고, 그 뒤에도 남은 각주에는 겹친다 (같은 날 실측).
+                        if wrap == .inFrontOfText {
+                            let anchored = pages.drop { !Support.texts(on: $0).contains("앵커") }
+                            expect(anchored.prefix(2).map { Support.tables(on: $0).isEmpty })
+                                .to(equal([true, false]), description: label)
+                        } else {
+                            Self.expectNotesBelowTables(on: pages, label)
+                        }
+                    }
+                }
+            }
+        }
+
+        /// 위 여백보다 굵은 각주 구분선은 획 반 두께가 영역 위로 나간다 — 영역이 상한(본문 절반)에 걸려도 표는
+        /// 그 획 위에서 끝난다.
+        func testTableStaysAboveAThickSeparatorOfAFullNoteArea() async throws {
+            let shape = try HwpFootnoteContinuationBodyBottomTests.thickDividerShape()
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, notesInCell) in [(UInt32(2), false), (1, false), (2, true), (1, true)] {
+                    let rowCount = 25
+                    var rows = try Support.lines("행", rowCount).map { [$0] }
+                    var before = try HwpSynthetic.textParagraph("앞")
+                    if notesInCell {
+                        rows[0][0] = try Support.noted(rows[0][0], lineCount: 30)
+                    } else {
+                        before = try Support.noted(before, lineCount: 30)
+                    }
+                    var section = HwpSynthetic.sectionDef(pageHeight: 30000)
+                    section.footNoteShape = shape
+                    let paginator = HwpPaginator(
+                        sections: [HwpSynthetic.section(
+                            firstParagraphControls: [.section(section)],
+                            bodyParagraphs: [before, try Support.host(
+                                rowHeights: Array(repeating: 400, count: rowCount), cells: rows,
+                                pageBreakProperty: mode, textWrap: wrap
+                            ) { table in
+                                // 줄보다 낮은 행 — 쪽 끝까지 촘촘히 찬다.
+                                for index in table.cellArray.indices where index > 0 {
+                                    table.cellArray[index].paragraphArray = []
+                                }
+                            }]
+                        )],
+                        index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                    )
+                    var separators = 0
+                    for number in await 0 ..< paginator.totalPages() {
+                        guard let page = try await paginator.page(at: number) else { continue }
+                        let lines = Support.notes(on: page).compactMap { block -> CGRect? in
+                            guard case let .footnote(note)? = block.payload else { return nil }
+                            return note.separatorLine.isEmpty ? nil : note.separatorLine
+                        }
+                        separators += lines.count
+                        for table in Support.tables(on: page) {
+                            expect(table.frame.maxY).to(
+                                beLessThanOrEqualTo((lines.map(\.minY).min() ?? .infinity) + 0.01),
+                                description: "\(wrap), 나눔 \(mode), 칸 각주 \(notesInCell), \(number)쪽"
+                            )
+                        }
+                    }
+                    expect(separators) > (wrap == .inFrontOfText && notesInCell ? -1 : 0)
+                }
+            }
+        }
+
         /// 단 띠를 아직 열지 않은 문서(구역·단 정의가 없다)에서도 각주와 함께 안 들어가는 행은 다음 쪽으로 간다.
         func testNotedRowLeavesThePageWithoutAColumnBand() async throws {
             for mode in [UInt32(2), 1, 0] {

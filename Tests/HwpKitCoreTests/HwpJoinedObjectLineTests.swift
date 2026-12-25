@@ -19,11 +19,12 @@ import XCTest
         /// Menlo 12pt다.
         private func objectParagraph(
             objectWidth: UInt32, suffix: String = "", markers: Int = 2,
-            alignment: ObjectLineAlignment = .both, indent: Int32 = 0, spacing: Int8 = 0
+            alignment: ObjectLineAlignment = .both, indent: Int32 = 0, spacing: Int8 = 0,
+            prefix: String = ""
         ) throws -> NSAttributedString {
             var paragraph = CoreHwp.HwpParagraph()
             var text = CoreHwp.HwpParaText()
-            text.charArray = Array(
+            text.charArray = prefix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) } + Array(
                 repeating: CoreHwp.HwpChar(type: .extended, value: 2), count: markers
             ) + [CoreHwp.HwpChar(type: .extended, value: 11)]
                 + suffix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
@@ -212,6 +213,54 @@ import XCTest
                     }
                 }
             }
+        }
+
+        /// 줄 끝 자간 재조판도 매달린 공백을 끝까지 조판하지 않는다 — 앞줄을 고친 뒤의 창에서 표식과 개체를
+        /// 합칠 때 공백 전부를 한 번에 조판하면 줄 예산과 무관하게 수천 줄이 된다.
+        func testJoinedLineRefitWindowStaysBounded() throws {
+            // 자간 −20%인 `aaaaa` 일곱 단어가 CT로는 들어가고 줄 끝 자간을 빼면 넘치는 폭 — 앞줄마다 고친다.
+            let prefix = Array(repeating: "aaaaa", count: 40).joined(separator: " ") + "\u{0A}"
+            let spaces = String(repeating: " \t", count: 4000)
+            let attributed = try objectParagraph(
+                objectWidth: 43000, suffix: spaces, alignment: .left, spacing: -20, prefix: prefix
+            )
+            let seven = NSRange(location: 0, length: 41)
+            let width = HwpLineBreaker.contentWidth(of: CTLineCreateWithAttributedString(
+                attributed.attributedSubstring(from: seven)
+            )) - HwpLetterSpacing.lineEndExcess(in: attributed, range: seven) / 2
+            let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+            let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+            var longest = 0
+            func frame(_ start: Int, _ length: Int) -> (lines: [CTLine], origins: [CGPoint])? {
+                longest = max(longest, length)
+                let path = CGPath(
+                    rect: CGRect(x: 0, y: 0, width: width, height: 10_000_000), transform: nil
+                )
+                let created = CTFramesetterCreateFrame(
+                    framesetter, CFRange(location: start, length: length), path, nil
+                )
+                let lines = CTFrameGetLines(created) as? [CTLine] ?? []
+                var origins = [CGPoint](repeating: .zero, count: lines.count)
+                CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &origins)
+                return HwpLineBreaker.joiningControlOnlyLines(
+                    lines, origins: origins, typesetter: typesetter, in: attributed
+                )
+            }
+            let first = try XCTUnwrap(frame(0, prefix.utf16.count))
+            let refit = try XCTUnwrap(HwpLineBreaker.lineEndSpacingRefit(
+                chunk: first, keepCount: first.lines.count,
+                context: HwpLineBreaker.RefitContext(
+                    typesetter: typesetter, attributedString: attributed, lineWidth: width,
+                    chunkEnd: attributed.length, cutBeforeEnd: false, lineBudget: 60
+                ),
+                frame: frame
+            ))
+            expect(longest) <= 4096
+            // 개체 줄은 그래도 표식·개체와 매달린 공백을 다 담는다.
+            let joined = refit.lines.map(CTLineGetStringRange).first {
+                $0.location == prefix.utf16.count
+            }
+            expect(joined?.length) == 3 + spaces.utf16.count
         }
     }
 #endif

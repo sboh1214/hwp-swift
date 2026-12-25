@@ -242,23 +242,43 @@ import XCTest
             }
         }
 
-        /// 셀 간격이 있는 표도 그려질 높이로 견준다 — 첫 행 앞 간격까지 세면 들어가는 표가 조각이 되어 바깥
-        /// 여백만큼 밀린다.
-        func testSpacedTableThatFitsIsNotCarried() async throws {
-            for height in stride(from: CoreHwp.HWPUNIT(2000), through: 5000, by: 250) {
-                let host = try Support.host(
-                    rowHeights: [height], cells: [Support.lines("칸", 1)],
-                    pageBreakProperty: 1, textWrap: .inFrontOfText
-                ) { $0.tableProperty.cellSpacing = 283 }
-                let pages = try await Support.pages(
-                    bodyParagraphs: Support.lines("앞", 9) + [host]
-                )
-                let page = try XCTUnwrap(pages.first)
-                // 앞 글 아홉 줄 + 구역 정의 줄 뒤의 자리, 바깥 여백 위·아래 2.83pt씩
-                let room = Support.bodyBottom(of: page) - Support.bodyTop(of: page) - 160
-                let fits = CGFloat(height) / 100 + 5.66 <= room
-                expect(Support.tables(on: page).first?.frame.minX)
-                    .to(fits ? beCloseTo(85.04, within: 0.01) : beNil(), description: "\(height)")
+        /// 셀 간격이 있는 표는 첫 행 앞과 끝 행 뒤에도 간격을 두고, 그 높이로 쪽에 들어가는지 본다 — 조각마다
+        /// 그렇다 (한글 12.30 실측 2026-12-25: 30pt 두 행·간격 15pt 표가 남은 104pt에서 나뉜다).
+        func testSpacedTableKeepsItsOuterCellSpacing() async throws {
+            for mode in [UInt32(1), 2] {
+                for precedingLines in 4 ... 7 {
+                    let label = "나눔 \(mode), 앞 글 \(precedingLines)줄"
+                    let host = try Support.host(
+                        rowHeights: [3000, 3000],
+                        cells: [Support.lines("칸", 1), Support.lines("칸", 1)],
+                        pageBreakProperty: mode, textWrap: .inFrontOfText
+                    ) { $0.tableProperty.cellSpacing = 1500 }
+                    let pages = try await Support.pages(
+                        bodyParagraphs: Support.lines("앞", precedingLines) + [host]
+                    )
+                    let first = try XCTUnwrap(pages.first)
+                    let top = Support.bodyTop(of: first)
+                    // 구역 정의 줄까지 줄마다 16pt, 바깥 여백은 위·아래 2.83pt씩
+                    let used = CGFloat(precedingLines + 1) * 16
+                    let room = Support.bodyBottom(of: first) - top - used
+                    let table = try XCTUnwrap(Support.tables(on: first).first, label)
+                    let bottom = try XCTUnwrap(table.table.rows.last?.rowFrame.maxY)
+                    expect(table.frame.minY + bottom + 15 + 2.83)
+                        .to(beLessThanOrEqualTo(top + used + room + 0.02), description: label)
+                    guard 75 + 30 + 5.66 > room else {
+                        expect(table.table.rows.count).to(equal(2), description: label)
+                        continue
+                    }
+                    expect(table.frame.minY)
+                        .to(beCloseTo(top + used + 2.83 + 15, within: 0.02), description: label)
+                    // '나눔' 표는 끝 행의 빈 높이만 잘려 앞쪽에서 끝날 수 있다.
+                    guard table.table.rows.count == 1 else { continue }
+                    let rest = try XCTUnwrap(
+                        pages.dropFirst().lazy.compactMap { Support.tables(on: $0).first }.first, label
+                    )
+                    expect(rest.frame.minY)
+                        .to(beCloseTo(top + 2.83 + 15, within: 0.02), description: label)
+                }
             }
         }
     }

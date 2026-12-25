@@ -53,7 +53,14 @@ extension HwpLineBreaker {
                     nextStart = violating.location
                     break
                 }
-                if let single = frame(violating.location, violation.length),
+                // 표식과 개체를 합치는 줄은 매달린 공백을 다 조판하지 않는다 (`joinedObjectProbeLength`).
+                let joins = isJoinedObjectLine(
+                    CFRange(location: violating.location, length: violation.length),
+                    in: context.attributedString
+                )
+                if let single = frame(violating.location, joins ? joinedObjectProbeLength(
+                       from: violating.location, in: context.attributedString
+                   ) : violation.length),
                    let line = single.lines.first
                 {
                     lines.append(line)

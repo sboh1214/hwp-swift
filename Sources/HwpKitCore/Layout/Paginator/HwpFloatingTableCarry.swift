@@ -63,7 +63,7 @@ struct HwpFloatingTableCarry {
         self.originX = originX
         original = frame
         rows = frame.rows[...]
-        margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
+        margins = Self.margins(of: table)
         isPageAnchored = table.commonCtrlProperty.propertyInfo.verticalRelativeTo == .page
         columnOffsetX = switch table.commonCtrlProperty.propertyInfo.horizontalRelativeTo {
         case .column, .paragraph: isPageAnchored ? nil : originX - column.minX
@@ -74,6 +74,16 @@ struct HwpFloatingTableCarry {
         )
         repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows)
         unplacedHeaderRows = repeatedRows.count
+    }
+
+    /// 조각의 위·아래에 두는 자리 — 바깥 여백과, 셀 간격이 있는 표면 첫 행 앞과 끝 행 뒤의 간격이다. 한글은 그
+    /// 간격을 조각마다 두고 쪽에 들어가는지도 그 높이로 본다 (12.30 실측).
+    static func margins(of table: CoreHwp.HwpTable) -> HwpObjectAnchorGeometry.OuterMargins {
+        var margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
+        let spacing = max(0, HwpUnits.points(fromHwpUnit16: table.tableProperty.cellSpacing))
+        margins.top += spacing
+        margins.bottom += spacing
+        return margins
     }
 
     /// 남은 행이 없거나 조각 상한에 걸렸다.
@@ -99,6 +109,9 @@ struct HwpFloatingTableCarry {
         var isFresh = true
         /// 다음 쪽 단의 높이 — 있으면 거기에 통째로 들어갈 행은 빈 단에서도 자르지 않고 넘긴다.
         var nextPageHeight: CGFloat?
+        /// 이 쪽의 각주에 겹쳐 쓰면 남는 높이 — 각주 때문에만 못 시작하는 묶음은 자르지 않고 각주 위에 겹쳐
+        /// 놓는다. 한글은 이월한 조각을 언제나 각주가 없을 때처럼 놓는다 (12.30 실측).
+        var roomOverNotes: CGFloat?
     }
 
     /// 표 조각을 강제로라도 놓을 만큼 빈 단인가 — 각주가 절반 넘게 차지한 단에서는 안 들어가는 행을 자르지
@@ -158,7 +171,13 @@ struct HwpFloatingTableCarry {
         if fill == nil, slot.isFresh, slot.nextPageHeight.map({
             nextFill(room: $0 - (dropsMargins ? 0 : margins.vertical), forced: false) == nil
         }) ?? true {
+            let overNotes = slot.roomOverNotes ?? slot.room
             if dropsMargins, let whole = nextFill(room: slot.room, forced: false) {
+                fill = whole
+                margins = .zero
+            } else if let whole = nextFill(room: overNotes - margins.vertical, forced: false) {
+                fill = whole
+            } else if dropsMargins, let whole = nextFill(room: overNotes, forced: false) {
                 fill = whole
                 margins = .zero
             } else {
