@@ -5187,13 +5187,11 @@ private extension HwpPaginator {
         // 내준다. 따로 놓은 캡션 뒤에 남은 자리도 마찬가지다. 제 각주와 한 단에 못 들어가는 합친 칸은 캡션이
         // 없는 표처럼 행마다 나눈다 — 칸은 가르지 않으므로 아래 행만큼 조각 밖으로 나간다.
         func needed(besides freshNotes: CGFloat) -> HwpTableSplitter.Group {
-            let merged = isCaptioned ? HwpTableSplitter.mergedGroup(
-                rows, capacity: freshColumnHeight - freshNotes
-            ) : nil
-            return merged ?? .init(
-                height: HwpTableSplitter.minimumRowHeight(rows, isCaptioned: isCaptioned),
-                bottom: rows.first?.rowFrame.maxY ?? 0
-            )
+            isCaptioned ? HwpTableSplitter.firstGroup(rows, capacity: freshColumnHeight - freshNotes)
+                : .init(
+                    height: HwpTableSplitter.minimumRowHeight(rows, isCaptioned: false),
+                    bottom: rows.first?.rowFrame.maxY ?? 0
+                )
         }
         // 넘길지 정할 때 볼 각주 — 캡션이 있는 표는 첫 덩어리의 각주만 본다.
         func decisive(_ remaining: CGFloat) -> HwpFootnoteCoordinator.TableNoteRoom {
@@ -5303,28 +5301,27 @@ private extension HwpPaginator {
                 ? notes(segment.height + laterRoom(besides: room, columns: laterColumns), .max) <= room
                 : notes(segment.height, segment.maximumRowCount) <= room
         }
-        let first = SegmentRoom(height: max(1, first.height), maximumRowCount: first.count)
-        guard fits(first) else { return nil }
-        let top = rows.first?.rowFrame.minY ?? 0
-        var segment = SegmentRoom(height: first.height, maximumRowCount: 0)
-        let segments = Array(rows.lazy.map { row in
-            let bottom = HwpTableSplitter.drawnBottom(of: row, countingMergedCells: false)
-            segment.height = max(segment.height, bottom - top)
-            segment.maximumRowCount += 1
-            return segment
-        }.drop { $0.maximumRowCount <= first.maximumRowCount }
-            .prefix { $0.height <= remaining + HwpTableSplitter.fitTolerance })
-        // 조각이 길수록 각주도 늘므로 반씩 줄여 찾는다.
-        var (lower, upper) = (0, segments.count)
+        var segments = [SegmentRoom(height: max(1, first.height), maximumRowCount: first.count)]
+        guard let top = rows.first?.rowFrame.minY, fits(segments[0]) else { return nil }
+        while let last = segments.last, case let rest = rows.dropFirst(last.maximumRowCount),
+              let next = rest.first
+        {
+            let group = HwpTableSplitter.firstGroup(rest, capacity: freshColumnHeight)
+            let height = max(last.height, next.rowFrame.minY - top + group.height)
+            guard height <= remaining + HwpTableSplitter.fitTolerance else { break }
+            segments.append(.init(height: height, maximumRowCount: last.maximumRowCount + group.count))
+        }
+        // 조각이 길수록 각주도 늘므로 반씩 줄여 찾는다. 첫 덩어리는 들어간다.
+        var (lower, upper) = (0, segments.count - 1)
         while lower < upper {
-            let middle = (lower + upper) / 2
+            let middle = (lower + upper + 1) / 2
             if fits(segments[middle]) {
-                lower = middle + 1
+                lower = middle
             } else {
-                upper = middle
+                upper = middle - 1
             }
         }
-        return lower > 0 ? segments[lower - 1] : first
+        return segments[lower]
     }
 
     /// 위·아래 캡션을 표 조각에 붙이지 않고 흐름에 따로 놓는다 — 캡션과 표의 한 줄이 한 단에 함께

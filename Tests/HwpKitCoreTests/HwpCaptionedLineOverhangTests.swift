@@ -164,6 +164,63 @@ import XCTest
             }
         }
 
+        /// 이어진 합친 칸들이 한 단보다 길어 첫 칸만 묶을 때도, 거기 걸친 행의 줄이 캡션과 함께 들어가야 캡션을 붙인다.
+        func testFirstSpanOfALongChainCountsTheLinesBesideIt() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                for height in [CGFloat(60), 70] {
+                    var table = table([
+                        (20, [text, text, text]), (20, [text, tall(height), text]), (20, [text, text, text]),
+                        (80, [text, text, text]),
+                    ], caption: direction)
+                    // 첫 열은 1~3행, 셋째 열은 3~4행을 합친다.
+                    table.cellArray[0].header.cellProperty?.rowSpan = 3
+                    table.cellArray[0].header.cellProperty?.height = 6000
+                    table.cellArray[8].header.cellProperty?.rowSpan = 2
+                    table.cellArray[8].header.cellProperty?.height = 10000
+                    for index in [11, 6, 3] {
+                        table.cellArray.remove(at: index)
+                    }
+                    let first = try await Self.kinds(pages(table)).first
+                    expect(first).to(equal(
+                        direction == .top && height == 60 ? [.textbox, .table]
+                            : direction == .top ? [.textbox] : [.table]
+                    ), description: "\(direction) \(height)")
+                }
+            }
+        }
+
+        /// 뒤에 오는 합친 칸의 높은 줄도 각주와 함께 들어가면 그 단에 싣는다.
+        func testRoomForNotesHoldsALaterMergedLine() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for height in [CGFloat(26), 32] {
+                var table = try table([
+                    (12, [text, text]), (12, [text, noted("뒤", lines: 1)]), (12, [text, text]),
+                ], caption: .top)
+                table.cellArray[2].paragraphArray = [tall(height)]
+                Self.mergeFirstColumn(of: &table, from: 1)
+                let rowCounts = try await pages(table).flatMap(Support.placed)
+                    .filter { $0.kind == .table }.map(\.rowCount)
+                expect(rowCounts).to(equal(height == 26 ? [3] : [1, 2]), description: "\(height)")
+            }
+        }
+
+        /// 높이가 거의 없는 행도 묶음에 들어, 묶음을 이어 세면 언제나 끝난다.
+        func testGroupOfFlatRowsStillHoldsARow() {
+            func row(_ index: Int, span: Int) -> HwpTableRowFrame {
+                let frame = CGRect(x: 0, y: 0, width: 100, height: 0)
+                return HwpTableRowFrame(rowFrame: frame, cells: [HwpTableCellFrame(
+                    cellFrame: frame, row: index, column: 0, rowSpan: span, columnSpan: 1,
+                    paragraphs: [],
+                    borders: .uniform(width: 0, color: HwpRGBColor(red: 0, green: 0, blue: 0)), fillColor: nil
+                )])
+            }
+            for span in [1, 2] {
+                expect(HwpTableSplitter.firstGroup([row(0, span: span), row(1, span: 1)], capacity: 100).count)
+                    .to(beGreaterThan(0), description: "\(span)")
+            }
+        }
+
         /// 각주 자리가 모자라 행을 덜 실을 때도 합친 칸을 가르지 않는다.
         func testRoomForNotesDoesNotSplitAMergedGroup() async throws {
             let text = try HwpSynthetic.textParagraph("칸")

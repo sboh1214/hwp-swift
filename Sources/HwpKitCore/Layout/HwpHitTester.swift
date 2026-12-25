@@ -12,6 +12,9 @@ public enum HwpHitResult: Sendable, Hashable {
 }
 
 public struct HwpHitTester {
+    /// 글과 폭을 받아, 이미 조판해 둔 줄이 있으면 그 줄과 줄을 놓은 원점을 돌려준다.
+    var laidOutLines: (NSAttributedString, CGFloat) -> (lines: [HwpDrawnLine], origin: CGPoint)? = { _, _ in nil }
+
     public init() {}
 
     public func hit(page: HwpPage, point: CGPoint) -> HwpHitResult? {
