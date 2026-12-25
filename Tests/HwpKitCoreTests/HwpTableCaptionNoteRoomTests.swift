@@ -87,10 +87,14 @@ import XCTest
             let noted = try Support.noted("본문", note: [HwpSynthetic.textParagraph("앞 각주")])
             var sectionDef = HwpSynthetic.sectionDef()
             sectionDef.footNoteShape.dividerMarginBottom = 2000
-            for direction in [Support.Direction.top, .bottom] {
-                for slack in stride(from: CGFloat(20), through: 60, by: 1) {
+            // 옆 캡션이 있는 표는 나눌 수 있어도 통째로 놓는다.
+            for (direction, property) in [
+                (Support.Direction.top, UInt32(0)), (.bottom, 0), (.left, 0), (.left, 2), (.right, 2),
+            ] {
+                // 나눌 수 없는 표는 각주와 한 쪽에 못 들어가도 넘쳐 놓인다.
+                for slack in stride(from: CGFloat(property == 0 ? 20 : 4), through: 60, by: 1) {
                     var table = HwpSynthetic.placed(try Support.table(
-                        property: 0, caption: Support.caption(direction),
+                        property: property, caption: Support.caption(direction),
                         cell: [Support.noted("칸", note: [HwpSynthetic.textParagraph("각주")])]
                     ), treatAsChar: false)
                     table.cellArray[0].header.cellProperty?.height =
@@ -98,7 +102,7 @@ import XCTest
                     let pages = try await Support.pages(
                         [noted, Support.host(table)], sectionDef: sectionDef
                     )
-                    expectSound(pages, cells: ["칸"], name: "\(direction) \(slack)")
+                    expectSound(pages, cells: ["칸"], name: "\(direction) \(property) \(slack)")
                 }
             }
         }

@@ -166,8 +166,12 @@ import XCTest
             _ paragraphs: [CoreHwp.HwpParagraph],
             sectionDef: CoreHwp.HwpSectionDef = HwpSynthetic.sectionDef()
         ) async throws -> [HwpPage] {
+            try await pages(in: [section(paragraphs, sectionDef: sectionDef)])
+        }
+
+        static func pages(in sections: [CoreHwp.HwpSection]) async throws -> [HwpPage] {
             let paginator = HwpPaginator(
-                sections: [section(paragraphs, sectionDef: sectionDef)],
+                sections: sections,
                 index: HwpIndex(from: CoreHwp.HwpFile()),
                 fontResolver: .testDeterministic
             )
@@ -176,6 +180,19 @@ import XCTest
                 pages.append(page)
             }
             return pages
+        }
+
+        /// 그려지는 글 (문단마다 하나).
+        static func texts(on pages: [HwpPage]) -> [String] {
+            var texts: [String] = []
+            for block in pages.flatMap(\.blocks) {
+                HwpBlockContentWalker.walkText(block: block) { attributed, _, _ in
+                    texts.append(
+                        attributed.string.replacingOccurrences(of: "\u{FFFC}", with: "")
+                    )
+                }
+            }
+            return texts
         }
 
         /// 표나 캡션 블록 하나.
@@ -226,8 +243,14 @@ import XCTest
         static func bookmarks(
             _ paragraphs: [CoreHwp.HwpParagraph], absoluteCacheMode: Bool? = nil
         ) async throws -> [String] {
+            try await bookmarks(in: [section(paragraphs)], absoluteCacheMode: absoluteCacheMode)
+        }
+
+        static func bookmarks(
+            in sections: [CoreHwp.HwpSection], absoluteCacheMode: Bool? = nil
+        ) async throws -> [String] {
             let paginator = HwpPaginator(
-                sections: [section(paragraphs)],
+                sections: sections,
                 index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic,
                 imageStore: HwpImageStore(),
                 shared: HwpPaginatorSharedInput(absoluteCacheMode: absoluteCacheMode)

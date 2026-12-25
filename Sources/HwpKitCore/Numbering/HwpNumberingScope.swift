@@ -28,6 +28,12 @@ struct HwpNumberingScope {
         numbering.number(at: path)
     }
 
+    /// 조판기의 기록을 뗀 사본 — 중간 상태에 실려 다른 조판기로 넘어가는 자리에 둔다. 기록은 조판기
+    /// 하나의 것이라 둘이 함께 쓰면 안 된다.
+    var withoutSideCaptions: HwpNumberingScope {
+        HwpNumberingScope(numbering: numbering, path: path)
+    }
+
     /// 이 문단의 `controlIndex`번째 컨트롤이 품은 자식 문단들의 열쇠.
     func container(controlIndex: Int) -> Container {
         Container(

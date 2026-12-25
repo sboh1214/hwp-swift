@@ -14,15 +14,16 @@ final class HwpSideCaptionLog {
         let hiddenControls: Set<Int>
     }
 
-    private var visible: [HwpCaptionNumbers.Owner: Visible] = [:]
+    /// 최상위 문단 → 그 안의 표 → 보인 몫.
+    private var visible: [HwpParagraphKey: [HwpCaptionNumbers.Owner: Visible]] = [:]
 
     subscript(table: HwpCaptionNumbers.Owner) -> Visible? {
-        visible[table]
+        visible[table.host.paragraph]?[table]
     }
 
     /// 최상위 문단 하나에 든 표들의 기록. 그 문단에서 이어 조판하는 쪽에 넘긴다.
     func entries(in paragraph: HwpParagraphKey) -> [HwpCaptionNumbers.Owner: Visible] {
-        visible.filter { $0.key.host.paragraph == paragraph }
+        visible[paragraph] ?? [:]
     }
 
     /// `entries(in:)`를 되돌린다. 앞 문단이 늘거나 줄면 같은 문단의 번호가 달라진다.
@@ -32,12 +33,12 @@ final class HwpSideCaptionLog {
         for (owner, part) in entries {
             var owner = owner
             owner.host = HwpParagraphPath(paragraph: paragraph, steps: owner.host.steps)
-            visible[owner] = part
+            visible[paragraph, default: [:]][owner] = part
         }
     }
 
     func record(_ frame: HwpTableCaptionFrame, of table: HwpCaptionNumbers.Owner) {
-        visible[table] = Visible(
+        visible[table.host.paragraph, default: [:]][table] = Visible(
             paragraphCount: frame.textbox.paragraphs.count, hiddenControls: frame.hiddenControls
         )
     }

@@ -22,16 +22,52 @@ extension HwpTableLayout {
         let trailingGap: CGFloat
         let nestedTables: [PlacedNestedTable]
 
+        /// 문단 아래에 쌓는 표.
+        var stackedTables: [PlacedNestedTable] {
+            nestedTables.filter { !$0.isHeldByLine }
+        }
+
         var totalHeight: CGFloat {
-            frame.totalHeight + nestedTables.reduce(CGFloat(0)) {
+            frame.totalHeight + stackedTables.reduce(CGFloat(0)) {
                 $0 + $1.boxHeight
             }
+        }
+
+        /// 저장된 줄이 담은 표가 조판하는 줄에서 비울 높이 — 캡션 자리를 비워야 뒤 글줄이 캡션을 덮지 않는다.
+        static func lineHeights(holding tables: [PlacedNestedTable]) -> [Int: CGFloat] {
+            Dictionary(uniqueKeysWithValues: tables.filter(\.isHeldByLine).map {
+                ($0.controlIndex, $0.boxHeight)
+            })
+        }
+
+        /// 줄에 놓는 표와 캡션의 왼쪽 위. 우리 줄이 저장된 줄보다 많아도 칸 밖으로 나가지 않게 문단 안에
+        /// 둔다. 문단 아래에 쌓는 표는 nil이다.
+        func lineOrigin(of nested: PlacedNestedTable, paragraphRect rect: CGRect) -> CGPoint? {
+            guard nested.isHeldByLine,
+                  case let .table(table)? = paragraph.ctrlHeaderArray?[nested.controlIndex]
+            else { return nil }
+            var origin = rect.origin
+            for line in frame.lines {
+                guard let anchor = line.inlineAnchors
+                    .first(where: { $0.controlIndex == nested.controlIndex })
+                else { continue }
+                origin = HwpObjectAnchorGeometry.inlineAnchorOrigin(
+                    paragraphOrigin: rect.origin, line: line, anchor: anchor
+                )
+                break
+            }
+            origin = HwpObjectAnchorGeometry.inlineObjectOrigin(
+                outerBoxOrigin: origin,
+                margins: HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
+            )
+            origin.y = max(rect.minY, min(origin.y, rect.maxY - nested.boxHeight))
+            return origin
         }
 
         /// 이 문단이 셀의 마지막 콘텐츠일 때 내용 범위 밖으로 빠지는 몫 — 중첩 표가 뒤에
         /// 붙으면 범위가 그 표 바닥에서 끝나므로 0이다.
         var trailingGapIfLast: CGFloat {
-            nestedTables.isEmpty ? trailingGap : 0
+            stackedTables.isEmpty ? trailingGap : 0
         }
     }
 
@@ -123,11 +159,9 @@ extension HwpTableLayout {
             if stacked > 0 {
                 stacked = cursorY - content.trailingGap
             }
-            for nested in content.nestedTables {
+            for nested in content.stackedTables {
                 cursorY += nested.boxHeight
-                let isReservedByLine = nested.treatAsChar
-                    && content.frame.totalHeight >= nested.boxHeight
-                if nested.frame.captionRooms.vertical > 0, !isReservedByLine {
+                if nested.frame.captionRooms.vertical > 0 {
                     stacked = cursorY
                 }
             }
@@ -335,7 +369,7 @@ extension HwpTableLayout {
         let innerX = cellRect.minX + margins.left
         let innerWidth = max(1, cellRect.width - margins.left - margins.right)
         let cellResolver = sizeResolver?.withParagraphWidth(innerWidth)
-        let textBuilder = HwpTextRunBuilder(
+        var textBuilder = HwpTextRunBuilder(
             index: index, fontResolver: fontResolver, sizeResolver: cellResolver,
             attributeCache: attributeCache
         )
@@ -361,6 +395,8 @@ extension HwpTableLayout {
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
+            textBuilder.inlineTableHeights = PlacedCellContent
+                .lineHeights(holding: content.nestedTables)
             paragraphs.append(HwpLaidOutParagraph(
                 attributedString: textBuilder.build(
                     paragraph: content.paragraph, number: content.numbering?.number
@@ -385,13 +421,16 @@ extension HwpTableLayout {
             paragraphContentBottom = cursorY - content.trailingGap
             for nested in content.nestedTables {
                 nestedTables.append(HwpNestedTableFrame(
-                    boxOrigin: CGPoint(x: innerX, y: cursorY),
+                    boxOrigin: content.lineOrigin(of: nested, paragraphRect: rect)
+                        ?? CGPoint(x: innerX, y: cursorY),
                     table: nested.frame,
                     controlInstanceId: nested.instanceId,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
                 ))
-                cursorY += nested.boxHeight
+                if !nested.isHeldByLine {
+                    cursorY += nested.boxHeight
+                }
             }
         }
         return LaidOutCellContents(

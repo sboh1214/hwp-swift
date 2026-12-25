@@ -184,6 +184,87 @@ import XCTest
             expect(listed) == ["보임"]
         }
 
+        /// 미주는 놓일 구역의 폭으로 잰다 — 폭이 좁으면 칸의 글이 늘어 표가 높아지고 캡션이 더 보인다.
+        func testEndnoteCaptionFollowsTheSectionItIsPlacedIn() async throws {
+            var table = try Support.table(
+                caption: Support.caption(.left, paragraphs: [
+                    Support.bookmarked("첫째"), Support.bookmarked("둘째"), Support.bookmarked("숨음"),
+                ], width: 3000),
+                // 좁은 구역에서는 두 줄, 넓은 구역에서는 한 줄이다.
+                cell: [HwpSynthetic.textParagraph(String(repeating: "가", count: 30))]
+            )
+            table.commonCtrlProperty.width = 10000
+            table.commonCtrlProperty.propertyInfo.widthRelativeToRawValue =
+                CoreHwp.HwpCommonCtrlObjectWidthRelativeTo.paragraph.rawValue
+            table.commonCtrlProperty.propertyInfo.widthRelativeTo = .paragraph
+            let noted = try Support.noted(
+                "본문", .endnote, note: [Support.host(HwpSynthetic.placed(table))]
+            )
+            let wide = HwpSynthetic.sectionDef()
+            let narrow = HwpSynthetic.sectionDef(pageWidth: 40000)
+            var wideWithNotes = wide
+            wideWithNotes.endNoteShape.property |= 1 << 8
+            let last = try HwpSynthetic.textParagraph("끝")
+            for (sectionDefs, expected) in [
+                ([wide, narrow], ["첫째", "둘째"]), ([narrow, wide], ["첫째"]),
+                ([wideWithNotes, narrow], ["첫째"]), ([narrow, wideWithNotes, narrow], ["첫째"]),
+            ] {
+                let sections = sectionDefs.enumerated().map { index, sectionDef in
+                    Support.section([index == 0 ? noted : last], sectionDef: sectionDef)
+                }
+                let name = "\(sectionDefs.map(\.pageDef.width))"
+                let listed = try await Support.bookmarks(in: sections)
+                expect(listed).to(equal(expected), description: name)
+                let drawn = try await Support.texts(on: Support.pages(in: sections))
+                    .filter(["첫째", "둘째", "숨음"].contains)
+                expect(drawn).to(equal(expected), description: name)
+            }
+        }
+
+        /// 폭과 간격이 없는 옆 캡션도 표보다 길면 잘린다.
+        func testCaptionWithoutRoomInADeferredNoteIsMeasured() async throws {
+            let caption = try Support.caption(
+                .left, paragraphs: [Support.bookmarked("보임"), Support.bookmarked("숨음")],
+                width: 0, gap: 0
+            )
+            let table = HwpSynthetic.placed(try Support.table(caption: caption))
+            let listed = try await Support.bookmarks([
+                Support.noted("본문", .endnote, note: [Support.host(table)]),
+            ])
+            expect(listed) == ["보임"]
+        }
+
+        /// 흐름이 더 내려가지 않는 깊이의 캡션에서는 글상자가 그려지지 않는다.
+        func testTextboxInACaptionBelowTheFlowDepthIsNotListed() async throws {
+            func nested(_ depth: Int) throws -> CoreHwp.HwpParagraph {
+                var textbox = try HwpSynthetic.inlineTextboxObject(
+                    width: 2000, height: 1000, text: "글상자"
+                )
+                textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [
+                    try Support.bookmarked("글상자 속"),
+                ]
+                var host = Support.host(HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.bottom, paragraphs: [
+                        Support.bookmarked("캡션", .genShapeObject(textbox)),
+                    ])
+                ), treatAsChar: false))
+                for _ in 0 ..< depth {
+                    host = Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: nil, cell: [host]), treatAsChar: false
+                    ))
+                }
+                return host
+            }
+            for depth in 0 ... 3 {
+                let host = try nested(depth)
+                let drawn = try await Support.texts(on: Support.pages([host])).contains("글상자 속")
+                expect(drawn).to(equal(depth < 3), description: "\(depth)")
+                let listed = try await Support.bookmarks([host])
+                expect(listed.contains("글상자 속")).to(equal(drawn), description: "\(depth)")
+                expect(listed).to(contain("캡션"), description: "\(depth)")
+            }
+        }
+
         /// 글보다 먼저 놓인 표가 쪽을 채워 글이 다음 쪽으로 간 문단에서 이어 조판해도 목록이 같다.
         func testVisiblePartSurvivesACheckpoint() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
@@ -212,6 +293,43 @@ import XCTest
                 isFinished = advance.end == .finished
             }
             expect(listed) == ["보임"]
+        }
+
+        /// 중간 상태는 여러 조판기가 나눠 쓰므로 조판기가 고쳐 쓰는 기록을 담지 않는다.
+        func testCheckpointHoldsNoCaptionLog() async throws {
+            func holdsLog(_ value: Any) -> Bool {
+                value is HwpSideCaptionLog
+                    || Mirror(reflecting: value).children.contains { holdsLog($0.value) }
+            }
+            let table = Support.host(HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.left, paragraphs: lines(3))
+            )))
+            let split = try HwpSynthetic.columnCacheParagraph("이어지는 각주", segments: [
+                .init(textIndex: 0, location: 1000, height: 900, width: 40000),
+                .init(textIndex: 4, location: 0, height: 900, width: 40000),
+            ])
+            let paginator = HwpPaginator(
+                sections: [Support.section(try [
+                    Support.noted("미주", .endnote, note: [table]),
+                    Support.noted("앞", note: [split]), Support.noted("뒤", note: [table]),
+                    host(rows: 60, lines(70)), HwpSynthetic.textParagraph("끝"),
+                ])],
+                index: HwpIndex(from: CoreHwp.HwpFile()),
+                fontResolver: .testDeterministic, imageStore: HwpImageStore(),
+                shared: HwpPaginatorSharedInput(absoluteCacheMode: true)
+            )
+            var states: [HwpPaginatorState] = []
+            var isFinished = false
+            while !isFinished {
+                let advance = try await paginator.advancePage(stop: HwpLayoutStopToken())
+                states += advance.checkpoints.map(\.state)
+                isFinished = advance.end == .finished
+            }
+            expect(states.contains { !$0.notes.pendingEndnotes.isEmpty }) == true
+            expect(states.contains { !$0.notes.pendingFootnotes.isEmpty }) == true
+            for state in states {
+                expect(holdsLog(state)) == false
+            }
         }
     }
 #endif

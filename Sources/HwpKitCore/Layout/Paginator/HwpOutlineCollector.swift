@@ -32,7 +32,7 @@ struct HwpOutlineCollector {
         let containerDraws: Bool
         /// 그 수집기가 건너뛴 것을 **흐름 경로가 받는가**. 각주는 아니다 —
         /// `.footnote` 케이스가 `appendNestedControlBlocks`를 부르지 않는다.
-        let hasFlowFallback: Bool
+        var hasFlowFallback: Bool
         /// 이 자리의 각주가 쪽에 실리는가. 표 캡션 속 각주만 아니다.
         var drawsNotes = true
 
@@ -337,8 +337,12 @@ private extension HwpOutlineCollector {
             // 표 셀·각주 안 개체는 `HwpParagraphObjectCollector`가 전 컴포넌트를
             // 그린다 — 그 문맥을 자식에게 알려야 순회 범위가 렌더와 같아진다.
             let nestedContext = Self.childContext(of: ctrl, in: context)
+            // 흐름은 컨테이너와 표를 가리지 않고 한 카운터로 내려간다 (`appendNestedControlBlocks`).
+            let flowReachesChildren = depth + tableDepth < Self.maximumContainerDepth
             for child in childParagraphs(ctrl, context, scope?.container(controlIndex: index)) {
                 guard let nestedCtrls = child.paragraph.ctrlHeaderArray else { continue }
+                var context = child.context ?? nestedContext
+                context.hasFlowFallback = context.hasFlowFallback && flowReachesChildren
                 // 표는 **컨테이너 카운터를 올리지 않는다**. 셀 안 개체는 흐름
                 // 방출(`appendNestedControlBlocks`)이 아니라 `HwpTableLayout`이
                 // 셀 콘텐츠로 그리므로 그 한도의 적용 대상이 아니다 — 함께
@@ -350,7 +354,7 @@ private extension HwpOutlineCollector {
                     page: page,
                     depth: isTable ? depth : depth + 1,
                     tableDepth: isTable ? tableDepth + 1 : tableDepth,
-                    context: child.context ?? nestedContext,
+                    context: context,
                     scope: child.scope,
                     rendersText: child.rendersText,
                     hiddenControls: child.hiddenControls,

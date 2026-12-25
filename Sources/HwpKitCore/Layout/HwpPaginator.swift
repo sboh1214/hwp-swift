@@ -3206,13 +3206,39 @@ private extension HwpPaginator {
             _ = footnoteCoordinator.measuredFootnoteHeight(
                 of: child.paragraph,
                 number: 1,
-                environment: noteEnvironment.withFootnoteShape(
-                    isEndnote ? currentSectionDef?.endNoteShape : currentSectionDef?.footNoteShape
-                ),
+                environment: isEndnote ? endnoteEnvironment : noteEnvironment,
                 numbering: scope,
                 noteCarriesObjects: true
             )
         }
+    }
+
+    /// 지금 모으는 미주가 놓일 구역의 환경 — 미주를 구역 끝에 두는 첫 구역이나 문서의 마지막 구역이다
+    /// (`flushPageBeforeProcessing`·`finishPagination`). 구역 정의는 편집되지 않으므로 뒤를 내다봐도
+    /// 앞 문단의 중간 상태가 뒤 문단의 편집에 달리지 않는다.
+    private var endnoteEnvironment: HwpFootnoteCoordinator.Environment {
+        let environment = noteEnvironment.withFootnoteShape(currentSectionDef?.endNoteShape)
+        guard currentSectionDef?.endNoteShape.placesEndnoteAtSectionEnd != true else {
+            return environment
+        }
+        let following = sections.dropFirst(nextSectionIndex + 1).lazy
+            .compactMap { $0.paragraph.first.flatMap(Self.sectionDef(in:)) }
+        guard let destination = following.first(where: \.endNoteShape.placesEndnoteAtSectionEnd)
+            ?? following.reversed().first
+        else { return environment }
+        let geometry = HwpPageGeometry.compute(
+            pageDef: destination.pageDef, sectionDef: destination
+        )
+        let content = geometry.contentFrame.size
+        return HwpFootnoteCoordinator.Environment(
+            contentWidth: content.width,
+            footnoteShape: destination.endNoteShape,
+            sizeResolver: HwpObjectSizeResolver(
+                paperSize: geometry.pageSize, contentSize: content,
+                columnWidth: content.width, paragraphWidth: content.width
+            ),
+            continuesAtCacheBreaks: environment.continuesAtCacheBreaks
+        )
     }
 
     /// 문단이나 그 안의 표에, 보일 몫을 아직 재지 않은 옆 캡션이 있는가.
@@ -3222,9 +3248,7 @@ private extension HwpPaginator {
         (paragraph.ctrlHeaderArray ?? []).enumerated().contains { controlIndex, control in
             guard case let .table(table) = control else { return false }
             let container = scope.container(controlIndex: controlIndex)
-            if HwpTableLayout.sideCaptionRooms(of: table).horizontal > 0,
-               container.visibleSideCaption == nil
-            {
+            if HwpTableLayout.hasSideCaption(table), container.visibleSideCaption == nil {
                 return true
             }
             let cells = container.tableCells(of: table)
@@ -4452,11 +4476,9 @@ private extension HwpPaginator {
         let cellNumbering = table.flatMap { table in numbering?.tableCells(of: table) }
         // 한글은 옆 캡션이 있는 표를 나누지 않고 다음 쪽으로 넘긴다. 빈 단에도 안 들어가는 표는
         // 내용을 잃지 않게 나눈다.
-        if pageBreakMode == .none || caption.rooms.horizontal > 0 && wholeTableHeight(of: frame)
-            + margins.total
-            + wholeTableNotes(of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering)
-            <= currentColumnFrame.height
-        {
+        if pageBreakMode == .none || caption.isBesideTable && makesRoomForWholeTable(
+            frame, margins: margins, cellsByRow: cellsByRow, cellNumbering: cellNumbering
+        ) {
             return appendWholeTable(
                 frame, table: table, instanceId: instanceId, margins: margins,
                 cellsByRow: cellsByRow, numbering: numbering, anchor: anchor
@@ -4646,6 +4668,32 @@ private extension HwpPaginator {
             remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
             numbering: cellNumbering
         )
+    }
+
+    /// 표를 통째로 놓을 자리를 낸다 — 남은 자리에 안 들어가면 단이나 쪽을 넘긴다. 빈 단에도 안 들어가면
+    /// 거짓이다. 셀 각주가 쓸 자리는 쪽마다 달라 (쪽의 첫 각주에는 구분선이 붙는다) 넘긴 쪽에서 다시
+    /// 잰다. 빈 단에서 모자란 것이 여백뿐이면 `appendWholeTable`이 여백을 버린다.
+    private func makesRoomForWholeTable(
+        _ frame: HwpTableFrame,
+        margins: TableFlowMargins,
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+        cellNumbering: HwpNumberingScope.TableCells?
+    ) -> Bool {
+        let height = wholeTableHeight(of: frame)
+        func neededHeight() -> CGFloat {
+            height + wholeTableNotes(
+                of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering
+            )
+        }
+        if contentHeightUsed > 0 {
+            let needed = neededHeight()
+            if contentHeightUsed + needed + margins.total <= effectiveContentHeight {
+                return true
+            }
+            guard needed <= currentColumnFrame.height else { return false }
+            advanceColumn()
+        }
+        return neededHeight() <= effectiveContentHeight
     }
 
     /// 쪽 경계 나눔이 없는 표(표 76 bits 0-1 == 0)를 통째로 놓는다 — 남은 공간에 여백까지

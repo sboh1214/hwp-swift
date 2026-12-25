@@ -102,6 +102,20 @@ extension HwpParagraphLayout {
         }
     }
 
+    /// 컨트롤을 실은 저장된 줄이 줄 간격까지 더해 `height`를 담는가. 높이를 줄 캐시로 재지 않는 문단은
+    /// 거짓이다.
+    static func savedLine(
+        of paragraph: CoreHwp.HwpParagraph, holds controlIndex: Int, height: CGFloat
+    ) -> Bool {
+        let segments = paragraph.paraLineSeg.paraLineSegInternalArray
+        guard cachedLineExtent(paragraph) != nil,
+              let host = controlHostSegments(of: paragraph)?[controlIndex]
+              ?? (segments.count == 1 ? 0 : nil)
+        else { return false }
+        let advance = Int(segments[host].lineHeight) + max(0, Int(segments[host].lineSpacing))
+        return HwpUnits.points(fromHwpUnit: Int32(clamping: advance)) >= height
+    }
+
     /// 문단의 줄 캐시가 글자처럼 취급 표보다 낡았는가 (#214 리뷰) — 한글이 저장한 캐시에서 표를
     /// 실은 줄의 높이(`vertsize`)는 그 표의 바깥 상자(표 + 위·아래 바깥 여백) 이상이다. 그보다
     /// 낮으면 저작 뒤 셀 내용이 표를 키운 문서라, 줄 예약이 그려지는 높이인 지금(#214) 표 줄이

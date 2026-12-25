@@ -84,6 +84,13 @@ public struct HwpHitTester {
             if tableBorderPaints(block, at: point) {
                 return .final(ownHit(for: block, index: index, at: point))
             }
+            // 바탕이 없는 글상자(표 캡션)는 프레임 안팎 모두 칠한 자리만 갖는다 — 캡션 폭보다 넓은
+            // 그림이 표 밖의 본문을 덮을 수 있다.
+            if case let .textbox(textbox) = block.payload, !textbox.paintsBackground,
+               case .occluded = containerLayerHit(block: block, point: point)
+            {
+                return .final(ownHit(for: block, index: index, at: point))
+            }
             // 프레임 밖이라도 **이 블록의 글자가 칠해진 자리**면 링크가 없어도 이 블록이
             // claim한다 (R53의 텍스트 축, #200 리뷰 2차): slight-overflow·글자 위치로
             // 프레임 밖에 그려진 전경 글자 위의 탭이 그냥 내려가면 그 밑에 숨은 뒤

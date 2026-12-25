@@ -35,6 +35,10 @@ struct HwpTableSegmentCaption {
         )
     }
 
+    var isBesideTable: Bool {
+        direction == .left || direction == .right
+    }
+
     /// 다음 조각에서 비워 볼 높이. 어느 조각이 마지막일지는 행을 채운 뒤에야 알 수 있어 아래 캡션 자리는
     /// 조각마다 비운다. 그 조각의 첫 덩어리와 함께 안 들어가면 `HwpPaginator.releaseCaptionRoom`이 거둔다.
     var segmentRoom: CGFloat {

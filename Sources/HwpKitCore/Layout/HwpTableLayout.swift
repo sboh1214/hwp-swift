@@ -176,8 +176,9 @@ extension HwpTableLayout {
         let instanceId: UInt32
         let controlIndex: Int
         let paragraphId: UInt32
-        let treatAsChar: Bool
         let frame: HwpTableFrame
+        /// 저장된 줄이 표와 캡션을 함께 담는가. 담으면 그 줄에 놓고, 아니면 문단 아래에 쌓는다.
+        let isHeldByLine: Bool
 
         /// 표와 위·아래 캡션 자리의 높이.
         var boxHeight: CGFloat {
@@ -419,6 +420,9 @@ extension HwpTableLayout {
             let numbering = context.numbering?.paragraph(
                 cellIndex: cellIndex, paragraphIndex: paragraphIndex
             )
+            let nestedTables = nestedTableFrames(
+                in: paragraph, innerWidth: innerWidth, context: context, numbering: numbering
+            )
             // 문단 위 간격 절반: CT는 프레임 첫 문단에 paragraphSpacingBefore를
             // 적용하지 않으므로 (셀은 문단별 개별 조판) 항상 직접 더한다.
             // 렌더 배치에서 같은 값만큼 문단 상단을 내린다 (noori 부제 실물)
@@ -427,7 +431,8 @@ extension HwpTableLayout {
                 width: innerWidth,
                 options: .init(
                     preferCachedHeight: true, addHalfSpacingBefore: true,
-                    number: numbering?.number
+                    number: numbering?.number,
+                    inlineTableHeights: PlacedCellContent.lineHeights(holding: nestedTables)
                 )
             )
             contents.append(PlacedCellContent(
@@ -436,12 +441,7 @@ extension HwpTableLayout {
                 numbering: numbering,
                 cachedLineExtent: measured.cachedLineExtent,
                 trailingGap: measured.trailingGap,
-                nestedTables: nestedTableFrames(
-                    in: paragraph,
-                    innerWidth: innerWidth,
-                    context: context,
-                    numbering: numbering
-                )
+                nestedTables: nestedTables
             ))
         }
         return contents
@@ -469,8 +469,13 @@ extension HwpTableLayout {
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
-                treatAsChar: nested.commonCtrlProperty.propertyInfo.treatAsChar,
-                frame: frame
+                frame: frame,
+                isHeldByLine: nested.commonCtrlProperty.propertyInfo.treatAsChar
+                    && frame.caption != nil
+                    && HwpParagraphLayout.savedLine(
+                        of: paragraph, holds: controlIndex,
+                        height: frame.boxSize(tableHeight: frame.outerFrame.height).height
+                    )
             )
         }
     }
