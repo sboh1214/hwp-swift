@@ -164,6 +164,48 @@ import XCTest
             }
         }
 
+        /// 빈 문단만 있는 행도 한 줄의 높이가 있다 — 캡션이 남긴 1~2pt씩 쪽을 넘겨 가며 나누지 않는다.
+        func testBlankRowIsNotCutIntoSlivers() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let lines = try (0 ..< Int(content.height / 16) - 4).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }
+            let height = try await Support.single([Support.host(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.bottom, paragraphs: lines, gap: 0)),
+                treatAsChar: false
+            ))]).caption.frame.height
+            let gap = CoreHwp.HWPUNIT16((content.height - height - 1.5) * 100)
+            var table = HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.bottom, paragraphs: lines, gap: gap),
+                cell: [HwpSynthetic.textParagraph("")]
+            ), treatAsChar: false)
+            table.cellArray[0].header.cellProperty?.height = 10000
+            let pages = try await Support.pages([Support.host(table)]).map(Support.placed)
+            expect(pages.filter { !$0.isEmpty }.map { $0.map(\.kind) }) == [[.table], [.textbox]]
+        }
+
+        /// 따로 놓을 캡션의 자리는 이어지는 조각의 제목 행을 밀어내지 않는다.
+        func testCaptionPlacedAloneKeepsTheRepeatedHeader() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let long = try (0 ... Int(content.height / 16)).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: Array(repeating: 2000, count: 60),
+                property: 2 | 1 << 2, headerRowCount: 1,
+                cellParagraphs: try (0 ..< 60).map {
+                    [[try HwpSynthetic.textParagraph($0 == 0 ? "제목" : "칸 \($0)")]]
+                }
+            ), treatAsChar: false)
+            table.caption = Support.caption(.bottom, paragraphs: long)
+            let tables = try await Support.pages([Support.host(table)]).flatMap(Support.placed)
+                .filter { $0.kind == .table }
+            expect(tables.count) >= 2
+            for table in tables {
+                expect(table.text).to(beginWith("제목"))
+            }
+        }
+
         /// 캡션과 한 줄이 한 쪽에 함께 안 들어가면 캡션만 따로 놓고, 행은 쪽 안에 남는다.
         func testCaptionThatLeavesNoRoomIsPlacedAlone() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

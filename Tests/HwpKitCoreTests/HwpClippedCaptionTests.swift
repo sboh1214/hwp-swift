@@ -237,6 +237,58 @@ import XCTest
             expect(above) == ["보임", "숨음"]
         }
 
+        /// 한 문단 안에서도 가려진 줄의 책갈피만 뺀다.
+        func testBookmarkOnAHiddenLineOfAVisibleParagraphIsNotListed() async throws {
+            let mark = CoreHwp.HwpChar(type: .extended, value: 22)
+            var paragraph = try HwpSynthetic.textParagraph(String(repeating: "긴 캡션 ", count: 20))
+            paragraph.paraText?.charArray.insert(mark, at: 0)
+            paragraph.paraText?.charArray.append(mark)
+            paragraph.ctrlHeaderArray = [
+                HwpSynthetic.bookmarkControl("앞"), HwpSynthetic.bookmarkControl("끝"),
+            ]
+            for (direction, expected) in [
+                (Support.Direction.left, ["앞"]), (.right, ["앞"]), (.top, ["앞", "끝"]),
+            ] {
+                let listed = try await bookmarks([host([paragraph], direction: direction)])
+                expect(listed).to(equal(expected), description: "\(direction)")
+            }
+        }
+
+        /// 칸 안의 표는 그 칸의 폭으로 조판된 높이가 보이는 문단을 정한다.
+        func testNestedCaptionFollowsTheHeightDrawnInItsCell() async throws {
+            var inner = try Support.table(
+                caption: Support.caption(.left, paragraphs: [
+                    bookmarked("첫째"), bookmarked("둘째"), bookmarked("숨음"),
+                ], width: 3000),
+                // 칸의 폭에서는 두 줄, 단의 폭에서는 한 줄이다.
+                cell: [HwpSynthetic.textParagraph(String(repeating: "가", count: 30))]
+            )
+            inner.commonCtrlProperty.width = 10000
+            inner.commonCtrlProperty.propertyInfo.widthRelativeToRawValue =
+                CoreHwp.HwpCommonCtrlObjectWidthRelativeTo.paragraph.rawValue
+            inner.commonCtrlProperty.propertyInfo.widthRelativeTo = .paragraph
+            let outer = try Support.table(
+                caption: nil,
+                cell: [Support.host(HwpSynthetic.placed(inner, treatAsChar: false))]
+            )
+            let listed = try await bookmarks([
+                Support.host(HwpSynthetic.placed(outer, treatAsChar: false)),
+            ])
+            expect(listed) == ["첫째", "둘째"]
+        }
+
+        /// 조판하지 못한 표의 캡션은 그려지지 않는다.
+        func testCaptionOfARejectedTableIsNotListed() async throws {
+            var table = try Support.table(
+                caption: Support.caption(.top, paragraphs: [bookmarked("캡션")])
+            )
+            table.tableProperty.columnCount = 0
+            let listed = try await bookmarks([
+                Support.host(HwpSynthetic.placed(table, treatAsChar: false)),
+            ])
+            expect(listed).to(beEmpty())
+        }
+
         /// 캡션 속 표는 흐름이 그리므로 목록에 들고, 캡션 속 각주는 어디에도 안 그려져 들지 않는다.
         func testOnlyDrawnContentOfACaptionIsListed() async throws {
             let note = try XCTUnwrap(HwpSynthetic.noteControl(

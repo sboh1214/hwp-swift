@@ -541,12 +541,13 @@ extension HwpTableSplitter {
     private static let maxAlignmentPasses = 32
 
     /// 첫 행을 나눠 실을 수 있는 가장 낮은 자리 — 칸마다 첫 줄 가운데 가장 높은 줄. 이보다 낮은
-    /// 자리에서는 글이 하나도 실리지 않아 빈 조각만 이어진다.
+    /// 자리에서는 글이 하나도 실리지 않아 빈 조각만 이어진다. 빈 문단은 줄 프레임이 없어 문단의
+    /// 높이가 그 줄이다.
     static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         guard let row = rows.first else { return 1 }
         let line = row.cells
-            .compactMap { $0.paragraphs.first.flatMap { lineAdvances(of: $0).first } }
-            .max() ?? 1
+            .compactMap { $0.paragraphs.first.map { lineAdvances(of: $0).first ?? $0.rect.height } }
+            .max() ?? row.rowFrame.height
         return max(1, min(line, row.rowFrame.height))
     }
 
@@ -568,10 +569,10 @@ extension HwpTableSplitter {
                 return (paragraph.rect, lineAdvances(of: paragraph))
             }
         }
-        // 위·아래 캡션이 있는 안쪽 표는 끊지 않는다 — 한글처럼 캡션과 표를 함께 아래 조각으로
-        // 보낸다. 조각 맨 위에 있으면 더 보낼 곳이 없다.
+        // 캡션이 있는 안쪽 표는 끊지 않는다 — 한글처럼 캡션과 표를 함께 아래 조각으로 보낸다.
+        // 조각 맨 위에 있으면 더 보낼 곳이 없다.
         let captionedBoxes = row.cells.flatMap(\.nestedTables)
-            .filter { $0.table.captionRooms.vertical > 0 }
+            .filter { $0.table.caption != nil }
             .map(\.boxRect)
             .filter { $0.minY > row.rowFrame.minY + 1 }
         var passes = 0

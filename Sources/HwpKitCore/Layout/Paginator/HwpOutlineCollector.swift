@@ -69,6 +69,8 @@ struct HwpOutlineCollector {
         /// 자식 컨트롤만 따라 내려간다 — 흐름 개체의 둘째 이후 컴포넌트가 그렇다
         /// (텍스트는 안 그려지는데 그 안 중첩 표·글상자는 방출된다).
         let rendersText: Bool
+        /// 가려진 줄에 놓인 컨트롤 서수 (표보다 긴 옆 캡션).
+        var hiddenControls: Set<Int> = []
         /// 부모 컨트롤의 종류만으로 정해지지 않는 문맥 (표 캡션). 없으면 `childContext(of:in:)`다.
         var context: RenderContext?
     }
@@ -297,12 +299,13 @@ private extension HwpOutlineCollector {
         tableDepth: Int,
         context: RenderContext,
         rendersText: Bool,
+        hiddenControls: Set<Int> = [],
         childParagraphs: ChildParagraphs
     ) {
-        for ctrl in ctrls {
+        for (index, ctrl) in ctrls.enumerated() {
             // 텍스트가 안 그려지는 문단의 앵커는 누를 자리가 없다 — 그래도 자식
             // 컨트롤 순회는 이어 간다 (그쪽은 따로 방출될 수 있다).
-            if rendersText, case let .bookmark(control) = ctrl {
+            if rendersText, !hiddenControls.contains(index), case let .bookmark(control) = ctrl {
                 appendBookmark(control, page: page)
             }
             guard !Self.isPageChrome(ctrl) else { continue }
@@ -341,6 +344,7 @@ private extension HwpOutlineCollector {
                     tableDepth: isTable ? tableDepth + 1 : tableDepth,
                     context: child.context ?? nestedContext,
                     rendersText: child.rendersText,
+                    hiddenControls: child.hiddenControls,
                     childParagraphs: childParagraphs
                 )
             }

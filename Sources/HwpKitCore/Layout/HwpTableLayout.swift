@@ -341,7 +341,8 @@ extension HwpTableLayout {
                 context: context
             ),
             cachedCellHeight: Self.cachedLineBoxHeight(of: contents).map {
-                max($0, Self.captionedTableBottom(of: contents)) + margins.top + margins.bottom
+                Self.heightHoldingCaptionedTables(in: contents, lines: $0)
+                    + margins.top + margins.bottom
             },
             cell: cell,
             contents: contents

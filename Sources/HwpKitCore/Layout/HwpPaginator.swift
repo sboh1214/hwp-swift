@@ -88,9 +88,8 @@ public actor HwpPaginator {
     /// 탐색 목록이 그려지지 않은 행의 앵커를 내지 않게 하는 입력이다.
     /// id로 버킷만 좁히고 표 값으로 확정하는 근거는 `truncatedRowLimit(of:)`.
     private var truncatedTableRowLimits: [UInt32: [(table: CoreHwp.HwpTable, rowLimit: Int)]] = [:]
-    /// 이 문단에서 놓은 표의 옆 캡션 — 표나 첫 조각의 그려진 높이가 보이는 문단 수를 정한다. 문단의
-    /// 탐색 목록을 모을 때만 쓴다 (문단마다 리셋).
-    private var placedSideCaptions: [(table: CoreHwp.HwpTable, drawnParagraphCount: Int)] = []
+    /// 옆 캡션에서 보인 몫 — 탐색 목록이 가려진 책갈피를 뺀다.
+    private let sideCaptions = HwpSideCaptionLog()
     /// 캡션 안의 컨트롤을 흐름에 놓는 중인가 — 캡션 속 각주는 안에 든 표의 칸까지 싣지 않는다.
     private var isInsideCaption = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
@@ -884,7 +883,6 @@ private extension HwpPaginator {
         // 유지된다 (PR 리뷰: 제목 문단의 표가 1쪽부터인데 목록이 글줄의 3쪽을 가리켰다).
         if !isRetryingParagraphWithPlacedTables {
             currentParagraphFirstPlacedPage = nil
-            placedSideCaptions = []
         }
         // 번호/개요 문단 머리의 진단 페이지는 문단이 시작하는 첫 페이지다 —
         // placeParagraphText가 다중 페이지 문단의 앞 조각 페이지를 먼저
@@ -992,7 +990,8 @@ private extension HwpPaginator {
             numbering: paragraphNumbering,
             path: HwpParagraphPath(
                 sectionIndex: nextSectionIndex, paragraphIndex: nextParagraphIndex
-            )
+            ),
+            sideCaptions: sideCaptions
         )
     }
 
@@ -3192,43 +3191,26 @@ private extension HwpPaginator {
             .flatMap(\.paragraphArray)
             .map { HwpOutlineCollector.ChildParagraph(paragraph: $0, rendersText: true) }
         guard let caption = table.caption else { return cells }
-        let drawnCount = drawnCaptionParagraphCount(of: caption, table: table, rowLimit: rowLimit)
+        let visible = visiblePart(of: caption, table: table, rowLimit: rowLimit)
         return cells + caption.paragraphArray.enumerated().map { index, paragraph in
             HwpOutlineCollector.ChildParagraph(
-                paragraph: paragraph, rendersText: index < drawnCount,
+                paragraph: paragraph, rendersText: index < visible.paragraphCount,
+                hiddenControls: index == visible.paragraphCount - 1 ? visible.hiddenControls : [],
                 context: context.tableCaption
             )
         }
     }
 
-    /// 캡션에서 글이 그려지는 앞쪽 문단의 수. 행이 잘린 표는 마지막 조각이 나오지 않아 아래 캡션이
-    /// 없고, 옆 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
-    private func drawnCaptionParagraphCount(
+    /// 캡션에서 보이는 몫. 조판하지 못한 표의 캡션과 행이 잘린 표의 아래 캡션은 그려지지 않고, 옆
+    /// 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
+    private func visiblePart(
         of caption: CoreHwp.HwpCaption, table: CoreHwp.HwpTable, rowLimit: Int?
-    ) -> Int {
-        let count = caption.paragraphArray.count
-        switch caption.header.captionProperty.direction {
-        case .top:
-            return count
-        case .bottom:
-            return rowLimit == nil ? count : 0
-        case .left, .right:
-            // 첫 문단은 언제나 보인다. 나머지에 앵커가 없으면 다시 조판해 볼 것도 없다.
-            guard caption.paragraphArray.dropFirst().contains(where: { paragraph in
-                (paragraph.ctrlHeaderArray ?? []).contains {
-                    if case .bookmark = $0 { true } else { false }
-                }
-            }) else { return count }
-            if let placed = placedSideCaptions.first(where: { $0.table == table }) {
-                return placed.drawnParagraphCount
-            }
-            // 셀과 각주 안의 표는 놓은 기록이 없다.
-            guard case let .success(frame) = tableLayout.layout(
-                table: table, availableWidth: currentColumnFrame.width, index: index,
-                sizeResolver: objectSizeResolver
-            ) else { return count }
-            return frame.caption?.textbox.paragraphs.count ?? count
-        }
+    ) -> HwpSideCaptionLog.Visible {
+        let isDrawn = HwpTableLayout.grid(of: table) != nil
+            && (caption.header.captionProperty.direction != .bottom || rowLimit == nil)
+        guard isDrawn else { return .init(paragraphCount: 0, hiddenControls: []) }
+        return sideCaptions[caption]
+            ?? .init(paragraphCount: caption.paragraphArray.count, hiddenControls: [])
     }
 
     /// 이 컨트롤의 **전 컴포넌트가** 그려지는가.
@@ -4158,8 +4140,8 @@ private extension HwpPaginator {
     private func recordSideCaption(
         _ caption: HwpTableCaptionFrame?, of table: CoreHwp.HwpTable?
     ) {
-        guard let table, let caption, caption.rooms.horizontal > 0 else { return }
-        placedSideCaptions.append((table, caption.textbox.paragraphs.count))
+        guard let caption, let model = table?.caption else { return }
+        sideCaptions.record(caption, of: model)
     }
 
     private func captionBlock(
@@ -4409,7 +4391,7 @@ private extension HwpPaginator {
         }
 
         let (repeatedRows, repeatedHeight) = repeatedHeaderRows(
-            of: frame, headerRowCount: headerRowCount, margins: margins
+            of: frame, count: headerRowCount, reserved: margins.total + caption.continuedRoom
         )
 
         // 커서로 소비한다 — removeFirst의 배열 앞 반복 시프트(O(n²))를 피한다 (#5).
@@ -4686,19 +4668,19 @@ private extension HwpPaginator {
     }
 
     /// 이어지는 세그먼트마다 반복할 제목 행과 그 높이 (표 76 bit 2). 표 전체가 제목이면
-    /// 반복하지 않는다. 반복 제목이 **빈 단**(바깥 여백을 뺀)보다 크거나 같으면 continuation에
-    /// 본문 행 공간이 남지 않아 splitter가 0-높이 조각을 유지하며 제목만 반복해 페이지가
-    /// 폭주한다 — 반복을 끈다 (#13). 실제 제목(몇 줄)은 페이지보다 훨씬 작아 불변. 용량은
+    /// 반복하지 않는다. 반복 제목이 **빈 단**(바깥 여백과 캡션 자리 `reserved`를 뺀)보다 크거나
+    /// 같으면 continuation에 본문 행 공간이 남지 않아 splitter가 0-높이 조각을 유지하며 제목만
+    /// 반복해 페이지가 폭주한다 — 반복을 끈다 (#13). 실제 제목(몇 줄)은 페이지보다 훨씬 작아 불변. 용량은
     /// 이 쪽의 각주 예약을 뺀 `effectiveContentHeight`가 **아니다** — 앞 문단의 큰 각주가
     /// 남은 쪽에서 표가 시작하면 첫 조각이 바로 넘어가는데도 표 전체의 반복이 꺼져 뒤 쪽의
     /// 제목이 사라진다 (PR 리뷰). 이월한 쪽의 예약은 조각 루프가 조각마다 다시 잰다.
     private func repeatedHeaderRows(
         of frame: HwpTableFrame,
-        headerRowCount: Int,
-        margins: TableFlowMargins
+        count: Int,
+        reserved: CGFloat
     ) -> (rows: [HwpTableRowFrame], height: CGFloat) {
-        let candidateRows = headerRowCount > 0 && headerRowCount < frame.rows.count
-            ? Array(frame.rows.prefix(headerRowCount))
+        let candidateRows = count > 0 && count < frame.rows.count
+            ? Array(frame.rows.prefix(count))
             : []
         guard let firstRow = candidateRows.first else { return ([], 0) }
         let candidateHeight = candidateRows.reduce(CGFloat(0)) { partial, row in
@@ -4710,7 +4692,6 @@ private extension HwpPaginator {
             }
             return max(partial, rowExtent)
         } - firstRow.rowFrame.minY
-        let reserved = margins.total + frame.captionRooms.bottom
         guard candidateHeight + reserved < currentColumnFrame.height else { return ([], 0) }
         return (candidateRows, candidateHeight)
     }

@@ -97,8 +97,8 @@ extension HwpTableLayout {
     /// 같은 산술이어야 하한이 그려진 글자를 실제로 담기 때문이다 (첫 문단의 문단
     /// 위 간격, 누적이 깨진 캐시 — 헌법주석 s22/p201/c16의 셋째 문단이 0으로
     /// 되돌아간다). 중첩 표는 세지 않는다 — 저작 높이가 담는 몫이다 (캡션이 있는 표만
-    /// `captionedTableBottom`이 따로 본다). 어느
-    /// 문단이든 캐시가 없으면 nil — 그 셀은 CT 측정(`contentHeight`)이 맡는다.
+    /// `heightHoldingCaptionedTables`가 따로 본다). 어느 문단이든
+    /// 캐시가 없으면 nil — 그 셀은 CT 측정(`contentHeight`)이 맡는다.
     static func cachedLineBoxHeight(of contents: [PlacedCellContent]) -> CGFloat? {
         guard let last = contents.last, last.cachedLineExtent != nil,
               contents.allSatisfy({ $0.cachedLineExtent != nil })
@@ -106,25 +106,37 @@ extension HwpTableLayout {
         return max(0, contents.reduce(CGFloat(0)) { $0 + $1.frame.totalHeight } - last.trailingGap)
     }
 
-    /// 위·아래 캡션이 있는 중첩 표 가운데 마지막 것의 아래 (pt, 여백 제외). 없으면 0. 줄 캐시를 믿는
-    /// 셀도 이 높이는 지킨다 — 한글은 자리 차지 표가 든 셀의 저작 높이를 여백 합(282)으로만 적기도
-    /// 해, 믿으면 캡션과 표가 다음 행을 덮는다. 글자처럼 취급 표의 자리를 이미 담은 줄은 다시 세지
-    /// 않는다(실제 저장본에서 쪽이 늘었다).
-    static func captionedTableBottom(of contents: [PlacedCellContent]) -> CGFloat {
-        var bottom: CGFloat = 0
+    /// 줄 캐시를 믿는 셀의 내용 높이 (pt, 여백 제외) — 줄(`lines`)에 위·아래 캡션이 있는 중첩 표의
+    /// 자리를 더한다. 한글은 자리 차지 표가 든 셀의 저작 높이를 여백 합(282)으로만 적기도 해, 저작
+    /// 높이를 믿으면 캡션과 표가 다음 행을 덮는다.
+    ///
+    /// 한글이 이미 담아 둔 자리는 다시 세지 않는다 — 세면 실제 저장본의 쪽이 는다. 글자처럼 취급
+    /// 표는 줄 높이에, 자리 차지 표는 줄 **위치**에 담긴다. 마지막 줄이 줄 높이의 합보다 아래에서
+    /// 끝나면 그 자리가 곧 셀의 끝이다 (배치는 표를 문단 아래에 쌓아 한 줄쯤 더 내려간다).
+    static func heightHoldingCaptionedTables(
+        in contents: [PlacedCellContent], lines: CGFloat
+    ) -> CGFloat {
+        var stacked: CGFloat = 0
         var cursorY: CGFloat = 0
         for content in contents {
             cursorY += content.frame.totalHeight
+            if stacked > 0 {
+                stacked = cursorY - content.trailingGap
+            }
             for nested in content.nestedTables {
                 cursorY += nested.boxHeight
                 let isReservedByLine = nested.treatAsChar
                     && content.frame.totalHeight >= nested.boxHeight
                 if nested.frame.captionRooms.vertical > 0, !isReservedByLine {
-                    bottom = cursorY
+                    stacked = cursorY
                 }
             }
         }
-        return bottom
+        guard stacked > lines else { return lines }
+        let stored = contents.last?.cachedLineExtent.map {
+            HwpUnits.points(fromHwpUnit: Int32(clamping: $0.bottom))
+        } ?? 0
+        return stored > lines + 1 ? min(stored, stacked) : stacked
     }
 
     func rows(

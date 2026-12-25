@@ -20,15 +20,18 @@ struct HwpTableCaptionFrame: Hashable {
     /// 표 왼쪽에서 캡션 왼쪽까지.
     let originX: CGFloat
     let verticalAlignment: CoreHwp.HwpListHeaderVerticalAlignment
-    /// 문단마다 글이 끝나는 자리 — 마지막 줄 상자의 아래.
+    /// 문단마다 글이 끝나는 자리 — 마지막 줄 상자의 아래. 저장된 줄 높이가 있으면 그것을 따른다.
+    /// 대체 글꼴이 줄을 더 만들어도 한글이 보인 글을 가리지 않는다 (칸의 글도 같다).
     let contentBottoms: [CGFloat]
+    /// 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
+    var hiddenControls: Set<Int> = []
 
     /// 표보다 앞에 읽는 캡션인가. 그리는 순서가 곧 선택·복사·검색·낭독 순서다.
     var precedesTable: Bool {
         direction == .top || direction == .left
     }
 
-    private var isBesideTable: Bool {
+    var isBesideTable: Bool {
         direction == .left || direction == .right
     }
 
@@ -74,14 +77,34 @@ struct HwpTableCaptionFrame: Hashable {
             shapes: textbox.shapes.filter { $0.rect.minY < hiddenTop }
         )
         clipped.hasBackground = textbox.hasBackground
+        // 이미 잘린 문단을 더 자르면 앞서 가려진 컨트롤도 함께 남긴다.
+        let alreadyHidden = cut == textbox.paragraphs.count - 1 ? hiddenControls : []
         return HwpTableCaptionFrame(
             direction: direction,
             textbox: clipped,
             rooms: rooms,
             originX: originX,
             verticalAlignment: .top,
-            contentBottoms: contentBottoms[..<cut] + (visible == nil ? [] : [bottom])
+            contentBottoms: contentBottoms[..<cut] + (visible == nil ? [] : [bottom]),
+            hiddenControls: visible.map {
+                alreadyHidden.union(Self.controls(in: textbox.paragraphs[cut]))
+                    .subtracting(Self.controls(in: $0))
+            } ?? []
         )
+    }
+
+    /// 문단 글에 놓인 컨트롤 서수.
+    private static func controls(in paragraph: HwpLaidOutParagraph) -> Set<Int> {
+        var controls: Set<Int> = []
+        let text = paragraph.attributedString
+        text.enumerateAttribute(
+            HwpAttributedStringKey.controlIndex, in: NSRange(location: 0, length: text.length)
+        ) { value, _, _ in
+            if let number = value as? NSNumber {
+                controls.insert(number.intValue)
+            }
+        }
+        return controls
     }
 
     /// 문단만 바꾼 사본 (반복 제목 클론 표식).
@@ -94,7 +117,8 @@ struct HwpTableCaptionFrame: Hashable {
             rooms: rooms,
             originX: originX,
             verticalAlignment: verticalAlignment,
-            contentBottoms: contentBottoms
+            contentBottoms: contentBottoms,
+            hiddenControls: hiddenControls
         )
     }
 
@@ -183,7 +207,12 @@ struct HwpTableSegmentCaption {
     /// 다음 조각에서 비워 둘 높이. 어느 조각이 마지막일지는 행을 채운 뒤에야 알 수 있어 아래 캡션
     /// 자리는 조각마다 비운다.
     var reservedRoom: CGFloat {
-        reservesRoom ? rooms.bottom + (awaitsTop ? rooms.top : 0) : 0
+        continuedRoom + (reservesRoom && awaitsTop ? rooms.top : 0)
+    }
+
+    /// 첫 조각 뒤의 조각에서 비워 둘 높이.
+    var continuedRoom: CGFloat {
+        reservesRoom ? rooms.bottom : 0
     }
 
     /// `reservedRoom`은 이 조각이 실제로 비운 높이다.
@@ -327,7 +356,7 @@ extension HwpTableLayout {
         case .right:
             originX = tableSize.width + gap
         }
-        return HwpTableCaptionFrame(
+        let frame = HwpTableCaptionFrame(
             direction: property.direction,
             textbox: textbox,
             rooms: rooms,
@@ -335,6 +364,8 @@ extension HwpTableLayout {
             verticalAlignment: caption.header.propertyInfo.verticalAlignment ?? .top,
             contentBottoms: contentBottoms
         ).fitting(tableHeight: tableSize.height)
+        numbering?.sideCaptions?.record(frame, of: caption)
+        return frame
     }
 
     /// 캡션 글과 문단마다 글이 끝나는 자리. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.

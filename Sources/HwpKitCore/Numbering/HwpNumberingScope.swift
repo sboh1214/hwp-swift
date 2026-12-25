@@ -20,6 +20,7 @@ import Foundation
 struct HwpNumberingScope {
     let numbering: HwpParagraphNumbering
     let path: HwpParagraphPath
+    var sideCaptions: HwpSideCaptionLog?
 
     /// 이 문단의 번호 — 없으면(머리 종류 0·3, 참조 없음·댕글링, 순회 상한) nil이라
     /// 조판은 글머리표만 본다.
@@ -29,7 +30,10 @@ struct HwpNumberingScope {
 
     /// 이 문단의 `controlIndex`번째 컨트롤이 품은 자식 문단들의 열쇠.
     func container(controlIndex: Int) -> Container {
-        Container(numbering: numbering, hostPath: path, controlIndex: controlIndex)
+        Container(
+            numbering: numbering, hostPath: path, controlIndex: controlIndex,
+            sideCaptions: sideCaptions
+        )
     }
 
     /// 컨트롤 하나가 품은 자식 문단들의 열쇠 — 자식 서수는
@@ -38,12 +42,14 @@ struct HwpNumberingScope {
         let numbering: HwpParagraphNumbering
         let hostPath: HwpParagraphPath
         let controlIndex: Int
+        let sideCaptions: HwpSideCaptionLog?
 
         /// `childIndex`번째 자식 문단의 열쇠.
         func paragraph(childIndex: Int) -> HwpNumberingScope {
             HwpNumberingScope(
                 numbering: numbering,
-                path: hostPath.appending(controlIndex: controlIndex, childIndex: childIndex)
+                path: hostPath.appending(controlIndex: controlIndex, childIndex: childIndex),
+                sideCaptions: sideCaptions
             )
         }
 

@@ -172,11 +172,12 @@ import XCTest
             expect(url(atX: shared.minX + 5)).to(beNil())
         }
 
-        /// 저장된 줄과 칸 높이가 있어도 칸은 안쪽 표의 캡션까지 담는다. 줄이 이미 그 자리를 담은
-        /// 글자처럼 취급 표는 두 번 세지 않는다.
+        /// 저장된 줄과 칸 높이가 있어도 칸은 안쪽 표의 캡션과 그 뒤 문단까지 담는다. 한글이 줄에 이미
+        /// 담은 자리는 두 번 세지 않는다.
         func testCellWithStoredHeightHoldsTheNestedCaption() async throws {
             func row(
-                _ caption: CoreHwp.HwpCaption?, treatAsChar: Bool = false, lineHeight: Int32 = 1000
+                _ caption: CoreHwp.HwpCaption?, treatAsChar: Bool = false,
+                lineHeight: Int32 = 1000, trailingAt location: Int32? = nil
             ) async throws -> HwpTableCellFrame {
                 var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
                     segments: [(location: 0, height: lineHeight)]
@@ -184,9 +185,14 @@ import XCTest
                 paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
                     try Support.table(caption: caption), treatAsChar: treatAsChar
                 ))]
-                var table = HwpSynthetic.placed(
-                    try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
-                )
+                let after = try location.map {
+                    try HwpSynthetic.cachedInlineControlParagraph(
+                        segments: [(location: $0, height: 1000)]
+                    )
+                }
+                var table = HwpSynthetic.placed(try Support.table(
+                    caption: nil, cell: [paragraph, after].compactMap { $0 }
+                ), treatAsChar: false)
                 table.cellArray[0].header.cellProperty?.height = 4000
                 let page = try await firstPage(Support.host(table))
                 return try XCTUnwrap(page.blocks.lazy.compactMap { block -> HwpTableCellFrame? in
@@ -201,6 +207,16 @@ import XCTest
                 let nested = try XCTUnwrap(cell.nestedTables.first)
                 expect(nested.boxRect.maxY)
                     .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)")
+                let followed = try await row(Support.caption(direction), trailingAt: 0)
+                expect(followed.paragraphs.count) == 2
+                // 저장된 줄은 10pt다.
+                expect(try XCTUnwrap(followed.paragraphs.last).rect.minY + 10).to(
+                    beLessThanOrEqualTo(followed.cellFrame.maxY + 0.01), description: "\(direction)"
+                )
+                // 한글이 표 자리를 비우고 놓은 줄은 그 끝이 곧 칸의 끝이다.
+                let spaced = try await row(Support.caption(direction), trailingAt: 4500)
+                expect(spaced.cellFrame.height)
+                    .to(beCloseTo(55, within: 0.01), description: "\(direction)")
                 let reserved = try await row(
                     Support.caption(direction), treatAsChar: true, lineHeight: 4600
                 )
@@ -250,7 +266,7 @@ import XCTest
         /// 셀이 쪽에서 나뉘어도 캡션은 표와 같은 쪽에 있고, 둘 다 쪽 안에 있다.
         func testCaptionStaysWithItsTableWhenTheCellIsSplit() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
-            for direction in [Support.Direction.top, .bottom] {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
                 var splitPages: Set<Int> = []
                 for leading in 30 ... 60 {
                     let lines = try (0 ..< leading).map { try HwpSynthetic.textParagraph("줄 \($0)") }
