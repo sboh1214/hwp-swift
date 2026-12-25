@@ -143,7 +143,9 @@ extension HwpTableSplitter {
 /// 칸 하나를 쪽 끝에서 가른 두 조각의 내용.
 ///
 /// 정렬을 걷은(위 정렬) 자리에서 줄을 위에서부터 세어 들어가는 만큼 위 조각에 두고, 나머지는
-/// 아래 조각의 위 여백에서 다시 시작한다. 문단에 붙은 중첩 표와 개체는 가르지 않는다.
+/// 아래 조각의 위 여백에서 다시 시작한다. 문단에 붙은 중첩 표와 개체는 가르지 않는다 — 줄 안에 놓인
+/// 글자처럼 취급 표는 제 줄과 함께 가고(한글 12.30 실측: 표를 담은 줄이 안 들어가면 앞 줄은 두고 그
+/// 줄부터 다음 쪽), 문단 아래에 쌓인 표는 문단째 간다.
 private struct CellPieces {
     let source: HwpTableCellFrame
     let top: HwpTableCellFrame
@@ -213,8 +215,8 @@ private struct CellPieces {
         .realigned(source.contentPlacement)
     }
 
-    /// 줄 상자 아래가 `limit`을 넘지 않는 줄까지 위, 나머지는 아래. 중첩 표는 제 문단 뒤에 쌓이므로
-    /// 그 표가 안 들어가면 문단째 아래로 간다 — 빈 앵커 줄만 위에 남기지 않는다.
+    /// 줄 상자 아래가 `limit`을 넘지 않는 줄까지 위, 나머지는 아래. 문단 뒤에 쌓인 중첩 표가 안
+    /// 들어가면 문단째 아래로 간다 — 빈 앵커 줄만 위에 남기지 않는다. 줄 안의 표는 줄이 담는다.
     private static func divide(
         _ cell: HwpTableCellFrame, limit: CGFloat
     ) -> (top: [HwpLaidOutParagraph], bottom: [HwpLaidOutParagraph], bottomStart: CGFloat?) {
@@ -222,7 +224,7 @@ private struct CellPieces {
         for (index, paragraph) in cell.paragraphs.enumerated() {
             let rest = Array(cell.paragraphs[(index + 1)...])
             let nextTop = rest.first?.rect.minY ?? .greatestFiniteMagnitude
-            let nestedBottom = cell.nestedTables.map(\.rect)
+            let nestedBottom = cell.nestedTables.filter { !$0.sitsInLine }.map(\.rect)
                 .filter { $0.minY >= paragraph.rect.minY && $0.minY < nextTop - 0.5 }
                 .map(\.maxY).max()
             if let nestedBottom, nestedBottom > limit {
@@ -251,10 +253,10 @@ private struct CellPieces {
 }
 
 private extension HwpTableCellFrame {
-    /// 문단이 아닌 내용의 상자 — 가르지 않는 것들.
+    /// 문단이 아닌 내용의 상자 — 가르지 않는 것들. 줄 안의 표는 줄 상자가 담으므로 뺀다.
     var objectRects: [CGRect] {
-        nestedTables.map(\.rect) + images.map(\.visibleRect) + shapes.map(\.rect)
-            + textboxes.map(\.rect)
+        nestedTables.filter { !$0.sitsInLine }.map(\.rect)
+            + images.map(\.visibleRect) + shapes.map(\.rect) + textboxes.map(\.rect)
     }
 
     /// `paragraphs`와 고른 개체의 바닥 — 문단은 마지막 줄 상자 아래까지다 (#193).

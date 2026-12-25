@@ -287,8 +287,10 @@ enum HwpTableSplitter {
                 }
             }
         }
-        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY }
-        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY }
+        // 문단과 같은 0.5pt 허용 — 줄 경계에서 자르면 줄 안의 표(바깥 여백 0)가 경계에 맞닿아, 반올림
+        // 오차로 제 줄과 다른 조각에 가지 않게 한다.
+        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY - 0.5 }
+        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY - 0.5 }
         let objects = partitionedObjects(
             of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
         )

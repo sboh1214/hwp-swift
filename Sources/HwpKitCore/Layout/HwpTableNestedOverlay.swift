@@ -41,7 +41,7 @@ extension HwpTableLayout {
 extension HwpTableLayout.PlacedCellContent {
     /// 문단 줄 아래에 쌓이는 중첩 표 — 흐름을 차지하는 것들.
     var stackedTables: [HwpTableLayout.PlacedNestedTable] {
-        nestedTables.filter { $0.overlay == nil }
+        nestedTables.filter { $0.offsetInParagraph == nil }
     }
 
     /// 겹쳐 그리는 중첩 표를 담는 데 필요한 바닥 — 문단 상단 기준 (아래 바깥 여백 포함). 없으면 nil.

@@ -173,8 +173,12 @@ extension HwpTableLayout {
         let controlIndex: Int
         let paragraphId: UInt32
         let frame: HwpTableFrame
-        /// 문단에 겹쳐 그리는 표의 자리 — nil이면 문단 줄 아래에 쌓는다.
+        /// 문단에 겹쳐 그리는 표의 자리 — 줄 안 자리(`inlineOffset`)도 없으면 문단 줄 아래에 쌓는다.
         let overlay: NestedOverlay?
+        /// 글자처럼 취급 표의 바깥 여백 — 다른 배치면 nil.
+        let inlineMargins: HwpObjectAnchorGeometry.OuterMargins?
+        /// 줄 안에 놓이는 표의 자리 (문단 rect 원점 기준) — 문단을 잰 뒤 `anchored(in:)`가 싣는다.
+        var inlineOffset: CGPoint?
     }
 
     struct PlacedCell {
@@ -402,6 +406,11 @@ extension HwpTableLayout {
     /// 번호 라벨(#158)은 여기서 붙여 잰 문자열이 배치(`laidOutContents`)에서도 같은
     /// 번호로 다시 만들어지므로 재측정 문단의 줄바꿈·높이가 배치와 같고, 캐시 높이를
     /// 쓰는 문단은 라벨과 무관하게 저작 높이를 유지한다.
+    ///
+    /// 중첩 표를 문단보다 **먼저** 조판한다 — 글자처럼 취급 표의 줄 예약이 그려지는 높이라서다
+    /// (#214). 그 표보다 낮은 줄 캐시는 낡은 것이라 버리고 CT로 다시 잰다
+    /// (`HwpParagraphLayout.lineCacheIsStale` — 본문·각주와 같은 술어; 한글도 칸 안의 그런 줄을 다시
+    /// 조판한다).
     private func measuredCellContents(
         of cell: CoreHwp.HwpTableCell,
         cellIndex: Int,
@@ -414,6 +423,10 @@ extension HwpTableLayout {
             let numbering = context.numbering?.paragraph(
                 cellIndex: cellIndex, paragraphIndex: paragraphIndex
             )
+            let nested = nestedTableFrames(
+                in: paragraph, innerWidth: innerWidth, context: context, numbering: numbering
+            )
+            let inlineTableHeights = nested.inlineHeights
             // 문단 위 간격 절반: CT는 프레임 첫 문단에 paragraphSpacingBefore를
             // 적용하지 않으므로 (셀은 문단별 개별 조판) 항상 직접 더한다.
             // 렌더 배치에서 같은 값만큼 문단 상단을 내린다 (noori 부제 실물)
@@ -421,8 +434,12 @@ extension HwpTableLayout {
                 paragraph,
                 width: innerWidth,
                 options: .init(
-                    preferCachedHeight: true, addHalfSpacingBefore: true,
-                    number: numbering?.number
+                    preferCachedHeight: !HwpParagraphLayout.lineCacheIsStale(
+                        paragraph, inlineTableHeights: inlineTableHeights
+                    ),
+                    addHalfSpacingBefore: true,
+                    number: numbering?.number,
+                    inlineTableHeights: inlineTableHeights
                 )
             )
             contents.append(PlacedCellContent(
@@ -431,12 +448,7 @@ extension HwpTableLayout {
                 numbering: numbering,
                 cachedLineExtent: measured.cachedLineExtent,
                 trailingGap: measured.trailingGap,
-                nestedTables: nestedTableFrames(
-                    in: paragraph,
-                    innerWidth: innerWidth,
-                    context: context,
-                    numbering: numbering
-                )
+                nestedTables: nested.map { $0.anchored(in: measured.frame) }
             ))
         }
         return contents
@@ -460,12 +472,14 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
+            let property = nested.commonCtrlProperty
             return PlacedNestedTable(
-                instanceId: nested.commonCtrlProperty.instanceId,
+                instanceId: property.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
-                overlay: NestedOverlay(nested.commonCtrlProperty)
+                overlay: NestedOverlay(property),
+                inlineMargins: property.propertyInfo.treatAsChar ? .init(property) : nil
             )
         }
     }
