@@ -4,18 +4,85 @@
 /// 많은 행 하나나 병합 칸 1,000개가 걸친 큰 행 하나면 작은 문서도 쪽마다 그만큼을 새로 만든다. 표마다의 조각 상한
 /// (`HwpTableLayout.maximumTableSegments`)은 칸 수를 보지 않으므로 앞 조각과 겹치는 칸을 문서 전체에서 센다 (PR 리뷰 —
 /// 칸 1,024개짜리 제목과 큰 행 하나로 된 표가 3GB 가까이 썼다).
+///
+/// 자리 차지 표들과 글 앞·뒤로 표들은 **몫을 따로** 든다. 글 앞·뒤로 표의 조각은 쪽을 확정할 때 놓이므로, 몫이 하나면
+/// 자리 차지 표가 다음 쪽으로 넘어가는 사이에 줄어 방금 정한 것과 어긋난다 (PR 리뷰).
 struct HwpTableContinuationBudget {
     /// 글 앞·뒤로 표들이 더 낼 수 있는 이어지는 조각 수. 이 표들은 같은 쪽에 겹쳐 이어지므로 표마다의 상한과 쪽 상한만으로는
-    /// 조각이 표 수 × 쪽 수까지 는다. 쪽 상한과 같은 자릿수다 — 쪽마다 한 조각꼴이다.
+    /// 조각이 표 수 × 쪽 수까지 는다. 쪽 상한과 같은 자릿수다 — 쪽마다 한 조각꼴이다. 자리 차지 표는 쓰지 않는다.
     var floatingFragments = 10000
-    /// 되풀이한 제목에 더 쓸 수 있는 칸 수. 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
+    /// 되풀이한 제목에 더 쓸 수 있는 칸 수 (`cellCount`). 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
     var headerCells = 1 << 17
-    /// 앞 조각에서 이어진 행에 더 쓸 수 있는 칸 수. 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한(10,000쪽)까지
+    /// 앞 조각에서 이어진 칸에 더 쓸 수 있는 수. 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한(10,000쪽)까지
     /// 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
 
-    /// 글 앞·뒤로 표의 이어지는 조각을 더 내지 않는가.
-    var stopsFloatingTables: Bool {
-        floatingFragments <= 0 || continuedCells <= 0
+    /// 앞 조각에 이어 `rows`를 더 낼 수 있는가 — 행 사이에서 나뉘었으면 겹치는 칸이 없어 몫과 상관없다.
+    func continues(_ rows: HwpTableRows) -> Bool {
+        rows.continuedCellCount == 0 || continuedCells > 0
+    }
+
+    /// `rows`의 첫 행부터 조각 하나를 냈다. `headerCells`는 그 위에 되풀이한 제목의 칸 수다 (없으면 0).
+    mutating func charge(_ rows: HwpTableRows, headerCells count: Int) {
+        continuedCells -= rows.continuedCellCount
+        headerCells -= count
+    }
+
+    /// `rows`를 그대로 다시 그릴 때의 칸 수 — 칸 안의 표도 되풀이마다 칸마다 테두리와 글을 새로 그리므로 그 칸까지 센다
+    /// (PR 리뷰 — 바깥 칸만 세면 큰 표 하나를 품은 제목 한 칸이 쪽마다 한 칸이다). 칸 안의 개체와 둘째부터의 문단도 하나씩이다.
+    static func cellCount(of rows: some Sequence<HwpTableRowFrame>) -> Int {
+        rows.reduce(0) { count, row in
+            row.cells.reduce(count) { count, cell in
+                let textboxes = cell.textboxes.reduce(0) {
+                    $0 + 1 + $1.textbox.paragraphs.count + $1.textbox.images.count
+                        + $1.textbox.shapes.count
+                }
+                let nested = cell.nestedTables.reduce(0) { $0 + cellCount(of: $1.table.rows) }
+                return count + max(1, cell.paragraphs.count) + cell.images.count
+                    + cell.shapes.count + textboxes + nested
+            }
+        }
+    }
+}
+
+/// 자리 차지 표 하나가 앞으로 낼 수 있는 조각의 한도 — 표의 조각 상한과 문서의 몫.
+///
+/// 실제 배치(`HwpPaginator.appendTableSegments`)와 이 쪽의 뒤 단을 내다보는 `lastRowOnThisPage`가 **같은 셈**을 쓴다.
+/// 내다보기가 한도를 하나라도 빠뜨리면 안 그릴 행의 각주를 싣거나, 이 쪽에서 끝날 표의 각주 자리를 비우지 않는다 (PR 리뷰).
+struct HwpTableSegmentLimits {
+    /// 더 낼 수 있는 조각 수
+    private(set) var segments: Int
+    private(set) var budget: HwpTableContinuationBudget
+    /// 되풀이할 제목의 칸 수
+    let headerCells: Int
+    /// 표의 열 수 — 조각 하나가 이어 받는 칸은 열마다 많아야 하나다.
+    let columnCount: Int
+
+    func allows(_ rows: HwpTableRows) -> Bool {
+        segments > 0 && budget.continues(rows)
+    }
+
+    var allowsHeader: Bool {
+        headerCells <= budget.headerCells
+    }
+
+    /// `rows`의 첫 행부터 조각 하나를 냈다.
+    mutating func charge(_ rows: HwpTableRows, repeatsHeader: Bool) {
+        segments -= 1
+        budget.charge(rows, headerCells: repeatsHeader ? headerCells : 0)
+    }
+
+    /// `rows`에서 `fill`을 내고 나면 남은 행을 더 못 내는가.
+    func stops(_ rows: HwpTableRows, after fill: HwpTableSplitter.SegmentFill) -> Bool {
+        var next = self
+        next.charge(rows, repeatsHeader: false)
+        var rest = rows
+        fill.advance(&rest)
+        return !rest.isEmpty && !next.allows(rest)
+    }
+
+    /// 조각을 `count`개 더 내는 사이에 한도에 걸릴 수 있는가 — 걸리지 않는 것이 확실할 때만 거짓이다.
+    func mayStop(within count: Int) -> Bool {
+        segments <= count || budget.continuedCells <= count * columnCount
     }
 }

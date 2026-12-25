@@ -82,7 +82,9 @@ enum HwpTableSplitter {
                 segmentRows.append(fragments.top)
                 return SegmentFill(
                     segment: segmentRows, consumed: consumed,
-                    rest: rows.dropFirst(consumed).replacingFirst(with: fragments.bottom)
+                    rest: rows.dropFirst(consumed).replacingFirst(
+                        with: fragments.bottom, carriedCount: fragments.bottom.cells.count
+                    )
                 )
             }
             segmentRows.append(row)

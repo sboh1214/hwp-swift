@@ -15,7 +15,7 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     private let base: [HwpTableRowFrame]
     private var range: Range<Int>
     /// 원래 행 대신 놓는 행 — 앞 조각에서 갈렸거나 병합 칸의 나머지를 얹은 첫 행
-    private var head: (index: Int, row: HwpTableRowFrame)?
+    private var head: (index: Int, row: HwpTableRowFrame, carriedCount: Int)?
     /// 늘어난 행들과, 그 행부터 뒤로 늘어난 높이의 합 — 행 순서.
     private var growth: [(row: Int, total: CGFloat)] = []
 
@@ -92,12 +92,13 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         return lower
     }
 
-    /// 첫 행을 `row`로 바꾸고 `grown`의 행들을 늘린 것. `row`에는 늘어난 몫이 이미 들어 있다.
+    /// 첫 행을 `row`로 바꾸고 `grown`의 행들을 늘린 것. `row`에는 늘어난 몫이 이미 들어 있다. `carriedCount`는 `row`의
+    /// 칸 가운데 앞 조각에서 이어진 것의 수다.
     func replacingFirst(
-        with row: HwpTableRowFrame, growing grown: [Growth] = []
+        with row: HwpTableRowFrame, carriedCount: Int, growing grown: [Growth] = []
     ) -> HwpTableRows {
         var copy = self
-        copy.head = (startIndex, row)
+        copy.head = (startIndex, row, carriedCount)
         guard !grown.isEmpty || !growth.isEmpty else { return copy }
         var heights = Dictionary(grown.map { ($0.row, $0.height) }, uniquingKeysWith: +)
         for (index, entry) in growth.enumerated() {
@@ -128,9 +129,10 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         return growth[lower].total
     }
 
-    /// 앞 조각에서 이어진 첫 행의 칸 수. 원래 행이면 0이다.
+    /// 첫 행의 칸 가운데 앞 조각에도 그린 것의 수 — 쪽이 행 사이에서 끝났으면 걸친 병합 칸만이다. 그 행의 새 칸은 처음
+    /// 그린다 (PR 리뷰).
     var continuedCellCount: Int {
-        head.map { $0.index == startIndex ? $0.row.cells.count : 0 } ?? 0
+        head.map { $0.index == startIndex ? $0.carriedCount : 0 } ?? 0
     }
 
     /// 첫 행부터 바뀐 마지막 행까지

@@ -70,7 +70,7 @@ struct HwpFloatingTableCarry {
         repeatedRows = Array(
             frame.rows.prefix(HwpTableSplitter.repeatingHeaderRowCount(of: table))
         )
-        repeatedCellCount = repeatedRows.reduce(0) { $0 + $1.cells.count }
+        repeatedCellCount = HwpTableContinuationBudget.cellCount(of: repeatedRows)
         headerGap = Self.cellSpacing(of: table)
         repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows) + headerGap
         unplacedHeaderRows = repeatedRows.count
@@ -105,9 +105,16 @@ struct HwpFloatingTableCarry {
         rows.isEmpty ? nil : drawnRowCount
     }
 
-    /// 남은 조각을 내지 않는다.
-    mutating func abandon() {
-        remainingFragments = 0
+    /// 문서의 몫이 다해 더 이어지지 못하는 표면 거기서 그만둔다.
+    mutating func abandonIfStopped(by budget: HwpTableContinuationBudget) {
+        if isStopped(by: budget) {
+            remainingFragments = 0
+        }
+    }
+
+    /// 첫 조각은 언제나 내고, 이어지는 조각은 문서의 몫이 있어야 낸다.
+    private func isStopped(by budget: HwpTableContinuationBudget) -> Bool {
+        hasStarted && (budget.floatingFragments <= 0 || !budget.continues(rows))
     }
 
     /// 조각 하나를 놓을 자리.
@@ -134,8 +141,8 @@ struct HwpFloatingTableCarry {
     mutating func nextFragment(
         top: CGFloat, in column: CGRect, slot: Slot, budget: inout HwpTableContinuationBudget
     ) -> AnyHwpBlock? {
-        let continuedCells = rows.continuedCellCount
-        guard !isFinished, !hasStarted || !budget.stopsFloatingTables,
+        let before = rows
+        guard !isFinished, !isStopped(by: budget),
               let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells),
               let segment = HwpTableSplitter.segmentFrame(
                   rows: taken.fill.segment, original: original, header: taken.header,
@@ -144,8 +151,7 @@ struct HwpFloatingTableCarry {
         else { return nil }
         if hasStarted {
             budget.floatingFragments -= 1
-            budget.continuedCells -= continuedCells
-            budget.headerCells -= taken.header == nil ? 0 : repeatedCellCount
+            budget.charge(before, headerCells: taken.header == nil ? 0 : repeatedCellCount)
         }
         remainingFragments -= 1
         hasStarted = true

@@ -137,7 +137,7 @@ import XCTest
             }
         }
 
-        /// 자리 차지 표도 쪽 끝마다 병합 칸들을 다시 만들므로 같은 몫을 쓴다 (PR 리뷰) — 몫이 다하면 조각 상한에 걸린 것처럼
+        /// 자리 차지 표도 쪽 끝마다 병합 칸들을 다시 만들므로 몫을 쓴다 (PR 리뷰) — 몫이 다하면 조각 상한에 걸린 것처럼
         /// 행을 가르던 표만 거기서 그친다. 행 사이에서 나뉘는 표는 겹치는 칸이 없어 끝까지 간다.
         func testFlowTablesDrawTheirContinuedCellsFromTheBudget() async throws {
             for (budget, fragments) in [(1 << 17, 16), (25, 4)] {
@@ -172,7 +172,7 @@ import XCTest
                 for index in await 0 ..< paginator.totalPages() {
                     let rendered = try await paginator.page(at: index)
                     let page = try XCTUnwrap(rendered)
-                    // 이어지던 글 앞으로 표도 같은 몫이라 함께 그친다 — 그릴 것 없는 쪽을 남기지 않는다.
+                    // 그릴 것 없는 쪽을 남기지 않는다.
                     expect(page.blocks).toNot(beEmpty(), description: "\(index)쪽")
                     counts += Support.tables(on: page).map {
                         $0.table.rows.flatMap(\.cells).filter { $0.columnSpan == 1 }.count
@@ -185,7 +185,7 @@ import XCTest
             }
         }
 
-        /// 자리 차지 표의 되풀이한 제목도 같은 몫이다 — 모자라면 그 뒤 조각의 제목만 빼고 행은 모두 낸다.
+        /// 자리 차지 표의 되풀이한 제목도 몫을 쓴다 — 모자라면 그 뒤 조각의 제목만 빼고 행은 모두 낸다.
         func testFlowTablesDropRepeatedHeadersBeyondTheBudget() async throws {
             // 첫 쪽은 본문 한 줄 뒤라 행 넷, 그 뒤로 쪽마다 다섯이다 — 조각 13개.
             for (budget, headers) in [(1 << 17, 13), (3, 4), (0, 1)] {
