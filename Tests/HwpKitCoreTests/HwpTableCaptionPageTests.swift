@@ -1,0 +1,97 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽을 넘는 표의 캡션 (한글 12.30 실측 규칙).
+    final class HwpTableCaptionPageTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        /// 앞 문단 20줄 뒤에 20pt 행 `rows`개짜리 표가 온다.
+        private func pages(
+            rows: Int, caption: CoreHwp.HwpCaption?, property: UInt32 = 2, leading: Int = 20
+        ) async throws -> [[Support.Placed]] {
+            let table = HwpSynthetic.placed(
+                try Support.table(rows: rows, property: property, caption: caption),
+                treatAsChar: false
+            )
+            let paragraphs = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+            return try await Support.pages(paragraphs + [Support.host(table)])
+                .map(Support.placed)
+        }
+
+        func testTopCaptionAppearsOnlyOnTheFirstFragment() async throws {
+            let pages = try await pages(rows: 40, caption: Support.caption(.top))
+            expect(pages.map { $0.map(\.kind) }) == [[.textbox, .table], [.table]]
+            expect(pages.flatMap { $0 }.map(\.rowCount).reduce(0, +)) == 40
+        }
+
+        /// 아래 캡션은 마지막 조각에 붙고, 그 앞 조각도 캡션 자리만큼 쪽 끝을 비운다.
+        func testBottomCaptionAppearsOnTheLastFragment() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let pages = try await pages(rows: 40, caption: Support.caption(.bottom))
+            expect(pages.map { $0.map(\.kind) }) == [[.table], [.table, .textbox]]
+            let caption = try XCTUnwrap(pages.last?.last).frame
+            expect(caption.minY).to(beCloseTo(pages[1][0].frame.maxY + 8, within: 0.01))
+            let room = content.maxY - pages[0][0].frame.maxY
+            expect(room) >= caption.height + 8 - 0.01
+            expect(room) < caption.height + 8 + 20
+        }
+
+        /// 표는 들어가도 캡션 자리가 없으면 마지막 행이 캡션과 함께 넘어간다.
+        func testLastRowMovesWithTheBottomCaption() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let plain = try await pages(rows: 40, caption: nil)
+            let fitting = try XCTUnwrap(plain.first?.first).rowCount
+            let captioned = try await pages(rows: fitting, caption: Support.caption(.bottom))
+            expect(captioned.map { $0.map(\.kind) }) == [[.table], [.table, .textbox]]
+            for placed in captioned.flatMap({ $0 }) {
+                expect(placed.frame.maxY) <= content.maxY + 0.01
+            }
+        }
+
+        /// 한글은 옆 캡션이 있는 표를 나누지 않고 다음 쪽으로 넘긴다.
+        func testSideCaptionedTableMovesWhole() async throws {
+            for direction in [Support.Direction.left, .right] {
+                let pages = try await pages(rows: 30, caption: Support.caption(direction))
+                expect(pages.map(\.count)) == [0, 2]
+                expect(pages[1].first { $0.kind == .table }?.rowCount) == 30
+            }
+        }
+
+        /// 빈 쪽에도 안 들어가는 표는 나눠서 내용을 지킨다. 캡션이 없는 조각도 같은 자리에 선다.
+        func testOversizedSideCaptionedTableIsSplit() async throws {
+            let pages = try await pages(rows: 60, caption: Support.caption(.left), leading: 0)
+            expect(pages.count) == 2
+            expect(pages.map { $0.map(\.kind) }) == [[.textbox, .table], [.table]]
+            expect(pages.flatMap { $0 }.map(\.rowCount).reduce(0, +)) == 60
+            expect(pages[1][0].frame.minX).to(beCloseTo(pages[0][1].frame.minX, within: 0.01))
+        }
+
+        func testUnsplittableTableMovesWithItsCaption() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                let pages = try await pages(
+                    rows: 30, caption: Support.caption(direction), property: 0
+                )
+                expect(pages.map(\.count)) == [0, 2]
+            }
+        }
+
+        /// 쪽보다 긴 캡션이 있어도 행을 잃거나 조각내지 않는다.
+        func testCaptionTallerThanThePageKeepsEveryRow() async throws {
+            let long = try (0 ..< 120).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                let pages = try await pages(
+                    rows: 5, caption: Support.caption(direction, paragraphs: long), leading: 2
+                )
+                let tables = pages.flatMap { $0 }.filter { $0.kind == .table }
+                expect(tables.map(\.rowCount).reduce(0, +)) == 5
+                expect(pages.flatMap { $0 }.filter { $0.kind == .textbox }.count) == 1
+                expect(pages.count) <= 3
+            }
+        }
+    }
+#endif

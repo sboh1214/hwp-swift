@@ -6,6 +6,8 @@ public struct HwpTable {
     public var rawPayload: Data
     public var rawTrailing: Data
     public var cellArray: [HwpTableCell]
+    /** 표 바깥에 놓이는 캡션. 셀이 아니므로 `cellArray`에 들어 있지 않다. */
+    public var caption: HwpCaption?
     public var unknownChildren: [HwpUnknownRecord]
 
     public init(property: HwpTableProperty, cellArray: [HwpTableCell]) {
@@ -14,6 +16,7 @@ public struct HwpTable {
         rawPayload = Data()
         rawTrailing = Data()
         self.cellArray = cellArray
+        caption = nil
         unknownChildren = []
     }
 
@@ -23,13 +26,15 @@ public struct HwpTable {
         rawPayload: Data,
         rawTrailing: Data,
         cellArray: [HwpTableCell],
-        unknownChildren: [HwpUnknownRecord]
+        unknownChildren: [HwpUnknownRecord],
+        caption: HwpCaption? = nil
     ) {
         self.commonCtrlProperty = commonCtrlProperty
         self.tableProperty = tableProperty
         self.rawPayload = rawPayload
         self.rawTrailing = rawTrailing
         self.cellArray = cellArray
+        self.caption = caption
         self.unknownChildren = unknownChildren
     }
 }
@@ -70,56 +75,86 @@ extension HwpTable: HwpTagValidatedRecordWithVersion, HwpRawPayloadRestoringReco
             throw HwpError.recordDoesNotExist(tag: HwpSectionTag.listHeader.rawValue)
         }
         cellArray = parsedChildren.cells
+        caption = parsedChildren.caption
         unknownChildren = parsedChildren.unknownChildren
     }
 
+    private struct ParsedChildren {
+        var cells = [HwpTableCell]()
+        var caption: HwpCaption?
+        var unknownChildren = [HwpUnknownRecord]()
+    }
+
+    /// TABLE 뒤의 LIST_HEADER는 셀이고 앞의 LIST_HEADER는 캡션이다.
     private static func parseChildren(
         _ children: [HwpRecord],
         excluding tablePropertyIndex: Int,
         version: HwpVersion
-    ) throws -> (cells: [HwpTableCell], unknownChildren: [HwpUnknownRecord]) {
-        var cells = [HwpTableCell]()
-        var unknownChildren = [HwpUnknownRecord]()
+    ) throws -> ParsedChildren {
+        var parsed = ParsedChildren()
         var index = 0
 
         while index < children.count {
-            if index == tablePropertyIndex {
-                index += 1
-                continue
-            }
-
             let child = children[index]
-            guard child.tagId == HwpSectionTag.listHeader.rawValue else {
-                unknownChildren.append(HwpUnknownRecord(child))
-                index += 1
+            index += 1
+            if index - 1 == tablePropertyIndex {
+                continue
+            }
+            // 캡션은 하나뿐이다. 더 있으면 해석하지 않은 레코드로 남긴다.
+            let isCaption = index <= tablePropertyIndex
+            guard child.tagId == HwpSectionTag.listHeader.rawValue,
+                  !isCaption || parsed.caption == nil
+            else {
+                parsed.unknownChildren.append(HwpUnknownRecord(child))
                 continue
             }
 
-            // 파싱 경로의 paragraphCount는 UInt16을 Int32로 승격해 읽으므로
-            // (아래 `HwpTableCellHeader.init(_:_:)`) 항상 비음수다 — 리스트/글상자와
-            // 달리 표 셀 헤더는 bytes 6-7이 셀 확장 속성(listHeaderWidthRef)이라
+            // 두 헤더의 paragraphCount는 UInt16을 Int32로 승격해 읽으므로 항상 비음수다 —
+            // 리스트/글상자와 달리 표 셀 헤더는 bytes 6-7이 셀 확장 속성(listHeaderWidthRef)이라
             // Int32로 넓혀 읽을 수 없고, 음수 가드도 도달 불가라 두지 않는다 (#67).
-            let cellHeader = try HwpTableCellHeader.load(child)
-
-            var paragraphs = [HwpParagraph]()
-            for _ in 0 ..< Int(cellHeader.paragraphCount) {
-                index += 1
-                guard index < children.count else {
-                    throw HwpError.invalidRecordTree(reason: "table cell paragraph is missing")
-                }
-                let paragraphRecord = children[index]
-                guard paragraphRecord.tagId == HwpSectionTag.paraHeader.rawValue else {
-                    throw HwpError.invalidRecordTree(
-                        reason: "table cell expected paragraph, got tag \(paragraphRecord.tagId)"
+            if isCaption {
+                let header = try HwpCaptionHeader.load(child)
+                parsed.caption = HwpCaption(
+                    header: header,
+                    paragraphArray: try paragraphs(
+                        Int(header.paragraphCount), of: "caption", in: children, at: &index,
+                        version: version
                     )
-                }
-                paragraphs.append(try HwpParagraph.load(paragraphRecord, version))
+                )
+            } else {
+                let header = try HwpTableCellHeader.load(child)
+                parsed.cells.append(HwpTableCell(
+                    header: header,
+                    paragraphArray: try paragraphs(
+                        Int(header.paragraphCount), of: "cell", in: children, at: &index,
+                        version: version
+                    )
+                ))
             }
-            cells.append(HwpTableCell(header: cellHeader, paragraphArray: paragraphs))
-            index += 1
         }
 
-        return (cells, unknownChildren)
+        return parsed
+    }
+
+    private static func paragraphs(
+        _ count: Int, of owner: String, in children: [HwpRecord], at index: inout Int,
+        version: HwpVersion
+    ) throws -> [HwpParagraph] {
+        var paragraphs = [HwpParagraph]()
+        for _ in 0 ..< count {
+            guard index < children.count else {
+                throw HwpError.invalidRecordTree(reason: "table \(owner) paragraph is missing")
+            }
+            let record = children[index]
+            guard record.tagId == HwpSectionTag.paraHeader.rawValue else {
+                throw HwpError.invalidRecordTree(
+                    reason: "table \(owner) expected paragraph, got tag \(record.tagId)"
+                )
+            }
+            paragraphs.append(try HwpParagraph.load(record, version))
+            index += 1
+        }
+        return paragraphs
     }
 }
 

@@ -437,6 +437,15 @@ property 비트 실측 표본·양 모드 보존·부재 시 무변경),
 `HwpxFixtureRenderTests.testHwpxFootnoteBlocksMatchHwpPairs`(HWP 쌍 텍스트·좌표
 등식 + `1) CoreHwp footnote fixture`·`1) CoreHwp endnote fixture` 직접 핀).
 
+## 표 캡션 (`hp:caption`)
+
+`HwpxCaptionMapper`가 `hp:tbl`의 `hp:caption`을 `HwpTable.caption`으로 옮긴다. 속성은 HWP5 캡션
+속성(표 72)과 하나씩 맞는다: `side` → 방향, `fullSz` → 폭에 바깥 여백 포함, `width`, `gap`,
+`lastWidth` → 텍스트의 최대 길이. 문단은 `hp:subList` 안의 `hp:p`이고, 여기서도 자동 번호는
+`hp:autoNum`(`numType="TABLE"`)이다. 적히지 않은 속성의 기본값(왼쪽·폭 0·간격 850)은 스키마가
+아니라 그렇게 만든 파일을 한글 엔진이 그린 모습에서 얻었다. 그림·도형·수식의 `hp:caption`은 아직
+미해석이다.
+
 ## 쪽 번호 위치 (`hp:pageNum` → `pgnp`, #135)
 
 `HwpxPageNumberMapper`가 `.pageNumberPosition(HwpPageNumberPosition)`으로

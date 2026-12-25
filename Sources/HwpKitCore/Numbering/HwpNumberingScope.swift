@@ -12,7 +12,7 @@ import Foundation
 /// 컨테이너 레이아웃은 그 평면 목록이 아니라 셀·개체 요소·리스트 단위로 문단을
 /// 열므로 `TableCells`·`textboxChildOffset`이 접두 합으로 그 서수를 복원한다 —
 /// 두 순회가 같은 경로를 내는지는 `HwpNumberingScopeTests`가 컨테이너 종류마다
-/// 잠근다. 표는 `cellArray` 순서로 셀을 펼치고, 개체는 개체 요소 순서로 글상자
+/// 잠근다. 표는 `cellArray` 순서로 셀을 펼친 뒤 캡션을 잇고, 개체는 개체 요소 순서로 글상자
 /// 리스트를 펼치며, 각주·미주·머리말·꼬리말은 리스트 순서를 따른다.
 ///
 /// 값 타입이고 번호 표는 불변이라 같은 문단을 몇 번 재측정·재배치해도 같은 번호가
@@ -52,6 +52,11 @@ struct HwpNumberingScope {
             paragraph(childIndex: childIndex).number
         }
 
+        /// 이 컨트롤이 캡션을 지닌 개체일 때 그 번호.
+        var captionNumber: Int? {
+            numbering.captions.numbers[.init(host: hostPath, controlIndex: controlIndex)]
+        }
+
         /// 표 하나의 셀 문단 열쇠.
         func tableCells(of table: CoreHwp.HwpTable) -> TableCells {
             TableCells(container: self, table: table)
@@ -75,6 +80,11 @@ struct HwpNumberingScope {
             let offset = offsets.indices.contains(cellIndex) ? offsets[cellIndex] : 0
             return container.paragraph(childIndex: offset + paragraphIndex)
         }
+    }
+
+    /// 표 캡션 첫 문단의 자식 서수 — 셀 문단이 모두 앞선다.
+    static func captionChildOffset(of table: CoreHwp.HwpTable) -> Int {
+        table.cellArray.reduce(0) { $0 + $1.paragraphArray.count }
     }
 
     /// `cellArray` 서수 → 그 셀 첫 문단의 자식 서수 (접두 합).

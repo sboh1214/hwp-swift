@@ -218,7 +218,8 @@ v. Board of Regents…`)을 핀했다.
 `paragraph(childIndex:)`로 한 겹씩 내려간다. **자식 서수는 번호 생성기가 쓴
 `childParagraphSequence(of:)`의 평면 서수**인데 컨테이너 레이아웃은 셀·개체 요소·
 리스트 단위로 문단을 열므로 접두 합으로 복원한다 — 표는 `TableCells`(`cellArray`
-서수별 앞선 셀들의 문단 수, `acceptedCells`가 그 서수를 함께 돌려준다), 개체는
+서수별 앞선 셀들의 문단 수, `acceptedCells`가 그 서수를 함께 돌려준다)이고 캡션 문단은
+**모든 셀 뒤**에 온다(`captionChildOffset(of:)` — 셀의 서수가 캡션과 무관하다), 개체는
 `textboxChildOffset`(앞선 요소들의 글상자 문단 수 — 셀 안 개체는 수집기가 요소를
 하나씩 넘기므로 `childOffset`으로 더한다), 리스트는 펼친 서수. 두 순회가 같은
 경로를 내는지는 `HwpNumberingScopeTests`가 컨테이너 종류마다 잠근다. 자식 서수는
@@ -523,7 +524,7 @@ min = max 못박고 CT 슬롯을 복원해 상자를 타일했는데 (#178 PR #1
 표 레이아웃이 없으므로 **표를 그 자리에 그리는 호출부가 높이를 넘긴다**
 (`HwpTextRunBuilder.inlineTableHeights` — 넘긴 표만 저작 높이를 대신하고 폭·바깥 여백은 그대로):
 본문은 측정 직전에 문단의 글자처럼 취급 표를 배치와 같은 `layoutTable`로 조판해 블록 높이
-(`HwpTableFrame.flowBlockHeight`)를 넘기고(`HwpPaginator.inlineTableHeights(for:)`), 배치가 같은 표를
+(`HwpTableFrame.flowBlockHeight` + 위·아래 캡션 자리)를 넘기고(`HwpPaginator.inlineTableHeights(for:)`), 배치가 같은 표를
 두 번 조판하지 않게 결과를 문단 단위로 메모한다(`InlineTableFrameMemo` — 열쇠는 문단 경로·서수·단
 폭·크기 해석기, 측정 메모와 같은 입력). 각주·미주는 수집기(`HwpParagraphObjectCollector.table`)와 같은
 입력으로 외곽 높이를 넘긴다(`HwpTableLayout.inlineTableHeights(in:…)`). 조각이 폭이 다른 단에 놓이면
@@ -552,7 +553,7 @@ CT **줄 범위**(문단 높이 − 저작 위·아래 간격)로 키우고 뒤 
 않는다. 가드: `HwpInlineTableStaleLineCacheTests`·`HwpInlineTableStaleLineCachePageTests`·
 `HwpInlineTableStaleLineCacheGuardTests`. **표 셀·
 글상자·머리말/꼬리말은 넘기지 않는다**: 셀 안 중첩 표는 줄 앵커가 아니라 문단 **아래**에 쌓여
-(`HwpTableLayoutFrames.nestedFrames`) 줄 예약과 이미 이중 계산인데 예약을 키우면 빈자리만 커지고,
+(`HwpTableLayout.laidOutContents`) 줄 예약과 이미 이중 계산인데 예약을 키우면 빈자리만 커지고,
 글상자·머리말 안 표는 그 자리에 그려지지 않는다 — 한글은 셀 안에서도 실제 높이로 줄을 잡고 표를 줄
 안에 둔다(같은 실측: 셀 줄 `vertsize` 5128, 바깥 표 7010). 그쪽은 앵커 배치와 함께 고칠 몫이다.
 
@@ -1047,6 +1048,33 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
     (절대 캐시 문단의 40행 표)를 한글은 그 쪽에서 나누는데 우리는 다음 쪽에서 시작한다 —
     수정 전후 같다. ⑥ 각주 번호(`6)`) 뒤 같은 줄에 놓인 글자처럼 취급 표는 시작 자리가 한글과
     1.0~1.1pt(한컴 글꼴)·3.8pt(결정론 글꼴) 다르다 — 각주 번호 폭의 별건이고 수정 전후 같다.
+
+## 표 캡션
+
+모델은 `HwpTable.caption`, 조판은 `HwpTableCaptionLayout.swift`, 번호는 `Numbering/HwpCaptionNumbers.swift`다.
+규칙은 한컴오피스 한글 12.30(macOS)에 합성 HWPX를 그려 얻었다.
+
+- **자리** — 위·아래 캡션은 표 폭으로 조판해 표 왼쪽에 맞추고, 글 높이 + 간격만큼 자리를 낸다. '바깥
+  여백 포함'이면 폭이 좌우 바깥 여백만큼 늘고 왼쪽 여백만큼 왼쪽에서 시작한다. 옆 캡션은 저장된 폭 +
+  간격만큼 옆자리만 쓰고 표의 높이는 늘리지 않는다. 세로 정렬은 표 높이가 기준이고, 표보다 길면 위에서
+  시작해 넘친 줄을 버린다.
+- **한글은 표와 캡션 자리를 묶은 상자를 개체로 본다** (`HwpTableFrame.boxSize`). 정렬·오프셋·줄 높이·쪽
+  넘김을 모두 그 상자로 계산한다. 표를 놓는 경로를 더하면 `outerFrame`이 아니라 이 상자를 쓸 것.
+- **블록은 둘이다** — 표(`.table`, `withoutCaption`)와 캡션(`.textbox`). 본문의 표는 모두
+  `HwpPaginator.appendTable`이 놓는다. 위·왼쪽 캡션은 표 앞에, 아래·오른쪽 캡션은 표 뒤에 두며 그 순서가
+  곧 선택·검색·낭독 순서다. 셀과 각주 안 표의 캡션은 그 컨테이너의 `HwpCellTextbox`다.
+- **나뉜 표** — 위 캡션은 첫 조각에, 아래 캡션은 마지막 조각에 붙는다. 어느 조각이 마지막일지는 행을
+  채운 뒤에야 알 수 있어 아래 캡션 자리는 조각마다 비운다(한글도 그렇다). 옆 캡션이 있는 표는 나누지 않고
+  다음 쪽으로 넘긴다. 빈 쪽에도 안 들어가는 표는 한글과 달리 나눈다 — 넘친 행을 잃지 않기 위해서다.
+- **번호** — 번호 종류가 있는 개체는 캡션이 없어도 하나씩 센다. 바깥 개체를 안쪽보다, 표의 셀을 캡션보다
+  먼저 센다. 캡션 안 자동 번호는 저장된 값이 아니라 **캡션을 지닌 개체의 번호**를 보인다. 문단 번호와 같은
+  순회(`HwpParagraphNumbering`)에서 만들고, 편집하면 바뀐 개체의 문단까지 다시 조판한다.
+- **캡션 속 각주는 싣지도 세지도 않는다** — 한글이 그렇다. 각주를 걷는 순회는 `childParagraphs(of:)`가
+  아니라 `noteParagraphs(of:)`를 쓴다.
+- 남은 한계: 그림·도형·수식의 캡션과, 캡션 밖(본문·셀)에 놓인 그림·표·수식 자동 번호는 그리지 않는다.
+
+가드: `HwpTableCaptionLayoutTests`(자리·폭·정렬·잘림), `HwpTableCaptionPageTests`(쪽 넘김·줄·떠 있는 표·
+탐색 목록), `HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호).
 
 ## Paint list
 
@@ -2752,7 +2780,8 @@ paraShape와 같은 값**이어야 한다.
   `appendControlBlocks`의 흐름 억제 분기 둘과 같은 술어). 컨테이너가 소비하지 않아
   흐름으로 나가는 중첩 컨트롤(OLE·수식·`oleArray` 품은 도형)은 마지막 조각 뒤에
   그려지므로 그 쪽(`flowPage`)으로 보고한다 — 부모의 쪽을 물려주면 진단이 블록 없는
-  쪽을 가리킨다. 방출과 진단이 같은 `containerContext(of:)`를 봐야 두 축이 갈리지 않는다.
+  쪽을 가리킨다. 방출과 진단이 같은 `ChildContainers`(자식 문단마다의 컨테이너 문맥 — 표의
+  캡션은 셀이 아니라 글상자다)를 봐야 두 축이 갈리지 않는다.
   **안에 각주·미주를 품은 개체(`containsNotes`)도 조각에서 놓지 않는다** — 그
   노트는 조각 단위 각주 귀속이 마지막 조각에서 걷어 그 쪽에 싣도록 미루므로
   (`deferNestedNotes`), 개체만 앞 쪽에 두면 참조와 각주가 다른 쪽에 갈린다.

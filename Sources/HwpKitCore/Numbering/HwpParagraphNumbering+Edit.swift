@@ -21,7 +21,14 @@ extension HwpParagraphNumbering {
             guard let oldMarks = Self.marks(in: old, edit: edit, count: edit.oldCount),
                   let newMarks = Self.marks(in: new, edit: edit, count: edit.newCount)
             else { return false }
-            return edit.delta == 0 ? oldMarks == newMarks : oldMarks.isEmpty && newMarks.isEmpty
+            // 개체 번호는 캡션이 보일 때만 값이 되므로, 캡션 없는 문서는 그림을 넣거나 옮겨도
+            // 다시 만들지 않는다.
+            let countsObjects = !captions.isEmpty
+                || (oldMarks + newMarks).contains(where: \.hasCaption)
+            let marks = [oldMarks, newMarks].map { marks in
+                countsObjects ? marks : marks.filter { !$0.countsObject }
+            }
+            return edit.delta == 0 ? marks[0] == marks[1] : marks.allSatisfy(\.isEmpty)
         }
         guard keepsNumbers else {
             return .generate(sections: new.sections, index: new.index)
@@ -32,8 +39,13 @@ extension HwpParagraphNumbering {
 
     /// 같은 표의 사본인가. 다르다고 답해도 내용은 같을 수 있다.
     func sharesStorage(with other: HwpParagraphNumbering) -> Bool {
-        paths.withUnsafeBufferPointer { buffer in
-            other.paths.withUnsafeBufferPointer { otherBuffer in
+        Self.sharesStorage(paths, other.paths)
+            && Self.sharesStorage(captions.owners, other.captions.owners)
+    }
+
+    private static func sharesStorage<Element>(_ lhs: [Element], _ rhs: [Element]) -> Bool {
+        lhs.withUnsafeBufferPointer { buffer in
+            rhs.withUnsafeBufferPointer { otherBuffer in
                 buffer.count == otherBuffer.count
                     && (buffer.isEmpty || buffer.baseAddress == otherBuffer.baseAddress)
             }
@@ -44,31 +56,15 @@ extension HwpParagraphNumbering {
     ///
     /// 문서 순서로 앞뒤에서 같은 몫을 걷어 낸 나머지다.
     func differingRange(from other: HwpParagraphNumbering) -> HwpLayoutInvalidation? {
-        func matches(_ index: Int, _ otherIndex: Int) -> Bool {
-            let path = paths[index]
-            return path == other.paths[otherIndex] && numbers[path] == other.numbers[path]
-        }
         guard !sharesStorage(with: other) else { return nil }
-        let shared = min(paths.count, other.paths.count)
-        var prefix = 0
-        while prefix < shared, matches(prefix, prefix) {
-            prefix += 1
+        let paragraphs = Self.differingEnds(paths, other.paths) { numbers[$0] == other.numbers[$0] }
+        let objects = Self.differingEnds(captions.owners, other.captions.owners) {
+            captions.numbers[$0] == other.captions.numbers[$0]
         }
-        var suffix = 0
-        while suffix < shared - prefix,
-              matches(paths.count - 1 - suffix, other.paths.count - 1 - suffix)
-        {
-            suffix += 1
-        }
-        let differing = [
-            paths[prefix ..< paths.count - suffix], other.paths[prefix ..< other.paths.count - suffix],
-        ].filter { !$0.isEmpty }
-        let cursors = differing.flatMap { [$0.first, $0.last] }.compactMap { path in
-            path.map {
-                HwpLayoutCursor(
-                    section: $0.paragraph.sectionIndex, paragraph: $0.paragraph.paragraphIndex
-                )
-            }
+        let cursors = (paragraphs + objects.map(\.host)).map {
+            HwpLayoutCursor(
+                section: $0.paragraph.sectionIndex, paragraph: $0.paragraph.paragraphIndex
+            )
         }
         guard let first = cursors.min(), let last = cursors.max() else { return nil }
         return HwpLayoutInvalidation(
@@ -77,10 +73,70 @@ extension HwpParagraphNumbering {
         )
     }
 
-    /// 번호 생성이 읽는 것 — 문단 머리 하나, 또는 구역 정의 하나.
+    /// 두 목록에서 앞뒤로 같은 몫을 걷어 낸 나머지의 양 끝.
+    private static func differingEnds<Key: Equatable>(
+        _ keys: [Key], _ others: [Key], hasSameNumber: (Key) -> Bool
+    ) -> [Key] {
+        func matches(_ index: Int, _ otherIndex: Int) -> Bool {
+            keys[index] == others[otherIndex] && hasSameNumber(keys[index])
+        }
+        let shared = min(keys.count, others.count)
+        var prefix = 0
+        while prefix < shared, matches(prefix, prefix) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < shared - prefix,
+              matches(keys.count - 1 - suffix, others.count - 1 - suffix)
+        {
+            suffix += 1
+        }
+        return [keys[prefix ..< keys.count - suffix], others[prefix ..< others.count - suffix]]
+            .flatMap { [$0.first, $0.last].compactMap { $0 } }
+    }
+
+    /// 번호 생성이 읽는 것 — 문단 머리, 구역 정의, 세는 개체, 새 번호 지정 하나.
     private enum Mark: Equatable {
         case heading(HwpParagraphPath, type: UInt32, level: UInt32, id: UInt16)
         case section(HwpParagraphPath, CoreHwp.HwpSectionDef)
+        case object(
+            HwpCaptionNumbers.Owner, CoreHwp.HwpCommonCtrlNumberingCategory, hasCaption: Bool
+        )
+        case newNumber(CoreHwp.HwpAutoNumberKind, UInt16)
+
+        var hasCaption: Bool {
+            if case .object(_, _, hasCaption: true) = self {
+                return true
+            }
+            return false
+        }
+
+        var countsObject: Bool {
+            switch self {
+            case .object, .newNumber: true
+            case .heading, .section: false
+            }
+        }
+
+        /// 컨트롤이 개체 번호에 미치는 몫. 없으면 nil.
+        init?(_ control: CoreHwp.HwpCtrlId, owner: HwpCaptionNumbers.Owner) {
+            if case let .newNumber(other) = control {
+                guard let info = other.newNumberInfo, info.kind.objectCategory != nil
+                else { return nil }
+                self = .newNumber(info.kind, info.number)
+                return
+            }
+            guard let (property, _) = HwpTextRunBuilder.inlineObjectParts(of: control), let property
+            else { return nil }
+            let hasCaption = if case let .table(table) = control {
+                table.caption?.hasObjectNumber == true
+            } else {
+                false
+            }
+            let category = property.propertyInfo.countedCategory
+            guard hasCaption || category != .none else { return nil }
+            self = .object(owner, category, hasCaption: hasCaption)
+        }
     }
 
     /// 편집 구간이 번호에 미치는 몫. 구간이 너무 크면 nil — 다시 만드는 것과 비용이 같다.
@@ -127,6 +183,9 @@ extension HwpParagraphNumbering {
             }
         }
         for (controlIndex, control) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+            if let mark = Mark(control, owner: .init(host: path, controlIndex: controlIndex)) {
+                marks.append(mark)
+            }
             let children = HwpPaginator.childParagraphSequence(of: control)
             for (childIndex, (child, _)) in children.enumerated() {
                 collect(
@@ -161,7 +220,8 @@ extension HwpParagraphNumbering {
             movedNumbers[moved(path)] = number
         }
         return HwpParagraphNumbering(
-            numbers: movedNumbers, paths: paths.map(moved), isTruncated: false
+            numbers: movedNumbers, paths: paths.map(moved), isTruncated: false,
+            captions: captions.mappingHosts(moved)
         )
     }
 }

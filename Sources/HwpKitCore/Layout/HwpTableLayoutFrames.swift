@@ -24,7 +24,7 @@ extension HwpTableLayout {
 
         var totalHeight: CGFloat {
             frame.totalHeight + nestedTables.reduce(CGFloat(0)) {
-                $0 + $1.frame.outerFrame.height
+                $0 + $1.boxHeight
             }
         }
 
@@ -349,9 +349,22 @@ extension HwpTableLayout {
             objects.textboxes.append(contentsOf: collected.textboxes)
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
-            nestedTables.append(contentsOf: nestedFrames(
-                of: content, innerX: innerX, cursorY: &cursorY
-            ))
+            for nested in content.nestedTables {
+                let table = HwpNestedTableFrame(
+                    boxOrigin: CGPoint(x: innerX, y: cursorY),
+                    table: nested.frame,
+                    controlInstanceId: nested.instanceId,
+                    controlIndex: nested.controlIndex,
+                    paragraphId: nested.paragraphId
+                )
+                nestedTables.append(table)
+                if let caption = table.captionTextbox(
+                    nested.frame.caption, sourceOrder: objects.count
+                ) {
+                    objects.textboxes.append(caption)
+                }
+                cursorY += nested.boxHeight
+            }
         }
         return LaidOutCellContents(
             paragraphs: paragraphs,
@@ -361,30 +374,6 @@ extension HwpTableLayout {
             textboxes: objects.textboxes,
             paragraphContentBottom: paragraphContentBottom
         )
-    }
-
-    /// 문단에 붙은 중첩 표를 문단 아래에 쌓는다 (커서 전진 포함).
-    private func nestedFrames(
-        of content: PlacedCellContent,
-        innerX: CGFloat,
-        cursorY: inout CGFloat
-    ) -> [HwpNestedTableFrame] {
-        content.nestedTables.map { nested in
-            let frame = HwpNestedTableFrame(
-                rect: CGRect(
-                    x: innerX,
-                    y: cursorY,
-                    width: nested.frame.outerFrame.width,
-                    height: nested.frame.outerFrame.height
-                ),
-                table: nested.frame,
-                controlInstanceId: nested.instanceId,
-                controlIndex: nested.controlIndex,
-                paragraphId: nested.paragraphId
-            )
-            cursorY += nested.frame.outerFrame.height
-            return frame
-        }
     }
 
     /// 문단 위 간격 절반 (pt) — 셀 조판은 문단별 개별 조판이라 직접 더한다.

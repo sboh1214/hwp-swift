@@ -120,8 +120,11 @@ struct HwpParagraphObjectCollector {
             )
             if collectsTables, case let .table(nested) = ctrl {
                 let marker = collected.marker
-                if let table = table(nested, placement: placement, state: &state) {
+                if let (table, caption) = table(nested, placement: placement, state: &state) {
                     collected.nestedTables.append(table)
+                    if let caption {
+                        collected.textboxes.append(caption)
+                    }
                 }
                 // 줄이 표의 그려지는 높이를 예약해도(#214) 문단 높이가 **줄 캐시**에서 왔으면 그 캐시가
                 // 표보다 작을 수 있다 (저작 뒤 셀 내용이 커진 문서) — 캐시 줄 상자를 넘친 만큼도 하한이다.
@@ -207,7 +210,7 @@ struct HwpParagraphObjectCollector {
         _ nested: CoreHwp.HwpTable,
         placement: Placement,
         state: inout CollectState
-    ) -> HwpNestedTableFrame? {
+    ) -> (table: HwpNestedTableFrame, caption: HwpCellTextbox?)? {
         let commonProperty = nested.commonCtrlProperty
         let info = commonProperty.propertyInfo
         guard case let .success(frame) = HwpTableLayout(
@@ -219,7 +222,7 @@ struct HwpParagraphObjectCollector {
             sizeResolver: sizeResolver,
             numbering: placement.numbering
         ) else { return nil }
-        let size = frame.outerFrame.size
+        let size = frame.boxSize(tableHeight: frame.outerFrame.height)
         // 바깥 상자 정렬은 흐름을 차지하는 표의 규칙이다 — 페이지 경로와 같은 술어.
         let margins = Self.alignsByOuterBox(commonProperty)
             ? HwpObjectAnchorGeometry.OuterMargins(commonProperty) : .zero
@@ -229,13 +232,11 @@ struct HwpParagraphObjectCollector {
             placement: placement, cursorX: state.cursorX
         )
         tableOrigin.x += margins.left
-        let rect = CGRect(origin: tableOrigin, size: size)
         if commonProperty.propertyInfo.treatAsChar, placement.anchor == nil {
             state.cursorX += size.width
         }
-        defer { state.sourceOrder += 1 }
-        return HwpNestedTableFrame(
-            rect: rect,
+        let table = HwpNestedTableFrame(
+            boxOrigin: tableOrigin,
             table: frame,
             controlInstanceId: commonProperty.instanceId,
             paintsBehindText: info.textWrap == .behindText,
@@ -244,6 +245,12 @@ struct HwpParagraphObjectCollector {
             controlIndex: placement.controlIndex,
             paragraphId: placement.paragraphId
         )
+        state.sourceOrder += 1
+        let caption = table.captionTextbox(frame.caption, sourceOrder: state.sourceOrder)
+        if caption != nil {
+            state.sourceOrder += 1
+        }
+        return (table, caption)
     }
 
     /// 줄이 컨트롤 마커에 내준 자리 — 위치와 **예약 치수**.

@@ -369,7 +369,7 @@ enum HwpTableSplitter {
     /// 조각 경계에 걸친 셀 문단을 라인 단위로 위/아래 조각으로 나눠
     /// 텍스트가 다음 페이지로 실제로 이월되게 한다.
     /// 라인 정보가 없으면 통째로 위 조각에 남긴다.
-    private static func slicedParagraph(
+    static func slicedParagraph(
         _ paragraph: HwpLaidOutParagraph,
         at cutY: CGFloat
     ) -> (top: HwpLaidOutParagraph?, bottom: HwpLaidOutParagraph?) {

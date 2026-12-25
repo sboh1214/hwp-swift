@@ -40,7 +40,8 @@ import Foundation
 /// 종류의 카운터를 쓴다 — 실측: 표를 품은 빈 문단이 `5.`, 셀이 자기 정의로 `9.`·
 /// `10.`, 표 뒤 문단이 `6.`. 컨테이너 문단의 개요 정의도 현재 구역의 것이다.
 /// 머리말/꼬리말 안 번호 문단은 실물이 없다(같은 규칙으로 센다). 새 번호 지정
-/// 컨트롤(`nwno`, 표 144)은 쪽·각주·그림 번호용이라 여기 입력이 아니다.
+/// 컨트롤(`nwno`, 표 144)은 문단 번호에 쓰이지 않는다. 그림·표·수식 번호는 같은 순회에서
+/// `captions`로 따로 센다 (`HwpObjectNumberCounter`).
 public struct HwpParagraphNumbering: Sendable, Hashable {
     /// 문단 경로 → 번호. 번호가 없는 문단(머리 종류 0·3, 참조 없음·댕글링)은 없다.
     public let numbers: [HwpParagraphPath: HwpParagraphNumber]
@@ -52,6 +53,8 @@ public struct HwpParagraphNumbering: Sendable, Hashable {
     /// 않으므로 알린다 — 탐색 목록의 `HwpDocumentMetadata.isOutlineTruncated`와 같은
     /// 이유다.
     public let isTruncated: Bool
+    /// 캡션을 지닌 개체의 번호.
+    var captions = HwpCaptionNumbers()
 
     /// 한 문서가 가질 수 있는 번호 문단 수의 상한. 항목마다 경로·수준별 번호·
     /// 라벨(최대 `HwpParagraphNumber.textUnitCeiling`)이 문서 수명 내내 상주하므로
@@ -124,7 +127,8 @@ public struct HwpParagraphNumbering: Sendable, Hashable {
         )
         walker.walk()
         return HwpParagraphNumbering(
-            numbers: walker.numbers, paths: walker.paths, isTruncated: walker.didStop
+            numbers: walker.numbers, paths: walker.paths, isTruncated: walker.didStop,
+            captions: walker.captions
         )
     }
 }
@@ -164,6 +168,8 @@ private extension HwpParagraphNumbering {
         var didSkipFirstSectionDef = false
         var outlineCounter = HwpNumberingCounter()
         var numberingCounter = HwpNumberingCounter()
+        var objectCounter: HwpObjectNumberCounter
+        var captions = HwpCaptionNumbers()
 
         init(
             sections: [CoreHwp.HwpSection],
@@ -175,6 +181,7 @@ private extension HwpParagraphNumbering {
             self.index = index
             self.maximumEntries = maximumEntries
             self.maximumVisitedNodes = maximumVisitedNodes
+            objectCounter = HwpObjectNumberCounter(startNumbers: index.objectStartNumbers)
             switch Self.firstSectionDef(in: sections, maximumInspectedNodes: maximumVisitedNodes) {
             case let .found(first):
                 beginSection(first)
@@ -236,6 +243,7 @@ private extension HwpParagraphNumbering {
         /// 구역(참조 0·댕글링)은 카운터를 건드리지 않는다.
         mutating func beginSection(_ sectionDef: CoreHwp.HwpSectionDef) {
             currentSectionDef = sectionDef
+            objectCounter.beginSection(sectionDef)
             let reference = UInt32(sectionDef.numberParaShapeId)
             guard reference > 0, let definition = index.numbering(id: reference - 1) else { return }
             outlineCounter.beginSection(definitionIndex: reference - 1, definition: definition)
@@ -280,6 +288,7 @@ private extension HwpParagraphNumbering {
                 if controlIndex >= inspected {
                     guard step() else { return }
                 }
+                count(control, owner: .init(host: path, controlIndex: controlIndex))
                 // 자식 목록은 게으르게 연다 — 컨테이너 하나가 상한보다 많은 문단을
                 // 품어도 배열로 펼치기 전에 상한·취소에서 멈춘다.
                 let children = HwpPaginator.childParagraphSequence(of: control)
@@ -311,6 +320,26 @@ private extension HwpParagraphNumbering {
             return inspected
         }
 
+        /// 개체 번호를 센다 — 안쪽 문단으로 내려가기 전에 불러야 바깥 개체가 먼저 번호를 받는다.
+        mutating func count(_ control: CoreHwp.HwpCtrlId, owner: HwpCaptionNumbers.Owner) {
+            if case let .newNumber(other) = control {
+                if let info = other.newNumberInfo {
+                    objectCounter.apply(info)
+                }
+                return
+            }
+            guard let (property, _) = HwpTextRunBuilder.inlineObjectParts(of: control), let property
+            else { return }
+            let number = objectCounter.count(property.propertyInfo.countedCategory)
+            guard case let .table(table) = control, table.caption?.hasObjectNumber == true
+            else { return }
+            guard paths.count + captions.owners.count < maximumEntries else {
+                didStop = true
+                return
+            }
+            captions.append(number, for: owner)
+        }
+
         mutating func number(_ paragraph: CoreHwp.HwpParagraph, path: HwpParagraphPath) {
             guard let paraShape = index.paraShape(id: UInt32(paragraph.paraHeader.paraShapeId)),
                   let reference = HwpNumberingHeadingReference.resolve(
@@ -335,7 +364,7 @@ private extension HwpParagraphNumbering {
             }
             // 상한 검사는 항목을 실제로 담는 지점이어야 플래그가 "버린 것이 있다"를
             // 뜻한다 — 번호가 없는 문단은 위 guard에서 이미 돌아갔다.
-            guard paths.count < maximumEntries else {
+            guard paths.count + captions.owners.count < maximumEntries else {
                 didStop = true
                 return
             }

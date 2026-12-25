@@ -474,7 +474,12 @@ extension HwpParagraph {
         return String(decoding: units, as: UTF16.self)
     }
 
-    /// 표는 행을 줄 바꿈, 칸을 탭으로 잇는다. 그 밖의 개체는 평문이 없다.
+    private static func plainText(of paragraphs: [HwpParagraph]) -> String {
+        paragraphs.map { $0.plainText(in: 0 ..< $0.editLength) }.joined(separator: " ")
+    }
+
+    /// 표는 행을 줄 바꿈, 칸을 탭으로 잇고 캡션을 놓이는 쪽에 한 줄로 붙인다. 그 밖의 개체는
+    /// 평문이 없다.
     private func objectText(at control: Int?) -> String {
         guard let control, let controls = ctrlHeaderArray, controls.indices.contains(control),
               case let .table(table) = controls[control]
@@ -489,9 +494,15 @@ extension HwpParagraph {
                 text += row == previousRow ? "\t" : "\n"
             }
             previousRow = row ?? 0
-            text += cell.paragraphArray.map { $0.plainText(in: 0 ..< $0.editLength) }
-                .joined(separator: " ")
+            text += Self.plainText(of: cell.paragraphArray)
         }
-        return text
+        guard let caption = table.caption else {
+            return text
+        }
+        let line = Self.plainText(of: caption.paragraphArray)
+        switch caption.header.captionProperty.direction {
+        case .left, .top: return line + "\n" + text
+        case .right, .bottom: return text + "\n" + line
+        }
     }
 }
