@@ -146,4 +146,16 @@ final class HwpEditableDocumentRuleTests: XCTestCase {
             }
         }
     }
+
+    /// 하이픈(24)은 평문에 없다 — 제어 문자도, 다시 붙여넣으면 늘 보이는 U+00AD도 남기지 않는다.
+    /// 묶음 빈칸(30)·고정폭 빈칸(31)은 빈칸이다.
+    func testPlainTextHasNoSoftHyphen() {
+        var paragraph = HwpParagraph()
+        paragraph.paraText = HwpParaText(
+            rawPayload: Data(),
+            charArray: "하이\u{18}픈\u{1E}과\u{1F}칸\u{0D}".utf16.map { HwpChar(type: .char, value: $0) }
+        )
+        expect(paragraph.plainText(in: 0 ..< .max)) == "하이픈 과 칸"
+        expect(paragraph.plainText(in: 2 ..< 3)) == ""
+    }
 }
