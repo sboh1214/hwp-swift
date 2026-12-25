@@ -446,6 +446,11 @@ property 비트 실측 표본·양 모드 보존·부재 시 무변경),
 아니라 그렇게 만든 파일을 한글 엔진이 그린 모습에서 얻었다. 그림·도형·수식의 `hp:caption`은 아직
 미해석이다.
 
+캡션의 "표 1"은 앞선 개체를 센 값이라, 해석하지 않는 도형(`hp:rect`·`hp:container` 등)도 세어야 뒤
+번호가 맞다. `HwpxObjectNumberingMapper`가 강등되는 도형에서 번호에 미치는 몫(도형 자신, 그 안의 개체와
+새 번호)만 뽑아 `HwpCtrlHeader.numberingSteps`에 둔다. 묶음은 한 번 세고 그 안의 도형은 세지 않지만,
+글상자 속 표는 센다(한글 12.30 실측).
+
 ## 쪽 번호 위치 (`hp:pageNum` → `pgnp`, #135)
 
 `HwpxPageNumberMapper`가 `.pageNumberPosition(HwpPageNumberPosition)`으로
