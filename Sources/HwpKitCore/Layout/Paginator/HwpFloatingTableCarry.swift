@@ -25,8 +25,6 @@ struct HwpFloatingTableCarry {
     let table: CoreHwp.HwpTable
     /// 첫 조각이 놓인(또는 놓일 자리가 없던) 쪽의 0-기반 인덱스 — 남은 조각은 이 뒤 쪽부터다.
     let startPageIndex: Int
-    /// 표가 든 최상위 문단의 순번 — 탐색 목록이 잘린 표를 찾을 때 쓴다.
-    let paragraphOrdinal: Int
     private let original: HwpTableFrame
     private let margins: HwpObjectAnchorGeometry.OuterMargins
     private let repeatedRows: [HwpTableRowFrame]
@@ -60,13 +58,11 @@ struct HwpFloatingTableCarry {
         originX: CGFloat,
         paragraphMargins: (left: CGFloat, right: CGFloat) = (0, 0),
         startPageIndex: Int,
-        paragraphOrdinal: Int = 0,
         fragmentLimit: Int
     ) {
         self.table = table
         remainingFragments = fragmentLimit
         self.startPageIndex = startPageIndex
-        self.paragraphOrdinal = paragraphOrdinal
         self.originX = originX
         self.paragraphMargins = paragraphMargins
         original = frame
@@ -79,6 +75,11 @@ struct HwpFloatingTableCarry {
         headerGap = Self.cellSpacing(of: table)
         repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows) + headerGap
         unplacedHeaderRows = repeatedRows.count
+    }
+
+    /// 문서의 어느 표인가 — 탐색 목록이 잘린 표를 찾을 때 쓴다.
+    var occurrence: HwpTableOccurrence? {
+        original.occurrence
     }
 
     /// 조각의 위·아래에 두는 자리 — 바깥 여백과, 셀 간격이 있는 표면 첫 행 앞과 끝 행 뒤의 간격이다. 한글은 그

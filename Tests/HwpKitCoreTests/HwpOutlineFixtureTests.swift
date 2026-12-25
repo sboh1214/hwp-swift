@@ -31,10 +31,11 @@ import XCTest
                 for paragraph in section.paragraph {
                     collector.collect(
                         from: paragraph,
+                        at: HwpParagraphPath(sectionIndex: 0, paragraphIndex: 0),
                         headingPage: 1,
                         bookmarkPage: 1,
                         maximumPage: 1,
-                        childParagraphs: { _, _ in [] }
+                        childParagraphs: { _, _, _ in [] }
                     )
                 }
             }

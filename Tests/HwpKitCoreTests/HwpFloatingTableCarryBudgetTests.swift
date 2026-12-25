@@ -176,21 +176,43 @@ import XCTest
             }
         }
 
-        /// 내용이 똑같은 표 둘 가운데 뒤 표만 잘려도, 앞 표의 책갈피는 그린 행 전부다.
+        /// 내용이 똑같은 표 둘 가운데 뒤 표만 잘려도, 앞 표의 책갈피는 그린 행 전부다. 두 표가 한 문단에 나란해도,
+        /// 글상자 안의 문단에 있어도 같다 — 같은 표인지는 내용이 아니라 문서에서의 자리로 가린다 (PR 리뷰).
         func testIdenticalTablesKeepTheirOwnRowLimits() async throws {
             let host = try Self.host(table: 0, rowCount: 26)
-            for budget in [1, 2, 3, 4, 1000] {
-                let paginator = FloatingTablePrecedesTextSupport.paginator(
-                    pageHeight: 30000, bodyParagraphs: [host, host]
-                )
-                await paginator.overrideMaximumFloatingContinuations(budget)
-                var drawn: [String] = []
-                for index in await 0 ..< paginator.totalPages() {
-                    let page = try await paginator.page(at: index)
-                    drawn += page.map { Support.cellTexts(on: $0) } ?? []
+            var both = host
+            both.ctrlHeaderArray = (host.ctrlHeaderArray ?? []) + (host.ctrlHeaderArray ?? [])
+            func boxed(_ paragraphs: [CoreHwp.HwpParagraph]) throws -> CoreHwp.HwpParagraph {
+                var object = HwpSynthetic.floatingShapeObject(width: 10000, height: 3000)
+                object.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
+                    header: CoreHwp.HwpListHeader(), headerRawPayload: Data(),
+                    headerUnknownChildren: [], paragraphArray: paragraphs
+                )]
+                var anchor = try HwpSynthetic.textParagraph("글상자")
+                anchor.ctrlHeaderArray = [.genShapeObject(object)]
+                return anchor
+            }
+            for (name, paragraphs) in try [
+                ("두 문단", [host, host]), ("한 문단", [both]),
+                ("글상자의 두 문단", [boxed([host, host])]), ("글상자의 한 문단", [boxed([both])]),
+            ] {
+                for (budget, cap) in [
+                    (1, 50), (2, 50), (3, 50), (4, 50), (1000, 50), (1000, 1), (1000, 2), (1000, 5),
+                ] {
+                    let paginator = FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: paragraphs
+                    )
+                    await paginator.overrideMaximumFloatingContinuations(budget)
+                    await paginator.overrideMaximumTableSegments(cap)
+                    var drawn: [String] = []
+                    for index in await 0 ..< paginator.totalPages() {
+                        let page = try await paginator.page(at: index)
+                        drawn += page.map { Support.cellTexts(on: $0) } ?? []
+                    }
+                    let listed = await paginator.outline().map(\.title)
+                    expect(listed.sorted())
+                        .to(equal(drawn.sorted()), description: "\(name), 예산 \(budget), 상한 \(cap)")
                 }
-                let listed = await paginator.outline().map(\.title)
-                expect(listed.sorted()).to(equal(drawn.sorted()), description: "예산 \(budget)")
             }
         }
     }

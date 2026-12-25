@@ -99,7 +99,7 @@ enum HwpxObjectCommonMapper {
         // 인스턴스 아이디는 `instid`다 — `id`는 OWPML 요소 식별자라 실물에서
         // 값이 갈린다 (픽스처 그림 7개에서 서로 다르다). 표는 `instid`를
         // 선언하지 않으므로 폴백이 필수다: 없애면 모든 표의 instanceId가 0이
-        // 되어 조판의 truncatedTableRowLimits 버킷이 뭉개진다.
+        // 되어 블록의 `controlInstanceId`로 표를 가릴 수 없다.
         if let declared = node.attribute("instid").flatMap(UInt32.init) {
             property.instanceId = declared
         } else {

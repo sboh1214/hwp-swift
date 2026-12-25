@@ -263,7 +263,7 @@ extension HwpTableLayout {
         return accepted
     }
 
-    /// 레이아웃이 실제로 그리는 셀 (탐색 목록 순회용).
+    /// 레이아웃이 실제로 그리는 셀과 그 첫 문단의 자식 서수 (탐색 목록 순회용).
     ///
     /// `rowLimit`은 세그먼트 상한(`maximumTableSegments`)에 걸려 **방출되지 않은
     /// 행**을 잘라 내는 몫이다 — 배치가 받아들였어도 페이지에 그려지지 않은 행이
@@ -271,14 +271,15 @@ extension HwpTableLayout {
     func renderedCells(
         of table: CoreHwp.HwpTable,
         rowLimit: Int? = nil
-    ) -> [CoreHwp.HwpTableCell] {
+    ) -> [(offset: Int, cell: CoreHwp.HwpTableCell)] {
         guard let grid = Self.grid(of: table) else { return [] }
+        let offsets = HwpNumberingScope.tableCellOffsets(of: table)
         return Self.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
             .filter { accepted in
                 guard let rowLimit else { return true }
                 return accepted.placement.row < rowLimit
             }
-            .map(\.cell)
+            .map { (offsets[$0.index], $0.cell) }
     }
 
     /// 셀 하나의 문단/중첩 표 콘텐츠를 레이아웃해 PlacedCell로 만든다.

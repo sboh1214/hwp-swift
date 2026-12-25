@@ -269,5 +269,32 @@ import XCTest
                 }
             }
         }
+
+        /// 조각 상한에 걸린 '나눔' 표에 칸 각주는 없고 **미주만** 있어도 그려진 행의 미주는 남고, 안 그린 행의
+        /// 미주는 없다.
+        func testSegmentCapKeepsTheEndnotesOfTheDrawnRows() async throws {
+            for pageBreak in [UInt32(1), 2] {
+                var rows = try Support.lines("행", 20).map { [$0] }
+                for row in [0, 19] {
+                    rows[row][0].ctrlHeaderArray = try [.endnote(HwpSynthetic.listControl(
+                        ctrlId: .endnote, paragraphs: [HwpSynthetic.textParagraph("미주 \(row)행")]
+                    ))]
+                }
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 20), cells: rows,
+                        pageBreakProperty: pageBreak
+                    )]
+                )
+                await paginator.overrideMaximumTableSegments(2)
+                var notes = ""
+                for index in await 0 ..< paginator.totalPages() {
+                    guard let page = try await paginator.page(at: index) else { continue }
+                    notes += Support.notes(on: page).compactMap { $0.attributedString?.string }.joined()
+                }
+                expect(notes).to(contain("미주 0행"), description: "나눔 \(pageBreak)")
+                expect(notes).toNot(contain("미주 19행"), description: "나눔 \(pageBreak)")
+            }
+        }
     }
 #endif

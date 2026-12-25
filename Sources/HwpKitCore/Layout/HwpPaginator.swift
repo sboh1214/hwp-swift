@@ -116,26 +116,21 @@ public actor HwpPaginator {
     private var currentParagraphFirstPlacedPage: Int?
     /// 개요·책갈피 탐색 목록 수집기 (#77) — 쪽 귀속이 조판의 함수라 여기 산다.
     private var outlineCollector: HwpOutlineCollector
-    /// 상한에 걸려 **일부 행만 방출된** 표 (인스턴스 id → 그 id의 표들).
-    /// 탐색 목록이 그려지지 않은 행의 앵커를 내지 않게 하는 입력이다.
-    /// id로 버킷만 좁히고 문단과 표 값으로 확정하는 근거는 `truncatedRowLimit(of:in:)`.
-    private var truncatedTableRowLimits: [UInt32: [TruncatedTable]] = [:]
+    /// 상한에 걸려 **일부 행만 방출된** 표가 그린 앞쪽 행 수. 탐색 목록이 그려지지 않은 행의 앵커를 내지 않게 하는
+    /// 입력이다.
+    ///
+    /// 열쇠는 문서에서 그 표의 **자리**다. 인스턴스 id는 "문서 내 각 개체에 대한 고유 아이디"라는 모델 doc과 달리
+    /// 파서가 중복을 거부하지 않고 공개 기본값이 0이라, 잘린 표의 상한이 **온전히 렌더된** 다른 표에 적용돼 실제로
+    /// 그려진 행의 책갈피가 조용히 사라진다 (실측). 표 값까지 견줘도 한 문단에 나란한 똑같은 표는 못 가린다
+    /// (PR 리뷰).
+    private var truncatedTableRowLimits: [HwpTableOccurrence: Int] = [:]
     /// 배치는 끝났지만 글 앞·뒤로 표의 남은 조각을 기다리느라 아직 탐색 목록에 담지 않은 문단들 (문서 순).
     /// 그 표가 어느 행까지 그려질지는 뒤 본문의 각주까지 놓아 봐야 안다 (`settleOutline`).
     private var unsettledOutline: [UnsettledOutline] = []
-    /// 지금까지 `collectOutline`이 받은 문단 수 — 처리 중인 문단의 순번이다.
-    private var outlinedParagraphCount = 0
-
-    private struct TruncatedTable {
-        let table: CoreHwp.HwpTable
-        /// 표가 든 최상위 문단의 순번 (`outlinedParagraphCount`)
-        let paragraphOrdinal: Int
-        let rowLimit: Int
-    }
 
     private struct UnsettledOutline {
         let paragraph: CoreHwp.HwpParagraph
-        let ordinal: Int
+        let path: HwpParagraphPath
         let headingPage: Int
         let bookmarkPage: Int
     }
@@ -3154,7 +3149,7 @@ private extension HwpPaginator {
     /// 글 앞·뒤로 표의 조각이 남아 있으면 담기를 미룬다 (`settleOutline`).
     func collectOutline(from paragraph: CoreHwp.HwpParagraph, firstPage: Int) {
         unsettledOutline.append(UnsettledOutline(
-            paragraph: paragraph, ordinal: outlinedParagraphCount,
+            paragraph: paragraph, path: currentParagraphScope.path,
             // 개요 쪽은 문단의 **첫 조각이 놓인** 쪽이다 — 인자로 받은 사전
             // 포착값은 다단에서 낡는다 (`currentParagraphFirstPlacedPage` 참조).
             // 텍스트 블록이 하나도 없는 문단(개체만 있는 문단)은 기록이 없으므로
@@ -3163,7 +3158,6 @@ private extension HwpPaginator {
             headingPage: currentParagraphFirstPlacedPage ?? firstPage,
             bookmarkPage: cachedPages.count + 1
         ))
-        outlinedParagraphCount += 1
         settleOutline()
     }
 
@@ -3187,12 +3181,8 @@ private extension HwpPaginator {
 
     /// 글 앞·뒤로 표가 행을 남긴 채 끝났으면 어디까지 그렸는지 적는다.
     private func recordDrawnRows(of carry: HwpFloatingTableCarry) {
-        guard let rowLimit = carry.rowLimit else { return }
-        truncatedTableRowLimits[carry.table.commonCtrlProperty.instanceId, default: []].append(
-            TruncatedTable(
-                table: carry.table, paragraphOrdinal: carry.paragraphOrdinal, rowLimit: rowLimit
-            )
-        )
+        guard let rowLimit = carry.rowLimit, let occurrence = carry.occurrence else { return }
+        truncatedTableRowLimits[occurrence] = rowLimit
     }
 
     private func collectSettledOutline(_ entry: UnsettledOutline) {
@@ -3203,14 +3193,11 @@ private extension HwpPaginator {
         // 루트 `AGENTS.md`의 "개요·책갈피 탐색 (#77)".
         outlineCollector.collect(
             from: entry.paragraph,
+            at: entry.path,
             headingPage: entry.headingPage,
             bookmarkPage: entry.bookmarkPage,
             maximumPage: maximumPages,
-            childParagraphs: { ctrl, context in
-                self.outlineChildParagraphs(
-                    of: ctrl, context: context, paragraphOrdinal: entry.ordinal
-                )
-            }
+            childParagraphs: outlineChildParagraphs
         )
     }
 
@@ -3318,42 +3305,32 @@ private extension HwpPaginator {
         }
     }
 
-    /// 이 표가 세그먼트 상한에 걸려 **일부 행만 방출**됐다면 그 행 수.
-    ///
-    /// **인스턴스 id만으로 찾으면 안 된다.** "문서 내 각 개체에 대한 고유 아이디"라는
-    /// 모델 doc과 달리 파서는 중복을 거부하지 않고 공개 기본값이 0이라, 잘린 표가
-    /// 남긴 상한이 뒤의 **온전히 렌더된** 표에 적용돼 실제로 그려진 행의 책갈피가
-    /// 조용히 사라진다 (실측: 잘린 3행 표 뒤 2행 표에서 2행 앵커가 목록에만 없다).
-    /// id는 버킷을 좁히는 데만 쓰고 표 값으로 확정한다 — 잘린 표가 없는 정상
-    /// 문서는 miss 한 번이라 깊은 비교를 하지 않는다. 표가 든 문단의 순번도 본다 — 글 앞·뒤로 표를 기다린
-    /// 문단은 뒤 문단의 표가 잘린 뒤에 담겨, 내용이 같은 뒤 표의 상한이 섞인다.
-    private func truncatedRowLimit(
-        of table: CoreHwp.HwpTable, in paragraphOrdinal: Int
-    ) -> Int? {
-        truncatedTableRowLimits[table.commonCtrlProperty.instanceId]?
-            .first { $0.paragraphOrdinal == paragraphOrdinal && $0.table == table }?.rowLimit
-    }
-
     /// 탐색 목록 전용 순회 — 개체(gso 계열)는 **렌더되는 컴포넌트만** 본다.
     ///
     /// `childParagraphs`는 전 컴포넌트를 도는데 `HwpTextboxLayout`은 텍스트를 가진
     /// **첫** 컴포넌트만 그리므로, 그대로 쓰면 그려지지 않은 텍스트의 앵커가
     /// 목록에 올라 누르면 아무것도 없는 자리로 간다 (실측: 컴포넌트 2개 중 첫째만
     /// 렌더되는데 목록엔 둘 다). 진단·흐름 경로는 `childParagraphs`를 그대로
-    /// 쓴다 — 그쪽은 "그려지지 않는 것"을 보고하는 것이 일이다.
+    /// 쓴다 — 그쪽은 "그려지지 않는 것"을 보고하는 것이 일이다. 순번은 거르기 전의 서수다
+    /// (`childParagraphSequence`) — 그래야 자리가 조판이 적은 표의 자리와 같다.
     func outlineChildParagraphs(
         of ctrl: CoreHwp.HwpCtrlId,
-        context: HwpOutlineCollector.RenderContext,
-        paragraphOrdinal: Int
+        at place: HwpTableOccurrence,
+        context: HwpOutlineCollector.RenderContext
     ) -> [HwpOutlineCollector.ChildParagraph] {
+        func drawn() -> [HwpOutlineCollector.ChildParagraph] {
+            Self.childParagraphs(of: ctrl).enumerated().map { index, child in
+                HwpOutlineCollector.ChildParagraph(
+                    paragraph: child.0, index: index, rendersText: true
+                )
+            }
+        }
         // 각주는 **어디에 있든** `HwpFootnoteCoordinator`가 걷어 그리므로, 안
         // 그려지는 자리 안이라도 그 각주는 순회한다 (실측: 각주 안 글상자 속
         // 각주 텍스트가 렌더에 있는데 목록은 비어 있었다).
         switch ctrl {
         case .footnote, .endnote:
-            return Self.childParagraphs(of: ctrl).map {
-                HwpOutlineCollector.ChildParagraph(paragraph: $0.0, rendersText: true)
-            }
+            return drawn()
         default:
             break
         }
@@ -3364,11 +3341,14 @@ private extension HwpPaginator {
             // 배치가 거부한 셀(선언 격자 밖·occupancy 충돌)은 그려지지 않는다.
             // 세그먼트 상한에 걸려 방출되지 않은 행도 같다 — 배치는 받아들였지만
             // 페이지에 그려진 적이 없다.
-            tableLayout.renderedCells(
-                of: table, rowLimit: truncatedRowLimit(of: table, in: paragraphOrdinal)
-            )
-            .flatMap(\.paragraphArray)
-            .map { HwpOutlineCollector.ChildParagraph(paragraph: $0, rendersText: true) }
+            tableLayout.renderedCells(of: table, rowLimit: truncatedTableRowLimits[place])
+                .flatMap { offset, cell in
+                    cell.paragraphArray.enumerated().map { index, paragraph in
+                        HwpOutlineCollector.ChildParagraph(
+                            paragraph: paragraph, index: offset + index, rendersText: true
+                        )
+                    }
+                }
         case let .shape(shape),
              let .line(shape),
              let .rectangle(shape),
@@ -3391,9 +3371,7 @@ private extension HwpPaginator {
                 of: ctrl, components: genShape.shapeComponentArray, context: context
             )
         default:
-            Self.childParagraphs(of: ctrl).map {
-                HwpOutlineCollector.ChildParagraph(paragraph: $0.0, rendersText: true)
-            }
+            drawn()
         }
     }
 
@@ -3427,33 +3405,32 @@ private extension HwpPaginator {
         components: [CoreHwp.HwpShapeComponent],
         context: HwpOutlineCollector.RenderContext
     ) -> [HwpOutlineCollector.ChildParagraph] {
-        if context.containerDraws, containerDrawsEveryComponent(ctrl) {
-            // 수집기가 그리지만 **컴포넌트마다 다르다** — 그림이 있는 컴포넌트는
+        let drawsEvery = context.containerDraws && containerDrawsEveryComponent(ctrl)
+        // 수집기가 안 그리는 컨트롤은 흐름이 받는다 — 각주엔 그 폴백이 없다.
+        guard drawsEvery || context.hasFlowFallback else { return [] }
+        let renderedIndex = drawsEvery
+            ? nil : HwpTextboxLayout.renderedTextboxComponentIndex(of: components)
+        var children: [HwpOutlineCollector.ChildParagraph] = []
+        var offset = 0
+        for (componentIndex, component) in components.enumerated() {
+            // 수집기가 그려도 **컴포넌트마다 다르다** — 그림이 있는 컴포넌트는
             // 그림만 그리고 반환하므로 그 글상자는 그려지지 않는다
             // (`HwpParagraphObjectCollector.collect(component:)`).
-            return components.flatMap { component in
-                let draws = HwpParagraphObjectCollector.drawsTextbox(
-                    component, collectsTextboxes: true
-                )
-                // 안 그려지는 글상자도 흐름 폴백이 있으면 **자식만** 따라간다.
-                guard draws || context.hasFlowFallback else {
-                    return [HwpOutlineCollector.ChildParagraph]()
-                }
-                return component.textBoxListArray.flatMap(\.paragraphArray).map {
-                    HwpOutlineCollector.ChildParagraph(paragraph: $0, rendersText: draws)
+            let draws = drawsEvery
+                ? HwpParagraphObjectCollector.drawsTextbox(component, collectsTextboxes: true)
+                : componentIndex == renderedIndex
+            let paragraphs = component.textBoxListArray.flatMap(\.paragraphArray)
+            // 안 그려지는 글상자도 흐름 폴백이 있으면 **자식만** 따라간다.
+            if draws || context.hasFlowFallback {
+                children += paragraphs.enumerated().map { index, paragraph in
+                    HwpOutlineCollector.ChildParagraph(
+                        paragraph: paragraph, index: offset + index, rendersText: draws
+                    )
                 }
             }
+            offset += paragraphs.count
         }
-        // 수집기가 안 그리는 컨트롤은 흐름이 받는다 — 각주엔 그 폴백이 없다.
-        guard context.hasFlowFallback else { return [] }
-        let renderedIndex = HwpTextboxLayout.renderedTextboxComponentIndex(of: components)
-        return components.enumerated().flatMap { index, component in
-            component.textBoxListArray.flatMap(\.paragraphArray).map {
-                HwpOutlineCollector.ChildParagraph(
-                    paragraph: $0, rendersText: index == renderedIndex
-                )
-            }
-        }
+        return children
     }
 
     /// 개체의 글상자 문단 — **그려지는 컴포넌트만**.
@@ -4306,7 +4283,6 @@ private extension HwpPaginator {
             table: table, frame: frame,
             originX: flowTableOriginX(property, width: frame.outerFrame.width),
             paragraphMargins: currentParagraphMargins, startPageIndex: cachedPages.count,
-            paragraphOrdinal: outlinedParagraphCount,
             fragmentLimit: maximumTableSegments
         )
         // 나눔 없는 표도 통째로 남은 단에 간다 (한글 12.30 실측). 세로 기준이 쪽인 표는 다음 쪽이다.
@@ -4431,7 +4407,8 @@ private extension HwpPaginator {
     /// 표가 빈 줄 **뒤**에서 시작했고, 쪽 높이에 가까운 표는 그 한 줄 때문에 통째로 다음 쪽으로 밀려
     /// 1쪽이 백지가 되고 2쪽에서 캐시 자리의 글과 겹쳤다. 헌법주석의 자리 차지 표 둘(구역 22 문단
     /// 201, 구역 25 문단 45)도 이 꼴이다 — 뒤 문단의 캐시 자리가 표를 문단 상단에서 시작해 나눈
-    /// 나머지 높이와 맞는다. 글줄 뒤에 들어가는 표는 실물 저장본이 없어 종전 자리 그대로 둔다.
+    /// 나머지 높이와 맞는다. 글줄 뒤에 들어가는 표는 실물 저장본이 없어 종전 자리 그대로 둔다 — 들어가는지는
+    /// 배치처럼 이 표의 칸 각주 자리까지 비우고 본다 (PR 리뷰).
     private func appendTableFromParagraphTopIfNeeded(
         _ frame: HwpTableFrame,
         table: CoreHwp.HwpTable,
@@ -4443,11 +4420,16 @@ private extension HwpPaginator {
               table.tableProperty.pageBreakMode != .none,
               let entry = paragraphEntryFlow,
               entry.placedFromCache, entry.holdsNoText, !entry.bandClosed, entry.bandUsed == nil,
-              entry.pageIndex == cachedPages.count, entry.columnFrame == currentColumnFrame,
-              !HwpTableSplitter.fits(
-                  contentHeightUsed + HwpTableSplitter.emittedHeight(of: frame), in: tableContentHeight
-              )
+              entry.pageIndex == cachedPages.count, entry.columnFrame == currentColumnFrame
         else { return false }
+        let notes = anticipatedNotes(
+            ofWhole: frame, cellsByRow: HwpTableLayout.cellRowIndex(for: table),
+            numbering: numbering?.tableCells(of: table)
+        )
+        let height = HwpTableSplitter.emittedHeight(of: frame) + min(notes, footnoteRoom)
+        guard !HwpTableSplitter.fits(contentHeightUsed + height, in: tableContentHeight) else {
+            return false
+        }
         let resumed = contentHeightUsed
         let pageIndex = cachedPages.count
         contentHeightUsed = min(
@@ -4799,13 +4781,11 @@ private extension HwpPaginator {
         }
         // 세그먼트 상한(또는 취소)에 걸려 **방출되지 않은 행**이 남았다면 기록해
         // 둔다 — 탐색 목록이 그 행의 앵커를 내면 그려진 적 없는 자리를 가리킨다.
-        // 잘린 표만 담으므로 항목은 사실상 없고(정상 문서는 0개), 조회는
-        // `truncatedRowLimit(of:in:)`가 문단과 표 값으로 확정한다 (id는 유일하지 않다).
-        if !rows.isEmpty, let table {
-            truncatedTableRowLimits[instanceId, default: []].append(TruncatedTable(
-                table: table, paragraphOrdinal: outlinedParagraphCount,
-                rowLimit: highestEmittedRow + 1
-            ))
+        // 잘린 표만 담으므로 항목은 사실상 없다 (정상 문서는 0개).
+        if !rows.isEmpty {
+            if let occurrence = frame.occurrence {
+                truncatedTableRowLimits[occurrence] = highestEmittedRow + 1
+            }
             collectCellNotes(&notes, through: highestEmittedRow)
         }
         return firstSegmentPage
@@ -5277,13 +5257,9 @@ private extension HwpPaginator {
         // 이 표 자신의 셀 각주가 예약할 높이를 미리 반영한다 (#6, 분할 경로의
         // `remainingAfterCellNotes`와 같은 시산) — 수집은 놓기 직전이라 그 뒤에 재면 표 + 여백이
         // 예약 전엔 들어가고 예약 뒤엔 안 들어가는 표가 각주 자리로 넘친다 (PR 리뷰).
-
         func anticipatedNotes(in room: CGFloat) -> CGFloat {
             min(room, cellsByRow.map {
-                anticipatedNotesForNextSegment(
-                    TableCellNotes(cellsByRow: $0, numbering: cellNumbering),
-                    remainingRows: HwpTableRows(frame.rows), remaining: .greatestFiniteMagnitude
-                )
+                self.anticipatedNotes(ofWhole: frame, cellsByRow: $0, numbering: cellNumbering)
             } ?? 0)
         }
         let pageHeight = currentPageGeometry.contentFrame.height
@@ -6428,6 +6404,18 @@ private extension HwpPaginator {
             environment: noteEnvironment,
             childParagraphs: Self.childParagraphs(of:),
             numbering: numbering
+        )
+    }
+
+    /// 표를 한 쪽에 다 놓을 때 그 셀 각주들이 예약할 높이.
+    private func anticipatedNotes(
+        ofWhole frame: HwpTableFrame,
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+        numbering: HwpNumberingScope.TableCells?
+    ) -> CGFloat {
+        anticipatedNotesForNextSegment(
+            TableCellNotes(cellsByRow: cellsByRow, numbering: numbering),
+            remainingRows: HwpTableRows(frame.rows), remaining: .greatestFiniteMagnitude
         )
     }
 

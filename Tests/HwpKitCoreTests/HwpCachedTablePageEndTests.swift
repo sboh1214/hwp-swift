@@ -23,18 +23,26 @@ import XCTest
             cellSpacing: CoreHwp.HWPUNIT16 = 0,
             follower: Int32 = 0
         ) async throws -> [HwpPage] {
-            var host = try HwpSynthetic.lineSegParagraph(
-                anchorText, segments: [(location: 1600, height: 1000)]
-            )
-            host.ctrlHeaderArray = try Support.host(
+            var host = try Support.host(
                 rowCount: rowCount, pageBreakProperty: pageBreakProperty,
                 textWrap: .topAndBottom, verticalOffset: verticalOffset
-            ).ctrlHeaderArray
+            )
             if case var .table(table)? = host.ctrlHeaderArray?.first {
                 table.tableProperty.cellSpacing = cellSpacing
                 host.ctrlHeaderArray = [.table(table)]
             }
             host.ctrlHeaderArray = anchorControls + (host.ctrlHeaderArray ?? [])
+            return try await pages(host: host, anchorText: anchorText, follower: follower)
+        }
+
+        /// `source`의 컨트롤을 품은 앵커 문단의 문서.
+        private static func pages(
+            host source: CoreHwp.HwpParagraph, anchorText: String = "", follower: Int32 = 0
+        ) async throws -> [HwpPage] {
+            var host = try HwpSynthetic.lineSegParagraph(
+                anchorText, segments: [(location: 1600, height: 1000)]
+            )
+            host.ctrlHeaderArray = source.ctrlHeaderArray
             let tail = try (1 ... 3).map {
                 try HwpSynthetic.lineSegParagraph(
                     "꼬리 \($0)", segments: [(location: follower + 1600 * Int32($0), height: 1000)]
@@ -133,6 +141,40 @@ import XCTest
             let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
             expect(table.table.rows.count) == 23
             expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
+        }
+
+        /// 표만은 빈 줄 뒤에 들어가도 제 칸 각주까지는 안 들어가면 문단 상단에서 시작한다 (PR 리뷰) — 배치는 각주
+        /// 자리를 비우므로, 표 높이로만 보면 한 줄 때문에 표가 통째로 다음 쪽으로 밀린다. 각주까지 들어가면 줄 뒤
+        /// 그대로다.
+        func testFitCountsTheNotesOfTheCells() async throws {
+            for pageBreak in [UInt32(1), 2] {
+                for (rowHeight, noteCount, startsAtTop) in [
+                    (CoreHwp.HWPUNIT(69000), 1, true), (69000, 0, false), (60000, 1, false),
+                ] {
+                    var cell = try HwpSynthetic.textParagraph("칸")
+                    if noteCount > 0 {
+                        cell = try Support.noted(cell, lineCount: noteCount)
+                    }
+                    let pages = try await Self.pages(
+                        host: Support.host(
+                            rowHeights: [rowHeight], cells: [[cell]], pageBreakProperty: pageBreak
+                        )
+                    )
+                    let label = "나눔 \(pageBreak), 행 \(rowHeight), 각주 \(noteCount)"
+                    let table = try XCTUnwrap(Support.tables(on: pages[0]).first, label)
+                    expect(table.frame.minY < Support.bodyTop(of: pages[0]) + 32)
+                        .to(equal(startsAtTop), description: label)
+                    expect(table.frame.height)
+                        .to(beCloseTo(CGFloat(rowHeight) / 100, within: 0.1), description: label)
+                    expect(Support.notes(on: pages[0]).isEmpty)
+                        .to(equal(noteCount == 0), description: label)
+                    for note in Support.notes(on: pages[0]) {
+                        expect(note.frame.minY).to(
+                            beGreaterThanOrEqualTo(table.frame.maxY - 0.01), description: label
+                        )
+                    }
+                }
+            }
         }
 
         /// 앵커 줄에 글이 보이면 그 줄을 덮지 않는다.
