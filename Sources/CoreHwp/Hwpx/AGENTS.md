@@ -54,7 +54,15 @@ HWPX(OCF ZIP + OWPML XML, KS X 6101)를 **기존 `Hwp*` 모델로 변환 파싱*
   압축 해제는 `HwpInflate`(raw DEFLATE = method 8) 재사용 — 해제 도중 한도.
 - `mimetype != application/hwp+zip`은 `invalidArchive` — .docx 등 임의
   ZIP이 하류 XML 오류로 표류하지 않게 하는 포맷 게이트다.
-- `META-INF/encryption.xml` 존재 = `unsupportedFeature(.encryptedDocument)`.
+- `META-INF/encryption.xml` 존재, 또는 `META-INF/manifest.xml`의 항목에 `encryption-data`가 있음 =
+  `unsupportedFeature(.encryptedDocument)`. 한글이 암호를 걸거나 배포용으로 저장한 문서는 뒤쪽이고,
+  본문 XML 자리에 암호문이 있어 거르지 않으면 "인코딩 오류"로 보인다.
+- spine에는 구역 말고 스크립트(`Scripts/…`)와 참고 문헌(`Custom/…`)도 적힌다. `media-type`이 XML이고
+  `Custom/` 밖인 것만 구역이다. 형식을 적지 않은 생산자는 거르지 않는다.
+- 스타일 참조는 1바이트라 정의 256개까지만 모델에 담는다. 더 많으면 기본 모드는 거부하고, 부분 복구
+  모드는 뒤쪽 정의를 미해석으로 남긴다. 그 스타일을 가리키던 문단의 스타일은 0번(바탕글)으로 읽힌다.
+- **하이픈은 `hp:hypen`이다.** 오타처럼 보이지만 한글이 쓰고 읽는 철자이고, `hp:hyphen`은 한글이
+  무시한다 (한글 엔진 썸네일로 확인). 읽을 때는 둘 다 받고 쓸 때는 `hypen`만 쓴다.
 - 집계 예산은 `HwpxByteBudget` — `StreamReader`의 aggregate와 같은 역할.
 
 ## 1차 범위 밖 (미해석 강등 — 진단으로 보고됨)
