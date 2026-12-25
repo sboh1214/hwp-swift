@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **spine에 스크립트가 실린 `.hwpx`를 열지 못하거나 끝에 빈 쪽이 붙던 것을 바로잡았습니다** (#282).
+  한컴오피스 한글이 저장한 문서 일부는 `content.hpf`의 spine에 문서 스크립트(`Scripts/headerScripts.js`·
+  `Scripts/sourceScripts.js`)를 본문 구역과 나란히 싣는데, 이것까지 구역으로 읽었습니다. 그래서 기본
+  옵션은 문서 전체를 `HwpError.invalidXML`로 거부했고, `.viewer` 옵션은 손상된 구역 두 개로 바꿔 문서
+  끝에 빈 쪽 두 개를 붙였습니다. 이제 manifest가 XML이 아니라고 선언한 항목은 구역으로 읽지 않습니다.
+
 ## 0.19.0 (2026-10-12)
 
 ### Breaking Changes
