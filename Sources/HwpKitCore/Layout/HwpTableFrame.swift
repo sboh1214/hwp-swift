@@ -152,12 +152,22 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     /// 셀과 모든 콘텐츠 지오메트리를 deltaY만큼 이동한 사본 (분할 세그먼트 이동).
     public func offsetBy(deltaY: CGFloat) -> HwpTableCellFrame {
         // 쪽에 실리는 조각이 남은 칸의 내용까지 붙들지 않게 제 내용만 담는다.
-        replacingContents(
-            frame: cellFrame.offsetBy(dx: 0, dy: deltaY),
-            paragraphs: paragraphList.offsetBy(deltaY: deltaY).flattened,
-            objects: objects.offsetBy(deltaY: deltaY).flattened
+        let shifted = shifted(by: deltaY)
+        return shifted.replacingContents(
+            frame: shifted.cellFrame, paragraphs: shifted.paragraphList.flattened,
+            objects: shifted.objects.flattened
         )
         // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
+        .withBorderContext(borderContext)
+    }
+
+    /// 상자와 내용을 옮긴 사본 — 내용은 배열로 펴지 않고 옮긴 거리만 적는다. 남은 행에 둘 칸은 이것으로 옮긴다.
+    func shifted(by deltaY: CGFloat) -> HwpTableCellFrame {
+        replacingContents(
+            frame: cellFrame.offsetBy(dx: 0, dy: deltaY),
+            paragraphs: paragraphList.offsetBy(deltaY: deltaY),
+            objects: objects.offsetBy(deltaY: deltaY)
+        )
         .withBorderContext(borderContext)
     }
 

@@ -14,43 +14,39 @@ enum HwpTableSplitter {
         var segment: [HwpTableRowFrame]
         /// 다 담아 소비한 행 수 (잘린 행은 세지 않는다)
         var consumed: Int
-        /// 소비한 행 바로 뒤부터 제자리 치환할 행들 — 잘린 행의 아래 조각, 그리고 병합 칸의 아래
-        /// 조각을 담느라 높이가 바뀐 뒤 행들까지.
-        var replacements: [HwpTableRowFrame] = []
+        /// 소비한 행 뒤가 원래와 다르면 그 남은 행들 — 첫 행은 잘린 행이나 병합 칸의 아래 조각이고, 병합 칸의 아래
+        /// 조각을 담느라 뒤 행의 높이도 바뀔 수 있다.
+        var rest: HwpTableRows?
 
         var replacement: HwpTableRowFrame? {
-            replacements.first
+            rest?.first
         }
 
         /// `rows`를 이 조각으로 다 내는가.
-        func finishes(_ rows: ArraySlice<HwpTableRowFrame>) -> Bool {
+        func finishes(_ rows: HwpTableRows) -> Bool {
             consumed >= rows.count
         }
 
-        /// 소비한 행을 넘기고 치환할 행을 제자리에 바꿔 넣는다.
-        func advance(_ rows: inout ArraySlice<HwpTableRowFrame>) {
-            rows = rows.dropFirst(consumed)
-            guard !replacements.isEmpty, replacements.count <= rows.count else { return }
-            rows.replaceSubrange(
-                rows.startIndex ..< rows.startIndex + replacements.count, with: replacements
-            )
+        /// 소비한 행을 넘긴다.
+        func advance(_ rows: inout HwpTableRows) {
+            rows = rest ?? rows.dropFirst(consumed)
         }
     }
 
     /// remaining 높이에 들어가는 만큼 row를 세그먼트로 담는다.
-    /// 첫 row가 remaining보다 크면 잘라서 위 조각만 담고 아래 조각을 `replacement`로
-    /// 돌려준다 (호출자가 커서 위치에 제자리 치환).
+    /// 첫 row가 remaining보다 크면 잘라서 위 조각만 담고 아래 조각을 `rest`의 첫
+    /// 행으로 돌려준다.
     ///
-    /// `rows`를 ArraySlice로 받고 소비 개수(`consumed`)만 돌려줘 배열 앞을
-    /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
+    /// 소비 개수(`consumed`)만 돌려줘 배열 앞을 반복 시프트하지 않는다 — 다페이지 표에서
+    /// removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
     ///
     /// 끝나는 자리가 엇갈려 이어진 병합 칸들(`mergedGroupHeight`)의 가운데면 `keepsGroup`에 묶음부터의 행들을
     /// 물어, 참이면 묶음 앞에서 끝낸다 — 다음 조각이 묶음을 통째로 담는다.
     static func fillSegment(
-        rows: ArraySlice<HwpTableRowFrame>,
+        rows: HwpTableRows,
         remaining: CGFloat,
-        keepsGroup: (ArraySlice<HwpTableRowFrame>) -> Bool = { _ in false }
+        keepsGroup: (HwpTableRows) -> Bool = { _ in false }
     ) -> SegmentFill {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
@@ -85,7 +81,8 @@ enum HwpTableSplitter {
                 )
                 segmentRows.append(fragments.top)
                 return SegmentFill(
-                    segment: segmentRows, consumed: consumed, replacements: [fragments.bottom]
+                    segment: segmentRows, consumed: consumed,
+                    rest: rows.dropFirst(consumed).replacingFirst(with: fragments.bottom)
                 )
             }
             segmentRows.append(row)
@@ -289,28 +286,36 @@ enum HwpTableSplitter {
         let frames = splitRect(cell.cellFrame, at: cutY)
         var topParagraphs: [HwpLaidOutParagraph] = []
         var bottomParagraphs: [HwpLaidOutParagraph] = []
+        // 첫 줄부터 아래로 간 문단들의 위 끝
+        var movedTop = CGFloat.greatestFiniteMagnitude
         for paragraph in cell.paragraphs {
             if paragraph.rect.maxY <= cutY + 0.5 {
                 topParagraphs.append(paragraph)
             } else if paragraph.rect.minY >= cutY - 0.5 {
                 bottomParagraphs.append(paragraph)
+                movedTop = min(movedTop, paragraph.rect.minY)
             } else {
                 let fragments = slicedParagraph(paragraph, at: cutY)
                 if let top = fragments.top {
                     topParagraphs.append(top)
+                } else {
+                    movedTop = min(movedTop, paragraph.rect.minY)
                 }
                 if let bottom = fragments.bottom {
                     bottomParagraphs.append(bottom)
                 }
             }
         }
-        // 겹쳐 그리는 표는 앵커 문단이 아래로 가면 함께 간다 (`lineAlignedCut`이 그 문단 위로 절단선을 올린다).
+        // 겹쳐 놓는 개체는 앵커 문단이 간 조각에 둔다. 표는 `lineAlignedCut`이 그 문단 위로 절단선을 올린다.
+        func followsDown(anchorTop: CGFloat) -> Bool {
+            anchorTop >= movedTop - 0.5
+        }
         func staysAbove(_ nested: HwpNestedTableFrame) -> Bool {
-            nested.rect.minY < cutY && !(nested.isOverlay && nested.anchorTop >= cutY - 0.5)
+            nested.rect.minY < cutY && !(nested.isOverlay && followsDown(anchorTop: nested.anchorTop))
         }
         let topNested = cell.nestedTables.filter(staysAbove)
         let bottomNested = cell.nestedTables.filter { !staysAbove($0) }
-        let objects = partitionedObjects(of: cell, at: cutY)
+        let objects = partitionedObjects(of: cell, at: cutY, followsDown: followsDown)
         // 절단선이 내용 사이를 지나면 두 조각 모두 원래 정렬 몫이 남지 않는다. 내용이 통째로 한쪽에
         // 남으면 그 조각의 내용은 정렬로 내려간 자리 그대로다 — 다시 자를 때 걷을 수 있게 남긴다.
         func placement(leaving offset: CGFloat, whole: Bool) -> HwpTableCellContentPlacement {
@@ -366,27 +371,36 @@ enum HwpTableSplitter {
     /// 가시 영역 클립으로 배정한다 — rect 축소는 비트맵 스케일 왜곡이라
     /// 저작 기하를 유지하고 클립으로 자른다 (R32 #2, 한글: 절단면 클립).
     /// 도형/글상자는 잘라 그릴 수 없어 중심(midY)으로 한 조각에 배정한다
-    /// (손실 방지, #13). 걸치지 않는 개체는 원본 그대로 (렌더 불변).
+    /// (손실 방지, #13). 걸치지 않는 개체는 원본 그대로 (렌더 불변). 칸이 담지 않는 겹침 개체는 그려진
+    /// 자리와 상관없이 앵커 문단을 따라간다 (`HwpTableCellContentPlacement.freeOverlays`).
     private static func partitionedObjects(
         of cell: HwpTableCellFrame,
-        at cutY: CGFloat
+        at cutY: CGFloat,
+        followsDown: (_ anchorTop: CGFloat) -> Bool
     ) -> (top: HwpParagraphObjectCollector.Objects, bottom: HwpParagraphObjectCollector.Objects) {
         // 칸 밖으로 나간 그림은 절단선으로만 자른다 — 칸 바닥으로도 자르면 칸을 키우지 않는 겹침 그림이 사라진다.
         let (topFrame, bottomFrame) = splitRect(
             cell.images.reduce(cell.cellFrame) { $0.union($1.visibleRect) }, at: cutY
         )
-        return (
-            HwpParagraphObjectCollector.Objects(
-                images: cell.images.compactMap { clippedImage($0, band: topFrame) },
-                shapes: cell.shapes.filter { $0.rect.midY < cutY },
-                textboxes: cell.textboxes.filter { $0.rect.midY < cutY }
-            ),
-            HwpParagraphObjectCollector.Objects(
-                images: cell.images.compactMap { clippedImage($0, band: bottomFrame) },
-                shapes: cell.shapes.filter { $0.rect.midY >= cutY },
-                textboxes: cell.textboxes.filter { $0.rect.midY >= cutY }
+        // 겹침 개체면 앵커 문단과 함께 아래로 가는지, 아니면 nil.
+        func followsAnchor(_ order: Int, _ drawn: CGRect) -> Bool? {
+            cell.contentPlacement.freeOverlays[order].map { followsDown(drawn.minY - $0) }
+        }
+        func objects(isBottom: Bool) -> HwpParagraphObjectCollector.Objects {
+            func holds(_ order: Int, _ rect: CGRect) -> Bool {
+                (followsAnchor(order, rect) ?? (rect.midY >= cutY)) == isBottom
+            }
+            return HwpParagraphObjectCollector.Objects(
+                images: cell.images.compactMap { image in
+                    followsAnchor(image.sourceOrder, image.visibleRect)
+                        .map { $0 == isBottom ? image : nil }
+                        ?? clippedImage(image, band: isBottom ? bottomFrame : topFrame)
+                },
+                shapes: cell.shapes.filter { holds($0.sourceOrder, $0.rect) },
+                textboxes: cell.textboxes.filter { holds($0.sourceOrder, $0.rect) }
             )
-        )
+        }
+        return (objects(isBottom: false), objects(isBottom: true))
     }
 
     /// 그림의 조각 y-대역 가시 부분 — 완전히 안이면 그대로, 걸치면 저작

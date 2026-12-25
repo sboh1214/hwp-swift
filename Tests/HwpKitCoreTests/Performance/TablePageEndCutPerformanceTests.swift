@@ -223,8 +223,37 @@ import XCTest
             expect(seconds) < (full ? 10.0 : 3.0)
         }
 
+        /// 병합 칸의 글이 덮는 행들보다 높아 조각마다 표 끝 행이 자라도, 그 사이 행들을 조각마다 다시 만들지 않는다
+        /// (PR 리뷰) — 100pt 자리마다 행은 100pt씩 나가는데 병합 칸의 글은 30pt 줄 셋씩만 나간다.
+        func testGrowingSpanDoesNotRebuildTheRowsItCovers() throws {
+            let rowCount = ProcessInfo.processInfo.environment["HWP_PERF"] != nil ? 30000 : 6000
+            let lineCount = rowCount * 2 / 3
+            var rows = HwpTableRows(try Self.spannedRows(
+                rowCount: rowCount, spanCount: 1, spanLineCount: lineCount
+            ))
+            let clock = ContinuousClock()
+            let start = clock.now
+            var fragmentCount = 0
+            var lines: [UInt32] = []
+            while !rows.isEmpty {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 100))
+                lines += fill.segment.flatMap(\.cells).filter { $0.column == 1 }
+                    .flatMap(\.paragraphs).map(\.paragraphId)
+                fill.advance(&rows)
+                fragmentCount += 1
+            }
+            let seconds = (clock.now - start) / .seconds(1)
+            print("HWP_PERF growing span: rows=\(rowCount) fragments=\(fragmentCount) time=\(seconds)s")
+            expect(lines) == Array(0 ..< UInt32(lineCount))
+            expect(fragmentCount) >= lineCount / 3
+            expect(seconds) < Double(rowCount) / 6000 * 2
+        }
+
         /// 20pt 행 `rowCount`개 — 첫 열은 행마다 한 칸이고 나머지 `spanCount`열은 첫 행에서 표 끝까지 뻗은 칸이다.
-        private static func spannedRows(rowCount: Int, spanCount: Int) throws -> [HwpTableRowFrame] {
+        /// — 그 칸의 글은 30pt 줄 `spanLineCount`개다.
+        private static func spannedRows(
+            rowCount: Int, spanCount: Int, spanLineCount: Int = 1
+        ) throws -> [HwpTableRowFrame] {
             let model = try XCTUnwrap(Self.row(paragraphCount: 1).cells.first)
             let line = try XCTUnwrap(model.paragraphs.first)
             func cell(row: Int, column: Int, rowSpan: Int) -> HwpTableCellFrame {
@@ -234,11 +263,17 @@ import XCTest
                 )
                 return HwpTableCellFrame(
                     cellFrame: frame, row: row, column: column, rowSpan: rowSpan, columnSpan: 1,
-                    paragraphs: [HwpLaidOutParagraph(
-                        attributedString: line.attributedString, frame: line.frame,
-                        rect: CGRect(origin: frame.origin, size: line.rect.size),
-                        paragraphId: UInt32(row), hyperlinkURL: nil, heightIsMeasured: true
-                    )],
+                    paragraphs: (0 ..< (rowSpan > 1 ? spanLineCount : 1)).map { index in
+                        HwpLaidOutParagraph(
+                            attributedString: line.attributedString, frame: line.frame,
+                            rect: CGRect(
+                                origin: frame.origin,
+                                size: line.rect.size
+                            ).offsetBy(dx: 0, dy: CGFloat(index) * 30),
+                            paragraphId: UInt32(row + index), hyperlinkURL: nil,
+                            heightIsMeasured: true
+                        )
+                    },
                     borders: model.borders, fillColor: nil,
                     nestedTables: [], images: [], shapes: [], textboxes: []
                 )

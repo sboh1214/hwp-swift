@@ -9,6 +9,26 @@ import XCTest
     /// '셀 단위로 나눔' 표가 쪽 끝에서 묶어 옮기는 행들 — 병합 칸으로 이어진 행과 반복할 제목 행.
     final class HwpTablePageEndGroupTests: XCTestCase {
         private typealias Support = TablePageBreakSupport
+
+        /// 남은 자리에 꼭 맞는 한 행짜리 자리 차지 표는 그 자리에 놓인다 — 소수 자리 반올림으로 모자란다고 보면 다음
+        /// 쪽으로 간다.
+        func testSingleRowThatExactlyFitsStaysOnThePage() async throws {
+            for pageBreakProperty in [UInt32(0), 1, 2] {
+                for height in stride(from: CoreHwp.HWPUNIT(2700), to: 2800, by: 5) {
+                    // 쪽 여백 9,920 + 앞 글 네 줄(구역 문단·앞 둘·앵커) 6,400
+                    let pages = try await Support.pages(
+                        pageHeight: 9920 + 6400 + height,
+                        bodyParagraphs: try Support.lines("앞", 2) + [Support.host(
+                            rowHeights: [height], cells: [try Support.lines("행", 1)],
+                            pageBreakProperty: pageBreakProperty, verticalOffset: 2000
+                        )]
+                    )
+                    expect(pages.map { Support.tables(on: $0).count })
+                        .to(equal([1]), description: "\(height) \(pageBreakProperty)")
+                }
+            }
+        }
+
         private static let wraps: [CoreHwp.HwpCommonCtrlTextWrap] = [.inFrontOfText, .topAndBottom]
 
         /// 30pt 행(또는 `heights`) `rowCount`개, 세 열. 첫 열은 행마다 한 칸이고 `spans`(열, 시작 행)의 두 행짜리

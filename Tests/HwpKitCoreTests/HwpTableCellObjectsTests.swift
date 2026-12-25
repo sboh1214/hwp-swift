@@ -117,5 +117,56 @@ import XCTest
             let image = try XCTUnwrap(bottom.images.first { $0.controlInstanceId == 11 })
             expect(image.visibleRect) == CGRect(x: 0, y: 280, width: 5, height: 5)
         }
+
+        /// 칸을 키우지 않는 겹침 개체는 강제로 자를 때도 앵커 문단과 같은 조각에 실린다 (PR 리뷰) — 세로 오프셋으로 옮겨
+        /// 그려진 자리로 나누면 앵커와 다른 쪽에 서거나 절단선에서 갈린다.
+        func testForcedCutKeepsFreeOverlaysWithTheirAnchors() throws {
+            // 문단은 20pt씩이고 40pt에서 자른다 — 앵커가 앞 두 문단이면 위, 아니면 아래.
+            for (anchor, offset) in [(0, CGFloat(230)), (1, 18), (1, 19), (5, -90), (2, -3), (2, 0)] {
+                let drawn = CGRect(x: 0, y: CGFloat(anchor) * 20 + offset, width: 5, height: 5)
+                var placement = HwpTableCellContentPlacement()
+                for order in 0 ..< 3 {
+                    placement.freeOverlays[order] = offset
+                }
+                let cell = try XCTUnwrap(
+                    try row(count: 12, placement: placement) { _ in 0 }.cells.first
+                )
+                let overlay = HwpTableCellFrame(
+                    cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                    paragraphs: cell.paragraphs, borders: cell.borders, fillColor: nil,
+                    images: [HwpCellImage(
+                        rect: drawn, binItemId: 1, style: nil, sourceOrder: 0, controlInstanceId: 0,
+                        controlIndex: 0, paragraphId: 0
+                    )],
+                    shapes: [HwpCellShape(
+                        rect: drawn, geometry: HwpShapeGeometry(
+                            path: CGPath(rect: drawn, transform: nil), fillColor: nil,
+                            strokeColor: nil, strokeWidth: 0
+                        ), sourceOrder: 1, controlInstanceId: 0
+                    )],
+                    textboxes: [HwpCellTextbox(
+                        rect: drawn, textbox: HwpTextboxFrame(
+                            outerFrame: drawn, paragraphs: [], borderColor: nil, borderWidth: 0,
+                            fillColor: nil
+                        ), sourceOrder: 2, controlInstanceId: 0
+                    )]
+                ).withContentPlacement(placement)
+                let fill = HwpTableSplitter.fillSegment(
+                    rows: [HwpTableRowFrame(rowFrame: cell.cellFrame, cells: [overlay])][...],
+                    remaining: 40
+                )
+                let label = "\(anchor) \(offset)"
+                let pieces = [
+                    try XCTUnwrap(fill.segment.first?.cells.first),
+                    try XCTUnwrap(fill.replacements.first?.cells.first),
+                ]
+                let expected = anchor < 2 ? [1, 0] : [0, 1]
+                expect(pieces.map(\.images.count)).to(equal(expected), description: label)
+                expect(pieces.map(\.shapes.count)).to(equal(expected), description: label)
+                expect(pieces.map(\.textboxes.count)).to(equal(expected), description: label)
+                expect(pieces.flatMap(\.images).map(\.visibleRect))
+                    .to(equal([drawn]), description: label)
+            }
+        }
     }
 #endif

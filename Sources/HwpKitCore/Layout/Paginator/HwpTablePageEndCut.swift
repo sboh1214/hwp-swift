@@ -117,7 +117,7 @@ extension HwpTableSplitter {
     /// 1150과 1250 HWPUNIT 사이.
     static let droppedRowRemainder: CGFloat = 12
     /// 행 경계가 같은지 볼 때의 여유 (pt)
-    private static let edgeTolerance: CGFloat = 0.5
+    static let edgeTolerance: CGFloat = 0.5
     /// 행 높이를 도로 더해 만든 쪽 끝이 그 행의 바닥과 어긋나는 몫 (pt)
     private static let roundingTolerance: CGFloat = 0.01
 
@@ -133,13 +133,13 @@ extension HwpTableSplitter {
     /// `headerRowCount`는 `rows` 앞쪽에 남은, 반복할 제목 행 수다 — 그 행들(과 그 병합 칸이 덮는
     /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 막은 내용을 아래로 보내고 가른다.
     static func fillToPageEnd(
-        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat, headerRowCount: Int = 0,
+        rows: HwpTableRows, remaining: CGFloat, headerRowCount: Int = 0,
         cutsBlockedSpans: Bool = false
     ) -> SegmentFill? {
         guard let first = rows.first, remaining > 0 else { return nil }
         let pageEnd = first.rowFrame.minY + remaining
-        guard let overflowing = rows.firstIndex(where: {
-            $0.rowFrame.maxY > pageEnd + roundingTolerance
+        guard let overflowing = rows.indices.first(where: {
+            rows.rowFrame(at: $0).maxY > pageEnd + roundingTolerance
         }) else {
             return SegmentFill(segment: Array(rows), consumed: rows.count)
         }
@@ -178,7 +178,7 @@ extension HwpTableSplitter {
     /// 끝까지 빈 칸으로 서고 개체는 다음 단에 놓인다. 떠 있는 개체는 글을 두고 저만 간다. `fillSegment`는 들어가는 행을 통째로 담아, 거기서 뒤 행까지
     /// 뻗은 병합 칸이 조각 밖으로 넘치고 나머지는 어디에도 안 그려진다.
     static func forcedPageEndFill(
-        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat
+        rows: HwpTableRows, remaining: CGFloat
     ) -> SegmentFill {
         fillToPageEnd(rows: rows, remaining: remaining)
             ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
@@ -189,8 +189,8 @@ extension HwpTableSplitter {
     /// 묶음은 들어가는 마지막 행 경계에서 병합 칸만 가른다: 조각 밖으로 뻗은 몫은 각주나 쪽 밖을 덮고 다음 조각에서
     /// 사라진다. 한글은 묶음을 통째로 두어 쪽 밖으로 넘친다 (12.30 실측).
     static func fillWholeRows(
-        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat,
-        keepsGroup: (ArraySlice<HwpTableRowFrame>) -> Bool
+        rows: HwpTableRows, remaining: CGFloat,
+        keepsGroup: (HwpTableRows) -> Bool
     ) -> SegmentFill {
         let fill = fillSegment(rows: rows, remaining: remaining, keepsGroup: keepsGroup)
         guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY,
@@ -220,7 +220,7 @@ extension HwpTableSplitter {
 
     /// `rows`(조각에 담을 행들)의 바닥 아래로 뻗은 병합 칸들을 `cutY`에서 가른 것 — 행 순서.
     private static func openSpans(
-        in rows: ArraySlice<HwpTableRowFrame>, at cutY: CGFloat, sendsCrossing: Bool = false
+        in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool = false
     ) -> [OpenSpan] {
         guard let bottom = rows.last?.rowFrame.maxY else { return [] }
         return rows.indices.flatMap { row in
@@ -254,7 +254,7 @@ extension HwpTableSplitter {
 
     /// `rows`에서 `boundary` 앞까지의 행 — 열린 병합 칸은 위 조각으로 바꿔 넣는다.
     private static func topRows(
-        _ rows: ArraySlice<HwpTableRowFrame>, spans: [OpenSpan]
+        _ rows: HwpTableRows, spans: [OpenSpan]
     ) -> [HwpTableRowFrame] {
         guard !spans.isEmpty else { return Array(rows) }
         let byRow = Dictionary(grouping: spans, by: \.row)
@@ -271,7 +271,7 @@ extension HwpTableSplitter {
     /// 다음 행(`boundary`)이 이 쪽에서 시작하지 못하는 조각 — 걸친 병합 칸이 있으면 쪽 끝에서 가르고
     /// 마지막 행을 거기까지 늘린다.
     private static func endingBefore(
-        _ boundary: Int, of rows: ArraySlice<HwpTableRowFrame>, spans: [OpenSpan], pageEnd: CGFloat
+        _ boundary: Int, of rows: HwpTableRows, spans: [OpenSpan], pageEnd: CGFloat
     ) -> SegmentFill {
         let above = rows[..<boundary]
         var segment = topRows(above, spans: spans)
@@ -292,9 +292,8 @@ extension HwpTableSplitter {
             )
         }
         return SegmentFill(
-            segment: segment, consumed: segment.count,
-            replacements: continuation(
-                rows[boundary...], top: rows[boundary].rowFrame.minY,
+            segment: segment, consumed: segment.count, rest: continuation(
+                rows[boundary...], top: rows.rowFrame(at: boundary).minY,
                 carried: spans.map(\.pieces), own: nil
             )
         )
@@ -302,7 +301,7 @@ extension HwpTableSplitter {
 
     /// `boundary` 행을 쪽 끝에서 자른 조각.
     private static func cutting(
-        _ rows: ArraySlice<HwpTableRowFrame>, at boundary: Int,
+        _ rows: HwpTableRows, at boundary: Int,
         pieces: [HwpTableCellPieces], spans: [OpenSpan], pageEnd: CGFloat
     ) -> SegmentFill {
         let row = rows[boundary].rowFrame
@@ -322,8 +321,7 @@ extension HwpTableSplitter {
             && carried.allSatisfy { !$0.hasBottomContent }
         guard drops else {
             return SegmentFill(
-                segment: segment, consumed: above.count,
-                replacements: continuation(
+                segment: segment, consumed: above.count, rest: continuation(
                     rows[boundary...], top: pageEnd, carried: carried, own: pieces
                 )
             )
@@ -331,68 +329,57 @@ extension HwpTableSplitter {
         let rest = rows[(boundary + 1)...]
         let reaching = carried.filter { $0.source.cellFrame.maxY > row.maxY + edgeTolerance }
         return SegmentFill(
-            segment: segment, consumed: above.count + 1,
-            replacements: rest.first.map {
+            segment: segment, consumed: above.count + 1, rest: rest.first.flatMap {
                 continuation(rest, top: $0.rowFrame.minY, carried: reaching, own: nil)
-            } ?? []
+            }
         )
     }
 
-    /// 다음 쪽 앞머리의 행들 — 첫 행에 병합 칸의 아래 조각(`carried`)을 얹고, `own`이 있으면 첫 행
-    /// 자체가 잘린 행의 아래 조각이다. 바뀌는 행까지만 돌려준다 (바뀐 것이 없으면 비어 있다).
+    /// 다음 쪽부터의 행들 — 첫 행에 병합 칸의 아래 조각(`carried`)을 얹고, `own`이 있으면 첫 행 자체가 잘린 행의
+    /// 아래 조각이다. 바뀐 것이 없으면 nil이다.
     ///
     /// 아래 조각은 원래 바닥에 맞춘다 — 뒤 행들의 좌표를 옮기지 않아도 된다 (조각의 원점은
     /// `segmentFrame`이 첫 행 상단으로 다시 잡는다). 내용이 더 필요하면 칸이 덮는 마지막 행을 위로
-    /// 늘리고 그 앞 행들을 같은 만큼 올린다.
+    /// 늘리고 그 앞 행들을 같은 만큼 올린다 — 첫 행만 만들고 나머지는 늘어난 높이만 적는다 (`HwpTableRows`).
     private static func continuation(
-        _ rows: ArraySlice<HwpTableRowFrame>, top: CGFloat,
+        _ rows: HwpTableRows, top: CGFloat,
         carried: [HwpTableCellPieces], own: [HwpTableCellPieces]?
-    ) -> [HwpTableRowFrame] {
+    ) -> HwpTableRows? {
         let pieces = carried + (own ?? [])
-        guard !pieces.isEmpty else { return [] }
-        let start = rows.startIndex
+        guard let source = rows.first, !pieces.isEmpty else { return nil }
         let growth = rowGrowth(rows, top: top, pieces: pieces)
-        // `row` 뒤 행들이 늘어난 만큼 — 그 행의 바닥이 올라가는 양.
-        func lift(below row: Int) -> CGFloat {
-            growth.reduce(0) { $1.row > row ? $0 + $1.height : $0 }
+        // `maxY`에서 끝나던 칸의 새 바닥
+        func bottom(endingAt maxY: CGFloat) -> CGFloat {
+            let last = rows.lastRow(endingAt: maxY)
+            return growth.reduce(maxY) { $1.row > last ? $0 - $1.height : $0 }
         }
-        return (start ... (growth.last?.row ?? start)).map { index in
-            let source = rows[index]
-            let isFirst = index == start
-            let raised = lift(below: index - 1)
-            let minY = (isFirst ? top : source.rowFrame.minY) - raised
-            let ownCells = isFirst && own != nil ? [] : source.cells
-            let kept = ownCells.map { cell in
-                let bottom = cell.cellFrame.maxY
-                    - lift(below: lastRow(endingAt: cell.cellFrame.maxY, in: rows[index...]))
-                return cell.offsetBy(deltaY: -raised).stretched(toBottom: bottom)
-            }
-            let continued = (isFirst ? pieces : []).map { piece in
-                let end = piece.source.cellFrame.maxY
-                return piece.bottomFrame(
-                    minY: minY, maxY: end - lift(below: lastRow(endingAt: end, in: rows))
-                )
-            }
-            return HwpTableRowFrame(
-                rowFrame: CGRect(
-                    x: source.rowFrame.minX, y: minY, width: source.rowFrame.width,
-                    height: source.rowFrame.maxY - lift(below: index) - minY
-                ),
-                // 표 배치(`HwpTableLayout.rows`)와 같은 열 순서 — 선택·복사가 이 순서를 따른다.
-                cells: continued.isEmpty
-                    ? kept : (continued + kept).sorted { $0.column < $1.column }
-            )
+        let raised = growth.reduce(0) { $0 + $1.height }
+        let minY = top - raised
+        let kept = (own == nil ? source.cells : []).map { cell in
+            cell.shifted(by: -raised).stretched(toBottom: bottom(endingAt: cell.cellFrame.maxY))
         }
+        let continued = pieces.map {
+            $0.bottomFrame(minY: minY, maxY: bottom(endingAt: $0.source.cellFrame.maxY))
+        }
+        let ownGrowth = growth.first { $0.row == rows.startIndex }?.height ?? 0
+        return rows.replacingFirst(with: HwpTableRowFrame(
+            rowFrame: CGRect(
+                x: source.rowFrame.minX, y: minY, width: source.rowFrame.width,
+                height: source.rowFrame.maxY - (raised - ownGrowth) - minY
+            ),
+            // 표 배치(`HwpTableLayout.rows`)와 같은 열 순서 — 선택·복사가 이 순서를 따른다.
+            cells: (continued + kept).sorted { $0.column < $1.column }
+        ), growing: growth)
     }
 
     /// 아래 조각들의 내용을 담으려면 늘려야 하는 행과 그 높이 — 행 순서.
     private static func rowGrowth(
-        _ rows: ArraySlice<HwpTableRowFrame>, top: CGFloat, pieces: [HwpTableCellPieces]
-    ) -> [(row: Int, height: CGFloat)] {
-        var growth: [(row: Int, height: CGFloat)] = []
+        _ rows: HwpTableRows, top: CGFloat, pieces: [HwpTableCellPieces]
+    ) -> [HwpTableRows.Growth] {
+        var growth: [HwpTableRows.Growth] = []
         let demands = pieces.map { piece -> (row: Int, lacking: CGFloat) in
             let end = piece.source.cellFrame.maxY
-            return (lastRow(endingAt: end, in: rows), piece.bottomHeight - (end - top))
+            return (rows.lastRow(endingAt: end), piece.bottomHeight - (end - top))
         }
         for demand in demands.sorted(by: { $0.row < $1.row }) {
             let lacking = demand.lacking - growth.reduce(0) { $0 + $1.height }
@@ -400,27 +387,9 @@ extension HwpTableSplitter {
             if growth.last?.row == demand.row {
                 growth[growth.count - 1].height += lacking
             } else {
-                growth.append((demand.row, lacking))
+                growth.append(.init(row: demand.row, height: lacking))
             }
         }
         return growth
-    }
-
-    /// `maxY`에서 끝나는 칸이 덮는 마지막 행 (이분 탐색). 병합 칸은 조각마다 다시 물으므로, 남은 행을 앞에서부터
-    /// 훑으면 칸 수 × 남은 행 수가 조각마다 든다 (PR 리뷰).
-    private static func lastRow(
-        endingAt maxY: CGFloat, in rows: ArraySlice<HwpTableRowFrame>
-    ) -> Int {
-        var lower = rows.startIndex
-        var upper = rows.endIndex - 1
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if rows[middle].rowFrame.maxY >= maxY - edgeTolerance {
-                upper = middle
-            } else {
-                lower = middle + 1
-            }
-        }
-        return lower
     }
 }

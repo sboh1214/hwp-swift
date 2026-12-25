@@ -34,7 +34,7 @@ extension HwpTableSplitter {
         fill.segment.lazy.flatMap(\.cells).map(\.row).max()
     }
 
-    static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
+    static func minimumRowHeight(_ rows: HwpTableRows) -> CGFloat {
         rows.first?.rowFrame.height ?? 1
     }
 
@@ -42,7 +42,7 @@ extension HwpTableSplitter {
     /// 병합 셀 하단 중 큰 값 − 행 상단). 이 스팬이 남은 공간을 넘는데 새 페이지엔
     /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
     /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
-    static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
+    static func firstRowSpanningHeight(_ rows: HwpTableRows) -> CGFloat {
         guard let row = rows.first else { return 1 }
         let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
             cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
@@ -54,7 +54,7 @@ extension HwpTableSplitter {
     /// 나온 반복 제목 행(`headerRowCount`개). 병합 칸이 서로 엇갈려 이어지면 그 끝까지다: 한글은 그 묶음이 다
     /// 안 들어가면 통째로 다음 단에서 시작한다 (12.30 실측). `limit`을 넘으면 nil — 옮겨도 들어갈 곳이 없다.
     static func mergedGroupHeight(
-        _ rows: ArraySlice<HwpTableRowFrame>, headerRowCount: Int = 0, limit: CGFloat
+        _ rows: HwpTableRows, headerRowCount: Int = 0, limit: CGFloat
     ) -> CGFloat? {
         guard !rows.isEmpty else { return nil }
         let group = mergedGroup(rows, headerRowCount: headerRowCount, limit: limit)
@@ -63,7 +63,7 @@ extension HwpTableSplitter {
 
     /// 첫 행부터 한 묶음인 행들의 높이와 수. `limit`을 넘는 행에서 세기를 멈춘다.
     static func mergedGroup(
-        _ rows: ArraySlice<HwpTableRowFrame>, headerRowCount: Int = 0,
+        _ rows: HwpTableRows, headerRowCount: Int = 0,
         limit: CGFloat = .greatestFiniteMagnitude
     ) -> (height: CGFloat, rowCount: Int) {
         let top = rows.first?.rowFrame.minY ?? 0
@@ -82,7 +82,7 @@ extension HwpTableSplitter {
     /// 행을 자르지 않는 나눔에서 다음 조각이 적어도 담아야 하는 높이 — `mergedGroupHeight`. 그 묶음이 빈 쪽
     /// (`limit`)보다 크면 첫 행의 병합 칸과 제목 행까지만 본다.
     static func unsplittableHeight(
-        _ rows: ArraySlice<HwpTableRowFrame>, headerRowCount: Int, limit: CGFloat
+        _ rows: HwpTableRows, headerRowCount: Int, limit: CGFloat
     ) -> CGFloat {
         mergedGroupHeight(rows, headerRowCount: headerRowCount, limit: limit)
             ?? max(firstRowSpanningHeight(rows), repeatedHeaderHeight(rows.prefix(headerRowCount)))
@@ -91,7 +91,7 @@ extension HwpTableSplitter {
     /// 첫 행부터 각 행까지 담는 데 드는 높이(병합 칸 포함) 가운데 `lower`부터 `upper`까지의 것 — 오름차순이고
     /// `lower` 자신이 맨 앞이다.
     static func rowExtents(
-        _ rows: ArraySlice<HwpTableRowFrame>, from lower: CGFloat, through upper: CGFloat
+        _ rows: HwpTableRows, from lower: CGFloat, through upper: CGFloat
     ) -> [CGFloat] {
         guard let top = rows.first?.rowFrame.minY, lower <= upper else { return [] }
         var heights = [lower]

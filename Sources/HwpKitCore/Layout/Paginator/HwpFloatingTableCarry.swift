@@ -42,7 +42,7 @@ struct HwpFloatingTableCarry {
     private let originX: CGFloat
     /// 앵커 문단의 왼쪽·오른쪽 여백 — 문단 기준의 폭에서 뺀다.
     private let paragraphMargins: (left: CGFloat, right: CGFloat)
-    private var rows: ArraySlice<HwpTableRowFrame>
+    private var rows: HwpTableRows
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
     private var unplacedHeaderRows: Int
     /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)에서 센다.
@@ -68,7 +68,7 @@ struct HwpFloatingTableCarry {
         self.originX = originX
         self.paragraphMargins = paragraphMargins
         original = frame
-        rows = frame.rows[...]
+        rows = HwpTableRows(frame.rows)
         margins = Self.margins(of: table)
         isPageAnchored = table.commonCtrlProperty.propertyInfo.verticalRelativeTo == .page
         repeatedRows = Array(

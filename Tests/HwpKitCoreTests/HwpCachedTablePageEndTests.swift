@@ -126,6 +126,15 @@ import XCTest
             expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
         }
 
+        /// 앵커 줄 뒤의 자리에 꼭 맞는 표도 옮기지 않는다 (PR 리뷰) — 행 자리를 더하며 생긴 소수 오차로 안 들어간다고
+        /// 보면 앵커 줄로 되감는다. 23행 690pt + 행 사이 간격 22칸(20.68pt)은 남는 자리 710.68pt와 같다.
+        func testTableThatExactlyFitsStaysBehindTheAnchorLine() async throws {
+            let pages = try await Self.pages(rowCount: 23, cellSpacing: 94, follower: 72000)
+            let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(table.table.rows.count) == 23
+            expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
+        }
+
         /// 앵커 줄에 글이 보이면 그 줄을 덮지 않는다.
         func testVisibleAnchorTextIsNotCovered() async throws {
             let pages = try await Self.pages(anchorText: "앵커", rowCount: 24)
