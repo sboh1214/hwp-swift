@@ -1,0 +1,152 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽 끝을 넘는 글 앞·뒤로 표의 상한 자리 — 단을 거의 다 채우는 반복 제목, 조각·쪽 상한에서 버려지는 행,
+    /// 본문보다 큰 각주 예약.
+    final class HwpFloatingTableCarryLimitTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 반복 제목 한 행 + 본문 행들. 본문 행마다 책갈피 `BM행`이 첫 문단에 있다.
+        private static func headed(
+            header: CoreHwp.HWPUNIT, rowHeights: [CoreHwp.HWPUNIT], lineCounts: [Int],
+            verticalRelativeTo: CoreHwp.HwpCommonCtrlVerticalRelativeTo = .paragraph
+        ) throws -> CoreHwp.HwpParagraph {
+            try Support.host(
+                rowHeights: [header] + rowHeights,
+                cells: [[try HwpSynthetic.textParagraph("제목")]]
+                    + lineCounts.enumerated().map { row, count in
+                        var lines = try Support.lines("행 \(row) 줄", count)
+                        lines[0].ctrlHeaderArray = [HwpSynthetic.bookmarkControl("BM\(row)")]
+                        return lines
+                    },
+                headerRowCount: 1, textWrap: .inFrontOfText,
+                verticalRelativeTo: verticalRelativeTo
+            )
+        }
+
+        private static func bodyTexts(on page: HwpPage) -> [String] {
+            Support.cellTexts(on: page).filter { $0 != "제목" }
+        }
+
+        // MARK: 반복 제목
+
+        /// 반복 제목 뒤에 남는 자리가 0.04pt면 그 조각에는 제목을 되풀이하지 않는다 — 되풀이하면 줄이 다 나간
+        /// 행의 남은 높이가 쪽마다 0.04pt씩 줄어 쪽이 폭주한다.
+        func testHeaderIsNotRepeatedWhenTheBodyBarelyAdvances() async throws {
+            // 본문 200.8pt − 바깥 여백 5.66 = 195.14pt
+            let pages = try await Support.pages(bodyParagraphs: [
+                try Self.headed(header: 19510, rowHeights: [50000, 3000], lineCounts: [1, 1]),
+            ])
+            expect(pages.count) <= 6
+            expect(pages.flatMap(Self.bodyTexts)).to(equal(["행 0 줄 0", "행 1 줄 0"]))
+        }
+
+        /// 한 줄이라도 들어가면 조각마다 제목을 되풀이한다 (한글 12.30 실측: 단을 거의 다 채우는 제목).
+        func testHeaderIsRepeatedWhileALineFits() async throws {
+            let pages = try await Support.pages(columns: 4, bodyParagraphs: [
+                try Self.headed(header: 17400, rowHeights: [5300], lineCounts: [5]),
+            ])
+            // 첫 단은 앞 문단만큼 짧아 제목만 놓인다.
+            let tables = pages.flatMap { Support.tables(on: $0) }.dropFirst()
+            expect(tables.count) == 5
+            for (index, table) in tables.enumerated() {
+                expect(table.table.rows.flatMap(\.cells).flatMap(\.paragraphs)
+                    .map(\.attributedString.string)).to(equal(["제목", "행 0 줄 \(index)"]))
+            }
+        }
+
+        // MARK: 상한
+
+        /// 조각·쪽 상한을 걸고 조판해, 그려진 칸 글에 든 행과 탐색 목록의 책갈피를 돌려준다.
+        private static func drawnAndListed(
+            _ host: CoreHwp.HwpParagraph, segments: Int? = nil, pages: Int? = nil, columns: Int = 1
+        ) async throws -> (drawn: [String], listed: [String]) {
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                columns: columns, pageHeight: 30000, bodyParagraphs: [host]
+            )
+            if let segments {
+                await paginator.overrideMaximumTableSegments(segments)
+            }
+            if let pages {
+                await paginator.overrideMaximumPages(pages)
+            }
+            var drawn: [String] = []
+            for index in await 0 ..< paginator.totalPages() {
+                let page = try await paginator.page(at: index)
+                drawn += page.map(Self.bodyTexts) ?? []
+            }
+            let marks = drawn.filter { $0.hasSuffix("줄 0") }
+                .compactMap { $0.split(separator: " ").dropFirst().first.map { "BM\($0)" } }
+            return await (marks, paginator.outline().map(\.title))
+        }
+
+        /// 반복 제목이 단의 대부분이면 조각마다 몇 줄씩만 나가므로, 높이로 어림한 조각 수보다 훨씬 많이 든다.
+        /// 상한에 걸려 안 그린 마지막 행의 책갈피는 목록에 없다.
+        func testSegmentCapCountsTheRoomLeftByTheRepeatedHeader() async throws {
+            let host = try Self.headed(
+                header: 16000, rowHeights: [40000, 3000], lineCounts: [24, 1]
+            )
+            let capped = try await Self.drawnAndListed(host, segments: 10)
+            expect(capped.drawn).to(equal(["BM0"]))
+            expect(capped.listed).to(equal(capped.drawn))
+            let whole = try await Self.drawnAndListed(host)
+            expect(whole.drawn).to(equal(["BM0", "BM1"]))
+            expect(whole.listed).to(equal(whole.drawn))
+        }
+
+        /// 문서 쪽 상한에서 버려지는 조각의 책갈피도 목록에 없다 — 쪽은 앵커 문단의 쪽으로 보고되므로 쪽
+        /// 번호로는 걸러지지 않는다.
+        func testPageCapHidesBookmarksOfDiscardedFragments() async throws {
+            for (reference, columns, cap) in [
+                (CoreHwp.HwpCommonCtrlVerticalRelativeTo.page, 1, 1), (.page, 2, 2),
+                (.paragraph, 1, 2), (.paragraph, 2, 1),
+            ] {
+                let host = try Self.headed(
+                    header: 3000, rowHeights: Array(repeating: 3000, count: 30),
+                    lineCounts: Array(repeating: 1, count: 30), verticalRelativeTo: reference
+                )
+                let label = "\(reference), \(columns)단, \(cap)쪽"
+                let result = try await Self.drawnAndListed(host, pages: cap, columns: columns)
+                expect(result.drawn.count).to(beGreaterThan(3), description: label)
+                expect(result.drawn.count).to(beLessThan(30), description: label)
+                expect(result.listed).to(equal(result.drawn), description: label)
+            }
+        }
+
+        // MARK: 큰 각주
+
+        /// 각주 영역은 본문의 절반까지라, 앵커 문단의 각주가 쪽보다 커도 표는 앵커 옆에서 시작해 각주 위까지
+        /// 차고 잘게 썰리지 않는다.
+        func testTableStaysAboveAFootnoteLargerThanThePage() async throws {
+            for (columns, rowCount, expected) in [
+                (1, 2, [2]), (2, 2, [2]), (1, 5, [3, 2]), (2, 5, [3, 2]),
+            ] {
+                var host = try Support.host(
+                    rowHeights: Array(repeating: 3000, count: rowCount),
+                    cells: try Support.lines("행", rowCount).map { [$0] },
+                    textWrap: .inFrontOfText
+                )
+                host.ctrlHeaderArray = (try Support.noted(
+                    HwpSynthetic.textParagraph("각주"), lineCount: 30
+                ).ctrlHeaderArray ?? []) + (host.ctrlHeaderArray ?? [])
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [host])
+                let label = "\(columns)단 \(rowCount)행"
+                expect(pages.flatMap { Support.tables(on: $0) }.map(\.table.rows.count))
+                    .to(equal(expected), description: label)
+                let anchorPage = try XCTUnwrap(pages.first { Support.texts(on: $0).contains("앵커") })
+                expect(Support.tables(on: anchorPage).count).to(equal(1), description: label)
+                for page in pages {
+                    let noteTop = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity
+                    for table in Support.tables(on: page) {
+                        expect(table.frame.maxY).to(beLessThanOrEqualTo(noteTop), description: label)
+                    }
+                }
+            }
+        }
+    }
+#endif

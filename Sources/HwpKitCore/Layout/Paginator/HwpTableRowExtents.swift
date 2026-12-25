@@ -29,6 +29,11 @@ extension HwpTableSplitter {
             .outerFrame.height ?? frame.flowBlockHeight
     }
 
+    /// 조각에 실린 가장 아래 행 번호 — 갈라진 행도 센다.
+    static func lastRow(of fill: SegmentFill) -> Int? {
+        fill.segment.lazy.flatMap(\.cells).map(\.row).max()
+    }
+
     static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         rows.first?.rowFrame.height ?? 1
     }

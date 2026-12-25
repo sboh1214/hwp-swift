@@ -141,6 +141,24 @@ import XCTest
             expect(notes.first).to(contain("각주 0"))
         }
 
+        /// 상한의 마지막 조각이 각주 자리를 비우느라 행을 덜 실으면, 빠진 행의 각주도 싣지 않는다.
+        func testSegmentCapDropsTheNotesOfRowsPushedOutByTheNotes() async throws {
+            var rows = try Support.lines("행", 6).map { [$0] }
+            rows[5][0] = try Support.noted(rows[5][0], "여섯째", lineCount: 4)
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [try Support.host(
+                    rowHeights: Array(repeating: 3000, count: 6), cells: rows
+                )]
+            )
+            await paginator.overrideMaximumTableSegments(1)
+            let page = try await paginator.page(at: 0)
+            let first = try XCTUnwrap(page)
+            let drawsLastRow = Support.cellTexts(on: first).contains("행 5")
+            expect(Support.cellTexts(on: first).count) >= 4
+            expect(!Support.notes(on: first).isEmpty) == drawsLastRow
+            Self.expectNoOverlap(on: first)
+        }
+
         /// 쪽보다 큰 각주가 **뒤 행**에 있어도 앞 행들을 조금씩 자르지 않는다 — 앞 행은 온전히 놓이고 각주는
         /// 제 행부터 실린다.
         func testHugeNoteInTheLastRowDoesNotShredTheTable() async throws {
@@ -198,6 +216,30 @@ import XCTest
                     Support.cellTexts(on: page).filter { $0.hasPrefix("제목") }.count
                 }
                 expect(headers.filter { $0 > 0 }).to(allPass(equal(2)), description: "나눔 \(mode)")
+                pages.forEach { Self.expectNoOverlap(on: $0) }
+            }
+        }
+
+        /// 먼저 온 각주 때문에 이 쪽에 다 못 들어가는 제목 묶음은, 각주 없는 다음 쪽에 들어가면 갈리지 않고
+        /// 넘어간다. 뒤 단도 같은 각주에 걸리므로 다음 쪽이다.
+        func testHeaderRowsMoveToAPageWithoutTheEarlierNotes() async throws {
+            for (mode, columns) in [(UInt32(1), 1), (2, 1), (1, 2), (2, 2)] {
+                let rows = try Support.lines("제목", 2).map { [$0] }
+                    + Support.lines("행", 2).map { [$0] }
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [
+                    try Support.noted(HwpSynthetic.textParagraph("참조"), lineCount: 5),
+                    try Support.host(
+                        rowHeights: [7000, 7000, 3000, 3000], cells: rows,
+                        pageBreakProperty: mode, headerRowCount: 2
+                    ),
+                ])
+                let headers = pages.flatMap { Support.tables(on: $0) }.map { table in
+                    table.table.rows.flatMap(\.cells).flatMap(\.paragraphs)
+                        .filter { $0.attributedString.string.hasPrefix("제목") }.count
+                }
+                let label = "나눔 \(mode), \(columns)단"
+                expect(headers.first).to(equal(2), description: label)
+                expect(headers).to(allPass(equal(2)), description: label)
                 pages.forEach { Self.expectNoOverlap(on: $0) }
             }
         }

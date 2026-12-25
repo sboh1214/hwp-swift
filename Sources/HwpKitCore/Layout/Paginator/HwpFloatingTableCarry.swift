@@ -67,32 +67,42 @@ struct HwpFloatingTableCarry {
         rows.isEmpty || remainingFragments <= 0
     }
 
-    /// 조각 상한 안에 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil).
+    /// 조각 하나를 놓을 자리 — 바깥 여백까지의 높이와, 못 놓는 일이 없는 빈 단인지.
+    typealias Slot = (room: CGFloat, isFresh: Bool)
+
+    /// 상한 안에 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil). `slots`는 앵커가 놓인
+    /// 쪽의 자리들이고, `laterSlots`는 문서 쪽 상한까지 뒤 쪽들에 남은 자리 수(높이 `freshHeight`)다.
     ///
     /// 앵커 문단의 탐색 목록은 이 문단을 놓은 직후 만들어지므로, 뒤 쪽에서 나갈 조각까지 여기서 미리
     /// 세어야 그리지 않을 행의 책갈피가 목록에 남지 않는다. 뒤 쪽의 각주·단 구성은 아직 모르니 이 쪽의
-    /// 단으로 모의한 어림이다 — 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`).
-    mutating func limitRows(top: CGFloat, bottom: CGFloat, freshHeight: CGFloat) -> Int? {
-        let limit = remainingFragments
-        // 조각마다 행 하나나 단 절반은 나간다 — 상한이 한참 먼 표는 모의하지 않는다.
+    /// 단으로 모의한 어림이다 — 조각 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`).
+    mutating func limitRows(slots: [Slot], laterSlots: Int, freshHeight: CGFloat) -> Int? {
+        // 조각마다 행 하나나 단의 4분의 1은 나간다 — 상한이 한참 먼 표는 모의하지 않는다. 반복 제목이 단의
+        // 절반을 넘으면 조각이 얼마나 나갈지 모른다.
         let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
-        guard CGFloat(rows.count) + 2 * height / max(1, freshHeight) >= CGFloat(limit) else {
-            return nil
-        }
+        guard repeatedHeight + margins.vertical > freshHeight / 2
+            || CGFloat(rows.count) + 4 * height / max(1, freshHeight)
+            >= CGFloat(min(remainingFragments, laterSlots))
+        else { return nil }
         var trial = self
         var lastRow = -1
-        func take(_ room: CGFloat, isFreshColumn: Bool) -> Bool {
-            guard let taken = trial.takeFill(room: room, isFreshColumn: isFreshColumn) else {
-                return false
-            }
-            lastRow = taken.fill.segment.lazy.flatMap(\.cells).map(\.row).reduce(lastRow, max)
+        var count = 0
+        func take(_ slot: Slot) -> Bool {
+            guard count < remainingFragments,
+                  let taken = trial.takeFill(room: slot.room, isFreshColumn: slot.isFresh)
+            else { return false }
+            count += 1
+            lastRow = HwpTableSplitter.lastRow(of: taken.fill).map { max(lastRow, $0) } ?? lastRow
             return true
         }
-        var count = take(bottom - top, isFreshColumn: false) ? 1 : 0
-        while count < limit, take(freshHeight, isFreshColumn: true) {
-            count += 1
+        for slot in slots {
+            _ = take(slot)
         }
-        guard !trial.isFinished else { return nil }
+        var laterSlots = laterSlots
+        while laterSlots > 0, take((freshHeight, true)) {
+            laterSlots -= 1
+        }
+        guard !trial.rows.isEmpty else { return nil }
         rows = rows.prefix(lastRow + 1)
         return lastRow + 1
     }
@@ -138,7 +148,7 @@ struct HwpFloatingTableCarry {
         let room = room - margins.vertical
         var header = unplacedHeaderRows > 0 ? [] : repeatedRows
         var fill = header.isEmpty ? nil : nextFill(room: room - repeatedHeight, forced: false)
-        if fill == nil {
+        if fill.map({ !Self.advances($0, room: room - repeatedHeight) }) ?? true {
             header = []
             fill = nextFill(room: room, forced: isFreshColumn)
         }
@@ -146,6 +156,14 @@ struct HwpFloatingTableCarry {
         fill.advance(&rows)
         unplacedHeaderRows = max(0, unplacedHeaderRows - fill.consumed)
         return (fill, header, margins.top)
+    }
+
+    /// 되풀이한 제목 뒤의 조각이 표를 줄이는가 — 행을 끝내거나, 줄이 나가거나, 빈 조각이라도 버리는 높이보다
+    /// 크다. 한글은 한 줄이라도 들어가면 제목을 되풀이한다. 줄이 다 나간 행이 단마다 0.04pt씩만 줄면 쪽이
+    /// 폭주하므로 (#13과 같은 방어) 그런 조각에는 되풀이하지 않는다.
+    private static func advances(_ fill: HwpTableSplitter.SegmentFill, room: CGFloat) -> Bool {
+        fill.consumed > 0 || room > HwpTableSplitter.droppedRowRemainder
+            || fill.segment.contains { $0.cells.contains { !$0.paragraphs.isEmpty } }
     }
 
     /// `room` 높이에 담을 행들 — 표의 쪽 경계 나눔 방식대로.
