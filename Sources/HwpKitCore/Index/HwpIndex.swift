@@ -199,6 +199,20 @@ public struct HwpIndex: Sendable {
     }
 }
 
+extension HwpIndex {
+    /// 문단 머리에 그려지는 글머리표 (표 44 heading 3). 글머리표 문단이 아니거나 문자가 비면 nil이다.
+    func headingBullet(of paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpBullet? {
+        guard let paraShape = paraShape(id: UInt32(paragraph.paraHeader.paraShapeId)),
+              paraShape.property1Info.hasBulletHeading,
+              paraShape.numberingOrBulletId > 0,
+              // 글머리표 참조는 1-based (0 = 없음)
+              let bullet = bullet(id: UInt32(paraShape.numberingOrBulletId) - 1),
+              !bullet.char.isEmpty
+        else { return nil }
+        return bullet
+    }
+}
+
 private extension HwpIndex {
     static func makeIndex<T>(_ array: [T]) -> [UInt32: T] {
         Dictionary(uniqueKeysWithValues: array.enumerated().map { (UInt32($0.offset), $0.element) })

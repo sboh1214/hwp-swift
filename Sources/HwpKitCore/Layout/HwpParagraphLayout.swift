@@ -76,6 +76,10 @@ public struct HwpLineFrame: Sendable, Hashable {
 public struct HwpParagraphFrame: Sendable, Hashable {
     public let totalHeight: CGFloat
     public let lines: [HwpLineFrame]
+    /// 줄 프레임을 비운 빈 문단(`HwpParagraphMeasurer`)의 한 줄 상자 아래에 놓인 몫 (pt) —
+    /// `totalHeight`에서 이것을 빼면 그 줄 상자 바닥이다. 한글은 빈 문단도 한 줄로 세어 칸을 자르므로
+    /// 표 분할이 읽는다. 줄이 있는 문단은 nil.
+    var blankLineTrailingGap: CGFloat?
 
     public init(totalHeight: CGFloat, lines: [HwpLineFrame]) {
         self.totalHeight = totalHeight

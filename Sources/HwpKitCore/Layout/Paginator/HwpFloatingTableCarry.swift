@@ -23,15 +23,16 @@ struct HwpFloatingTableCarry {
     private let margins: HwpObjectAnchorGeometry.OuterMargins
     private let repeatedRows: [HwpTableRowFrame]
     private let repeatedHeight: CGFloat
-    /// 단 왼쪽에서 표까지의 거리 — 가로 기준이 단·문단인 표. 종이·쪽 기준이면 nil이고 `originX`를 쓴다.
+    /// 세로 기준이 쪽인 표인가 — 조각마다 다음 **쪽**으로 가고 가로 자리는 첫 조각 그대로다. 세로 기준이
+    /// 문단이면 남은 단부터 잇는다.
+    let isPageAnchored: Bool
+    /// 단 왼쪽에서 표까지의 거리 — 가로 기준이 단·문단인 표. 종이·쪽 기준이면 nil이고 `originX`를 쓴다:
+    /// 다음 단의 조각도 같은 자리라 앞 조각에 겹쳐 그려지는데, 한글이 그렇게 그린다.
     private let columnOffsetX: CGFloat?
     private let originX: CGFloat
     private var rows: ArraySlice<HwpTableRowFrame>
-    private var placesFirstFragment = true
-    private var fragmentCount = 0
-    /// 방출한 최대 행 + 1 — 조각 상한에 걸린 표의 그려진 행 수.
-    private(set) var emittedRowLimit = 0
-
+    /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
+    private var unplacedHeaderRows: Int
     init(
         table: CoreHwp.HwpTable,
         frame: HwpTableFrame,
@@ -45,24 +46,50 @@ struct HwpFloatingTableCarry {
         original = frame
         rows = frame.rows[...]
         margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
+        isPageAnchored = table.commonCtrlProperty.propertyInfo.verticalRelativeTo == .page
         columnOffsetX = switch table.commonCtrlProperty.propertyInfo.horizontalRelativeTo {
-        case .column, .paragraph: originX - column.minX
+        case .column, .paragraph: isPageAnchored ? nil : originX - column.minX
         case .paper, .page, nil: nil
         }
         let headerCount = HwpTableSplitter.repeatingHeaderRowCount(of: table)
         repeatedRows = headerCount < frame.rows.count ? Array(frame.rows.prefix(headerCount)) : []
-        repeatedHeight = HwpTableSplitter.segmentFrame(
-            rows: repeatedRows, original: frame, repeatedHeaderRows: []
-        )?.outerFrame.height ?? 0
+        repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows)
+        unplacedHeaderRows = repeatedRows.count
     }
 
     var isFinished: Bool {
         rows.isEmpty
     }
 
-    /// 조각 상한에 걸려 남은 행을 더 내지 않는가.
-    func isTruncated(limit: Int) -> Bool {
-        !rows.isEmpty && fragmentCount >= limit
+    /// 조각 `limit`개로 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil).
+    ///
+    /// 앵커 문단의 탐색 목록은 이 문단을 놓은 직후 만들어지므로, 뒤 쪽에서 나갈 조각까지 여기서 미리
+    /// 세어야 그리지 않을 행의 책갈피가 목록에 남지 않는다. 뒤 쪽의 각주·단 구성은 아직 모르니 이 쪽의
+    /// 단으로 모의하고, 실제로 낼 때는 조각을 더 세지 않는다 — 남긴 행은 모두 나간다.
+    mutating func limitRows(
+        fragments limit: Int, top: CGFloat, bottom: CGFloat, freshHeight: CGFloat
+    ) -> Int? {
+        // 조각마다 행 하나나 단 절반은 나간다 — 상한이 한참 먼 표는 모의하지 않는다.
+        let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
+        guard CGFloat(rows.count) + 2 * height / max(1, freshHeight) >= CGFloat(limit) else {
+            return nil
+        }
+        var trial = self
+        var lastRow = -1
+        func take(_ room: CGFloat, isFreshColumn: Bool) -> Bool {
+            guard let taken = trial.takeFill(room: room, isFreshColumn: isFreshColumn) else {
+                return false
+            }
+            lastRow = taken.fill.segment.lazy.flatMap(\.cells).map(\.row).reduce(lastRow, max)
+            return true
+        }
+        var count = take(bottom - top, isFreshColumn: false) ? 1 : 0
+        while count < limit, take(freshHeight, isFreshColumn: true) {
+            count += 1
+        }
+        guard !trial.isFinished else { return nil }
+        rows = rows.prefix(lastRow + 1)
+        return lastRow + 1
     }
 
     /// `top`(위 바깥 여백 앞)부터 `bottom`(각주 영역 상단·본문 하단)까지에 놓을 다음 조각. 이 자리에
@@ -71,35 +98,16 @@ struct HwpFloatingTableCarry {
     mutating func nextFragment(
         top: CGFloat, bottom: CGFloat, column: CGRect, isFreshColumn: Bool
     ) -> AnyHwpBlock? {
-        guard !rows.isEmpty else { return nil }
-        var margins = margins
-        if isFreshColumn, bottom - top - margins.vertical < HwpTableSplitter.droppedRowRemainder {
-            margins = .zero
-        }
-        let room = bottom - top - margins.vertical
-        var header = placesFirstFragment ? [] : repeatedRows
-        var fill = header.isEmpty ? nil : nextFill(room: room - repeatedHeight, forced: false)
-        if fill == nil {
-            header = []
-            fill = nextFill(room: room, forced: isFreshColumn)
-        }
-        guard let fill, let segment = HwpTableSplitter.segmentFrame(
-            rows: fill.segment, original: original, repeatedHeaderRows: header
-        ) else { return nil }
-        rows = rows.dropFirst(fill.consumed)
-        if let replacement = fill.replacement, !rows.isEmpty {
-            rows[rows.startIndex] = replacement
-        }
-        placesFirstFragment = false
-        fragmentCount += 1
-        emittedRowLimit = max(
-            emittedRowLimit, (fill.segment.flatMap(\.cells).map(\.row).max() ?? -1) + 1
-        )
+        guard let taken = takeFill(room: bottom - top, isFreshColumn: isFreshColumn),
+              let segment = HwpTableSplitter.segmentFrame(
+                  rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header
+              )
+        else { return nil }
         let property = table.commonCtrlProperty
         return AnyHwpBlock(
             frame: CGRect(
                 origin: CGPoint(
-                    x: columnOffsetX.map { column.minX + $0 } ?? originX, y: top + margins.top
+                    x: columnOffsetX.map { column.minX + $0 } ?? originX, y: top + taken.topMargin
                 ),
                 size: segment.outerFrame.size
             ),
@@ -111,17 +119,43 @@ struct HwpFloatingTableCarry {
         )
     }
 
+    /// 바깥 여백까지 `room` 높이에 놓을 다음 조각의 행들을 꺼낸다.
+    private mutating func takeFill(
+        room: CGFloat, isFreshColumn: Bool
+    ) -> (fill: HwpTableSplitter.SegmentFill, header: [HwpTableRowFrame], topMargin: CGFloat)? {
+        guard !rows.isEmpty else { return nil }
+        var margins = margins
+        if isFreshColumn, room - margins.vertical < HwpTableSplitter.droppedRowRemainder {
+            margins = .zero
+        }
+        let room = room - margins.vertical
+        var header = unplacedHeaderRows > 0 ? [] : repeatedRows
+        var fill = header.isEmpty ? nil : nextFill(room: room - repeatedHeight, forced: false)
+        if fill == nil {
+            header = []
+            fill = nextFill(room: room, forced: isFreshColumn)
+        }
+        guard let fill else { return nil }
+        fill.advance(&rows)
+        unplacedHeaderRows = max(0, unplacedHeaderRows - fill.consumed)
+        return (fill, header, margins.top)
+    }
+
     /// `room` 높이에 담을 행들 — 표의 쪽 경계 나눔 방식대로.
     private func nextFill(room: CGFloat, forced: Bool) -> HwpTableSplitter.SegmentFill? {
         switch table.tableProperty.pageBreakMode {
         case .none:
             let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
-            return forced || height <= room ? (Array(rows), rows.count, nil) : nil
+            return forced || height <= room
+                ? HwpTableSplitter.SegmentFill(segment: Array(rows), consumed: rows.count) : nil
         case .split:
-            return HwpTableSplitter.fillToPageEnd(rows: rows, remaining: room)
-                ?? (forced ? HwpTableSplitter.fillSegment(rows: rows, remaining: room) : nil)
+            return HwpTableSplitter.fillToPageEnd(
+                rows: rows, remaining: room, headerRowCount: unplacedHeaderRows
+            ) ?? (forced ? HwpTableSplitter.fillSegment(rows: rows, remaining: room) : nil)
         default:
-            return forced || HwpTableSplitter.firstRowSpanningHeight(rows) <= room
+            return forced || HwpTableSplitter.unsplittableHeight(
+                rows, headerRowCount: unplacedHeaderRows
+            ) <= room
                 ? HwpTableSplitter.fillSegment(rows: rows, remaining: room) : nil
         }
     }
@@ -129,7 +163,7 @@ struct HwpFloatingTableCarry {
 
 extension HwpFloatingTableCarry {
     /// 문단에 줄 위에 보이는 것이 없는가 — 공백·문단 끝과 폭 0 컨트롤 표식뿐이고 글자처럼 취급
-    /// 개체도 없다.
+    /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글은 부르는 쪽이 본다.
     static func holdsNoText(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
         let characters = paragraph.paraText?.charArray ?? []
         let blanks: Set<CoreHwp.WCHAR> = [0x09, 0x0A, 0x0D, 0x20, 0xA0, 0x3000]

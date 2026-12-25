@@ -41,6 +41,62 @@ import Foundation
             return host
         }
 
+        /// 행마다 문단들을 직접 준 표 하나를 품은 문단 — 자리 차지면 표가 글줄 앞에 놓인다. `edit`로 표
+        /// 모델을 고친다 (병합 칸 등).
+        static func host(
+            _ text: String = "앵커",
+            rowHeights: [CoreHwp.HWPUNIT],
+            cells: [[CoreHwp.HwpParagraph]],
+            pageBreakProperty: UInt32 = 2,
+            headerRowCount: Int = 0,
+            textWrap: CoreHwp.HwpCommonCtrlTextWrap = .topAndBottom,
+            verticalRelativeTo: CoreHwp.HwpCommonCtrlVerticalRelativeTo = .paragraph,
+            horizontalRelativeTo: CoreHwp.HwpCommonCtrlHorizontalRelativeTo = .paragraph,
+            verticalOffset: Int32 = 0,
+            edit: (inout CoreHwp.HwpTable) -> Void = { _ in }
+        ) throws -> CoreHwp.HwpParagraph {
+            var table = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 10000,
+                    rowHeights: rowHeights,
+                    property: pageBreakProperty | (headerRowCount > 0 ? 4 : 0),
+                    headerRowCount: headerRowCount,
+                    cellParagraphs: cells.map { [$0] }
+                ),
+                treatAsChar: false,
+                verticalRelativeTo: verticalRelativeTo,
+                verticalOffset: verticalOffset,
+                textWrap: textWrap,
+                margins: [283, 283, 283, 283],
+                horizontalRelativeTo: horizontalRelativeTo
+            )
+            table.commonCtrlProperty.propertyInfo.restrictInPage = true
+            edit(&table)
+            var host = try HwpSynthetic.textParagraph(text)
+            host.ctrlHeaderArray = [.table(table)]
+            return host
+        }
+
+        /// `prefix 0`부터 번호를 붙인 한 줄짜리 문단들.
+        static func lines(_ prefix: String, _ count: Int) throws -> [CoreHwp.HwpParagraph] {
+            try (0 ..< count).map { try HwpSynthetic.textParagraph("\(prefix) \($0)") }
+        }
+
+        /// 문단 끝에 각주 하나를 단다 — 각주 본문은 `lineCount`개의 한 줄 문단이다.
+        static func noted(
+            _ paragraph: CoreHwp.HwpParagraph, _ note: String = "각주", lineCount: Int = 1
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = paragraph
+            paragraph.ctrlHeaderArray = [.footnote(HwpSynthetic.listControl(
+                ctrlId: .footnote, paragraphs: try lines(note, lineCount)
+            ))]
+            return paragraph
+        }
+
+        static func notes(on page: HwpPage) -> [AnyHwpBlock] {
+            page.blocks.filter { $0.kind == .footnote }
+        }
+
         static func pages(
             columns: Int = 1,
             pageHeight: UInt32 = 30000,

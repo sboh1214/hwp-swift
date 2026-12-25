@@ -84,6 +84,37 @@ import XCTest
             expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
         }
 
+        /// 글이 없어도 번호·글머리표가 보이는 앵커 줄은 덮지 않는다 — 번호 줄은 이미 캐시 자리에
+        /// 그려졌다.
+        func testGeneratedLabelOfTheAnchorLineIsNotCovered() async throws {
+            var host = try HwpSynthetic.lineSegParagraph(
+                "", segments: [(location: 1600, height: 1000)]
+            )
+            host.paraHeader = try HwpSynthetic.outlineParaHeader(paraShapeId: 11, paraStyleId: 0)
+            host.ctrlHeaderArray = try Support.host(rowCount: 24, textWrap: .topAndBottom)
+                .ctrlHeaderArray
+            let tail = try (1 ... 4).map {
+                try HwpSynthetic.lineSegParagraph(
+                    "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                )
+            }
+            let paginator = HwpSynthetic.outlinePaginator(
+                bodyParagraphs: [host] + tail,
+                index: HwpSynthetic.numberingIndex(
+                    numberings: [0: HwpSynthetic.numberingDefinition()]
+                ),
+                pageHeight: 84188
+            )
+            let rendered = try await paginator.page(at: 0)
+            let page = try XCTUnwrap(rendered)
+            let label = try XCTUnwrap(page.blocks.first {
+                $0.attributedString?.string.contains("1.") == true
+            })
+            for table in Support.tables(on: page) {
+                expect(table.frame.minY) >= label.frame.minY + 10
+            }
+        }
+
         /// 나누지 않는 표와 위로 올린 표는 종전대로 둔다.
         func testUnsplittableAndRaisedTablesAreNotMoved() async throws {
             for (mode, offset) in [(UInt32(0), Int32(0)), (UInt32(2), Int32(-500))] {

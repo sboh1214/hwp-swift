@@ -1,0 +1,203 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽 끝을 넘는 글 앞·뒤로 표가 **어디에** 이어지는가 — 기준·정렬, 각주·미주, 새 구역, 조각 상한.
+    /// 한글 12.30 미리보기 실측(2026-12-25). 나누는 규칙 자체는 `HwpFloatingTableCarryTests`다.
+    final class HwpFloatingTableCarryPlacementTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        private static func host(
+            rowCount: Int,
+            pageBreakProperty: UInt32 = 2,
+            verticalRelativeTo: CoreHwp.HwpCommonCtrlVerticalRelativeTo = .paragraph,
+            verticalAlignment: CoreHwp.HwpCommonCtrlRelativeAlignment = .topOrLeft,
+            horizontalRelativeTo: CoreHwp.HwpCommonCtrlHorizontalRelativeTo = .paragraph,
+            verticalOffset: Int32 = 0
+        ) throws -> CoreHwp.HwpParagraph {
+            try Support.host(
+                rowHeights: Array(repeating: 3000, count: rowCount),
+                cells: try Support.lines("행", rowCount).map { [$0] },
+                pageBreakProperty: pageBreakProperty, textWrap: .inFrontOfText,
+                verticalRelativeTo: verticalRelativeTo,
+                horizontalRelativeTo: horizontalRelativeTo, verticalOffset: verticalOffset
+            ) { table in
+                table.commonCtrlProperty.propertyInfo.verticalAlignment = verticalAlignment
+                table.commonCtrlProperty.propertyInfo.verticalAlignmentRawValue
+                    = verticalAlignment.rawValue
+            }
+        }
+
+        // MARK: 쪽 기준
+
+        /// 세로 기준이 쪽인 가운데·아래 정렬 표는 넘쳐도 나누지 않는다 — 쪽 하단에 붙인 서명란이 바깥
+        /// 여백만큼 넘친다고 다음 쪽으로 가면 안 된다.
+        func testPageRelativeTableAlignedToTheMiddleOrBottomStaysWhole() async throws {
+            for alignment: CoreHwp.HwpCommonCtrlRelativeAlignment in [.center, .bottomOrRight] {
+                for (rowCount, mode) in [(1, UInt32(1)), (3, 1), (3, 2), (8, 2)] {
+                    let pages = try await Support.pages(bodyParagraphs: [try Self.host(
+                        rowCount: rowCount, pageBreakProperty: mode,
+                        verticalRelativeTo: .page, verticalAlignment: alignment
+                    )])
+                    expect(pages.count) == 1
+                    let tables = Support.tables(on: pages[0])
+                    expect(tables.map(\.table.rows.count))
+                        .to(equal([rowCount]), description: "\(alignment) \(rowCount)행")
+                    if alignment == .bottomOrRight, rowCount < 6 {
+                        expect(tables.first?.frame.maxY)
+                            .to(beCloseTo(Support.bodyBottom(of: pages[0]), within: 0.01))
+                    }
+                }
+            }
+        }
+
+        /// 위 정렬이면 나뉘고, 나머지는 남은 단이 아니라 **다음 쪽**의 같은 가로 자리로 간다.
+        func testPageRelativeTableContinuesOnTheNextPage() async throws {
+            let pages = try await Support.pages(columns: 2, bodyParagraphs: [
+                try Self.host(rowCount: 16, verticalRelativeTo: .page),
+            ])
+            expect(pages.map { Support.tables(on: $0).count }).to(equal([1, 1, 1]))
+            let origins = pages.compactMap { Support.tables(on: $0).first?.frame.minX }
+            expect(Set(origins.map { ($0 * 100).rounded() }).count) == 1
+            expect(pages.flatMap { Support.cellTexts(on: $0) })
+                .to(equal((0 ..< 16).map { "행 \($0)" }))
+        }
+
+        /// 적합 판정은 위·아래 바깥 여백까지 센다 — 문단 기준과 쪽 기준이 같다.
+        func testOuterMarginsCountTowardsTheFit() async throws {
+            // 본문 200.8pt, 표 90 + 여백 5.66 — 오프셋 105.1이면 딱 들어가고 107이면 넘친다.
+            for (offset, count) in [(Int32(10510), 1), (10700, 2)] {
+                let pages = try await Support.pages(bodyParagraphs: [try Self.host(
+                    rowCount: 3, pageBreakProperty: 1, verticalRelativeTo: .page,
+                    verticalOffset: offset
+                )])
+                expect(pages.count).to(equal(count), description: "오프셋 \(offset)")
+            }
+        }
+
+        /// 세로 기준이 문단이고 가로 기준이 쪽이면 다음 단의 조각도 같은 가로 자리라 앞 조각과 겹친다 —
+        /// 한글이 그렇게 그린다.
+        func testParagraphRelativeTableKeepsItsPageRelativeXInTheNextColumn() async throws {
+            let pages = try await Support.pages(columns: 2, bodyParagraphs: [
+                try Self.host(rowCount: 9, horizontalRelativeTo: .page),
+            ])
+            expect(pages.count) == 1
+            let frames = Support.tables(on: pages[0]).map(\.frame)
+            expect(frames.count) == 2
+            expect(frames.last?.minX).to(beCloseTo(frames.first?.minX ?? 0, within: 0.01))
+        }
+
+        // MARK: 각주·미주
+
+        /// 절대 캐시 문서에서 첫 조각은 본문이 아니다 — 뒤 문단의 각주를 다음 쪽으로 밀지 않는다. 각주는
+        /// 조각 위에 겹쳐 그려진다 (한글도 조각을 다시 자르지 않는다).
+        func testFirstFragmentDoesNotEvictLaterFootnotesInCachedDocuments() async throws {
+            var host = try HwpSynthetic.lineSegParagraph(
+                "앵커", segments: [(location: 1600, height: 1000)]
+            )
+            host.ctrlHeaderArray = try Self.host(rowCount: 30).ctrlHeaderArray
+            let noted = try Support.noted(HwpSynthetic.lineSegParagraph(
+                "각주 문단", segments: [(location: 3200, height: 1000)]
+            ))
+            let tail = try (3 ... 5).map {
+                try HwpSynthetic.lineSegParagraph(
+                    "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                )
+            }
+            let pages = try await Support.pages(
+                pageHeight: 84188, bodyParagraphs: [host, noted] + tail
+            )
+            expect(pages.count) == 2
+            expect(pages.map { !Support.notes(on: $0).isEmpty }).to(equal([true, false]))
+            expect(pages.map { Support.tables(on: $0).count }).to(equal([1, 1]))
+        }
+
+        /// 문서 끝 미주는 이어지는 조각과 같은 쪽 상단에서 시작한다 — 한글도 둘을 겹쳐 놓는다.
+        func testEndnotesStartOnThePageOfTheRemainingFragment() async throws {
+            var noted = try HwpSynthetic.textParagraph("미주 문단")
+            noted.ctrlHeaderArray = [.endnote(HwpSynthetic.listControl(
+                ctrlId: .endnote, paragraphs: try Support.lines("미주", 2)
+            ))]
+            let pages = try await Support.pages(bodyParagraphs: [
+                try Self.host(rowCount: 9), noted,
+            ])
+            expect(pages.count) == 2
+            expect(pages.last.map { !Support.notes(on: $0).isEmpty }) == true
+            expect(pages.last.map { Support.tables(on: $0).count }) == 1
+        }
+
+        // MARK: 끝까지 내기
+
+        /// 새 구역도 남은 조각을 다 낸 뒤에 시작한다.
+        func testNewSectionWaitsForTheRemainingFragments() async throws {
+            let sections = [
+                HwpSynthetic.section(
+                    firstParagraphControls: [.section(HwpSynthetic.sectionDef(pageHeight: 30000))],
+                    bodyParagraphs: [try Self.host(rowCount: 14)]
+                ),
+                HwpSynthetic.section(
+                    firstParagraphControls: [.section(HwpSynthetic.sectionDef(pageHeight: 30000))],
+                    bodyParagraphs: [try HwpSynthetic.textParagraph("새 구역")]
+                ),
+            ]
+            let paginator = HwpPaginator(
+                sections: sections, index: HwpIndex(from: CoreHwp.HwpFile()),
+                fontResolver: .testDeterministic
+            )
+            var pages: [HwpPage] = []
+            while pages.count < 10, let page = try await paginator.page(at: pages.count) {
+                pages.append(page)
+            }
+            expect(pages.map { Support.tables(on: $0).count }).to(equal([1, 1, 1, 0]))
+            expect(pages.last.map { Support.texts(on: $0) }).to(equal(["새 구역"]))
+        }
+
+        /// 셀 단위 나눔 표는 행을 자르지 않고 이어진다.
+        func testRowModeTableContinuesWithWholeRows() async throws {
+            let pages = try await Support.pages(bodyParagraphs: [
+                try Self.host(rowCount: 14, pageBreakProperty: 1),
+            ])
+            expect(pages.map { Support.cellTexts(on: $0).count }).to(equal([5, 6, 3]))
+            expect(pages.flatMap { Support.cellTexts(on: $0) })
+                .to(equal((0 ..< 14).map { "행 \($0)" }))
+            for table in pages.flatMap({ Support.tables(on: $0) }) {
+                expect(table.table.rows.map(\.rowFrame.height)).to(allPass(beCloseTo(30, within: 0.01)))
+            }
+        }
+
+        /// 조각 상한에 걸려 그리지 못한 행의 책갈피는 목록에 없다 — 표의 나머지가 뒤 쪽에서 나가더라도
+        /// 앵커 문단의 목록을 만들 때 이미 안다. 그 뒤의 온전한 같은 표에는 새지 않는다.
+        func testSegmentCapHidesBookmarksOfUndrawnRows() async throws {
+            let rowCount = 40
+            var host = try Self.host(rowCount: rowCount)
+            guard case var .table(table)? = host.ctrlHeaderArray?.first else {
+                fail("표 컨트롤이 없다")
+                return
+            }
+            for row in 0 ..< rowCount {
+                table.cellArray[row].paragraphArray[0].ctrlHeaderArray = [
+                    HwpSynthetic.bookmarkControl("BM\(row)"),
+                ]
+            }
+            host.ctrlHeaderArray = [.table(table)]
+            let paginator = HwpSynthetic.outlinePaginator(
+                bodyParagraphs: [host] + (try Support.lines("뒤", 60)),
+                index: HwpSynthetic.outlineIndex(), pageHeight: 30000
+            )
+            await paginator.overrideMaximumTableSegments(2)
+            var drawn: [String] = []
+            for index in await 0 ..< paginator.totalPages() {
+                let page = try await paginator.page(at: index)
+                drawn += page.map { Support.cellTexts(on: $0) } ?? []
+            }
+            let outline = await paginator.outline()
+            expect(drawn.count) > 5
+            expect(drawn.count) < rowCount
+            expect(outline.map(\.title)).to(equal((0 ..< drawn.count).map { "BM\($0)" }))
+        }
+    }
+#endif

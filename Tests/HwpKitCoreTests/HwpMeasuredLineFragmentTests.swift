@@ -273,8 +273,38 @@ import XCTest
         /// (30자 + 1자)은 측정한 두 줄 높이로 놓이고 렌더러도 두 줄을 그린다. 셀 단위 나눔 표라
         /// 빈 쪽에도 안 들어가는 행만 잘린다.
         func testTableRowSplitFragmentDrawsAsManyLinesAsItWasMeasured() async throws {
+            // 빈 쪽에도 안 들어가는 행이라 새 쪽(둘째 쪽)에서 줄 다섯(80pt)을 자르고 나머지 줄 둘
+            // (30자 + 1자)을 셋째 쪽으로 이월한다.
+            let pages = try await pagesOfSevenLineRow(property: 1)
+            expect(pages.count) == 3
+            guard pages.count == 3 else { return }
+            let head = try XCTUnwrap(Support.cellFragments(on: pages[1]).first)
+            let tail = try XCTUnwrap(Support.cellFragments(on: pages[2]).first)
+            expect(head.text.length) == 150
+            expect(tail.text.length) == 31
+            Support.expectDrawsMeasuredLines(tail.text, in: tail.rect, lineCount: 2, linePitch: 16)
+            Support.expectDrawsMeasuredLines(head.text, in: head.rect, lineCount: 5, linePitch: 16)
+        }
+
+        /// 쪽 경계에서 나누는 표의 행을 쪽 끝에서 자른 조각들(`HwpTableSplitter.fillToPageEnd`)도 같다 —
+        /// 첫 쪽의 남은 자리부터 채우고, 조각마다 측정한 줄 수만큼 그린다.
+        func testRowCutAtThePageEndDrawsAsManyLinesAsItWasMeasured() async throws {
+            let pages = try await pagesOfSevenLineRow(property: 2)
+            let fragments = pages.flatMap { Support.cellFragments(on: $0) }
+            expect(Support.cellFragments(on: pages[0])).toNot(beEmpty())
+            expect(fragments.count) == pages.count
+            expect(fragments.map(\.text.length).reduce(0, +)) == 181
+            for fragment in fragments {
+                Support.expectDrawsMeasuredLines(
+                    fragment.text, in: fragment.rect,
+                    lineCount: (fragment.text.length + 29) / 30, linePitch: 16
+                )
+            }
+        }
+
+        /// 일곱 줄(30자 × 6 + 1자)짜리 행 하나인 표의 쪽들 — 행 높이 112pt, 본문 높이 88pt.
+        private func pagesOfSevenLineRow(property: UInt32) async throws -> [HwpPage] {
             let index = HwpIndex(from: CoreHwp.HwpFile())
-            // 일곱 줄(30자 × 6 + 1자) — 행 높이 112pt.
             let cell = try HwpSynthetic.textParagraph(String(repeating: "가", count: 181))
             let built = HwpTextRunBuilder(index: index, fontResolver: .testDeterministic)
                 .build(paragraph: cell)
@@ -282,11 +312,9 @@ import XCTest
             let columnWidth = Support.columnWidth(charactersPerLine: 30, in: built)
             var host = try HwpSynthetic.textParagraph("")
             host.ctrlHeaderArray = [.table(HwpSynthetic.table(
-                cellWidth: Support.hwpUnits(columnWidth), rowHeights: [1000], property: 1,
+                cellWidth: Support.hwpUnits(columnWidth), rowHeights: [1000], property: property,
                 cellParagraphs: [[[cell]]]
             ))]
-            // 본문 높이 88pt: 빈 쪽에도 안 들어가는 행이라 새 쪽(둘째 쪽)에서 줄 다섯(80pt)을
-            // 자르고 나머지 줄 둘(30자 + 1자)을 셋째 쪽으로 이월한다.
             let section = HwpSynthetic.section(
                 firstParagraphControls: [.section(Support.sectionDef(
                     columnWidth: columnWidth,
@@ -297,15 +325,7 @@ import XCTest
             let paginator = HwpPaginator(
                 sections: [section], index: index, fontResolver: .testDeterministic
             )
-            let pages = try await InlineControlFragmentSupport.pages(of: paginator)
-            expect(pages.count) == 3
-            guard pages.count == 3 else { return }
-            let head = try XCTUnwrap(Support.cellFragments(on: pages[1]).first)
-            let tail = try XCTUnwrap(Support.cellFragments(on: pages[2]).first)
-            expect(head.text.length) == 150
-            expect(tail.text.length) == 31
-            Support.expectDrawsMeasuredLines(tail.text, in: tail.rect, lineCount: 2, linePitch: 16)
-            Support.expectDrawsMeasuredLines(head.text, in: head.rect, lineCount: 5, linePitch: 16)
+            return try await InlineControlFragmentSupport.pages(of: paginator)
         }
     }
 

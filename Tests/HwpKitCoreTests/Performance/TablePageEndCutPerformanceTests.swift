@@ -1,0 +1,72 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽 끝에서 행 하나를 자르는 비용(`HwpTableSplitter.fillToPageEnd`)은 칸의 문단·중첩 표 수에 비례해야
+    /// 한다 (PR 리뷰) — 문단마다 남은 문단을 베끼거나 중첩 표를 처음부터 다시 훑으면 이차다.
+    ///
+    /// 기본 (CI): 문단 4,000개 스모크 + 폭주 방지 상한. `HWP_PERF=1`: 20,000개 실측.
+    final class TablePageEndCutPerformanceTests: XCTestCase {
+        func testCuttingACellIsLinearInParagraphCount() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 20000 : 4000
+            let row = try Self.row(paragraphCount: count)
+            let clock = ContinuousClock()
+            let start = clock.now
+            // 문단 대부분을 지나 자른다 — 앞쪽에서 멈추면 훑는 비용이 드러나지 않는다.
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                rows: [row][...], remaining: row.rowFrame.height - 100
+            ))
+            let elapsed = clock.now - start
+            let seconds = Double(elapsed.components.seconds)
+                + Double(elapsed.components.attoseconds) / 1e18
+            print(
+                "HWP_PERF table page-end cut: paragraphs=\(count) "
+                    + "time=\(String(format: "%.3f", seconds))s"
+            )
+            let top = fill.segment.flatMap(\.cells).flatMap(\.paragraphs).count
+            let bottom = fill.replacements.flatMap(\.cells).flatMap(\.paragraphs).count
+            expect(top) > count - 20
+            expect(top + bottom) == count
+            expect(seconds) < (full ? 3.0 : 1.5)
+        }
+
+        /// 한 줄짜리 문단 `paragraphCount`개와, 문단마다 하나씩 붙은 중첩 표를 담은 한 칸 행.
+        private static func row(paragraphCount: Int) throws -> HwpTableRowFrame {
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [1000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("줄")]]]
+            )
+            let laidOut = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let cell = try XCTUnwrap(laidOut.rows.first?.cells.first)
+            let pitch: CGFloat = 20
+            let frame = CGRect(
+                x: 0, y: 0, width: cell.cellFrame.width, height: CGFloat(paragraphCount) * pitch
+            )
+            let paragraphs = try (0 ..< paragraphCount).map { index in
+                try XCTUnwrap(cell.offsetBy(deltaY: CGFloat(index) * pitch).paragraphs.first)
+            }
+            let nested = (0 ..< paragraphCount).map { index in
+                HwpNestedTableFrame(
+                    rect: CGRect(x: 0, y: CGFloat(index) * pitch + 16, width: 10, height: 2),
+                    table: HwpTableFrame(
+                        outerFrame: CGRect(x: 0, y: 0, width: 10, height: 2), rows: [],
+                        borderColor: laidOut.borderColor, borderWidth: 0
+                    ),
+                    controlInstanceId: 0
+                )
+            }
+            return HwpTableRowFrame(rowFrame: frame, cells: [HwpTableCellFrame(
+                cellFrame: frame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                paragraphs: paragraphs, borders: cell.borders, fillColor: nil,
+                nestedTables: nested, images: [], shapes: [], textboxes: []
+            )])
+        }
+    }
+#endif

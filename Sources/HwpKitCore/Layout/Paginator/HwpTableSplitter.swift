@@ -9,21 +9,32 @@ import Foundation
 enum HwpTableSplitter {
     // MARK: 세그먼트 채우기 (플랜 산출)
 
-    /// 표 76 bit 2 (제목 줄 자동 반복): 첫 행부터 연속으로 모든 셀이
-    /// 제목 셀 (표 79 bit 2)인 행 수.
-    static func repeatingHeaderRowCount(of table: CoreHwp.HwpTable) -> Int {
-        guard table.tableProperty.repeatsHeaderRow else { return 0 }
-        var rowIsHeader: [Int: Bool] = [:]
-        for cell in table.cellArray {
-            guard let property = cell.header.cellProperty else { continue }
-            let row = Int(property.rowAddress)
-            rowIsHeader[row] = (rowIsHeader[row] ?? true) && cell.header.isHeader
+    /// 조각 하나의 플랜 — 담을 행과 커서가 나아갈 만큼.
+    struct SegmentFill {
+        var segment: [HwpTableRowFrame]
+        /// 다 담아 소비한 행 수 (잘린 행은 세지 않는다)
+        var consumed: Int
+        /// 소비한 행 바로 뒤부터 제자리 치환할 행들 — 잘린 행의 아래 조각, 그리고 병합 칸의 아래
+        /// 조각을 담느라 높이가 바뀐 뒤 행들까지.
+        var replacements: [HwpTableRowFrame] = []
+
+        var replacement: HwpTableRowFrame? {
+            replacements.first
         }
-        var count = 0
-        while rowIsHeader[count] == true {
-            count += 1
+
+        /// `rows`를 이 조각으로 다 내는가.
+        func finishes(_ rows: ArraySlice<HwpTableRowFrame>) -> Bool {
+            consumed >= rows.count
         }
-        return count
+
+        /// 소비한 행을 넘기고 치환할 행을 제자리에 바꿔 넣는다.
+        func advance(_ rows: inout ArraySlice<HwpTableRowFrame>) {
+            rows = rows.dropFirst(consumed)
+            guard !replacements.isEmpty, replacements.count <= rows.count else { return }
+            rows.replaceSubrange(
+                rows.startIndex ..< rows.startIndex + replacements.count, with: replacements
+            )
+        }
     }
 
     /// remaining 높이에 들어가는 만큼 row를 세그먼트로 담는다.
@@ -36,7 +47,7 @@ enum HwpTableSplitter {
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
         remaining: CGFloat
-    ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
+    ) -> SegmentFill {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
@@ -66,7 +77,9 @@ enum HwpTableSplitter {
                     at: row.rowFrame.minY + max(1, remaining)
                 )
                 segmentRows.append(fragments.top)
-                return (segmentRows, consumed, fragments.bottom)
+                return SegmentFill(
+                    segment: segmentRows, consumed: consumed, replacements: [fragments.bottom]
+                )
             }
             segmentRows.append(row)
             segmentHeight = prospectiveHeight
@@ -75,23 +88,7 @@ enum HwpTableSplitter {
                 break
             }
         }
-        return (segmentRows, consumed, nil)
-    }
-
-    static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        rows.first?.rowFrame.height ?? 1
-    }
-
-    /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
-    /// 병합 셀 하단 중 큰 값 − 행 상단). 이 스팬이 남은 공간을 넘는데 새 페이지엔
-    /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
-    /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
-    static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        guard let row = rows.first else { return 1 }
-        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
-            cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
-        }
-        return max(1, extent - row.rowFrame.minY)
+        return SegmentFill(segment: segmentRows, consumed: consumed)
     }
 
     // MARK: 세그먼트 표 프레임
@@ -292,14 +289,28 @@ enum HwpTableSplitter {
         let objects = partitionedObjects(
             of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
         )
-        // 절단선이 내용 사이를 지나므로 두 조각 모두 원래 정렬 몫이 남지 않는다.
-        var placement = cell.contentPlacement
-        placement.alignmentOffset = 0
+        // 절단선이 내용 사이를 지나면 두 조각 모두 원래 정렬 몫이 남지 않는다. 내용이 통째로 한쪽에
+        // 남으면 그 조각의 내용은 정렬로 내려간 자리 그대로다 — 다시 자를 때 걷을 수 있게 남긴다.
+        func placement(leaving offset: CGFloat, whole: Bool) -> HwpTableCellContentPlacement {
+            var placement = cell.contentPlacement
+            placement.alignmentOffset = whole ? max(0, offset) : 0
+            return placement
+        }
+        let offset = cell.contentPlacement.alignmentOffset
+        let topPlacement = placement(
+            leaving: offset,
+            whole: bottomParagraphs.isEmpty && bottomNested.isEmpty && objects.bottom.count == 0
+        )
+        let bottomPlacement = placement(
+            leaving: offset - frames.top.height,
+            whole: topParagraphs.isEmpty && topNested.isEmpty && objects.top.count == 0
+        )
         func fragment(
             _ frame: CGRect,
             _ paragraphs: [HwpLaidOutParagraph],
             _ nested: [HwpNestedTableFrame],
-            _ objects: HwpParagraphObjectCollector.Objects
+            _ objects: HwpParagraphObjectCollector.Objects,
+            _ placement: HwpTableCellContentPlacement
         ) -> HwpTableCellFrame {
             HwpTableCellFrame(
                 cellFrame: frame,
@@ -318,8 +329,8 @@ enum HwpTableSplitter {
             .withContentPlacement(placement)
         }
         return (
-            fragment(frames.top, topParagraphs, topNested, objects.top),
-            fragment(frames.bottom, bottomParagraphs, bottomNested, objects.bottom)
+            fragment(frames.top, topParagraphs, topNested, objects.top, topPlacement),
+            fragment(frames.bottom, bottomParagraphs, bottomNested, objects.bottom, bottomPlacement)
         )
     }
 

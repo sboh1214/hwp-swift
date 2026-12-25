@@ -98,7 +98,8 @@ import XCTest
             expect(pages.count) == 3
             expect(pages.map { Support.cellTexts(on: $0).first }).to(equal(["행 0", "행 0", "행 0"]))
             let bodyRows = pages.flatMap { Support.cellTexts(on: $0) }.filter { $0 != "행 0" }
-            expect(Set(bodyRows)).to(equal(Set((1 ..< 14).map { "행 \($0)" })))
+            // 한 행이 두 쪽에 나오거나 순서가 바뀌면 안 된다 (집합으로 견주면 그것을 놓친다).
+            expect(bodyRows).to(equal((1 ..< 14).map { "행 \($0)" }))
         }
 
         /// 첫 조각은 그 쪽 각주 영역 위에서 끝난다.

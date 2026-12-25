@@ -45,13 +45,7 @@ extension HwpTextRunBuilder {
         for paragraph: CoreHwp.HwpParagraph,
         to output: NSMutableAttributedString
     ) {
-        guard let paraShape = index.paraShape(id: UInt32(paragraph.paraHeader.paraShapeId)),
-              paraShape.property1Info.hasBulletHeading,
-              paraShape.numberingOrBulletId > 0,
-              // 글머리표 참조는 1-based (0 = 없음)
-              let bullet = index.bullet(id: UInt32(paraShape.numberingOrBulletId) - 1),
-              !bullet.char.isEmpty
-        else { return }
+        guard let bullet = index.headingBullet(of: paragraph) else { return }
         let shapeId = activeShapeId(at: 0, in: paragraph.paraCharShape)
         let resolved = resolvedShape(id: shapeId, paragraph: paragraph)
         // 글머리표 기호 (□ 등)는 한글 폰트의 전각 글리프로 그린다 —
