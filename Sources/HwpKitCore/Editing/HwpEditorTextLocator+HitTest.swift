@@ -96,19 +96,20 @@ extension HwpEditorTextLocator {
             }
         }
         let blocks = AnyHwpBlock.paintOrdered(geometry.document.pages[page].blocks)
-        var isUnderText = false
         var isInCaption = false
+        var textAbove: [(text: NSAttributedString, rect: CGRect)] = []
         for (_, block) in blocks.reversed() where block.role == .body {
             let yieldsToText = isOnBodyText && block.paintPlane == .behind
             switch Self.container(at: point, in: block) {
             case nil:
-                isUnderText = isUnderText || block.frame.contains(point)
-                    && HwpBlockContentWalker.plainText(of: block) != nil
+                if let text = HwpBlockContentWalker.plainText(of: block) {
+                    textAbove.append((text, block.frame))
+                }
             case .caption(isPainted: false)?:
                 isInCaption = true
             case .caption(isPainted: true)?:
                 // 캡션 위에 그려진 본문 글자는 그대로 누른다.
-                return (isUnderText || yieldsToText) && showsBodyText(at: point, page: page)
+                return textAbove.contains { HwpHitTester().textPaints($0.text, in: $0.rect, at: point) }
                     ? .body : .caption(isPainted: true)
             case let found?:
                 guard yieldsToText else { return found }
@@ -161,20 +162,9 @@ extension HwpEditorTextLocator {
     private func showsBodyText(at point: CGPoint, page: Int) -> Bool {
         pageIndex(page).ordinals.contains { path, ordinals in
             path.isTopLevel && ordinals.contains {
-                geometry.units(forPage: page)[$0].rect.contains(point)
-                    && Self.showsText(geometry.drawnLines(pageIndex: page, unitOrdinal: $0), at: point)
+                let unit = geometry.units(forPage: page)[$0]
+                return HwpHitTester().textPaints(unit.attributedString, in: unit.rect, at: point)
             }
-        }
-    }
-
-    /// 점에 글자가 있는가. 줄에 놓인 개체의 자리는 글자가 아니다 — 글자처럼 놓인 표의 캡션도 그 줄에 있다.
-    private static func showsText(_ lines: [HwpDrawnLine], at point: CGPoint) -> Bool {
-        lines.contains { line in
-            line.selectionRect.contains(point)
-                && !HwpParagraphLayout().inlineAnchors(in: line.line).contains { anchor in
-                    let left = line.baselineOrigin.x + anchor.xOffset
-                    return anchor.ascent > 0 && left <= point.x && point.x < left + anchor.width
-                }
         }
     }
 
@@ -204,12 +194,9 @@ extension HwpEditorTextLocator {
             .cell(cell.paragraphs.compactMap(\.path))
         }
         func showsText(in cell: HwpTableCellFrame) -> Bool {
-            cell.paragraphs.contains { paragraph in
-                placed(paragraph.rect).contains(point) && Self.showsText(HwpDrawnTextLayout.lines(
-                    attributedString: paragraph.attributedString,
-                    origin: placed(paragraph.rect).origin, lineWidth: paragraph.rect.width
-                ), at: point)
-            }
+            HwpHitTester().paragraphsPaint(
+                cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            )
         }
         func container(
             of layer: HwpBlockContentWalker.ContentLayer, in cell: HwpTableCellFrame
@@ -266,8 +253,10 @@ extension HwpEditorTextLocator {
                 return found
             }
             var isUnderText = false
-            if textCell == nil, cell.paragraphs.contains(where: { placed($0.rect).contains(point) }) {
-                isUnderText = !isInCaption || showsText(in: cell)
+            if textCell == nil {
+                isUnderText = !isInCaption
+                    && cell.paragraphs.contains { placed($0.rect).contains(point) }
+                    || showsText(in: cell)
                 if isUnderText, placed(cell.cellFrame).contains(point) {
                     textCell = cell
                 }

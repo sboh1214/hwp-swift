@@ -312,11 +312,43 @@ extension HwpFootnoteCoordinator {
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> TableNoteRoom {
         guard isCaptioned || !reservationStopsAtSplit else { return TableNoteRoom() }
-        var state = PreflightState(
-            preview: footnoteCounter, stopped: false, walksTables: isCaptioned
+        let cells = Self.cellsInRows(cellsByRow, rows: rows)
+        let metrics = footnoteReservationMetrics(environment: environment)
+        var measured: [Int: (body: CGFloat, landed: Int)] = [:]
+        // 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있어 첫 번호마다 따로 잰다.
+        func total(firstNumber: Int, firstOnPage: Bool) -> CGFloat {
+            let notes = measured[firstNumber] ?? cellFootnoteBody(
+                cells: cells, firstNumber: firstNumber, isCaptioned: isCaptioned,
+                environment: environment, childParagraphs: childParagraphs, numbering: numbering
+            )
+            measured[firstNumber] = notes
+            return Self.preflightTotal(
+                body: notes.body, landed: notes.landed, metrics: metrics, firstOnPage: firstOnPage
+            )
+        }
+        let shape = environment.footnoteShape
+        let freshNumber = shape?.numberingModeRawValue == 2
+            ? HwpPaginator.initialNoteNumber(startingNumber: shape?.startingNumber)
+            : footnoteCounter
+        return TableNoteRoom(
+            here: reservationStopsAtSplit ? 0
+                : total(firstNumber: footnoteCounter, firstOnPage: pendingFootnotes.isEmpty),
+            fresh: isCaptioned ? total(firstNumber: freshNumber, firstOnPage: true) : 0
         )
+    }
+
+    /// 셀 각주들의 본문 높이 합과 그 수. 첫 각주의 번호는 `firstNumber`다.
+    private mutating func cellFootnoteBody(
+        cells: [(index: Int, cell: CoreHwp.HwpTableCell)],
+        firstNumber: Int,
+        isCaptioned: Bool,
+        environment: Environment,
+        childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.TableCells?
+    ) -> (body: CGFloat, landed: Int) {
+        var state = PreflightState(preview: firstNumber, stopped: false, walksTables: isCaptioned)
         var body: CGFloat = 0
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
+        for (cellIndex, cell) in cells {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,
@@ -330,16 +362,7 @@ extension HwpFootnoteCoordinator {
                 )
             }
         }
-        let metrics = footnoteReservationMetrics(environment: environment)
-        func total(firstOnPage: Bool) -> CGFloat {
-            Self.preflightTotal(
-                body: body, landed: state.landed, metrics: metrics, firstOnPage: firstOnPage
-            )
-        }
-        return TableNoteRoom(
-            here: reservationStopsAtSplit ? 0 : total(firstOnPage: pendingFootnotes.isEmpty),
-            fresh: isCaptioned ? total(firstOnPage: true) : 0
-        )
+        return (body, state.landed)
     }
 
     private mutating func anticipatedFootnoteBodyHeight(

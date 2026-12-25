@@ -441,7 +441,10 @@ extension HwpHitTester {
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        let overhang = glyphOffset > 0 ? lineHeight : 0
+        //
+        // 글자 하나보다 좁은 문단(폭을 적지 않은 옆 캡션은 1pt다)도 글자가 폭 밖으로 나간다. 전각 글자의 폭은
+        // 줄 높이를 넘지 않는다.
+        let overhang = glyphOffset > 0 || rect.width < lineHeight ? lineHeight : 0
         return rect.insetBy(
             dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
         )

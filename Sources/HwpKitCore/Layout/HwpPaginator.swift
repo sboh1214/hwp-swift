@@ -614,17 +614,17 @@ extension HwpPaginator {
         }
         return nil
     }
+
+    static func initialNoteNumber(startingNumber: UInt16?) -> Int {
+        let starting = Int(startingNumber ?? 1)
+        return starting > 0 ? starting : 1
+    }
 }
 
 private extension HwpPaginator {
     static func initialGeometry(for sections: [CoreHwp.HwpSection]) -> HwpPageGeometry {
         let sectionDef = firstSectionDef(for: sections) ?? CoreHwp.HwpSectionDef()
         return HwpPageGeometry.compute(pageDef: sectionDef.pageDef, sectionDef: sectionDef)
-    }
-
-    static func initialNoteNumber(startingNumber: UInt16?) -> Int {
-        let starting = Int(startingNumber ?? 1)
-        return starting > 0 ? starting : 1
     }
 
     static func columnDef(in paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpColumn? {

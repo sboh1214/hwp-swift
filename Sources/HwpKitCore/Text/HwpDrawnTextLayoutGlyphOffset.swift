@@ -42,7 +42,53 @@ extension HwpDrawnLine {
     }
 }
 
+private extension HwpDrawnLine {
+    /// 글자처럼 놓인 개체가 줄에서 쓰는 가로 범위 (바깥 여백까지).
+    var objectRanges: [Range<CGFloat>] {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return runs.compactMap { run in
+            let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+            guard HwpInlineObjectReservation.reservesLineSpace(attributes) else { return nil }
+            let all = CFRange(location: 0, length: 0)
+            let left = baselineOrigin.x
+                + CTLineGetOffsetForStringIndex(line, CTRunGetStringRange(run).location, nil)
+            return left ..< left + max(0, CTRunGetTypographicBounds(run, all, nil, nil, nil))
+        }
+    }
+}
+
 extension HwpDrawnTextLayout {
+    /// 글자가 칠한 자리 — 줄 상자와 옮겨진 밴드(`HwpDrawnLine.paintedRects`)에서 글자처럼 놓인 개체의 자리를
+    /// 뺀 것이다. 거기 무엇이 칠해지는지는 개체가 안다. 개체의 바깥 여백에는 아무것도 없다.
+    static func textRegions(
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
+    ) -> [CGRect] {
+        var holdsObjects = false
+        attributedString.enumerateAttribute(
+            HwpAttributedStringKey.inlineObjectHeight,
+            in: NSRange(location: 0, length: attributedString.length),
+            options: .longestEffectiveRangeNotRequired
+        ) { value, _, stop in
+            holdsObjects = value != nil
+            stop.pointee = ObjCBool(holdsObjects)
+        }
+        return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
+            .flatMap { line, bands in
+                let objects = holdsObjects ? line.objectRanges : []
+                return objects.reduce(line.paintedRects(bands: bands)) { rects, object in
+                    rects.flatMap { rect in
+                        [rect.minX ..< min(rect.maxX, max(rect.minX, object.lowerBound)),
+                         max(rect.minX, min(rect.maxX, object.upperBound)) ..< rect.maxX]
+                            .filter { !$0.isEmpty }
+                            .map { CGRect(
+                                x: $0.lowerBound, y: rect.minY,
+                                width: $0.upperBound - $0.lowerBound, height: rect.height
+                            ) }
+                    }
+                }
+            }
+    }
+
     /// 옮겨진 run 하나의 잉크 가로 범위(줄 원점 기준)와 그 오프셋.
     struct GlyphOffsetBand {
         let minX: CGFloat

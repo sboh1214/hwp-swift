@@ -20,6 +20,22 @@ public struct HwpTable {
         unknownChildren = []
     }
 
+    /** 캡션이 없는 표. */
+    public init(
+        commonCtrlProperty: HwpCommonCtrlProperty,
+        tableProperty: HwpTableProperty,
+        rawPayload: Data,
+        rawTrailing: Data,
+        cellArray: [HwpTableCell],
+        unknownChildren: [HwpUnknownRecord]
+    ) {
+        self.init(
+            commonCtrlProperty: commonCtrlProperty, tableProperty: tableProperty,
+            rawPayload: rawPayload, rawTrailing: rawTrailing, cellArray: cellArray,
+            unknownChildren: unknownChildren, caption: nil
+        )
+    }
+
     public init(
         commonCtrlProperty: HwpCommonCtrlProperty,
         tableProperty: HwpTableProperty,
@@ -27,7 +43,7 @@ public struct HwpTable {
         rawTrailing: Data,
         cellArray: [HwpTableCell],
         unknownChildren: [HwpUnknownRecord],
-        caption: HwpCaption? = nil
+        caption: HwpCaption?
     ) {
         self.commonCtrlProperty = commonCtrlProperty
         self.tableProperty = tableProperty

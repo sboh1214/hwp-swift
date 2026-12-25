@@ -287,6 +287,37 @@ import XCTest
             }
         }
 
+        /// 쪽마다 번호를 새로 매기면 다음 쪽의 각주 번호는 짧아진다. 표가 거기 통째로 들어가는지는 그 번호로 잰
+        /// 높이로 정한다.
+        func testFreshPageMeasuresNotesWithItsOwnNumbers() async throws {
+            var sectionDef = Self.sectionDef(dividerMarginBottom: 500)
+            sectionDef.footNoteShape.property = 2 << 10
+            let short = try HwpSynthetic.textParagraph("앞")
+            let noted = try (0 ..< 9).map { try Support.noted("본문 \($0)", note: [short]) }
+            var wholeCount = 0
+            for count in 0 ... 6 {
+                let text = String(repeating: "각", count: 48) + String(repeating: ".", count: count)
+                let note = Support.numbered(text, kind: 1)
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [2000, UInt32((content.height - 38) * 100)],
+                    cellParagraphs: [
+                        [[try HwpSynthetic.textParagraph("위")]], [[try Support.noted("칸", note: [note])]],
+                    ]
+                ), treatAsChar: false)
+                table.caption = Support.caption(.left)
+                // 앞 각주가 없으면 번호는 처음부터 1이다.
+                func pieces(_ before: [CoreHwp.HwpParagraph]) async throws -> [Int?] {
+                    try await Support.pages(before + [Support.host(table)], sectionDef: sectionDef)
+                        .flatMap(Support.placed).filter { $0.kind == .table }.map(\.rowCount)
+                }
+                let expected = try await pieces((0 ..< 9).map { _ in short })
+                wholeCount += expected == [2] ? 1 : 0
+                let actual = try await pieces(noted)
+                expect(actual == expected).to(beTrue(), description: "\(count) \(actual) \(expected)")
+            }
+            expect(wholeCount) > 0
+        }
+
         /// 각주 구분선의 아래 여백과 각주 사이 간격(HWPUNIT)을 정한 구역. 조판은 필드가 아니라 원본
         /// 바이트를 읽는다.
         private static func sectionDef(

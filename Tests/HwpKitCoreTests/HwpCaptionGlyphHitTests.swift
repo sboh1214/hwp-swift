@@ -1,0 +1,147 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 글과 캡션이 겹친 자리를 눌렀을 때, 글자가 실제로 칠한 자리만 글자로 본다.
+    final class HwpCaptionGlyphHitTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        private let text = String(repeating: "본문", count: 200)
+
+        private func lay(
+            _ paragraphs: [CoreHwp.HwpParagraph], index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+        ) async throws -> (laid: EditorFixture.Laid, page: HwpPage) {
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section(paragraphs)], index: index
+            )
+            return (laid, try XCTUnwrap(laid.document.pages.first))
+        }
+
+        /// 첫 캡션과 그 자리 (쪽 좌표).
+        private func caption(on page: HwpPage) throws -> (textbox: HwpTextboxFrame, rect: CGRect) {
+            for block in page.blocks {
+                if case let .textbox(textbox) = block.payload {
+                    return (textbox, block.frame)
+                }
+                if case let .table(table) = block.payload,
+                   let caption = table.rows.flatMap(\.cells).flatMap(\.nestedTables)
+                       .compactMap(\.caption).first
+                {
+                    return (caption.textbox, caption.rect.offsetBy(
+                        dx: block.frame.minX, dy: block.frame.minY
+                    ))
+                }
+            }
+            return try XCTUnwrap(nil)
+        }
+
+        private static func opensLink(_ point: CGPoint, on page: HwpPage) -> Bool {
+            guard case .hyperlink = HwpHitTester().hit(page: page, point: point) else { return false }
+            return true
+        }
+
+        /// 폭을 적지 않은 옆 캡션은 폭 1pt로 나뉘어 글자가 캡션 밖으로 나간다. 그 글자도 아래의 링크를 가린다.
+        func testGlyphWiderThanItsCaptionCoversTheTextUnderIt() async throws {
+            for direction in [Support.Direction.left, .right] {
+                var table = HwpSynthetic.placed(
+                    try Support.table(rows: 3, caption: Support.caption(
+                        direction, paragraphs: [HwpSynthetic.textParagraph("가나다")], width: 0, gap: 2000
+                    )), treatAsChar: false, textWrap: .inFrontOfText
+                )
+                table.commonCtrlProperty.horizontalOffset = 3000
+                let (laid, page) = try await lay([
+                    Support.host(table, suffix: ""), Support.linked(link: text),
+                ])
+                let rect = try caption(on: page).rect
+                expect(rect.width) == 1
+                for (x, isCovered) in [(rect.minX + 5, true), (rect.minX + 14, false)] {
+                    let point = CGPoint(x: x, y: rect.minY + 24)
+                    let name = "\(direction) \(x)"
+                    expect(Self.opensLink(point, on: page)).to(equal(!isCovered), description: name)
+                    expect(laid.locator.caret(at: point, pageIndex: 0) == nil)
+                        .to(equal(isCovered), description: name)
+                }
+            }
+        }
+
+        /// 캡션에 글자처럼 놓인 그림의 바깥 여백에는 아무것도 없어 아래의 글이 눌린다.
+        func testMarginOfAnInlineObjectInACaptionIsBlank() async throws {
+            var object = HwpSynthetic.inlinePictureObject(width: 3000, height: 3000, binItemId: 1)
+            object.commonCtrlProperty.marginArray = [2000, 2000, 0, 0]
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            paragraph.ctrlHeaderArray = [.genShapeObject(object)]
+            let table = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: [paragraph])),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )
+            let (laid, page) = try await lay([
+                Support.host(table, suffix: ""), Support.linked(link: text),
+            ])
+            let caption = try caption(on: page)
+            let image = try XCTUnwrap(caption.textbox.images.first).rect
+                .offsetBy(dx: caption.rect.minX, dy: caption.rect.minY)
+            expect(image.minX - caption.rect.minX).to(beCloseTo(20, within: 0.01))
+            for (x, isCovered) in [
+                (image.minX - 10, false), (image.midX, true), (image.maxX + 10, false),
+            ] {
+                let point = CGPoint(x: x, y: caption.rect.minY + 24)
+                expect(Self.opensLink(point, on: page)).to(equal(!isCovered), description: "\(x)")
+                expect(laid.locator.caret(at: point, pageIndex: 0) == nil)
+                    .to(equal(isCovered), description: "\(x)")
+            }
+        }
+
+        /// 글자 위치를 올려 문단 밖에 그려진 글자도, 캡션의 빈 자리로 비치거나 캡션 위에 그려지면 눌린다.
+        func testRaisedGlyphOverACaptionIsText() async throws {
+            var picture = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            picture.ctrlHeaderArray = [.genShapeObject(
+                HwpSynthetic.inlinePictureObject(width: 20000, height: 1600, binItemId: 1)
+            )]
+            for (wrap, content) in [
+                (CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, try HwpSynthetic.textParagraph("위")),
+                (.behindText, picture),
+            ] {
+                let table = HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.top, paragraphs: [content])),
+                    treatAsChar: false, textWrap: wrap
+                )
+                let body = [Support.host(table, suffix: ""), try HwpSynthetic.textParagraph(text)]
+                let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[body]]
+                ), treatAsChar: false))
+                // 캡션의 위 끝에서 둘째 문단의 위 끝까지는 본문에서 16pt, 칸에서 6pt다.
+                for (name, paragraphs, offset) in [("body", body, CGFloat(8)), ("cell", [cell], 3)] {
+                    for (raise, isText) in [(Int8(-100), true), (0, false)] {
+                        let (laid, page) = try await lay(paragraphs, index: Self.index(position: raise))
+                        let rect = try caption(on: page).rect
+                        let point = CGPoint(x: rect.midX, y: rect.minY + offset)
+                        expect(rect.contains(point)) == true
+                        expect(laid.locator.caret(at: point, pageIndex: 0) != nil)
+                            .to(equal(isText), description: "\(wrap) \(name) \(raise)")
+                    }
+                }
+            }
+        }
+
+        /// 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.
+        private static func index(position: Int8) throws -> HwpIndex {
+            var data = Data(count: 14) // faceId
+            for value in [100, 0, 100, position] { // 장평, 자간, 상대 크기, 글자 위치
+                data.append(contentsOf: [UInt8](repeating: UInt8(bitPattern: value), count: 7))
+            }
+            withUnsafeBytes(of: Int32(1000).littleEndian) { data.append(contentsOf: $0) }
+            data.append(Data(count: 4 + 2 + 16)) // 속성, 그림자 간격, 색
+            let shape = try CoreHwp.HwpCharShape.load(data, CoreHwp.HwpVersion(5, 0, 1, 0))
+            return HwpIndex(
+                charShapes: [0: shape], paraShapes: [:], borderFills: [:], tabDefs: [:], styles: [:],
+                bullets: [:], numberings: [:], binData: [:], faceNamesKorean: [:],
+                faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
+                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+        }
+    }
+#endif
