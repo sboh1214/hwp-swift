@@ -305,6 +305,50 @@ import XCTest
             }
         }
 
+        /// 바깥 여백을 버리면 들어가는 제목 행은 조각마다 반복한다.
+        func testHeaderThatFitsWithoutMarginsIsRepeated() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let lines = try (0 ..< 5).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 20000,
+                rowHeights: [UInt32((content.height - 110) * 100)] + Array(repeating: 2000, count: 4),
+                property: 2 | 1 << 2, headerRowCount: 1,
+                cellParagraphs: try (0 ..< 5).map {
+                    [[try HwpSynthetic.textParagraph($0 == 0 ? "제목" : "칸 \($0)")]]
+                }
+            ), treatAsChar: false, margins: [0, 0, 2000, 2000])
+            table.caption = Support.caption(.bottom, paragraphs: lines)
+            let texts = try await Support.pages([Support.host(table)]).flatMap(Support.placed)
+                .filter { $0.kind == .table }.map(\.text)
+            // 첫 쪽에는 앞 글줄이 있어 제목만 들어간다.
+            expect(texts) == ["제목", "제목칸 1", "제목칸 2", "제목칸 3", "제목칸 4"]
+        }
+
+        /// 다음 행과 한 쪽에 못 들어가는 제목은 자리를 쓰지 않는다 — 그 행이 앞 행과 같은 쪽에 놓인다.
+        func testHeaderThatCannotBeRepeatedTakesNoRoom() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000,
+                rowHeights: [UInt32((content.height - 10) * 100), 10000, 30000, 30000, 30000],
+                property: 2 | 1 << 2, headerRowCount: 1,
+                cellParagraphs: try (0 ..< 5).map { row in
+                    try ["왼", "오"].map { [try HwpSynthetic.textParagraph("\($0)\(row)")] }
+                }
+            ), treatAsChar: false, margins: [0, 0, 1000, 1000])
+            // 한 쪽보다 긴 합친 칸은 앞 행과 다른 조각이 된다.
+            table.cellArray[4].header.cellProperty?.rowSpan = 3
+            table.cellArray[4].header.cellProperty?.height = 90000
+            table.cellArray.removeAll { cell in
+                cell.header.cellProperty?.columnAddress == 0
+                    && (cell.header.cellProperty?.rowAddress ?? 0) > 2
+            }
+            table.caption = Support.caption(.top)
+            let pages = try await Support.pages([Support.host(table)]).map { page in
+                Support.placed(on: page).filter { $0.kind == .table }.map(\.text).joined()
+            }.filter { !$0.isEmpty }
+            expect(pages) == ["왼0오0", "왼1오1왼2오2오3", "오4"]
+        }
+
         /// 캡션과 한 줄이 한 쪽에 함께 안 들어가면 캡션만 따로 놓고, 행은 쪽 안에 남는다.
         func testCaptionThatLeavesNoRoomIsPlacedAlone() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

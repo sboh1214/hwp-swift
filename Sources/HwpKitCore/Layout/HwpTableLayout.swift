@@ -180,6 +180,8 @@ extension HwpTableLayout {
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
         /// 아래에 쌓는다.
         let heldLineTop: CGFloat?
+        /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
+        let lineMargins: HwpObjectAnchorGeometry.OuterMargins
         /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
         /// (`growsContainer`와 같은 규칙).
         let growsCell: Bool
@@ -191,6 +193,11 @@ extension HwpTableLayout {
         /// 표와 위·아래 캡션 자리의 높이.
         var boxHeight: CGFloat {
             frame.boxSize(tableHeight: frame.outerFrame.height).height
+        }
+
+        /// 줄이 담는 높이 — 표와 캡션에 위·아래 바깥 여백을 더한 것.
+        var lineBoxHeight: CGFloat {
+            boxHeight + lineMargins.vertical
         }
     }
 
@@ -474,12 +481,20 @@ extension HwpTableLayout {
             let line = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
                 ? lines?[controlIndex] : nil
             let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
+            let holdingLine = line.flatMap { $0.holds(height: boxHeight) ? $0 : nil }
+            var margins = HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty)
+            if let holdingLine {
+                let spare = max(0, CGFloat(holdingLine.advance) / 100 - boxHeight)
+                margins.top = min(margins.top, spare)
+                margins.bottom = min(margins.bottom, spare - margins.top)
+            }
             return PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
-                heldLineTop: line.flatMap { $0.holds(height: boxHeight) ? $0.top : nil },
+                heldLineTop: holdingLine?.top,
+                lineMargins: margins,
                 growsCell: nested.commonCtrlProperty.propertyInfo.treatAsChar
                     || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty)
             )

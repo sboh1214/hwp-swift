@@ -81,6 +81,79 @@ import XCTest
             }
         }
 
+        /// 높이가 `heights`인 두 칸짜리 행들. `merges`면 왼쪽 첫 두 행을 합친다. `notes`는 행 번호마다 오른쪽
+        /// 칸에 달 각주의 줄 수.
+        private func table(
+            heights: [CGFloat], merges: Bool, notes: [Int: Int], margin: CoreHwp.HWPUNIT16 = 0
+        ) throws -> CoreHwp.HwpTable {
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: heights.map { UInt32($0 * 100) },
+                cellParagraphs: try heights.indices.map { row in
+                    let right = try notes[row].map { count in
+                        try Support.noted("오\(row)", note: (0 ..< count).map {
+                            try HwpSynthetic.textParagraph("각주 \($0)")
+                        })
+                    } ?? HwpSynthetic.textParagraph("오\(row)")
+                    return [[try HwpSynthetic.textParagraph("왼\(row)")], [right]]
+                }
+            ), treatAsChar: false, margins: [0, 0, margin, margin])
+            if merges {
+                table.cellArray[0].header.cellProperty?.rowSpan = 2
+                table.cellArray[0].header.cellProperty?.height =
+                    UInt32((heights[0] + heights[1]) * 100)
+                table.cellArray.remove(at: 2)
+            }
+            return table
+        }
+
+        /// 캡션과 함께 놓일 행을 다음 행의 각주가 밀어내지 않는다 — 각주가 있는 행이 다음 쪽으로 간다.
+        func testNoteOfTheNextRowDoesNotDetachTheCaption() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                for merges in [true, false] {
+                    // 앞 글줄은 16pt, 캡션은 18pt다. 각주를 빼면 뒤 행도 들어간다.
+                    let first = content.height - 34 - 60
+                    let heights = merges ? [first / 2, first / 2, 50] : [first, 50]
+                    var table = try table(
+                        heights: heights, merges: merges, notes: [heights.count - 1: 6]
+                    )
+                    table.caption = Support.caption(direction)
+                    let pages = try await Support.pages([Support.host(table)])
+                    let placed = pages.map(Support.placed).filter { !$0.isEmpty }
+                    let name = "\(direction) \(merges)"
+                    expect(placed.map { $0.map(\.kind) }).to(equal(
+                        direction == .top
+                            ? [[.textbox, .table], [.table]] : [[.table], [.table, .textbox]]
+                    ), description: name)
+                    expect(placed.flatMap { $0 }.filter { $0.kind == .table }.map(\.rowCount))
+                        .to(equal([heights.count - 1, 1]), description: name)
+                    expectSound(pages, cells: ["왼0", "오0"], name: name)
+                }
+            }
+        }
+
+        /// 각주 때문에 캡션을 따로 놓게 되면, 캡션과 함께 놓으려고 버린 바깥 여백을 되살린다.
+        func testDetachingForANoteRestoresTheMargins() async throws {
+            let lines = try (0 ..< 5).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                let half = (content.height - 100) / 2
+                var table = try table(heights: [half, half], merges: true, notes: [0: 1], margin: 1500)
+                func top(_ caption: CoreHwp.HwpCaption?) async throws -> CGFloat {
+                    table.caption = caption
+                    let blocks = try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+                    return try XCTUnwrap(blocks.first { $0.kind == .table }).frame.minY
+                }
+                let plain = try await top(nil)
+                expect(plain).to(beCloseTo(content.minY + 31, within: 0.01))
+                let captioned = try await top(Support.caption(direction, paragraphs: lines))
+                // 다음 쪽에서는 앞 글줄 없이 시작한다.
+                let tops = [plain, content.minY + 15]
+                expect(tops).to(
+                    containElementSatisfying { abs($0 - captioned) < 0.01 },
+                    description: "\(direction) \(captioned)"
+                )
+            }
+        }
+
         /// 나누지 않는 표는 놓일 쪽의 각주 자리로 캡션과 함께 놓을지 정한다. 앞 쪽에 각주가 있으면
         /// 구분선 자리를 이미 낸 셈이라 셀 각주가 더 작아 보인다.
         func testWholeTableLeavesRoomForTheNoteOnItsOwnPage() async throws {

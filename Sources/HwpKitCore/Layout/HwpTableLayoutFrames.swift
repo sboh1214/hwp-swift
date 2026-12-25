@@ -46,12 +46,13 @@ extension HwpTableLayout {
             isBlank = !nestedTables.isEmpty && Self.isBlank(measured)
             let height = frame.totalHeight - spacingBefore
             lineOrigins = Self.lineOrigins(
-                of: nestedTables, in: paragraph, lines: frame.lines, height: height,
-                trailingGap: trailingGap
+                of: nestedTables, lines: frame.lines, height: height, trailingGap: trailingGap
             )
             for nested in nestedTables {
                 guard let origin = lineOrigins[nested.controlIndex] else { continue }
-                trailingGap = min(trailingGap, height - origin.y - nested.boxHeight)
+                trailingGap = min(
+                    trailingGap, height - origin.y - nested.boxHeight - nested.lineMargins.bottom
+                )
             }
         }
 
@@ -89,32 +90,33 @@ extension HwpTableLayout {
         /// 줄에 놓는 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준). 우리 줄이 저장된 줄보다 길어도 칸
         /// 밖으로 나가거나 아래 줄의 표를 덮지 않게, 마지막 줄부터 거슬러 올라가며 끌어올린다. 저장된 줄은
         /// 저마다 제 표를 담으므로(`SavedLine.holds`) 저장된 자리보다 위로는 올라가지 않는다. 마지막 줄은
-        /// 저장된 자리에서부터 줄 상자에 안 들어갈 때만 줄 간격까지 쓴다.
+        /// 저장된 자리에서부터 줄 상자에 안 들어갈 때만 줄 간격까지 쓴다. 표의 바깥 여백도 줄이 담는다.
         private static func lineOrigins(
-            of tables: [PlacedNestedTable], in paragraph: CoreHwp.HwpParagraph,
-            lines: [HwpLineFrame], height: CGFloat, trailingGap: CGFloat
+            of tables: [PlacedNestedTable], lines: [HwpLineFrame], height: CGFloat, trailingGap: CGFloat
         ) -> [Int: CGPoint] {
             var origins: [Int: CGPoint] = [:]
             var limit = height
             let held = Dictionary(grouping: tables.filter(\.isHeldByLine)) { $0.heldLineTop ?? 0 }
             for (lineTop, tables) in held.sorted(by: { $0.key > $1.key }) {
                 for nested in tables {
-                    var origin = measuredOrigin(of: nested, in: paragraph, lines: lines)
+                    var origin = measuredOrigin(of: nested, lines: lines)
                     let lowest = min(
-                        max(height - max(0, trailingGap) - nested.boxHeight, lineTop),
-                        limit - nested.boxHeight
+                        max(height - max(0, trailingGap) - nested.lineBoxHeight, lineTop),
+                        limit - nested.lineBoxHeight
                     )
-                    origin.y = max(0, min(origin.y, lowest))
+                    origin.y = max(0, min(origin.y, lowest)) + nested.lineMargins.top
                     origins[nested.controlIndex] = origin
                 }
-                limit = tables.compactMap { origins[$0.controlIndex]?.y }.min() ?? limit
+                limit = tables.compactMap { table in
+                    origins[table.controlIndex].map { $0.y - table.lineMargins.top }
+                }.min() ?? limit
             }
             return origins
         }
 
-        /// 우리가 조판한 줄에서 표와 캡션이 놓이는 왼쪽 위.
+        /// 우리가 조판한 줄에서 표와 캡션이 놓이는 왼쪽과, 바깥 여백까지 담은 상자의 위.
         private static func measuredOrigin(
-            of nested: PlacedNestedTable, in paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]
+            of nested: PlacedNestedTable, lines: [HwpLineFrame]
         ) -> CGPoint {
             var origin = CGPoint.zero
             for line in lines {
@@ -126,12 +128,8 @@ extension HwpTableLayout {
                 )
                 break
             }
-            guard case let .table(table)? = paragraph.ctrlHeaderArray?[nested.controlIndex]
-            else { return origin }
-            return HwpObjectAnchorGeometry.inlineObjectOrigin(
-                outerBoxOrigin: origin,
-                margins: HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
-            )
+            origin.x += nested.lineMargins.left
+            return origin
         }
     }
 

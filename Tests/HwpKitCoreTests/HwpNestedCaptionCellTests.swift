@@ -301,6 +301,35 @@ import XCTest
             expect(held[1].minY - held[0].minY).to(beCloseTo(44, within: 0.01))
         }
 
+        /// 줄에 놓는 표는 바깥 여백까지 그 줄에 담는다.
+        func testHeldTableKeepsItsOuterMargins() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                // 표와 캡션은 38pt고 줄은 줄 간격까지 44pt다.
+                for margin in [CoreHwp.HWPUNIT16(0), 100, 200, 300, 400] {
+                    var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
+                        .init(textIndex: 0, location: 0, height: 3800, width: 40000),
+                    ])
+                    paragraph.paraText?.charArray = [CoreHwp.HwpChar(type: .extended, value: 11)]
+                    paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction)),
+                        margins: [0, 0, margin, margin]
+                    ))]
+                    let cell = try await cell([paragraph], storedHeight: 1000)
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let top = try XCTUnwrap(cell.paragraphs.first).rect.minY
+                    let name = "\(direction) \(margin)"
+                    let inset = CGFloat(margin) / 100
+                    expect(box.minY - top).to(beCloseTo(inset, within: 0.01), description: name)
+                    // 줄에 다 못 담는 여백은 아래쪽부터 줄어든다.
+                    expect(cell.cellFrame.maxY).to(beGreaterThanOrEqualTo(
+                        box.maxY + min(inset, 6 - inset) - 0.01
+                    ), description: name)
+                    expect(cell.cellFrame.maxY - top)
+                        .to(beLessThanOrEqualTo(44.01), description: name)
+                }
+            }
+        }
+
         /// 같은 문단에서 표 앞뒤에 놓인 글줄은 표와 캡션을 피한다.
         func testTextAroundANestedTableAvoidsTheCaption() async throws {
             for direction in [Support.Direction.top, .bottom] {
