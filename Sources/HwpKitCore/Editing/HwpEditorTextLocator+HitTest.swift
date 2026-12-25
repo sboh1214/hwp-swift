@@ -99,7 +99,6 @@ extension HwpEditorTextLocator {
         var isInCaption = false
         var textAbove: [(text: NSAttributedString, rect: CGRect)] = []
         for (_, block) in blocks.reversed() where block.role == .body {
-            let yieldsToText = isOnBodyText && block.paintPlane == .behind
             switch Self.container(at: point, in: block) {
             case nil:
                 if let text = HwpBlockContentWalker.plainText(of: block) {
@@ -112,8 +111,11 @@ extension HwpEditorTextLocator {
                 return textAbove.contains { HwpHitTester().textPaints($0.text, in: $0.rect, at: point) }
                     ? .body : .caption(isPainted: true)
             case let found?:
-                guard yieldsToText else { return found }
-                return bodyContainer(at: point, page: page, isInCaption: isInCaption)
+                // 캡션의 빈 자리에서는 글자가 있을 때만 본문이 이긴다.
+                guard block.paintPlane == .behind, isOnBodyText,
+                      !isInCaption || showsBodyText(at: point, page: page)
+                else { return found }
+                return .body
             }
         }
         return bodyContainer(at: point, page: page, isInCaption: isInCaption)
@@ -238,10 +240,12 @@ extension HwpEditorTextLocator {
                     }
                     return editable(textCell)
                 case let found?:
-                    if let textCell {
-                        return text(of: textCell)
+                    // 캡션의 빈 자리에서는 글자가 있을 때만 칸의 글이 이긴다.
+                    guard let above = textCell ?? (isUnderText ? cell : nil),
+                          !isInCaption || showsText(in: above) else { return found }
+                    if textCell != nil {
+                        return editable(above)
                     }
-                    guard isUnderText else { return found }
                 }
             }
             return nil

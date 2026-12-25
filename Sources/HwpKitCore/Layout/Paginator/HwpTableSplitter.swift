@@ -609,9 +609,8 @@ extension HwpTableSplitter {
                 var advances = lineAdvances(of: paragraph)
                 let rect = visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable)
                 advances[advances.count - 1] -= paragraph.rect.height - rect.height
-                let overhangs = keepsLineBoxes
-                    ? zip(paragraph.frame.lines, advances).map { max(0, $0.boxHeight - $1) } : []
-                return (rect, advances, overhangs)
+                return (rect, advances, keepsLineBoxes
+                    ? tallLineBottoms(of: paragraph.frame.lines, advances: advances) : [:])
             }
         }
         var passes = 0
@@ -627,9 +626,10 @@ extension HwpTableSplitter {
                 changed = true
             }
             for candidates in cellCandidates {
-                for (rect, advances, overhangs) in candidates {
-                    guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5
-                        || rect.maxY + (overhangs.last ?? 0) > cutY + 0.5
+                for (rect, advances, tallLines) in candidates {
+                    let lowest = tallLines.values.max() ?? 0
+                    guard rect.minY < aligned - 0.5,
+                          rect.maxY > aligned + 0.5 || rect.minY + lowest > cutY + 0.5
                     else { continue }
                     // slicedParagraph와 같은 실제 전진량으로, 첫 미적합 라인에서
                     // 멈춰 절단선 이하 마지막 라인 경계를 찾는다 (R53 #2, R54 #1).
@@ -637,9 +637,8 @@ extension HwpTableSplitter {
                     var accumulated: CGFloat = 0
                     var boundaryLocal: CGFloat = 0
                     for (index, advance) in advances.enumerated() {
-                        let overhang = overhangs.isEmpty ? 0 : overhangs[index]
                         guard accumulated + advance <= cutLocal,
-                              overhang == 0 || rect.minY + accumulated + advance + overhang <= cutY + 0.01
+                              rect.minY + (tallLines[index] ?? 0) <= cutY + fitTolerance
                         else { break }
                         accumulated += advance
                         boundaryLocal = accumulated

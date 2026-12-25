@@ -79,7 +79,7 @@ struct HwpTableCaptionFrame: Hashable {
         let paragraph = textbox.paragraphs[hidden.paragraph]
         let visible = hidden.line == 0
             ? nil : Self.clipped(paragraph, to: lines[hidden.paragraph][..<hidden.line])?
-            .recordingLinesBelowRect()
+            .recordingLinesOutsideRect()
         let keptLines = lines[..<hidden.paragraph]
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
@@ -320,22 +320,27 @@ private extension HwpParagraphMeasurer {
 }
 
 private extension HwpLaidOutParagraph {
-    /// 우리 줄이 `rect` 아래로 나가는 만큼을 글에 적는다 (`HwpAttributedStringKey.linesBelowRect`). `rect`는
-    /// 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더 많거나 큰 개체가 든 줄이 있으면 글자가 그 아래에
-    /// 그려진다.
-    func recordingLinesBelowRect() -> HwpLaidOutParagraph {
-        let key = HwpAttributedStringKey.linesBelowRect
+    /// 우리 줄이 `rect` 아래와 옆으로 나가는 만큼을 글에 적는다 (`HwpAttributedStringKey.linesBelowRect`,
+    /// `linesBesideRect`). `rect`는 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더 많거나 큰 개체가 든 줄이
+    /// 있으면 글자가 그 아래에 그려진다. 들여 쓰고 남은 폭보다 넓은 글자는 옆으로 나간다.
+    func recordingLinesOutsideRect() -> HwpLaidOutParagraph {
         let top = frame.lines.first?.origin.y ?? 0
         let bottom = frame.lines.map {
             $0.origin.y - top + HwpContainerContentExtent.lineBoxHeight(of: $0)
         }.max() ?? 0
-        let overhang = max(0, bottom - rect.height)
+        let beside = frame.lines.map { max($0.origin.x + $0.width - rect.width, -$0.origin.x) }.max() ?? 0
+        let overhangs = [
+            (HwpAttributedStringKey.linesBelowRect, bottom - rect.height),
+            (HwpAttributedStringKey.linesBesideRect, beside),
+        ]
         let whole = NSRange(location: 0, length: attributedString.length)
-        guard whole.length > 0, overhang > 0 || attributedString.attribute(
-            key, at: 0, effectiveRange: nil
-        ) != nil else { return self }
+        guard whole.length > 0, overhangs.contains(where: { key, overhang in
+            overhang > 0 || attributedString.attribute(key, at: 0, effectiveRange: nil) != nil
+        }) else { return self }
         let marked = NSMutableAttributedString(attributedString: attributedString)
-        marked.addAttribute(key, value: NSNumber(value: Double(overhang)), range: whole)
+        for (key, overhang) in overhangs {
+            marked.addAttribute(key, value: NSNumber(value: Double(max(0, overhang))), range: whole)
+        }
         return HwpLaidOutParagraph(
             attributedString: marked, frame: frame, rect: rect, paragraphId: paragraphId,
             hyperlinkURL: hyperlinkURL, heightIsMeasured: heightIsMeasured, path: path
@@ -581,7 +586,7 @@ extension HwpTableLayout {
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
             )
-            paragraphs.append(laidOut.recordingLinesBelowRect())
+            paragraphs.append(laidOut.recordingLinesOutsideRect())
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.nextSourceOrder, numbering: scope

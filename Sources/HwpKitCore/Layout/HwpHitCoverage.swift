@@ -264,7 +264,7 @@ extension HwpHitTester {
                 : point.y < frame.maxY + (ink.below + reach.below)
         }
         if reach.magnitude > 0 {
-            let overhang = maxGlyphSize(of: attributed).width
+            let overhang = maxLineHeight(of: attributed)
             if point.x >= frame.minX - overhang, point.x < frame.maxX + overhang {
                 return true
             }
@@ -434,40 +434,38 @@ extension HwpHitTester {
         // (#200 리뷰 실측, 당시 첨자 상수 0.67배·0.33em 기준: Helvetica 10pt·줄 높이 10에서
         // 오프셋 12부터 `hit`이 nil, 6.7pt 글꼴에 13.3이면 밴드 y 87.2…93.9가 자격
         // 93.3…116.7 밖 — 지금 상수로는 6.4pt 글꼴에 14.4, `HwpLargeGlyphOffsetEligibilityTests`).
-        let glyph = maxGlyphSize(of: attributed)
-        let lineHeight = glyph.height
+        let lineHeight = maxLineHeight(of: attributed)
         let glyphOffset = HwpDrawnTextLayout.maxGlyphOffsetMagnitude(in: attributed)
         // 옮겨진 run이 있으면 **가로도** 글꼴 지표만큼 준다: 밴드는 잉크 경계라 기울임 근사
         // (`matrix.c += 0.22`)·이탤릭 `f`의 오버행이 진행 폭(≤ rect 폭 × 1.06) 밖으로 나가는데,
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        //
-        // 글자 하나보다 좁은 문단(폭을 적지 않은 옆 캡션은 1pt다)도 글자가 폭 밖으로 나간다. 전각 글자의 폭은
-        // 줄 높이에 장평을 곱한 것을 넘지 않는다.
-        let overhang = glyphOffset > 0 || rect.width < glyph.width ? glyph.width : 0
-        var bounds = rect.insetBy(
-            dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
-        )
-        // 캡션의 줄은 여럿이 문단 자리 아래로 나갈 수 있다.
-        if attributed.length > 0, let below = attributed.attribute(
-            HwpAttributedStringKey.linesBelowRect, at: 0, effectiveRange: nil
-        ) as? NSNumber {
-            bounds.size.height += CGFloat(below.doubleValue)
+        let overhang = glyphOffset > 0 ? lineHeight : 0
+        // 캡션의 줄은 여럿이 문단 자리 아래로, 좁은 캡션의 글자는 옆으로 나간다.
+        func recorded(_ key: NSAttributedString.Key) -> CGFloat {
+            guard attributed.length > 0,
+                  let value = attributed.attribute(key, at: 0, effectiveRange: nil) as? NSNumber
+            else { return 0 }
+            return CGFloat(value.doubleValue)
         }
+        var bounds = rect.insetBy(
+            dx: -max(horizontal, overhang) - recorded(HwpAttributedStringKey.linesBesideRect),
+            dy: -max(horizontal, lineHeight + glyphOffset)
+        )
+        bounds.size.height += recorded(HwpAttributedStringKey.linesBelowRect)
         return bounds
     }
 
-    /// 이 문단이 쓸 수 있는 가장 큰 CT 줄 높이와, 거기에 장평을 곱한 글자 폭의 상한 (좁힌 장평은 곱하지
-    /// 않는다) — 조판 없이 폰트 메트릭만 본다.
+    /// 이 문단이 쓸 수 있는 가장 큰 CT 줄 높이 — 조판 없이 폰트 메트릭만 본다.
     /// 캐시 높이가 대체 폰트보다 짧을 때 아래로 새는 양의 상한이다 (한 줄 기준 —
     /// 여러 줄이 각각 조금씩 짧으면 합이 이보다 클 수 있다).
     ///
     /// 글자 위치 몫과 **따로** 훑는다 (`enumerateAttribute` 두 번): `enumerateAttributes`
     /// 한 번으로 합치면 run마다 사전을 브리징해 2~4배 느리다 (600셀 × 3run 0.95 → 2.07ms,
     /// 본문 50문단 × 200run 3.25 → 11.4ms, #200 리뷰 검증 실측).
-    private static func maxGlyphSize(of attributed: NSAttributedString) -> CGSize {
-        var size = CGSize.zero
+    private static func maxLineHeight(of attributed: NSAttributedString) -> CGFloat {
+        var maxHeight: CGFloat = 0
         attributed.enumerateAttribute(
             .font, in: NSRange(location: 0, length: attributed.length),
             options: .longestEffectiveRangeNotRequired
@@ -476,10 +474,11 @@ extension HwpHitTester {
             let ref = value as CFTypeRef
             guard CFGetTypeID(ref) == CTFontGetTypeID() else { return }
             let font = unsafeBitCast(ref, to: CTFont.self)
-            let height = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
-            size.height = max(size.height, height)
-            size.width = max(size.width, height * max(1, abs(CTFontGetMatrix(font).a)))
+            maxHeight = max(
+                maxHeight,
+                CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
+            )
         }
-        return size
+        return maxHeight
     }
 }

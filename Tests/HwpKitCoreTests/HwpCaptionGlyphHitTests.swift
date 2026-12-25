@@ -73,6 +73,70 @@ import XCTest
             }
         }
 
+        /// 들여 쓴 자리에서 남은 폭보다 넓은 글자도 캡션 밖으로 나간다.
+        func testIndentedGlyphWiderThanItsLineCoversTheTextUnderIt() async throws {
+            for (margin, points) in [
+                (Int32(19), [(CGFloat(10), false), (22, true), (27, true), (34, false)]),
+                (40, [(22, false), (42, true), (47, true), (54, false)]),
+            ] {
+                let shape = CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: margin * 200, tabDefId: 0, lineSpacing2: 160
+                )
+                var paragraph = try HwpSynthetic.columnCacheParagraph(
+                    "가나다", segments: [], paraShapeId: 1
+                )
+                paragraph.ctrlHeaderArray = nil
+                let table = HwpSynthetic.placed(
+                    try Support.table(rows: 3, caption: Support.caption(
+                        .left, paragraphs: [paragraph], width: 2000, gap: 6000
+                    )), treatAsChar: false, textWrap: .inFrontOfText
+                )
+                let (laid, page) = try await lay([
+                    Support.host(table, suffix: ""), Support.linked(link: text),
+                ], index: HwpNumberingHeadingRenderTests.index(paraShape: shape))
+                let rect = try caption(on: page).rect
+                expect(rect.width) == 20
+                for (x, isCovered) in points {
+                    let point = CGPoint(x: rect.minX + x, y: rect.minY + 21)
+                    let name = "\(margin) \(x)"
+                    expect(Self.opensLink(point, on: page)).to(equal(!isCovered), description: name)
+                    expect(laid.locator.caret(at: point, pageIndex: 0) == nil)
+                        .to(equal(isCovered), description: name)
+                }
+            }
+        }
+
+        /// 캡션의 빈 자리로 비치는 표는, 문단의 빈 자리와 겹쳐도 눌린다.
+        func testTableBehindABlankCaptionIsEditable() async throws {
+            func floating(
+                _ table: CoreHwp.HwpTable, _ wrap: CoreHwp.HwpCommonCtrlTextWrap
+            ) -> CoreHwp.HwpParagraph {
+                Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
+            }
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .behindText] {
+                let captioned = floating(try Support.table(caption: Support.caption(
+                    .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
+                )), wrap)
+                let under = floating(try Support.table(rows: 4, text: "밑", caption: nil), .behindText)
+                // 뒤에 있는 것부터 그린다.
+                let body = [under, captioned] + (try (0 ..< 3).map { _ in
+                    try HwpSynthetic.textParagraph("글")
+                })
+                let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[body]]
+                ), treatAsChar: false))
+                for (name, paragraphs) in [("body", body), ("cell", [cell])] {
+                    let (laid, page) = try await lay(paragraphs)
+                    let rect = try caption(on: page).rect
+                    let point = CGPoint(x: rect.minX + 100, y: rect.minY + 5)
+                    let caret = laid.locator.caret(at: point, pageIndex: 0)
+                    let path = caret.flatMap { laid.locator.editPosition(for: $0.position)?.path }
+                    expect(path?.steps.count)
+                        .to(equal(name == "body" ? 1 : 2), description: "\(wrap) \(name)")
+                }
+            }
+        }
+
         /// 저장된 줄보다 우리 줄이 더 많거나 큰 개체가 든 줄이 마지막 줄보다 낮으면 글자가 캡션 아래로 나간다.
         /// 그 글자도 아래의 링크를 가린다.
         func testLinesBelowTheCaptionCoverTheTextUnderThem() async throws {

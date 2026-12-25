@@ -9,14 +9,22 @@ extension HwpTableSplitter {
 
     /// 첫 행을 나눠 실을 수 있는 가장 낮은 자리 — 칸마다 첫 줄 가운데 가장 높은 줄. 이보다 낮은
     /// 자리에서는 글이 하나도 실리지 않아 빈 조각만 이어진다. 빈 문단은 줄 프레임이 없어 문단의
-    /// 높이가 그 줄이다.
+    /// 높이가 그 줄이다. 높은 줄이 다른 칸의 줄보다 아래에서 시작하면 그 줄은 다음 조각으로 간다.
     static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         guard let row = rows.first else { return 1 }
-        let line = row.cells
-            .compactMap(\.paragraphs.first)
-            .map { max(firstLineHeight(of: $0), singleLineRect(of: $0).height) }
-            .max() ?? row.rowFrame.height
-        return max(1, min(line, row.rowFrame.height))
+        let lines = row.cells.compactMap(\.paragraphs.first).map { paragraph in
+            CGRect(
+                x: 0, y: paragraph.rect.minY - row.rowFrame.minY, width: 0,
+                height: max(firstLineHeight(of: paragraph), singleLineRect(of: paragraph).height)
+            )
+        }
+        guard let tallest = lines.map(\.height).max(), var cut = lines.map(\.maxY).min()
+        else { return max(1, row.rowFrame.height) }
+        // 아무 줄도 가르지 않고 적어도 한 줄을 싣는 절단선 가운데 맨 위의 것.
+        for line in lines.sorted(by: { $0.minY < $1.minY }) where line.minY < cut {
+            cut = max(cut, line.maxY)
+        }
+        return max(1, min(tallest, cut, row.rowFrame.height))
     }
 
     static func firstLineHeight(of paragraph: HwpLaidOutParagraph) -> CGFloat {

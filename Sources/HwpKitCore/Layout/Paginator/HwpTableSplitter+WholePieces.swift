@@ -17,8 +17,23 @@ extension HwpTableCellFrame {
 }
 
 extension HwpTableSplitter {
-    /// 절단선이 지날 수 있는 문단의 자리와, 줄마다의 전진량과, 줄 상자가 전진량보다 높은 만큼.
-    typealias CutCandidate = (rect: CGRect, advances: [CGFloat], overhangs: [CGFloat])
+    /// 절단선이 지날 수 있는 문단의 자리와, 줄마다의 전진량과, 전진량보다 높은 줄 상자의 아래(문단 위 끝에서).
+    typealias CutCandidate = (rect: CGRect, advances: [CGFloat], tallLines: [Int: CGFloat])
+
+    /// 전진량보다 높은 줄 상자의 아래. 가운데 줄도 마지막 줄보다 아래로 내려갈 수 있다.
+    static func tallLineBottoms(
+        of lines: [HwpLineFrame], advances: [CGFloat]
+    ) -> [Int: CGFloat] {
+        var bottoms: [Int: CGFloat] = [:]
+        var top: CGFloat = 0
+        for (index, (line, advance)) in zip(lines, advances).enumerated() {
+            if line.boxHeight > advance {
+                bottoms[index] = top + line.boxHeight
+            }
+            top += advance
+        }
+        return bottoms
+    }
 
     /// 어느 칸의 줄도 가르지 않는 절단선. 그런 자리가 없으면 nil이다. `keepsUnsplittable`이거나 캡션이 있는 안쪽
     /// 표가 있는 행이면 한 줄짜리 문단과 안쪽 표도 가르지 않는다.
