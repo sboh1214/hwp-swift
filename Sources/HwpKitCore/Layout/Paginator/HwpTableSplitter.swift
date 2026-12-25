@@ -589,10 +589,12 @@ extension HwpTableSplitter {
     }
 
     /// 여러 줄인 문단의 줄과, 나누지 못하는 `pieces`를 가르지 않는 절단선. 그런 자리가 없으면 nil이다.
+    /// `keepsLineBoxes`면 전진량보다 높은 줄 상자도 `cutY`를 넘지 않는다.
     static func alignedCut(
         for row: HwpTableRowFrame,
         proposed cutY: CGFloat,
-        around pieces: [CGRect]
+        around pieces: [CGRect],
+        keepsLineBoxes: Bool = false
     ) -> CGFloat? {
         var aligned = cutY
         var changed = true
@@ -600,14 +602,16 @@ extension HwpTableSplitter {
         // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
         let cellCandidates = row.cells.map { cell in
             let holdsCaptionedTable = cell.holdsCaptionedTable
-            return cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
+            return cell.paragraphs.compactMap { paragraph -> CutCandidate? in
                 guard paragraph.rect.height > 0, paragraph.frame.lines.count > 1 else {
                     return nil
                 }
                 var advances = lineAdvances(of: paragraph)
                 let rect = visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable)
                 advances[advances.count - 1] -= paragraph.rect.height - rect.height
-                return (rect, advances)
+                let overhangs = keepsLineBoxes
+                    ? zip(paragraph.frame.lines, advances).map { max(0, $0.boxHeight - $1) } : []
+                return (rect, advances, overhangs)
             }
         }
         var passes = 0
@@ -623,15 +627,20 @@ extension HwpTableSplitter {
                 changed = true
             }
             for candidates in cellCandidates {
-                for (rect, advances) in candidates {
-                    guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5 else { continue }
+                for (rect, advances, overhangs) in candidates {
+                    guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5
+                        || rect.maxY + (overhangs.last ?? 0) > cutY + 0.5
+                    else { continue }
                     // slicedParagraph와 같은 실제 전진량으로, 첫 미적합 라인에서
                     // 멈춰 절단선 이하 마지막 라인 경계를 찾는다 (R53 #2, R54 #1).
                     let cutLocal = aligned - rect.minY
                     var accumulated: CGFloat = 0
                     var boundaryLocal: CGFloat = 0
-                    for advance in advances {
-                        guard accumulated + advance <= cutLocal else { break }
+                    for (index, advance) in advances.enumerated() {
+                        let overhang = overhangs.isEmpty ? 0 : overhangs[index]
+                        guard accumulated + advance <= cutLocal,
+                              overhang == 0 || rect.minY + accumulated + advance + overhang <= cutY + 0.01
+                        else { break }
                         accumulated += advance
                         boundaryLocal = accumulated
                     }

@@ -13,7 +13,8 @@ extension HwpTableSplitter {
     static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         guard let row = rows.first else { return 1 }
         let line = row.cells
-            .compactMap { $0.paragraphs.first.map(firstLineHeight(of:)) }
+            .compactMap(\.paragraphs.first)
+            .map { max(firstLineHeight(of: $0), singleLineRect(of: $0).height) }
             .max() ?? row.rowFrame.height
         return max(1, min(line, row.rowFrame.height))
     }
@@ -24,11 +25,12 @@ extension HwpTableSplitter {
             : singleLineRect(of: paragraph).height
     }
 
-    /// 한 줄짜리(또는 빈) 문단에서 쪽 끝을 넘으면 안 되는 부분 — 줄 간격은 넘어도 된다.
+    /// 한 줄짜리(또는 빈) 문단에서 쪽 끝을 넘으면 안 되는 부분 — 줄 간격은 넘어도 된다. 줄 간격이 100%보다
+    /// 좁으면 줄 상자가 문단보다 높다.
     static func singleLineRect(of paragraph: HwpLaidOutParagraph) -> CGRect {
         var rect = paragraph.rect
         if let line = paragraph.frame.lines.first, line.boxHeight > 0 {
-            rect.size.height = min(rect.height, line.boxHeight)
+            rect.size.height = line.boxHeight
         }
         return rect
     }

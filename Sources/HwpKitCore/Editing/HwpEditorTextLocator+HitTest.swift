@@ -253,11 +253,13 @@ extension HwpEditorTextLocator {
                 return found
             }
             var isUnderText = false
-            if textCell == nil {
+            let isInCell = placed(cell.cellFrame).contains(point)
+            // 글자의 자리는 조판해야 안다. 점을 담지도, 글 뒤에 무엇을 두지도 않은 칸의 글은 답을 바꾸지 않는다.
+            if textCell == nil, isInCell || !layers.behindText.isEmpty {
                 isUnderText = !isInCaption
                     && cell.paragraphs.contains { placed($0.rect).contains(point) }
                     || showsText(in: cell)
-                if isUnderText, placed(cell.cellFrame).contains(point) {
+                if isUnderText, isInCell {
                     textCell = cell
                 }
             }

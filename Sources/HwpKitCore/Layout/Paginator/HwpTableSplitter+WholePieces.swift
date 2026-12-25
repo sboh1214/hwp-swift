@@ -17,6 +17,9 @@ extension HwpTableCellFrame {
 }
 
 extension HwpTableSplitter {
+    /// 절단선이 지날 수 있는 문단의 자리와, 줄마다의 전진량과, 줄 상자가 전진량보다 높은 만큼.
+    typealias CutCandidate = (rect: CGRect, advances: [CGFloat], overhangs: [CGFloat])
+
     /// 어느 칸의 줄도 가르지 않는 절단선. 그런 자리가 없으면 nil이다. `keepsUnsplittable`이거나 캡션이 있는 안쪽
     /// 표가 있는 행이면 한 줄짜리 문단과 안쪽 표도 가르지 않는다.
     ///
@@ -36,7 +39,7 @@ extension HwpTableSplitter {
             $0.minY > row.rowFrame.minY + 1
                 && ($0.height <= room || firstBottom <= $0.minY + 0.5)
         }
-        let cut = alignedCut(for: row, proposed: cutY, around: pieces)
+        let cut = alignedCut(for: row, proposed: cutY, around: pieces, keepsLineBoxes: true)
         guard let cut, cut < cutY, firstBottom > cut + 0.5 else { return cut }
         return alignedCut(for: row, proposed: cutY, around: [])
     }

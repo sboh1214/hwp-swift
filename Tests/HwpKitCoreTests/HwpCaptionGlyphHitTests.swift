@@ -116,6 +116,30 @@ import XCTest
             }
         }
 
+        /// 누른 칸이 아닌 칸의 글은 조판하지 않는다 — 옆 칸의 긴 글 곁을 눌러도 느려지지 않는다.
+        func testHitBesideALongCellDoesNotLayItOut() async throws {
+            let table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("앞")], [
+                    try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 250)),
+                ]]]
+            ), treatAsChar: false)
+            let (laid, page) = try await lay([Support.host(table)])
+            let frame = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
+            func time(at x: CGFloat) -> Duration {
+                let point = CGPoint(x: frame.minX + x, y: frame.minY + 5)
+                expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+                return ContinuousClock().measure {
+                    for _ in 0 ..< 200 {
+                        _ = laid.locator.caret(at: point, pageIndex: 0)
+                    }
+                }
+            }
+            let (away, beside) = (time(at: 100), time(at: 199))
+            print("caret away from a long cell: \(away), beside it: \(beside)")
+            expect(beside) < away * 3
+        }
+
         /// 캡션에 글자처럼 놓인 그림의 바깥 여백에는 아무것도 없어 아래의 글이 눌린다.
         func testMarginOfAnInlineObjectInACaptionIsBlank() async throws {
             var object = HwpSynthetic.inlinePictureObject(width: 3000, height: 3000, binItemId: 1)

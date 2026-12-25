@@ -151,6 +151,58 @@ import XCTest
             expect(frames.count) == 1
         }
 
+        /// 줄 간격이 100%보다 좁으면 줄 상자가 문단보다 높다. 캡션이 남긴 자리에 줄 상자가 안 들어가면 캡션을
+        /// 따로 놓는다.
+        func testTightlySpacedLineDoesNotCrossThePageEnd() async throws {
+            let shape = CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, lineSpacing: 60, tabDefId: 0, lineSpacing2: 60
+            )
+            let index = try HwpNumberingHeadingRenderTests.index(paraShape: shape)
+            // 한 단은 100pt, 캡션은 10pt다. 줄 상자는 10pt, 줄은 6pt씩 내려간다.
+            for (room, isAttached) in [
+                (CoreHwp.HWPUNIT16(800), false), (1000, true), (1400, true), (1800, true),
+            ] {
+                for direction in [Support.Direction.top, .bottom] {
+                    for text in ["칸", "칸\n둘\n셋"] {
+                        var paragraph = try HwpSynthetic.columnCacheParagraph(
+                            "", segments: [], paraShapeId: 1
+                        )
+                        paragraph.paraText?.charArray = text.utf16.map {
+                            CoreHwp.HwpChar(type: .char, value: $0)
+                        }
+                        var table = HwpSynthetic.placed(HwpSynthetic.table(
+                            cellWidth: 10000, rowHeights: [9500], cellParagraphs: [[[paragraph]]]
+                        ), treatAsChar: false)
+                        table.caption = Support.caption(direction, gap: 9000 - room)
+                        let pages = try await Support.pages(in: [Support.section(
+                            [Support.host(table)], sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+                        )], index: index)
+                        let name = "\(room) \(direction) \(text.count)"
+                        var texts = ""
+                        for block in pages.flatMap(\.blocks) {
+                            guard case let .table(drawn) = block.payload else { continue }
+                            for paragraph in drawn.rows.flatMap(\.cells).flatMap(\.paragraphs) {
+                                texts += Support.text(of: paragraph)
+                                let line = try XCTUnwrap(paragraph.frame.lines.last)
+                                let top = line.origin.y - (paragraph.frame.lines.first?.origin.y ?? 0)
+                                expect(line.boxHeight).to(beCloseTo(10, within: 0.01))
+                                expect(block.frame.minY + paragraph.rect.minY + top + line.boxHeight).to(
+                                    beLessThanOrEqualTo(content.minY + 100.01), description: name
+                                )
+                            }
+                        }
+                        expect(texts.filter { !$0.isNewline })
+                            .to(equal(text.filter { !$0.isNewline }), description: name)
+                        let first = pages.map(Support.placed).first { !$0.isEmpty }
+                        // 아래 캡션은 표의 마지막 조각에 붙는다.
+                        expect(first.map { $0.count == 2 }).to(
+                            equal(isAttached && direction == .top), description: name
+                        )
+                    }
+                }
+            }
+        }
+
         /// 캡션과 한 단에 못 들어가는 제목도, 캡션 자리를 거둔 조각에서는 반복한다.
         func testHeaderRepeatsWhereTheCaptionRoomIsReleased() async throws {
             // 한 단은 100pt, 제목은 두 행 40pt, 아래 캡션은 65pt, 합친 칸 묶음은 50pt다.
