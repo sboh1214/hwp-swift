@@ -33,15 +33,22 @@ struct InlineTableFrameMemo {
         let sizeResolver: HwpObjectSizeResolver
     }
 
-    private var owner: HwpParagraphPath?
-    private var frames: [Key: HwpTableFrame] = [:]
+    /// 표와, 그 조판이 적은 옆 캡션의 보인 몫. 같은 표를 다른 폭으로 재 보면 기록이 그 폭의 것으로
+    /// 바뀌므로, 메모를 다시 쓸 때 함께 되돌린다.
+    struct Entry {
+        let frame: HwpTableFrame
+        let sideCaptions: HwpSideCaptionLog.Entries
+    }
 
-    func frame(for key: Key, owner current: HwpParagraphPath) -> HwpTableFrame? {
+    private var owner: HwpParagraphPath?
+    private var frames: [Key: Entry] = [:]
+
+    func entry(for key: Key, owner current: HwpParagraphPath) -> Entry? {
         guard owner == current else { return nil }
         return frames[key]
     }
 
-    mutating func store(_ frame: HwpTableFrame, for key: Key, owner current: HwpParagraphPath) {
+    mutating func store(_ frame: Entry, for key: Key, owner current: HwpParagraphPath) {
         if owner != current {
             frames = [:]
             owner = current
@@ -111,19 +118,36 @@ extension HwpParagraphLayout {
         }
     }
 
-    /// 컨트롤마다 그것을 실은 저장된 줄의 전진량 (줄 높이 + 줄 간격, pt). 높이를 줄 캐시로 재지 않는
-    /// 문단은 nil이다.
-    static func savedLineAdvances(of paragraph: CoreHwp.HwpParagraph) -> [CGFloat?]? {
+    /// 컨트롤을 실은 저장된 줄.
+    struct SavedLine {
+        /// 문단 첫 줄의 위에서 이 줄의 위까지 (pt).
+        let top: CGFloat
+        /// 줄 높이 + 줄 간격 (HWPUNIT).
+        let advance: Int
+
+        /// 줄 간격까지 써서 높이가 `height`(pt)인 상자를 담는가. HWPUNIT으로 견준다 — pt로 견주면 꼭 맞는
+        /// 상자가 부동소수 오차로 떨어진다.
+        func holds(height: CGFloat) -> Bool {
+            advance >= Int(HwpUnits.hwpUnit(fromPoints: height))
+        }
+    }
+
+    /// 컨트롤마다 그것을 실은 저장된 줄. 높이를 줄 캐시로 재지 않는 문단은 nil이다.
+    static func savedLines(holdingControlsOf paragraph: CoreHwp.HwpParagraph) -> [SavedLine?]? {
         let segments = paragraph.paraLineSeg.paraLineSegInternalArray
-        guard cachedLineExtent(paragraph) != nil, let ctrls = paragraph.ctrlHeaderArray
+        guard cachedLineExtent(paragraph) != nil, let ctrls = paragraph.ctrlHeaderArray,
+              let first = segments.first
         else { return nil }
         let hosts = controlHostSegments(of: paragraph)
             ?? Array(repeating: segments.count == 1 ? 0 : nil, count: ctrls.count)
         return hosts.map { host in
             host.map {
-                HwpUnits.points(fromHwpUnit: Int32(
-                    clamping: Int(segments[$0].lineHeight) + max(0, Int(segments[$0].lineSpacing))
-                ))
+                SavedLine(
+                    top: HwpUnits.points(fromHwpUnit: Int32(
+                        clamping: Int(segments[$0].lineLocation) - Int(first.lineLocation)
+                    )),
+                    advance: Int(segments[$0].lineHeight) + max(0, Int(segments[$0].lineSpacing))
+                )
             }
         }
     }

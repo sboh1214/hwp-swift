@@ -91,6 +91,48 @@ import XCTest
             expect(listed) == ["첫째", "둘째"]
         }
 
+        /// 다른 단의 폭으로 재 본 표를 첫 단에 놓아도 목록은 놓인 표를 따른다.
+        func testNestedCaptionFollowsTheColumnItIsPlacedIn() async throws {
+            func relative(_ table: CoreHwp.HwpTable) -> CoreHwp.HwpTable {
+                var table = table
+                table.commonCtrlProperty.propertyInfo.widthRelativeToRawValue =
+                    CoreHwp.HwpCommonCtrlObjectWidthRelativeTo.paragraph.rawValue
+                table.commonCtrlProperty.propertyInfo.widthRelativeTo = .paragraph
+                return table
+            }
+            for widths in [[10339, 20682], [20682, 10339]] as [[UInt16]] {
+                let inner = relative(try Support.table(
+                    caption: Support.caption(.left, paragraphs: [
+                        Support.bookmarked("첫째"), Support.bookmarked("둘째"),
+                        Support.bookmarked("셋째"), Support.bookmarked("넷째"),
+                    ], width: 3000, gap: 0),
+                    cell: [HwpSynthetic.textParagraph(String(repeating: "가", count: 20))]
+                ))
+                let outer = relative(try Support.table(
+                    caption: nil, cell: [Support.host(HwpSynthetic.placed(inner, treatAsChar: false))]
+                ))
+                // 단 정의(8 WCHAR) 뒤에 '앞글 '이 첫 단, 표가 둘째 단에 저장돼 있다. 줄이 표보다 낮아
+                // 저장된 단 나눔은 버려진다.
+                var paragraph = try HwpSynthetic.columnCacheParagraph("앞글 뒤글", segments: [
+                    .init(textIndex: 0, location: 0, height: 1500, width: 10000),
+                    .init(textIndex: 11, location: 0, height: 1500, width: 10000),
+                ], charCount: 21)
+                paragraph.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 3)
+                paragraph.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 2), at: 0)
+                paragraph.ctrlHeaderArray = [
+                    .column(HwpSynthetic.column(count: 2, widths: widths, gaps: [1747, 0])),
+                    .table(HwpSynthetic.placed(outer)),
+                ]
+                let pages = try await Support.pages([paragraph])
+                let table = try XCTUnwrap(pages.first?.blocks.first { $0.kind == .table })
+                expect(table.frame.minX) == HwpFlowTableHorizontalPlacementTests.geometry
+                    .contentFrame.minX
+                let drawn = Support.texts(on: pages).filter { $0.hasSuffix("째") }
+                let listed = try await Support.bookmarks([paragraph])
+                expect(listed).to(equal(drawn), description: "\(widths)")
+            }
+        }
+
         /// 각주와 미주 안의 표도 같다. 미주는 탐색 목록을 모은 뒤에 놓인다.
         func testBookmarksOnHiddenLinesInANoteAreNotListed() async throws {
             for kind in [CoreHwp.HwpOtherCtrlId.footnote, .endnote] {

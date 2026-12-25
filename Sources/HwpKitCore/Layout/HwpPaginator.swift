@@ -90,6 +90,20 @@ public actor HwpPaginator {
     private var truncatedTableRowLimits: [UInt32: [(table: CoreHwp.HwpTable, rowLimit: Int)]] = [:]
     /// 옆 캡션에서 보인 몫 — 탐색 목록이 가려진 책갈피를 뺀다.
     private let sideCaptions = HwpSideCaptionLog()
+    /// 구역마다, 그 구역부터 뒤에서 미주가 놓일 구역의 정의. 뒤에서부터 한 번만 훑는다 — 미주마다 남은
+    /// 구역을 훑으면 구역 수의 제곱이 든다.
+    private lazy var endnoteDestinations: [CoreHwp.HwpSectionDef?] = {
+        var destination: CoreHwp.HwpSectionDef?
+        return Array(sections.reversed().map { section in
+            if let definition = section.paragraph.first.flatMap(Self.sectionDef(in:)),
+               destination == nil || definition.endNoteShape.placesEndnoteAtSectionEnd
+            {
+                destination = definition
+            }
+            return destination
+        }.reversed())
+    }()
+
     /// 캡션 안의 컨트롤을 흐름에 놓는 중인가 — 캡션 속 각주는 안에 든 표의 칸까지 싣지 않는다.
     private var isInsideCaption = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
@@ -3218,13 +3232,9 @@ private extension HwpPaginator {
     /// 앞 문단의 중간 상태가 뒤 문단의 편집에 달리지 않는다.
     private var endnoteEnvironment: HwpFootnoteCoordinator.Environment {
         let environment = noteEnvironment.withFootnoteShape(currentSectionDef?.endNoteShape)
-        guard currentSectionDef?.endNoteShape.placesEndnoteAtSectionEnd != true else {
-            return environment
-        }
-        let following = sections.dropFirst(nextSectionIndex + 1).lazy
-            .compactMap { $0.paragraph.first.flatMap(Self.sectionDef(in:)) }
-        guard let destination = following.first(where: \.endNoteShape.placesEndnoteAtSectionEnd)
-            ?? following.reversed().first
+        guard currentSectionDef?.endNoteShape.placesEndnoteAtSectionEnd != true,
+              endnoteDestinations.indices.contains(nextSectionIndex + 1),
+              let destination = endnoteDestinations[nextSectionIndex + 1]
         else { return environment }
         let geometry = HwpPageGeometry.compute(
             pageDef: destination.pageDef, sectionDef: destination
@@ -4025,18 +4035,24 @@ private extension HwpPaginator {
         let key = inlineTableFrameKey(
             for: table, numbering: numbering, availableWidth: width, sizeResolver: sizeResolver
         )
-        if let key, let frame = inlineTableFrames.frame(for: key, owner: currentParagraphScope.path) {
-            return .success(frame)
+        if let key, let memo = inlineTableFrames.entry(for: key, owner: currentParagraphScope.path) {
+            sideCaptions.restore(memo.sideCaptions, in: key.hostPath.paragraph)
+            return .success(memo.frame)
         }
-        let result = tableLayout.layout(
-            table: table,
-            availableWidth: width,
-            index: index,
-            sizeResolver: sizeResolver,
-            numbering: numbering
-        )
+        let (result, captions) = sideCaptions.capturing {
+            tableLayout.layout(
+                table: table,
+                availableWidth: width,
+                index: index,
+                sizeResolver: sizeResolver,
+                numbering: numbering
+            )
+        }
         if let key, case let .success(frame) = result {
-            inlineTableFrames.store(frame, for: key, owner: currentParagraphScope.path)
+            inlineTableFrames.store(
+                .init(frame: frame, sideCaptions: captions),
+                for: key, owner: currentParagraphScope.path
+            )
         }
         return result
     }
@@ -4614,7 +4630,9 @@ private extension HwpPaginator {
         // 통째로 유지한다 — 병합 셀 하단이 세그먼트 밖에 그려지거나 이월에서
         // 사라지는 것을 막는다 (#3). 새 페이지도 넘는 스팬은 물리 행 기준
         // 슬라이스로 폴백한다 (zero-height continuation 방지, round13 #1).
-        let spanHeight = HwpTableSplitter.firstRowSpanningHeight(rows)
+        let merged = fit.isCaptioned
+            ? HwpTableSplitter.mergedGroupHeight(rows, capacity: freshPage + fit.captionRoom) : nil
+        let spanHeight = merged ?? HwpTableSplitter.firstRowSpanningHeight(rows)
         // 캡션 자리가 이 쪽의 각주 때문에만 모자라면 넘긴 쪽에서는 함께 들어간다.
         let deferForSpan = remaining < spanHeight && spanHeight <= freshPage + fit.captionRoom
         guard contentHeightUsed > 0,
@@ -4822,7 +4840,9 @@ private extension HwpPaginator {
         let height = HwpTableSplitter.minimumSegmentHeight(
             rows, overhead: fit.headerAllowance - fit.captionRoom, capacity: capacity
         )
-        if fit.captionRoom + height > capacity {
+        let cutsFirstLine = !HwpTableSplitter.keepsFirstLines(rows, at: capacity - fit.captionRoom)
+            && HwpTableSplitter.keepsFirstLines(rows, at: capacity)
+        if fit.captionRoom + height > capacity || cutsFirstLine {
             fit.captionRoom = 0
         }
     }

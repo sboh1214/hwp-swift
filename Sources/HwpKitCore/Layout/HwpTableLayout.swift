@@ -177,8 +177,13 @@ extension HwpTableLayout {
         let controlIndex: Int
         let paragraphId: UInt32
         let frame: HwpTableFrame
-        /// 저장된 줄이 표와 캡션을 함께 담는가. 담으면 그 줄에 놓고, 아니면 문단 아래에 쌓는다.
-        let isHeldByLine: Bool
+        /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
+        /// 아래에 쌓는다.
+        let heldLineTop: CGFloat?
+
+        var isHeldByLine: Bool {
+            heldLineTop != nil
+        }
 
         /// 표와 위·아래 캡션 자리의 높이.
         var boxHeight: CGFloat {
@@ -455,7 +460,7 @@ extension HwpTableLayout {
         guard context.depth < Self.maximumNestingDepth,
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
-        let lineAdvances = HwpParagraphLayout.savedLineAdvances(of: paragraph)
+        let lines = HwpParagraphLayout.savedLines(holdingControlsOf: paragraph)
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
             guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
@@ -463,14 +468,15 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
+            let line = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
+                ? lines?[controlIndex] : nil
+            let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
             return PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
-                isHeldByLine: nested.commonCtrlProperty.propertyInfo.treatAsChar
-                    && frame.caption != nil && (lineAdvances?[controlIndex] ?? 0)
-                    >= frame.boxSize(tableHeight: frame.outerFrame.height).height
+                heldLineTop: line.flatMap { $0.holds(height: boxHeight) ? $0.top : nil }
             )
         }
     }

@@ -78,10 +78,11 @@ extension HwpTableLayout {
             })
         }
 
-        /// 줄에 놓는 표와 캡션의 왼쪽 위. 우리 줄이 저장된 줄보다 많아도 칸 밖으로 나가지 않게 문단 안에
-        /// 둔다. 문단 아래에 쌓는 표는 nil이다.
+        /// 줄에 놓는 표와 캡션의 왼쪽 위. 우리 줄이 저장된 줄보다 많아도 칸 밖으로 나가지 않게 마지막 줄
+        /// 상자 안에 둔다. 저장된 줄에서부터 그 상자에 안 들어가면 줄 간격까지 쓴다. 문단 아래에 쌓는
+        /// 표는 nil이다.
         func lineOrigin(of nested: PlacedNestedTable, paragraphRect rect: CGRect) -> CGPoint? {
-            guard nested.isHeldByLine,
+            guard let lineTop = nested.heldLineTop,
                   case let .table(table)? = paragraph.ctrlHeaderArray?[nested.controlIndex]
             else { return nil }
             var origin = rect.origin
@@ -98,9 +99,11 @@ extension HwpTableLayout {
                 outerBoxOrigin: origin,
                 margins: HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
             )
-            origin.y = max(
-                rect.minY, min(origin.y, rect.maxY - max(0, trailingGap) - nested.boxHeight)
+            let lowest = min(
+                max(rect.maxY - max(0, trailingGap) - nested.boxHeight, rect.minY + lineTop),
+                rect.maxY - nested.boxHeight
             )
+            origin.y = max(rect.minY, min(origin.y, lowest))
             return origin
         }
     }

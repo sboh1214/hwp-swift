@@ -540,35 +540,6 @@ extension HwpTableSplitter {
     /// pass × 문단 스캔으로 로드를 지연시킨다 (R56 #1).
     private static let maxAlignmentPasses = 32
 
-    /// 첫 행을 나눠 실을 수 있는 가장 낮은 자리 — 칸마다 첫 줄 가운데 가장 높은 줄. 이보다 낮은
-    /// 자리에서는 글이 하나도 실리지 않아 빈 조각만 이어진다. 빈 문단은 줄 프레임이 없어 문단의
-    /// 높이가 그 줄이다.
-    static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        guard let row = rows.first else { return 1 }
-        let line = row.cells
-            .compactMap { $0.paragraphs.first.map { lineAdvances(of: $0).first ?? $0.rect.height } }
-            .max() ?? row.rowFrame.height
-        return max(1, min(line, row.rowFrame.height))
-    }
-
-    /// `overhead`와 함께 한 단에 실을 첫 조각의 가장 낮은 높이. 세로로 합친 칸은 나누지 못하므로 단에
-    /// 들어가는 묶음은 통째로, 그 밖에는 한 줄이다. 캡션 자리를 비울지는 이 높이로 정한다.
-    static func minimumSegmentHeight(
-        _ rows: ArraySlice<HwpTableRowFrame>, overhead: CGFloat, capacity: CGFloat
-    ) -> CGFloat {
-        mergedGroupHeight(rows, capacity: capacity - overhead).map { overhead + $0 }
-            ?? minimumSliceHeight(rows)
-    }
-
-    /// 첫 행에서 시작하는 합친 칸이 걸친 행들의 높이. 합친 칸이 없거나 `capacity`에 안 들어가면 nil이다.
-    static func mergedGroupHeight(
-        _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
-    ) -> CGFloat? {
-        guard rows.first?.cells.contains(where: { $0.rowSpan > 1 }) == true else { return nil }
-        let height = firstRowSpanningHeight(rows)
-        return height <= capacity ? height : nil
-    }
-
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
     /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
     static func lineAlignedCut(

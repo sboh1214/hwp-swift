@@ -14,22 +14,25 @@ final class HwpSideCaptionLog {
         let hiddenControls: Set<Int>
     }
 
+    /// 표 → 보인 몫.
+    typealias Entries = [HwpCaptionNumbers.Owner: Visible]
+
     /// 최상위 문단 → 그 안의 표 → 보인 몫.
-    private var visible: [HwpParagraphKey: [HwpCaptionNumbers.Owner: Visible]] = [:]
+    private var visible: [HwpParagraphKey: Entries] = [:]
+    /// `capturing`이 도는 동안 적힌 것.
+    private var captured: Entries?
 
     subscript(table: HwpCaptionNumbers.Owner) -> Visible? {
         visible[table.host.paragraph]?[table]
     }
 
     /// 최상위 문단 하나에 든 표들의 기록. 그 문단에서 이어 조판하는 쪽에 넘긴다.
-    func entries(in paragraph: HwpParagraphKey) -> [HwpCaptionNumbers.Owner: Visible] {
+    func entries(in paragraph: HwpParagraphKey) -> Entries {
         visible[paragraph] ?? [:]
     }
 
     /// `entries(in:)`를 되돌린다. 앞 문단이 늘거나 줄면 같은 문단의 번호가 달라진다.
-    func restore(
-        _ entries: [HwpCaptionNumbers.Owner: Visible], in paragraph: HwpParagraphKey
-    ) {
+    func restore(_ entries: Entries, in paragraph: HwpParagraphKey) {
         for (owner, part) in entries {
             var owner = owner
             owner.host = HwpParagraphPath(paragraph: paragraph, steps: owner.host.steps)
@@ -38,8 +41,20 @@ final class HwpSideCaptionLog {
     }
 
     func record(_ frame: HwpTableCaptionFrame, of table: HwpCaptionNumbers.Owner) {
-        visible[table.host.paragraph, default: [:]][table] = Visible(
+        let part = Visible(
             paragraphCount: frame.textbox.paragraphs.count, hiddenControls: frame.hiddenControls
         )
+        visible[table.host.paragraph, default: [:]][table] = part
+        captured?[table] = part
+    }
+
+    /// `layout`이 돌려준 것과, 그동안 적힌 기록.
+    func capturing<Result>(_ layout: () -> Result) -> (result: Result, entries: Entries) {
+        let outer = captured
+        captured = [:]
+        let result = layout()
+        let entries = captured ?? [:]
+        captured = outer?.merging(entries) { $1 }
+        return (result, entries)
     }
 }

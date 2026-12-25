@@ -71,7 +71,7 @@ import XCTest
                 "cachedPages", "collectedUnsupported", "didFinishPagination",
                 // 순수 캐시와 스케줄링
                 "measureMemo", "inlineTableFrames", "inlineAnchorCache", "yieldCounter",
-                "isComputingPage",
+                "isComputingPage", "$__lazy_storage_$_endnoteDestinations",
                 // 문단 처리가 읽기 전에 다시 정하는 값
                 "paragraphEntryFlow", "collectedFootnotesDuringPlacement",
                 "inlineControlsPlacedPerFragment", "pendingChromeRegistration", "isInsideCaption",

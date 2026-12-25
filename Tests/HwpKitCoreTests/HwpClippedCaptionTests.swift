@@ -205,6 +205,26 @@ import XCTest
             }
         }
 
+        /// 가려진 문단에서 개체만 남아도 개체를 감싼 링크는 살아 있다.
+        func testFloatingObjectKeepsTheLinkOfItsHiddenParagraph() async throws {
+            var paragraph = try Support.linked("숨음", link: "")
+            paragraph.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 3)
+            paragraph.ctrlHeaderArray?.append(.genShapeObject(
+                HwpSynthetic.floatingShapeObject(width: 800, height: 800, verticalOffset: -3000)
+            ))
+            let pages = try await Support.pages([host(lines(2) + [paragraph])])
+            let page = try XCTUnwrap(pages.first)
+            let box = try captionBox(on: page)
+            expect(box.paragraphs.map(Support.text)) == ["캡션 0"]
+            let shape = try XCTUnwrap(box.shapes.first).rect
+            expect(Support.linkRects(on: page).count) == 1
+            let origin = try XCTUnwrap(page.blocks.first { $0.kind == .textbox }).frame.origin
+            let hit = HwpHitTester().hit(
+                page: page, point: CGPoint(x: origin.x + shape.midX, y: origin.y + shape.midY)
+            )
+            guard case .hyperlink = hit else { return fail("\(String(describing: hit))") }
+        }
+
         /// 글자처럼 놓인 개체는 그 글자가 남을 때 남는다 — 우리 글꼴이 줄을 다르게 나눠도 그렇다.
         func testInlineObjectFollowsItsSavedLine() async throws {
             let digits = String(repeating: "0123456789", count: 3)

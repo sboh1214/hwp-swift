@@ -84,6 +84,22 @@ import XCTest
             }
         }
 
+        /// 표와 캡션이 줄 간격까지 꼭 맞게 채우는 줄에도 놓는다.
+        func testTableThatExactlyFillsItsLineIsHeld() async throws {
+            for gap in CoreHwp.HWPUNIT16(800) ..< 900 {
+                // 표 20pt, 캡션 10pt, 줄 간격 6pt.
+                var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                    segments: [(location: 0, height: 2400 + Int32(gap))]
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.top, gap: gap))
+                ))]
+                let cell = try await cell([paragraph], storedHeight: 100)
+                expect(cell.cellFrame.height)
+                    .to(beCloseTo(30 + CGFloat(gap) / 100, within: 0.01), description: "\(gap)")
+            }
+        }
+
         /// 줄 아래에 놓이는 캡션 표는 다음 문단과 겹치지 않고 칸 안에 든다. 한글이 다음 줄을 내려 표
         /// 자리를 비워 두었으면 그 자리에 놓는다.
         func testTableBelowTheLineKeepsItsSavedPlace() async throws {
@@ -140,7 +156,9 @@ import XCTest
                 return (cell.nestedTables.map(\.boxRect), cell.cellFrame)
             }
             // 표와 캡션은 38pt다.
-            for lineHeights in [[3800, 3800], [3800, 1000], [1000, 3800], [1000, 1000]] as [[Int32]] {
+            for lineHeights in [
+                [3800, 3800], [3800, 1000], [1000, 3800], [1000, 1000], [3200, 3200], [3800, 3200],
+            ] as [[Int32]] {
                 let (boxes, cell) = try await boxes(lineHeights: lineHeights)
                 expect(boxes.count) == 2
                 expect(boxes.map(\.minY).min()).to(
