@@ -527,7 +527,7 @@ min = max 못박고 CT 슬롯을 복원해 상자를 타일했는데 (#178 PR #1
 (`HwpTableFrame.flowBlockHeight` + 위·아래 캡션 자리)를 넘기고(`HwpPaginator.inlineTableHeights(for:)`), 배치가 같은 표를
 두 번 조판하지 않게 결과를 문단 단위로 메모한다(`InlineTableFrameMemo` — 열쇠는 문단 경로·서수·단
 폭·크기 해석기, 측정 메모와 같은 입력). 각주·미주는 수집기(`HwpParagraphObjectCollector.table`)와 같은
-입력으로 외곽 높이를 넘긴다(`HwpTableLayout.inlineTableHeights(in:…)`). 조각이 폭이 다른 단에 놓이면
+입력으로 외곽 높이를 넘긴다(`HwpTableLayout.inlineTableSizes(in:…)`). 조각이 폭이 다른 단에 놓이면
 표 높이도 그 단에서 다시 잡는다(`rescaledInlineTableHeights` — 아래 "비등폭 단" 항목). **표를 실은
 줄 캐시가 그 표(+ 위·아래 바깥 여백)보다 낮으면 캐시가 낡았다**(`HwpParagraphLayout.lineCacheIsStale`,
 #214 PR 리뷰 — 저장 뒤 셀 내용이 커진 문서): 줄 예약은 그려지는 높이라 CT 줄은 표만큼 커지는데, 캐시
@@ -1069,7 +1069,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   줄은 표보다 높아도 보이고, 캡션 블록은 그 줄을 다 담는다. 문단이 없는 캡션은 자리를 쓰지 않는다.
 - **바탕이 없다** (`HwpTextboxFrame.hasBackground == false`) — 칸의 색이나 뒤에 놓인 것이 글 사이로 비치고,
   히트도 글과 개체가 있는 곳만 가린다(본문 블록과 셀 안 모두, 캡션 밖으로 넘친 개체까지 —
-  `captionPaints`, 편집기의 누르기도 같다). 표 밖으로 넘친 안쪽 캡션은 그 캡션이 든 칸으로 답한다. 보통 글상자는 채움색이 없어도 흰 바탕을 칠한다.
+  `captionPaints`). 편집기의 누르기도 같아서 캡션의 빈 자리로 비치는 글자와 표는 눌리고, 아무것도 안 비치면 캐럿을
+  두지 않는다(`captionGap`). 표 밖으로 넘친 안쪽 캡션은 그 캡션이 든 칸으로 답한다. 보통 글상자는 채움색이 없어도 흰 바탕을 칠한다.
 - **한글은 표와 캡션 자리를 묶은 상자를 개체로 본다** (`HwpTableFrame.boxSize`). 정렬·오프셋·줄 높이·쪽
   넘김을 모두 그 상자로 계산한다. 표를 놓는 경로를 더하면 `outerFrame`이 아니라 이 상자를 쓸 것.
 - **블록은 둘이다** — 표(`.table`, `withoutCaption`)와 캡션(`.textbox`). 본문의 표는 모두
@@ -1102,7 +1103,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 - **줄에 놓인 표** — 저장된 줄이 줄 간격까지 써서 담은 글자처럼 취급 표는 그 줄에 놓는다
   (`PlacedNestedTable.heldLineTop`). 담는지는 HWPUNIT으로 견준다 — pt로 견주면 꼭 맞는 표가
   부동소수 오차로 떨어진다. 그 줄은 조판할 때도 캡션 자리까지 비워야 뒤 글줄이 캡션을 덮지
-  않는다(`inlineTableLineBoxes`, 폭을 적지 않은 표는 그려지는 폭까지 비운다). 제 칸이 없는 행이 있는 표는 우리 높이가
+  않는다(`inlineTableLineBoxes`, 폭을 적지 않은 표는 그려지는 폭까지 비운다 — 본문과 각주의 줄도 그렇다,
+  `reservesDrawnWidth`). 제 칸이 없는 행이 있는 표는 우리 높이가
   한글보다 클 수 있으므로 줄에 안 담겨도 그 줄에 놓는다 — 줄이 이미 자리를 비웠다. 위·아래 바깥 여백도 줄이 담고, 줄에 다 안 들어가면 남는 만큼만 비운다
   (`lineMargins`). 조판하는 줄에 비우는 높이는 저장된 줄의 높이까지다 — 줄 간격은 따로 붙는다. 마지막 줄의
   줄 간격은 칸의 높이에 들지 않으므로, 표가 그 자리를 쓰면 그만큼 칸이 는다(`trailingGap`). 우리 줄이 저장된
@@ -2370,7 +2372,7 @@ paraShape와 같은 값**이어야 한다.
   믿는다 (얹으면 셀이 저작 높이보다 부풀어 페이지 분할이 한글과 어긋난다).
   `inlineObjectReservation`가 nil이면 (공통 속성 없음 · 비 treatAsChar · 저작 치수 0)
   예약이 0이다. 각주·미주 안 **표**는 #214부터 줄이 그려지는 높이를 예약하므로
-  (`HwpTableLayout.inlineTableHeights`) 예약 상자로는 이 하한에 걸리지 않는다 — 하한만으로는
+  (`HwpTableLayout.inlineTableSizes`) 예약 상자로는 이 하한에 걸리지 않는다 — 하한만으로는
   블록이 표를 담아도 같은 문단의 글줄이 저작 높이 줄에 남아 표와 겹쳤다. 대신 문단 높이가
   **줄 캐시**에서 왔으면 그 캐시가 표보다 짧을 수 있으므로(저작 뒤 셀 내용이 커진 문서) 표는 캐시
   마지막 줄 **상자** 아래(줄 간격 제외 — 각주 끝 블록은 그 줄 간격을 빼고 쌓는다)를 넘친 만큼
