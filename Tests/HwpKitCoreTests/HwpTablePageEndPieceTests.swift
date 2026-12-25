@@ -205,6 +205,69 @@ import XCTest
             }
         }
 
+        /// 문단 아래 간격이 커서 우리 줄들이 문단 높이 안에 다 들어가도, 캐시의 마지막 줄 상자가 정본이다.
+        func testSpacingAfterDoesNotHideLinesPastTheCache() throws {
+            let index = try Self.index(shapes: [0: CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, paragraphSpacingBottom: 6000, tabDefId: 0,
+                lineSpacing2: 160
+            )])
+            for length in [30, 45, 60, 80] {
+                let paragraph = try HwpSynthetic.lineSegParagraph(
+                    String(repeating: "가", count: length), segments: [(0, 1000)]
+                )
+                let rows = try Self.rows(
+                    [paragraph, try HwpSynthetic.textParagraph("뒤")], index: index
+                )
+                let whole = rows[0].cells[0].paragraphs[0]
+                expect(whole.frame.lines.count) > 1
+                // 줄 상자 10 + 줄 간격 6 + 문단 아래 30
+                expect(whole.rect.height).to(beCloseTo(46, within: 0.01))
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 14)
+                )
+                expect(fill.segment[0].cells[0].paragraphs.map(\.frame.lines.count))
+                    .to(equal([whole.frame.lines.count]), description: "\(length)자")
+            }
+        }
+
+        /// 가른 조각의 세로 정렬도 표를 놓을 때처럼 **마지막 줄** 상자에 맞춘다 — 겹쳐서 더 아래까지 내려가는 앞
+        /// 줄은 칸 밖으로 흐른다 (#193 한글 실측).
+        func testPieceIsAlignedByItsLastLineBox() throws {
+            for (alignment, share) in [
+                (CoreHwp.HwpListHeaderVerticalAlignment.bottom, CGFloat(1)), (.center, 0.5),
+            ] {
+                for cached in [false, true] {
+                    var table = try HwpSynthetic.table(
+                        cellWidth: 20000, rowHeights: [20000], cellParagraphs: [[(0 ..< 3).map {
+                            _ in try HwpContainerContentExtentTests
+                                .overlappingParagraph(cached: cached)
+                        }]]
+                    )
+                    table.cellArray[0].header.propertyInfo.verticalAlignment = alignment
+                    let rows = try Self.rows(
+                        table, index: HwpContainerContentExtentTests.overlappingIndex()
+                    )
+                    // 문단마다 30pt 줄(16pt 간격)과 10pt 줄이다 — 문단은 32pt, 마지막 줄 상자의 바닥은 26pt다.
+                    let fill = try XCTUnwrap(
+                        HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 40)
+                    )
+                    let pieces = (fill.segment + fill.replacements).map { $0.cells[0] }
+                    let label = "\(alignment), 캐시 \(cached)"
+                    expect(pieces.map(\.paragraphs.count)).to(equal([1, 2]), description: label)
+                    for cell in pieces {
+                        let placement = cell.contentPlacement
+                        let content = 32 * CGFloat(cell.paragraphs.count - 1) + 26
+                        let slack = cell.cellFrame.height - placement.topMargin
+                            - placement.bottomMargin - content
+                        expect(cell.paragraphs[0].rect.minY - cell.cellFrame.minY).to(
+                            beCloseTo(placement.topMargin + slack * share, within: 0.01),
+                            description: label
+                        )
+                    }
+                }
+            }
+        }
+
         /// 줄 간격이 글자보다 좁은 문단은 마지막 줄 상자가 문단 바닥 아래로 나간다 — 아래 정렬한 조각도 그
         /// 상자까지 담는다.
         func testTightLastLineStaysInsideABottomAlignedPiece() throws {

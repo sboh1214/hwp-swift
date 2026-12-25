@@ -50,8 +50,7 @@ enum HwpLineBreaker {
         guard remainingLineBudget > 0, startLocation < fullLength else { return nil }
         // 예산이 표식과 개체를 갈라 놓으면 합칠 개체를 못 본다 — 청크 첫 줄이면 합친 줄이 담을 데까지 본다.
         let probeLength = min(fullLength - startLocation, max(
-            remainingLineBudget,
-            joinedObjectLength(from: startLocation, in: attributedString) ?? 0
+            remainingLineBudget, joinedObjectProbeLength(from: startLocation, in: attributedString)
         ))
 
         func frame(from start: Int, length: Int) -> (lines: [CTLine], origins: [CGPoint])? {

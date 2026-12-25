@@ -264,9 +264,7 @@ extension HwpTextRunBuilder {
         to output: NSMutableAttributedString,
         paraShape: CoreHwp.HwpParaShape
     ) {
-        guard let tabDef = index.tabDef(id: UInt32(paraShape.tabDefId)),
-              tabDef.tabInfoArray.contains(where: { $0.fillType != 0 })
-        else { return }
+        guard let tabDef = index.leaderTabDef(for: paraShape) else { return }
         // stop을 위치(pt)·채움으로 인코딩해 draw가 각 탭이 겨냥한 stop의 채움을
         // 위치로 판정하게 한다 (#4). 위치는 CTTextTab(index.textTabs)와 같은
         // 산식(HWPUNIT→pt, /2)이라 draw의 탭 run bounds와 정렬된다.

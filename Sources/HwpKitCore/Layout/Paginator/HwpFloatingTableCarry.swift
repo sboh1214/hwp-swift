@@ -40,13 +40,12 @@ struct HwpFloatingTableCarry {
     private var rows: ArraySlice<HwpTableRowFrame>
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
     private var unplacedHeaderRows: Int
-    /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)과 문서에 남은 몫에서 센다.
+    /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)에서 센다.
     private var remainingFragments: Int
     /// 지금까지 낸 조각들이 그린 앞쪽 행 수 (가른 행도 그린 행이다)
     private var drawnRowCount = 0
-    /// 문서의 몫(`maximumDocumentContinuations`)에서 이 표에 미리 떼어 둔 조각 수 — `estimatedFragmentCount`다.
-    /// 다 쓴 뒤의 조각은 부르는 쪽이 낼 때마다 문서의 몫에서 뗀다.
-    var reservedFragments = 0
+    /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`maximumDocumentContinuations`)을 쓰는 이어지는 조각이다.
+    private(set) var hasStarted = false
 
     init(
         table: CoreHwp.HwpTable,
@@ -102,49 +101,6 @@ struct HwpFloatingTableCarry {
         var nextPageHeight: CGFloat?
     }
 
-    /// 앵커 쪽 뒤로 문서 쪽 상한까지 남은 쪽들 — 조각 수를 셀 때 쓰는 어림이다.
-    struct LaterPages {
-        let count: Int
-        let columnCount: Int
-        let height: CGFloat
-        /// 앵커 쪽에 다 못 실어 다음 쪽 하단으로 이어지는 각주 영역의 높이 — 쪽마다 차례로 한 번 부른다.
-        var nextNoteHeight: () -> CGFloat = { 0 }
-    }
-
-    /// 앞으로 낼 조각 수의 어림 — 문서의 몫에서 이 표가 쓸 만큼을 미리 떼어 둔다. `slots`는 앵커가 놓인 쪽의
-    /// 자리들이고, `laterPages`는 그 뒤 쪽들이다.
-    ///
-    /// 뒤 본문의 각주·단 구성은 아직 모르니 이 쪽의 단으로 모의한 어림이다 — 조각 상한 자체는 실제로 낼 때
-    /// 조각마다 센다(`nextFragment`). 취소된 로드면 모의를 그만둔다 — 흐름 표의 조각 루프와 같다.
-    func estimatedFragmentCount(slots: [Slot], laterPages: LaterPages) -> Int {
-        // 높이로 조각 수를 어림하지 않는다 — 반복 제목과 칸 여백이 조각마다 다시 들어, 한 조각에 한 줄씩만
-        // 나가는 표도 있다.
-        var trial = self
-        var count = 0
-        func take(_ slot: Slot) {
-            guard count < remainingFragments, !Task.isCancelled, trial.takeFill(slot) != nil
-            else { return }
-            count += 1
-        }
-        for slot in slots {
-            take(slot)
-        }
-        var page = 0
-        while page < laterPages.count, count < remainingFragments, !trial.rows.isEmpty,
-              !Task.isCancelled
-        {
-            let room = laterPages.height - laterPages.nextNoteHeight()
-            let isFresh = Self.isFresh(
-                room: room, columnHeight: laterPages.height, half: laterPages.height / 2
-            )
-            for _ in 0 ..< laterPages.columnCount {
-                take(Slot(room: room, isFresh: isFresh))
-            }
-            page += 1
-        }
-        return count
-    }
-
     /// 표 조각을 강제로라도 놓을 만큼 빈 단인가 — 각주가 절반 넘게 차지한 단에서는 안 들어가는 행을 자르지
     /// 않고 각주가 빠진 뒤 쪽을 기다린다.
     static func isFresh(room: CGFloat, columnHeight: CGFloat, half: CGFloat) -> Bool {
@@ -161,7 +117,7 @@ struct HwpFloatingTableCarry {
               )
         else { return nil }
         remainingFragments -= 1
-        reservedFragments = max(0, reservedFragments - 1)
+        hasStarted = true
         if let lastRow = HwpTableSplitter.lastRow(of: taken.fill) {
             drawnRowCount = max(drawnRowCount, lastRow + 1)
         }
@@ -254,7 +210,7 @@ struct HwpFloatingTableCarry {
 
 extension HwpFloatingTableCarry {
     /// 문단에 줄 위에 보이는 것이 없는가 — 공백·문단 끝과 폭 0 컨트롤 표식뿐이고 글자처럼 취급
-    /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글은 부르는 쪽이 본다. 책갈피·찾아보기 표시·새 번호만 든
+    /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글과 탭의 점선은 부르는 쪽이 본다. 책갈피·찾아보기 표시·새 번호만 든
     /// 문단을 한글이 빈 문단과 같게 놓는 것은 실측했다 (12.30, 2026-12-25).
     static func holdsNoText(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
         let characters = paragraph.paraText?.charArray ?? []

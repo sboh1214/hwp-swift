@@ -241,5 +241,25 @@ import XCTest
                 }
             }
         }
+
+        /// 셀 간격이 있는 표도 그려질 높이로 견준다 — 첫 행 앞 간격까지 세면 들어가는 표가 조각이 되어 바깥
+        /// 여백만큼 밀린다.
+        func testSpacedTableThatFitsIsNotCarried() async throws {
+            for height in stride(from: CoreHwp.HWPUNIT(2000), through: 5000, by: 250) {
+                let host = try Support.host(
+                    rowHeights: [height], cells: [Support.lines("칸", 1)],
+                    pageBreakProperty: 1, textWrap: .inFrontOfText
+                ) { $0.tableProperty.cellSpacing = 283 }
+                let pages = try await Support.pages(
+                    bodyParagraphs: Support.lines("앞", 9) + [host]
+                )
+                let page = try XCTUnwrap(pages.first)
+                // 앞 글 아홉 줄 + 구역 정의 줄 뒤의 자리, 바깥 여백 위·아래 2.83pt씩
+                let room = Support.bodyBottom(of: page) - Support.bodyTop(of: page) - 160
+                let fits = CGFloat(height) / 100 + 5.66 <= room
+                expect(Support.tables(on: page).first?.frame.minX)
+                    .to(fits ? beCloseTo(85.04, within: 0.01) : beNil(), description: "\(height)")
+            }
+        }
     }
 #endif

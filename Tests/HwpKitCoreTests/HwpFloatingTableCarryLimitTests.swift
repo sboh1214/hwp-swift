@@ -250,33 +250,6 @@ import XCTest
             }
         }
 
-        /// 취소된 로드는 조각 수를 끝까지 세지 않는다.
-        func testCancelledLoadStopsCountingFragments() async throws {
-            let host = try Support.host(rowCount: 60)
-            guard case let .table(table)? = host.ctrlHeaderArray?.first else {
-                return fail("표 컨트롤이 없다")
-            }
-            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
-                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
-            ).get()
-            let carry = HwpFloatingTableCarry(
-                table: table, frame: frame, originX: 0,
-                column: CGRect(x: 0, y: 0, width: 400, height: 200),
-                startPageIndex: 0, fragmentLimit: 3
-            )
-            for cancels in [false, true] {
-                let count = await Task {
-                    if cancels {
-                        withUnsafeCurrentTask { $0?.cancel() }
-                    }
-                    return carry.estimatedFragmentCount(
-                        slots: [], laterPages: .init(count: 100, columnCount: 1, height: 200)
-                    )
-                }.value
-                expect(count) == (cancels ? 0 : 3)
-            }
-        }
-
         // MARK: 먼저 온 각주
 
         /// 앞 문단의 각주 때문에 뒤 단에 안 들어가는 행·제목 묶음은, 다음 쪽에 통째로 들어가면 자르지 않는다.

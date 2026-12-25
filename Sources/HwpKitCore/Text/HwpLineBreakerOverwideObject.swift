@@ -48,7 +48,10 @@ extension HwpLineBreaker {
             while lineEnd(lines[last]) < start + length, last + 1 < lines.count {
                 last += 1
             }
-            guard lineEnd(lines[last]) == start + length else { continue }
+            // 첫 줄인데 공백이 이 프레임 너머까지 이어지면 다 조판하지 않은 것이다 (`joinedObjectProbeLength`) —
+            // 표식과 개체가 갈린 것은 봤으니 합친다. 그 밖의 줄은 다음 청크의 첫 줄이 된다.
+            let isProbed = index == 1 && lineEnd(lines[last]) < start + length
+            guard isProbed || lineEnd(lines[last]) == start + length else { continue }
             joinedLines[joinedLines.count - 1] = CTTypesetterCreateLine(
                 typesetter, CFRange(location: start, length: length)
             )
@@ -104,6 +107,19 @@ extension HwpLineBreaker {
         _ range: CFRange, in attributedString: NSAttributedString
     ) -> Bool {
         joinedObjectLength(from: range.location, in: attributedString) == range.length
+    }
+
+    /// 매달린 공백을 이만큼까지는 조판해 보고, 더 길면 표식과 개체가 갈리는지만 본다 — 빈칸과 탭이 번갈아 오면
+    /// 두 글자마다 한 줄이라, 공백을 끝까지 조판하면 줄 예산이 아무 뜻이 없다.
+    private static let probedSpaceCount = 1024
+
+    /// 청크 첫 줄이 표식과 개체로 시작하면, 합친 줄인지 가리려고 줄 예산과 무관하게 조판해 볼 길이 (아니면 0).
+    static func joinedObjectProbeLength(
+        from start: Int, in attributedString: NSAttributedString
+    ) -> Int {
+        guard let length = joinedObjectLength(from: start, in: attributedString) else { return 0 }
+        let markers = markerCount(from: start, in: attributedString)
+        return min(length, markers + 1 + probedSpaceCount)
     }
 
     /// `start`부터 표식(하나 이상)·글자처럼 취급 개체 하나·매달리는 공백·줄 나눔 하나가 이어지면 그 길이.

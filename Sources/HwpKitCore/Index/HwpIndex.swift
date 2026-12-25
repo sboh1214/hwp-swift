@@ -200,6 +200,19 @@ public struct HwpIndex: Sendable {
 }
 
 extension HwpIndex {
+    /// 문단 모양의 탭 정의 가운데 채움(리더)이 있는 것 — 그 문단의 탭은 점선으로 그려진다.
+    func leaderTabDef(for paraShape: CoreHwp.HwpParaShape) -> CoreHwp.HwpTabDef? {
+        tabDef(id: UInt32(paraShape.tabDefId)).flatMap { tabDef in
+            tabDef.tabInfoArray.contains { $0.fillType != 0 } ? tabDef : nil
+        }
+    }
+
+    /// 문단에 점선으로 그려지는 탭이 있는가.
+    func drawsTabLeader(in paragraph: CoreHwp.HwpParagraph) -> Bool {
+        paragraph.paraText?.charArray.contains { $0.value == 0x09 } == true
+            && leaderTabDef(for: paraShapeOrDefault(for: paragraph)) != nil
+    }
+
     /// 문단 머리에 그려지는 글머리표 (표 44 heading 3). 글머리표 문단이 아니거나 문자가 비면 nil이다.
     func headingBullet(of paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpBullet? {
         guard let paraShape = paraShape(id: UInt32(paragraph.paraHeader.paraShapeId)),

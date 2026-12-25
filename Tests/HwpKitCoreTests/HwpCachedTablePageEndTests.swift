@@ -152,6 +152,44 @@ import XCTest
             }
         }
 
+        /// 글이 없어도 탭의 점선이 그려지는 앵커 줄은 덮지 않는다. 채움이 없는 탭만 든 줄은 빈 줄이다.
+        func testTabLeaderOfTheAnchorLineIsNotCovered() async throws {
+            for (fill, covers) in [(UInt8(3), false), (0, true)] {
+                var reader = DataReader(Data(
+                    [0, 0, 0, 0, 1, 0, 0, 0, 0x20, 0x4E, 0, 0, 0, fill, 0, 0]
+                ))
+                let tabDef = try CoreHwp.HwpTabDef(&reader)
+                let index = HwpIndex(
+                    charShapes: [:], paraShapes: [0: CoreHwp.HwpParaShape(
+                        property1: 0, marginLeft: 0, tabDefId: 1
+                    )],
+                    borderFills: [:], tabDefs: [1: tabDef], styles: [:], bullets: [:],
+                    numberings: [:], binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:],
+                    faceNamesChinese: [:], faceNamesJapanese: [:], faceNamesEtc: [:],
+                    faceNamesSymbol: [:], faceNamesUser: [:]
+                )
+                var host = try HwpSynthetic.lineSegParagraph(
+                    "", segments: [(location: 1600, height: 1000)]
+                )
+                host.paraText?.charArray.insert(CoreHwp.HwpChar(type: .inline, value: 9), at: 0)
+                host.ctrlHeaderArray = try Support.host(rowCount: 24, textWrap: .topAndBottom)
+                    .ctrlHeaderArray
+                let tail = try (1 ... 4).map {
+                    try HwpSynthetic.lineSegParagraph(
+                        "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                    )
+                }
+                let paginator = HwpSynthetic.outlinePaginator(
+                    bodyParagraphs: [host] + tail, index: index, pageHeight: 84188
+                )
+                let rendered = try await paginator.page(at: 0)
+                let page = try XCTUnwrap(rendered)
+                let top = Support.tables(on: page).first?.frame.minY ?? .infinity
+                expect(top < Support.bodyTop(of: page) + 32)
+                    .to(equal(covers), description: "채움 \(fill)")
+            }
+        }
+
         /// 나누지 않는 표와 위로 올린 표는 종전대로 둔다.
         func testUnsplittableAndRaisedTablesAreNotMoved() async throws {
             for (mode, offset) in [(UInt32(0), Int32(0)), (UInt32(2), Int32(-500))] {

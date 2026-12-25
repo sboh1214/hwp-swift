@@ -180,5 +180,38 @@ import XCTest
                 }
             }
         }
+
+        /// 매달린 공백이 아주 길어도 줄 예산만큼만 조판한다 — 빈칸과 탭이 번갈아 오면 두 글자마다 한 줄이라
+        /// 공백 끝까지 조판하면 수만 줄이 된다. 넘치는 개체의 합친 줄은 그래도 공백을 다 담는다.
+        func testJoinedLineLongHangingSpaceStaysWithinTheLineBudget() throws {
+            let suffix = String(repeating: " \t", count: 4000)
+            for (objectWidth, joins) in [(UInt32(500), false), (43000, true)] {
+                for trailing in ["", "\u{0A}뒤", "뒤"] {
+                    let attributed = try objectParagraph(
+                        objectWidth: objectWidth, suffix: suffix + trailing
+                    )
+                    let label = "폭 \(objectWidth), \(trailing.debugDescription)"
+                    for budget in [1, 7] {
+                        let chunk = try XCTUnwrap(HwpLineBreaker.nextFrameChunk(
+                            framesetter: CTFramesetterCreateWithAttributedString(attributed),
+                            typesetter: CTTypesetterCreateWithAttributedString(attributed),
+                            attributedString: attributed, startLocation: 0,
+                            fullLength: attributed.length, remainingLineBudget: budget,
+                            lineWidth: 30
+                        ), label)
+                        expect(chunk.lines.count).to(beLessThan(1100), description: label)
+                        expect(chunk.keepCount)
+                            .to(beLessThanOrEqualTo(budget), description: label)
+                        guard joins else { continue }
+                        // 표식 둘 + 개체 + 공백 (+ 줄 나눔)
+                        let joined = 3 + suffix.utf16.count + (trailing.hasPrefix("\u{0A}") ? 1 : 0)
+                        expect(chunk.nextStart).to(
+                            trailing.isEmpty ? beGreaterThanOrEqualTo(joined) : equal(joined),
+                            description: label
+                        )
+                    }
+                }
+            }
+        }
     }
 #endif
