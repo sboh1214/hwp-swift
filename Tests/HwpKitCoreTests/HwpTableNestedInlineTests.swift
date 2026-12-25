@@ -203,6 +203,14 @@ import XCTest
                 expect(top.nestedTables.count).to(equal(tables), description: "\(remaining)")
                 expect(fill.replacement?.cells.first?.nestedTables.count) == 1 - tables
             }
+            // 표 줄이 잇달으면 앞 표(16..56)가 잘리는 자리(둘째 표 줄 상단 32)를 지나 넘친다 — 그래도 자른다.
+            let double = try Self.row([lines[0], host, host], index: index)
+            let fill = try XCTUnwrap(
+                HwpTableSplitter.fillToPageEnd(rows: [double][...], remaining: 60)
+            )
+            expect(fill.segment.first?.cells.first?.paragraphs.count) == 2
+            expect(fill.segment.first?.cells.first?.nestedTables.count) == 1
+            expect(fill.replacement?.cells.first?.nestedTables.count) == 1
         }
 
         /// 줄 안 표식은 사본을 떠도 남는다 — 정렬·쪽 나누기·반복 제목이 모두 사본을 뜬다.
