@@ -49,8 +49,13 @@ import XCTest
             let frame = CGRect(
                 x: 0, y: 0, width: cell.cellFrame.width, height: CGFloat(paragraphCount) * pitch
             )
-            let paragraphs = try (0 ..< paragraphCount).map { index in
-                try XCTUnwrap(cell.offsetBy(deltaY: CGFloat(index) * pitch).paragraphs.first)
+            let line = try XCTUnwrap(cell.paragraphs.first)
+            let paragraphs = (0 ..< paragraphCount).map { index in
+                HwpLaidOutParagraph(
+                    attributedString: line.attributedString, frame: line.frame,
+                    rect: line.rect.offsetBy(dx: 0, dy: CGFloat(index) * pitch),
+                    paragraphId: UInt32(index), hyperlinkURL: nil, heightIsMeasured: true
+                )
             }
             let nested = (0 ..< paragraphCount).map { index in
                 HwpNestedTableFrame(
@@ -59,7 +64,10 @@ import XCTest
                         outerFrame: CGRect(x: 0, y: 0, width: 10, height: 2), rows: [],
                         borderColor: laidOut.borderColor, borderWidth: 0
                     ),
-                    controlInstanceId: 0
+                    controlInstanceId: 0,
+                    // 감싼 링크 조회는 서수가 있는 개체만 문단을 훑는다 (`wrapperHyperlinkIndex`).
+                    controlIndex: 0,
+                    paragraphId: UInt32(index)
                 )
             }
             return HwpTableRowFrame(rowFrame: frame, cells: [HwpTableCellFrame(

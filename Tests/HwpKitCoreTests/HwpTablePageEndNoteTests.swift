@@ -140,5 +140,148 @@ import XCTest
             expect(notes.count) == 1
             expect(notes.first).to(contain("각주 0"))
         }
+
+        /// 쪽보다 큰 각주가 **뒤 행**에 있어도 앞 행들을 조금씩 자르지 않는다 — 앞 행은 온전히 놓이고 각주는
+        /// 제 행부터 실린다.
+        func testHugeNoteInTheLastRowDoesNotShredTheTable() async throws {
+            for (mode, count) in [(UInt32(1), 6), (1, 10), (2, 6), (2, 10)] {
+                var rows = try Support.lines("행", count).map { [$0] }
+                rows[count - 1][0] = try Support.noted(rows[count - 1][0], lineCount: 16)
+                let pages = try await Support.pages(bodyParagraphs: [try Support.host(
+                    rowHeights: Array(repeating: 3000, count: count), cells: rows,
+                    pageBreakProperty: mode
+                )])
+                let label = "나눔 \(mode), \(count)행"
+                expect(pages.count).to(beLessThanOrEqualTo(6), description: label)
+                expect(pages.flatMap { Support.cellTexts(on: $0) })
+                    .to(equal((0 ..< count).map { "행 \($0)" }), description: label)
+                // 쪽 끝에서 한 번 갈리는 행 말고는 조각이 없다.
+                let fragments = pages.flatMap { Support.tables(on: $0) }.flatMap(\.table.rows)
+                expect(fragments.count).to(beLessThanOrEqualTo(count + 3), description: label)
+            }
+        }
+
+        /// 표 전체의 각주가 한 쪽을 넘어도 모두 표가 끝나는 쪽부터 실린다 — 앞 쪽들은 각주 없이 쪽 끝까지
+        /// 차고, 넘치는 각주는 뒤 쪽들로 이어진다 (한글 12.30 실측: 30줄 각주도 앞 쪽에는 없다).
+        func testNotesThatFillMoreThanAPageStartWhereTheTableEnds() async throws {
+            let count = 24
+            let rows = try Support.lines("행", count).map { [try Support.noted($0)] }
+            let pages = try await Support.pages(bodyParagraphs: [try Support.host(
+                rowHeights: Array(repeating: 3000, count: count), cells: rows
+            )])
+            pages.forEach { Self.expectNoOverlap(on: $0) }
+            let last = try XCTUnwrap(pages.lastIndex { !Support.tables(on: $0).isEmpty })
+            expect(last) == 4
+            expect(pages.firstIndex { !Support.notes(on: $0).isEmpty }) == last
+            // 한 줄도 못 놓는 자리(줄 10 + 1.41pt 미만)만 남기고 찬다.
+            for page in pages.prefix(last - 1) {
+                expect(Support.tables(on: page).first?.frame.maxY)
+                    .to(beCloseTo(Support.bodyBottom(of: page) - 2.83, within: 11.41))
+            }
+            expect(pages.flatMap { Support.notes(on: $0) }.count) == count
+            expect(pages.count) <= 9
+        }
+
+        /// 각주 자리를 비우고도 반복할 제목 행들은 묶여 있다 — 첫 제목 행만 앞 쪽에 남지 않는다.
+        func testHeaderRowsStayTogetherAboveTheirNotes() async throws {
+            for mode in [UInt32(1), 2] {
+                var rows = try Support.lines("제목", 2).map { [$0] }
+                    + Support.lines("행", 8).map { [$0] }
+                rows[0][0] = try Support.noted(rows[0][0])
+                // 앞 글 일곱 줄 뒤에 67.14pt가 남는다 — 제목 두 행(60pt)은 들어가지만 각주까지는 아니다.
+                let pages = try await Support.pages(bodyParagraphs:
+                    try Support.lines("앞", 7) + [try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 10), cells: rows,
+                        pageBreakProperty: mode, headerRowCount: 2
+                    )])
+                let headers = pages.map { page in
+                    Support.cellTexts(on: page).filter { $0.hasPrefix("제목") }.count
+                }
+                expect(headers.filter { $0 > 0 }).to(allPass(equal(2)), description: "나눔 \(mode)")
+                pages.forEach { Self.expectNoOverlap(on: $0) }
+            }
+        }
+
+        /// 표가 뒤 단에서 끝나는지 볼 때 그 단의 반복 제목까지 센다 — 못 끝날 쪽에서 각주 자리를 비우면
+        /// 앞 단이 덜 찬다.
+        func testLookaheadCountsTheRepeatedHeaderOfTheNextColumn() async throws {
+            // 첫 단 179.14pt에 제목 30 + 본문 149pt. 남은 181pt는 빈 단(195pt)에 들어가지만 제목 30pt를
+            // 되풀이하면 안 들어간다.
+            var rows = [[try HwpSynthetic.textParagraph("제목")]]
+                + (try Support.lines("행", 11).map { [$0] })
+            rows[1][0] = try Support.noted(rows[1][0])
+            let pages = try await Support.pages(columns: 2, bodyParagraphs: [try Support.host(
+                rowHeights: Array(repeating: 3000, count: 12), cells: rows, headerRowCount: 1
+            )])
+            expect(pages.map { !Support.notes(on: $0).isEmpty }).to(equal([false, true]))
+            for table in Support.tables(on: pages[0]) {
+                expect(table.frame.maxY)
+                    .to(beCloseTo(Support.bodyBottom(of: pages[0]) - 2.83, within: 0.01))
+            }
+        }
+
+        /// 앞 문단의 각주가 이 쪽에서 갈라져 새 각주를 못 싣는 쪽에서 시작한 표도, 끝나는 쪽에서는 제 각주
+        /// 자리를 비운다 — 첫 쪽에서 잰 예약 0을 "각주 없음"으로 굳히면 각주가 표 다음 쪽으로 밀린다.
+        func testNoteRoomIsKeptAfterAPageWhoseNotesWereCut() async throws {
+            typealias Notes = FootnoteContinuationSupport
+            for rowCount in 40 ... 52 {
+                let split = try Notes.host(at: 1600, notes: [[try Notes.note(
+                    lines: ["가", "나", "다", "라"], locations: [0, 1172, 0, 1172]
+                )]])
+                var host = try HwpSynthetic.lineSegParagraph(
+                    "앵커", segments: [(location: 3200, height: 1000)]
+                )
+                var rows = try Support.lines("행", rowCount).map { [$0] }
+                rows[0][0] = try Support.noted(rows[0][0], "칸 각주", lineCount: 6)
+                host.ctrlHeaderArray = try Support.host(
+                    rowHeights: Array(repeating: 3000, count: rowCount), cells: rows
+                ).ctrlHeaderArray
+                let paginator = Notes.paginate([split, host] + (try Notes.nextPageBody()))
+                var pages: [HwpPage] = []
+                while pages.count < 10, let page = try await paginator.page(at: pages.count) {
+                    pages.append(page)
+                }
+                let last = pages.lastIndex { !Support.tables(on: $0).isEmpty }
+                let noted = pages.firstIndex { page in
+                    Support.notes(on: page).contains {
+                        $0.attributedString?.string.contains("칸 각주") == true
+                    }
+                }
+                expect(noted).to(equal(last), description: "\(rowCount)행")
+            }
+        }
+
+        /// 이 단의 남은 자리에서는 각주 위에 시작하지 못해도 다음 단에서 각주와 함께 끝나면 그 단에 놓는다
+        /// — 쪽을 넘기지 않는다.
+        func testTableMovesToTheNextColumnToEndAboveItsNotes() async throws {
+            var rows = try Support.lines("행", 2).map { [$0] }
+            rows[1][0] = try Support.noted(rows[1][0], lineCount: 4)
+            let pages = try await Support.pages(columns: 2, bodyParagraphs:
+                try Support.lines("앞", 6) + [try Support.host(
+                    rowHeights: [3000, 3000], cells: rows
+                )])
+            expect(pages.count) == 1
+            let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(Support.tables(on: pages[0]).count) == 1
+            expect(table.frame.minX) > pages[0].size.width / 2
+            Self.expectNoOverlap(on: pages[0])
+        }
+
+        /// 표의 끝을 다음 쪽에 남길 때는 마지막 행까지만이다 — 여러 단이면 뒤 단도 그만큼 찬다.
+        func testOnlyTheLastRowIsHeldForTheNotes() async throws {
+            for columns in [1, 2] {
+                let count = columns == 1 ? 5 : 11
+                var rows = try Support.lines("행", count).map { [$0] }
+                rows[0][0] = try Support.noted(rows[0][0], lineCount: 16)
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [try Support.host(
+                    rowHeights: Array(repeating: 3000, count: count), cells: rows
+                )])
+                expect(Support.cellTexts(on: pages[0]).count)
+                    .to(equal(count - 1), description: "\(columns)단")
+                expect(Support.cellTexts(on: pages[1])).to(equal(["행 \(count - 1)"]))
+                expect(pages.map { !Support.notes(on: $0).isEmpty }.prefix(2)).to(equal([false, true]))
+                pages.forEach { Self.expectNoOverlap(on: $0) }
+            }
+        }
     }
 #endif

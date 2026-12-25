@@ -199,5 +199,47 @@ import XCTest
             expect(drawn.count) < rowCount
             expect(outline.map(\.title)).to(equal((0 ..< drawn.count).map { "BM\($0)" }))
         }
+
+        /// 조각 상한은 **실제로 낸 조각**으로 센다 — 상한 안에 걸친 행이 쪽보다 훨씬 커도 더 내지 않는다.
+        func testSegmentCapCountsTheFragmentsActuallyPlaced() async throws {
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [try Support.host(
+                    rowHeights: [90000], cells: [try Support.lines("줄", 50)],
+                    textWrap: .inFrontOfText
+                ), try HwpSynthetic.textParagraph("뒤")]
+            )
+            await paginator.overrideMaximumTableSegments(2)
+            var fragments = 0
+            for index in await 0 ..< paginator.totalPages() {
+                fragments += try await paginator.page(at: index).map { Support.tables(on: $0).count } ?? 0
+            }
+            expect(fragments) == 2
+        }
+
+        /// 본문에는 들어가도 먼저 온 각주의 자리에 걸리면 각주 위에서 나눈다. 나눔이 없는 표는 통째로 다음
+        /// 단으로 간다.
+        func testTableReachingTheReservedNotesIsSplitAboveThem() async throws {
+            let noted = try Support.noted(HwpSynthetic.textParagraph("참조"), lineCount: 3)
+            for (columns, mode, rowCounts) in [
+                (1, UInt32(2), [4, 1]), (2, 2, [4, 1]), (1, 1, [3, 1]), (2, 0, [4]),
+            ] {
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [
+                    noted, try Self.host(rowCount: 4, pageBreakProperty: mode),
+                ])
+                expect(pages.count).to(
+                    equal(columns == 1 ? 2 : 1), description: "단 \(columns), 나눔 \(mode)"
+                )
+                let tables = pages.flatMap { Support.tables(on: $0) }
+                expect(tables.map(\.table.rows.count))
+                    .to(equal(rowCounts), description: "단 \(columns), 나눔 \(mode)")
+                let noteTop = Support.notes(on: pages[0]).map(\.frame.minY).min() ?? 0
+                for table in Support.tables(on: pages[0]) {
+                    expect(table.frame.maxY) <= noteTop
+                }
+                if mode == 0 {
+                    expect(tables.first?.frame.minX) > pages[0].size.width / 2
+                }
+            }
+        }
     }
 #endif

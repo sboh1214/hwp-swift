@@ -22,6 +22,13 @@ extension HwpTableSplitter {
         return count
     }
 
+    /// 표를 통째로 낼 때의 블록 높이. 레이아웃 높이(`flowBlockHeight`)는 셀 간격이 있는 표에서 첫 행 앞 간격
+    /// 한 칸을 더 담는데 `segmentFrame`이 그것을 지우므로, 들어가는지는 이 값으로 본다.
+    static func emittedHeight(of frame: HwpTableFrame) -> CGFloat {
+        segmentFrame(rows: frame.rows, original: frame, repeatedHeaderRows: [])?
+            .outerFrame.height ?? frame.flowBlockHeight
+    }
+
     static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         rows.first?.rowFrame.height ?? 1
     }

@@ -220,5 +220,47 @@ import XCTest
                 ))
             }
         }
+
+        // MARK: 쪽 끝에서 가르기
+
+        /// 겹쳐 놓는 표는 **앵커 문단**과 함께 움직인다 — 오프셋 때문에 다음 문단보다 아래에 있어도 그
+        /// 문단의 표로 세지 않고, 아래 바깥 여백까지 들어가야 위에 남는다.
+        func testCutKeepsTheOverlayWithItsAnchorParagraph() throws {
+            // 문단은 0·16·32, 표는 앵커(16) + 위 여백 4 + 오프셋 20 = 40부터 20pt, 아래 여백 5까지 65.
+            var nested = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [2000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                ),
+                treatAsChar: false, verticalOffset: 2000, textWrap: .inFrontOfText,
+                margins: [300, 300, 400, 500]
+            )
+            nested.commonCtrlProperty.propertyInfo.restrictInPage = true
+            var anchor = try HwpSynthetic.textParagraph("앵커")
+            anchor.ctrlHeaderArray = [.table(nested)]
+            let table = HwpSynthetic.table(
+                cellWidth: 30000, rowHeights: [20000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("앞"), anchor]
+                        + (try TablePageBreakSupport.lines("뒤", 6))]]
+            )
+            let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows
+            let whole = try XCTUnwrap(rows[0].cells[0].nestedTables.first)
+            expect(whole.rect.minY).to(beCloseTo(40, within: 0.01))
+            // 자르는 자리, 위에 남는 문단 수 — 65 + 1.41부터 표가 위에 들어간다.
+            for (cut, kept) in [(CGFloat(35), 1), (45, 1), (62, 1), (65, 1), (67, 4)] {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: cut))
+                let top = try XCTUnwrap(fill.segment.first?.cells.first)
+                let bottom = try XCTUnwrap(fill.replacement?.cells.first)
+                expect(top.paragraphs.count).to(equal(kept), description: "\(cut)")
+                expect(top.nestedTables.count).to(equal(kept > 1 ? 1 : 0), description: "\(cut)")
+                expect(bottom.nestedTables.count).to(equal(kept > 1 ? 0 : 1), description: "\(cut)")
+                if let moved = bottom.nestedTables.first {
+                    expect(moved.rect.minY - bottom.paragraphs[0].rect.minY)
+                        .to(beCloseTo(24, within: 0.01), description: "\(cut)")
+                }
+            }
+        }
     }
 #endif

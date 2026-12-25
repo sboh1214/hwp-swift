@@ -155,6 +155,23 @@ import XCTest
             expect(again.segment[0].cells[0].paragraphs.count) == 2
         }
 
+        /// 이어지는 첫 행의 칸은 열 순서다 — 오른쪽 열의 병합 칸이 새 왼쪽 칸보다 앞서면 선택·복사 순서가
+        /// 뒤집힌다.
+        func testContinuationRowKeepsItsCellsInColumnOrder() throws {
+            var table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [3000, 3000],
+                cellParagraphs: [[Self.paragraphs(1), Self.paragraphs(4)], [Self.paragraphs(1), []]]
+            )
+            table.cellArray[1].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                columnAddress: 1, rowAddress: 0, rowSpan: 2, width: 20000, height: 6000
+            )
+            table.cellArray.remove(at: 3)
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                rows: try Self.rows(table)[...], remaining: 35
+            ))
+            expect(fill.replacement?.cells.map(\.column)).to(equal([0, 1]))
+        }
+
         // MARK: 도우미
 
         private static func paragraphs(_ count: Int) -> [CoreHwp.HwpParagraph] {

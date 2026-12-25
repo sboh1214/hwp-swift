@@ -85,11 +85,16 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     /// 중첩 표는 minY로 간다. U+FFFC run이 남지 않은 조각에서는 (문단, 서수) 조회가
     /// 실패하므로 짝이 온전한 지금 해석해 실어 보낸다. 이미 고정된 값은 덮지
     /// 않는다 — 여러 페이지에 걸친 표는 조각이 **다시** 쪼개진다.
+    ///
+    /// 조회는 셀마다 색인 하나로 한다(`wrapperHyperlinkIndex`) — 개체마다 문단을 처음부터 훑으면 문단마다
+    /// 개체가 붙은 셀이 이차가 된다. 찾을 개체가 없으면 색인도 만들지 않는다.
     public func resolvingWrapperURLs() -> HwpTableCellFrame {
+        var index: [HwpWrapperLinkKey: String]?
         func resolved(_ paragraphId: UInt32, _ controlIndex: Int) -> String? {
-            HwpDrawnTextLayout.wrapperHyperlinkURL(
-                in: paragraphs, paragraphId: paragraphId, controlIndex: controlIndex
-            )
+            guard controlIndex >= 0 else { return nil }
+            let links = index ?? HwpDrawnTextLayout.wrapperHyperlinkIndex(in: paragraphs)
+            index = links
+            return links[HwpWrapperLinkKey(paragraphId: paragraphId, controlIndex: controlIndex)]
         }
         let copy = HwpTableCellFrame(
             cellFrame: cellFrame,

@@ -52,6 +52,8 @@ extension HwpTableSplitter {
     static let droppedRowRemainder: CGFloat = 12
     /// 행 경계가 같은지 볼 때의 여유 (pt)
     private static let edgeTolerance: CGFloat = 0.5
+    /// 행 높이를 도로 더해 만든 쪽 끝이 그 행의 바닥과 어긋나는 몫 (pt)
+    private static let roundingTolerance: CGFloat = 0.01
 
     /// `remaining` 높이를 쪽 끝까지 채운 조각. 첫 행을 이 자리에서 시작할 수 없으면 nil —
     /// 호출자가 새 쪽으로 넘기고, 빈 쪽에서도 nil이면 `fillSegment`의 강제 절단으로 진행한다.
@@ -63,7 +65,9 @@ extension HwpTableSplitter {
     ) -> SegmentFill? {
         guard let first = rows.first, remaining > 0 else { return nil }
         let pageEnd = first.rowFrame.minY + remaining
-        guard let overflowing = rows.firstIndex(where: { $0.rowFrame.maxY > pageEnd }) else {
+        guard let overflowing = rows.firstIndex(where: {
+            $0.rowFrame.maxY > pageEnd + roundingTolerance
+        }) else {
             return SegmentFill(segment: Array(rows), consumed: rows.count)
         }
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
@@ -124,7 +128,7 @@ extension HwpTableSplitter {
     private static func cutPieces(
         of row: HwpTableRowFrame, at cutY: CGFloat
     ) -> [HwpTableCellPieces]? {
-        guard cutY > row.rowFrame.minY, !row.cells.isEmpty else { return nil }
+        guard cutY > row.rowFrame.minY + roundingTolerance, !row.cells.isEmpty else { return nil }
         var pieces: [HwpTableCellPieces] = []
         for cell in row.cells {
             let piece = HwpTableCellPieces(cell, cutAt: cutY)
@@ -260,7 +264,9 @@ extension HwpTableSplitter {
                     x: source.rowFrame.minX, y: minY, width: source.rowFrame.width,
                     height: source.rowFrame.maxY - lift(below: index) - minY
                 ),
-                cells: continued + kept
+                // 표 배치(`HwpTableLayout.rows`)와 같은 열 순서 — 선택·복사가 이 순서를 따른다.
+                cells: continued.isEmpty
+                    ? kept : (continued + kept).sorted { $0.column < $1.column }
             )
         }
     }

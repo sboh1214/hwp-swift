@@ -30,9 +30,16 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public private(set) var wrapperURL: String?
-    /// 칸 문단에 **겹쳐 그리는** 표(`HwpTableLayout.NestedOverlay`)의 아래 바깥 여백 (pt) — 문단 아래에
-    /// 쌓는 표면 nil이다. 겹쳐 그리는 표만 칸 개체의 페인트 평면·정렬에 든다.
-    var overlayBottomMargin: CGFloat?
+    /// 칸 문단에 **겹쳐 그리는** 표(`HwpTableLayout.NestedOverlay`)의 자리 — 문단 아래에 쌓는 표면 nil이다.
+    /// 겹쳐 그리는 표만 칸 개체의 페인트 평면·정렬에 든다.
+    var overlay: Overlay?
+
+    struct Overlay: Sendable, Hashable {
+        /// 앵커 문단 상단에서 표까지 (pt)
+        let offsetY: CGFloat
+        /// 아래 바깥 여백 (pt)
+        let bottomMargin: CGFloat
+    }
 
     public init(
         rect: CGRect,
@@ -58,12 +65,18 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
 
     /// 문단에 겹쳐 그리는 표인가 — 거짓이면 문단 아래에 쌓인 표다.
     var isOverlay: Bool {
-        overlayBottomMargin != nil
+        overlay != nil
     }
 
     /// 칸 내용으로서의 바닥 — 겹쳐 그리는 표는 아래 바깥 여백까지 칸을 차지한다 (한글 12.30 실측).
     var contentBottom: CGFloat {
-        rect.maxY + (overlayBottomMargin ?? 0)
+        rect.maxY + (overlay?.bottomMargin ?? 0)
+    }
+
+    /// 이 표가 딸린 자리 — 겹쳐 그리는 표는 앵커 문단의 상단이고(오프셋 때문에 표 자신은 뒤 문단보다
+    /// 아래에 있을 수 있다), 쌓는 표는 제 상단이다.
+    var anchorTop: CGFloat {
+        rect.minY - (overlay?.offsetY ?? 0)
     }
 
     /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)

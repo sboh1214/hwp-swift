@@ -400,7 +400,9 @@ extension HwpTableLayout {
                 controlIndex: nested.controlIndex,
                 paragraphId: nested.paragraphId
             )
-            placed.overlayBottomMargin = nested.overlay?.bottomMargin
+            placed.overlay = nested.overlay.map {
+                HwpNestedTableFrame.Overlay(offsetY: $0.offset.y, bottomMargin: $0.bottomMargin)
+            }
             return placed
         }
     }

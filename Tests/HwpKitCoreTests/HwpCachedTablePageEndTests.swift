@@ -19,6 +19,7 @@ import XCTest
             rowCount: Int,
             pageBreakProperty: UInt32 = 2,
             verticalOffset: Int32 = 0,
+            cellSpacing: CoreHwp.HWPUNIT16 = 0,
             follower: Int32 = 0
         ) async throws -> [HwpPage] {
             var host = try HwpSynthetic.lineSegParagraph(
@@ -28,6 +29,10 @@ import XCTest
                 rowCount: rowCount, pageBreakProperty: pageBreakProperty,
                 textWrap: .topAndBottom, verticalOffset: verticalOffset
             ).ctrlHeaderArray
+            if case var .table(table)? = host.ctrlHeaderArray?.first {
+                table.tableProperty.cellSpacing = cellSpacing
+                host.ctrlHeaderArray = [.table(table)]
+            }
             let tail = try (1 ... 3).map {
                 try HwpSynthetic.lineSegParagraph(
                     "꼬리 \($0)", segments: [(location: follower + 1600 * Int32($0), height: 1000)]
@@ -74,6 +79,17 @@ import XCTest
         func testTableThatFitsBelowTheLineIsNotMoved() async throws {
             let pages = try await Self.pages(rowCount: 5, follower: 20000)
             let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
+        }
+
+        /// 들어가는지는 실제로 낼 표 높이로 본다 — 셀 간격이 있는 표의 첫 행 앞 간격은 내지 않는다.
+        func testFitIgnoresTheSpacingAboveTheFirstRow() async throws {
+            // 앵커 줄 뒤에 남는 자리는 710.68pt. 23행 690pt + 행 사이 간격 22칸(20.46pt)은 들어가지만 첫 행
+            // 앞 한 칸(0.93pt)까지 세면 안 들어간다.
+            let pages = try await Self.pages(rowCount: 23, cellSpacing: 93, follower: 72000)
+            let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+            expect(table.table.rows.count) == 23
+            expect(table.frame.height).to(beCloseTo(710.46, within: 0.1))
             expect(table.frame.minY) >= Support.bodyTop(of: pages[0]) + 32
         }
 

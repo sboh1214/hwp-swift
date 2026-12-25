@@ -9,7 +9,7 @@ import Foundation
 /// - 나눔이 있는 표(표 76 bits 0-1)는 앵커 자리에서 시작해 본문 하단(그 쪽 각주 영역 상단)에서 아래
 ///   바깥 여백을 뺀 자리까지 채우고, 나머지는 다음 단·쪽 본문 상단 + 위 바깥 여백에서 같은 가로
 ///   자리로 잇는다. 세로 오프셋은 첫 조각에만 든다. 제목 줄 반복도 조각마다 든다.
-/// - 나눔이 없고 쪽 영역 안으로 제한된 표는 통째로 다음 쪽 본문 상단으로 간다 (빈 쪽보다 커도 같다 —
+/// - 나눔이 없고 쪽 영역 안으로 제한된 표는 통째로 다음 단·쪽 본문 상단으로 간다 (빈 쪽보다 커도 같다 —
 ///   거기서 넘친다).
 /// - 본문 흐름은 어느 쪽이든 표를 못 본 듯 앵커 줄에서 이어진다. 글이 먼저 끝나거나 쪽 나누기·새
 ///   구역이 오면 남은 조각을 다 낸 뒤에 간다.
@@ -33,14 +33,19 @@ struct HwpFloatingTableCarry {
     private var rows: ArraySlice<HwpTableRowFrame>
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다.
     private var unplacedHeaderRows: Int
+    /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)에서 센다.
+    private var remainingFragments: Int
+
     init(
         table: CoreHwp.HwpTable,
         frame: HwpTableFrame,
         originX: CGFloat,
         column: CGRect,
-        startPageIndex: Int
+        startPageIndex: Int,
+        fragmentLimit: Int
     ) {
         self.table = table
+        remainingFragments = fragmentLimit
         self.startPageIndex = startPageIndex
         self.originX = originX
         original = frame
@@ -57,18 +62,18 @@ struct HwpFloatingTableCarry {
         unplacedHeaderRows = repeatedRows.count
     }
 
+    /// 남은 행이 없거나 조각 상한에 걸렸다.
     var isFinished: Bool {
-        rows.isEmpty
+        rows.isEmpty || remainingFragments <= 0
     }
 
-    /// 조각 `limit`개로 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil).
+    /// 조각 상한 안에 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil).
     ///
     /// 앵커 문단의 탐색 목록은 이 문단을 놓은 직후 만들어지므로, 뒤 쪽에서 나갈 조각까지 여기서 미리
     /// 세어야 그리지 않을 행의 책갈피가 목록에 남지 않는다. 뒤 쪽의 각주·단 구성은 아직 모르니 이 쪽의
-    /// 단으로 모의하고, 실제로 낼 때는 조각을 더 세지 않는다 — 남긴 행은 모두 나간다.
-    mutating func limitRows(
-        fragments limit: Int, top: CGFloat, bottom: CGFloat, freshHeight: CGFloat
-    ) -> Int? {
+    /// 단으로 모의한 어림이다 — 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`).
+    mutating func limitRows(top: CGFloat, bottom: CGFloat, freshHeight: CGFloat) -> Int? {
+        let limit = remainingFragments
         // 조각마다 행 하나나 단 절반은 나간다 — 상한이 한참 먼 표는 모의하지 않는다.
         let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
         guard CGFloat(rows.count) + 2 * height / max(1, freshHeight) >= CGFloat(limit) else {
@@ -94,15 +99,17 @@ struct HwpFloatingTableCarry {
 
     /// `top`(위 바깥 여백 앞)부터 `bottom`(각주 영역 상단·본문 하단)까지에 놓을 다음 조각. 이 자리에
     /// 하나도 못 놓으면 nil이다. `isFreshColumn`이면 못 놓는 일이 없다 — 빈 단에도 안 들어가는 행은
-    /// 잘라서라도 싣는다 (진행 보장).
+    /// 잘라서라도 싣는다 (진행 보장). 조각 상한에 걸린 뒤로는 언제나 nil이다.
     mutating func nextFragment(
         top: CGFloat, bottom: CGFloat, column: CGRect, isFreshColumn: Bool
     ) -> AnyHwpBlock? {
-        guard let taken = takeFill(room: bottom - top, isFreshColumn: isFreshColumn),
+        guard !isFinished,
+              let taken = takeFill(room: bottom - top, isFreshColumn: isFreshColumn),
               let segment = HwpTableSplitter.segmentFrame(
                   rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header
               )
         else { return nil }
+        remainingFragments -= 1
         let property = table.commonCtrlProperty
         return AnyHwpBlock(
             frame: CGRect(
