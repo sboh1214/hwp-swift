@@ -120,5 +120,55 @@ import XCTest
                 }
             }
         }
+
+        /// 뒤 본문의 각주로 쪽이 좁아져 조각이 어림보다 적은 행에서 끊겨도, 안 그린 행의 책갈피는 목록에 없다.
+        /// 이미 낸 목록은 그 뒤로도 앞부분 그대로다.
+        func testBookmarksFollowTheRowsActuallyDrawnAfterLaterNotes() async throws {
+            for (cap, pageCap, budget) in [
+                (3, 50, 1000), (4, 50, 1000), (50, 3, 1000), (50, 50, 2), (50, 50, 1000),
+            ] {
+                let noted = try (0 ..< 24).map {
+                    try Support.noted(HwpSynthetic.textParagraph("글 \($0)"), lineCount: 5)
+                }
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: try [
+                        Self.host(table: 0, rowCount: 40), Self.host(table: 1, rowCount: 30),
+                    ] + noted + [Self.host(table: 2, rowCount: 3)]
+                )
+                await paginator.overrideMaximumTableSegments(cap)
+                await paginator.overrideMaximumPages(pageCap)
+                await paginator.overrideMaximumFloatingContinuations(budget)
+                let label = "조각 \(cap), 쪽 \(pageCap), 예산 \(budget)"
+                var partial: [[HwpOutlineItem]] = []
+                while try await paginator.page(at: partial.count) != nil {
+                    await partial.append(paginator.outline())
+                }
+                let result = try await Self.result(of: paginator)
+                expect(result.listed).to(equal(result.drawn), description: label)
+                let whole = await paginator.outline()
+                expect(whole.map(\.ordinal)).to(equal(Array(whole.indices)), description: label)
+                for items in partial {
+                    expect(items).to(equal(Array(whole.prefix(items.count))), description: label)
+                }
+            }
+        }
+
+        /// 내용이 똑같은 표 둘 가운데 뒤 표만 잘려도, 앞 표의 책갈피는 그린 행 전부다.
+        func testIdenticalTablesKeepTheirOwnRowLimits() async throws {
+            let host = try Self.host(table: 0, rowCount: 26)
+            for budget in [1, 2, 3, 4, 1000] {
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [host, host]
+                )
+                await paginator.overrideMaximumFloatingContinuations(budget)
+                var drawn: [String] = []
+                for index in await 0 ..< paginator.totalPages() {
+                    let page = try await paginator.page(at: index)
+                    drawn += page.map { Support.cellTexts(on: $0) } ?? []
+                }
+                let listed = await paginator.outline().map(\.title)
+                expect(listed.sorted()).to(equal(drawn.sorted()), description: "예산 \(budget)")
+            }
+        }
     }
 #endif

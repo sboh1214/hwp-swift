@@ -60,6 +60,26 @@ extension HwpLineBreaker {
         return (joinedLines, joinedOrigins)
     }
 
+    /// 글자를 `end`에서 끊은 청크의 줄 가운데, 뒤 개체에 매달린 공백이 잘려 `joiningControlOnlyLines`가 합치지
+    /// 못한 표식 줄의 인덱스 — 거기서 다음 청크를 시작해 온전히 합친다. 청크 첫 줄은 처음부터 다 보고 끊는다.
+    static func unjoinedObjectLineIndex(
+        in lines: [CTLine], endingAt end: Int, of attributedString: NSAttributedString
+    ) -> Int? {
+        // 합칠 줄은 표식·개체와 매달린 공백 줄뿐이라, 끊긴 자리에서 공백만의 줄을 거슬러 그 앞 두 줄만 본다.
+        let text = attributedString.string as NSString
+        var object = lines.count - 1
+        while object > 1, (0 ..< CTLineGetStringRange(lines[object]).length).allSatisfy({
+            isHangingSpace(text.character(at: CTLineGetStringRange(lines[object]).location + $0))
+        }) {
+            object -= 1
+        }
+        guard object > 1, let length = separatedObjectLength(
+            lines[object - 1], followedBy: lines[object], in: attributedString
+        ), CTLineGetStringRange(lines[object - 1]).location + length > end
+        else { return nil }
+        return object - 1
+    }
+
     private static func lineEnd(_ line: CTLine) -> Int {
         let range = CTLineGetStringRange(line)
         return range.location + range.length
@@ -87,7 +107,7 @@ extension HwpLineBreaker {
     }
 
     /// `start`부터 표식(하나 이상)·글자처럼 취급 개체 하나·매달리는 공백·줄 나눔 하나가 이어지면 그 길이.
-    private static func joinedObjectLength(
+    static func joinedObjectLength(
         from start: Int, in attributedString: NSAttributedString
     ) -> Int? {
         let text = attributedString.string as NSString

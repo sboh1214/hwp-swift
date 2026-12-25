@@ -250,7 +250,7 @@ import XCTest
             }
         }
 
-        /// 취소된 로드는 조각 수를 끝까지 세지 않고, 세다 만 자리를 표가 잘린 자리로 적지 않는다.
+        /// 취소된 로드는 조각 수를 끝까지 세지 않는다.
         func testCancelledLoadStopsCountingFragments() async throws {
             let host = try Support.host(rowCount: 60)
             guard case let .table(table)? = host.ctrlHeaderArray?.first else {
@@ -265,15 +265,15 @@ import XCTest
                 startPageIndex: 0, fragmentLimit: 3
             )
             for cancels in [false, true] {
-                let limit = await Task {
+                let count = await Task {
                     if cancels {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
-                    return carry.estimate(
+                    return carry.estimatedFragmentCount(
                         slots: [], laterPages: .init(count: 100, columnCount: 1, height: 200)
-                    ).rowLimit
+                    )
                 }.value
-                expect(limit).to(cancels ? beNil() : beGreaterThan(10))
+                expect(count) == (cancels ? 0 : 3)
             }
         }
 

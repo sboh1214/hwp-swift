@@ -213,5 +213,79 @@ import XCTest
                 }
             }
         }
+
+        /// 쪽을 꽉 채워 되풀이할 수 없는 제목 묶음도 처음 한 번은 가르지 않고 통째로 옮긴다 — 한글 12.30 실측
+        /// (2026-12-25). 바깥 여백까지는 안 들어가면 여백을 버린다.
+        func testHeaderGroupAsTallAsThePageMovesWhole() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, height, margin) in [
+                    (UInt32(2), CoreHwp.HWPUNIT(10000), CoreHwp.HWPUNIT16(0)), (1, 10000, 0),
+                    (2, 10000, 283), (1, 10000, 283), (2, 9900, 283),
+                ] {
+                    let host = try Support.host(
+                        rowHeights: [height, height, 2000],
+                        cells: try ["제목 가", "제목 나", "본문"].map {
+                            [try HwpSynthetic.textParagraph($0)]
+                        },
+                        pageBreakProperty: mode, headerRowCount: 2, textWrap: wrap
+                    ) { $0.commonCtrlProperty.marginArray = Array(repeating: margin, count: 4) }
+                    // 본문 200.8pt에서 80pt쯤 내려온 자리
+                    let pages = try await Support.pages(
+                        bodyParagraphs: try Support.lines("앞", 4) + [host]
+                    )
+                    let label = "\(wrap), 나눔 \(mode), 제목 \(height), 여백 \(margin)"
+                    let tables = pages.flatMap { Support.tables(on: $0) }
+                    expect(Support.tables(on: pages[0])).to(beEmpty(), description: label)
+                    expect(tables.first?.table.rows.map(\.rowFrame.height)).to(
+                        equal([CGFloat(height) / 100, CGFloat(height) / 100]), description: label
+                    )
+                    expect(pages.flatMap { Support.cellTexts(on: $0) })
+                        .to(equal(["제목 가", "제목 나", "본문"]), description: label)
+                }
+            }
+        }
+
+        /// 쪽 맨 위에서 시작해도 묶음은 갈리지 않는다. 자리 차지 표는 그 자리에서 여백을 버린다 — 행 하나일 때
+        /// 종전부터 그랬다. 글 앞으로 표는 한글처럼 다음 쪽에 놓는다 (12.30 실측 — 한글은 자리 차지 표도 그런다).
+        func testGroupAsTallAsThePageStaysWholeAtThePageTop() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, headers) in [(UInt32(2), 2), (1, 2), (1, 0)] {
+                    var host = try Support.host(
+                        rowHeights: [10000, 10000, 2000],
+                        cells: try ["가", "나", "다"].map { [try HwpSynthetic.textParagraph($0)] },
+                        pageBreakProperty: mode, headerRowCount: headers, textWrap: wrap
+                    ) { table in
+                        guard headers == 0 else { return }
+                        // 제목 대신 앞 두 행을 덮는 병합 칸으로 묶는다.
+                        var span = table.cellArray[0]
+                        span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                            columnAddress: 1, rowAddress: 0, rowSpan: 2, width: 10000, height: 20000
+                        )
+                        table.cellArray.insert(span, at: 1)
+                        table.tableProperty.columnCount = 2
+                    }
+                    host.paraHeader = try HwpSynthetic.pageBreakParagraph("앵커").paraHeader
+                    // 쪽 나누기 뒤라 앵커가 둘째 쪽 본문 상단에 놓인다.
+                    let pages = try await Support.pages(
+                        bodyParagraphs: try Support.lines("앞", 1) + [host]
+                    )
+                    let label = "\(wrap), 나눔 \(mode), 제목 \(headers)행"
+                    let first = wrap == .topAndBottom ? 1 : 2
+                    expect(pages.map { Support.tables(on: $0).count }).to(
+                        equal(Array(repeating: 0, count: first) + [1, 1]), description: label
+                    )
+                    guard pages.count == first + 2 else { continue }
+                    let whole = try XCTUnwrap(Support.tables(on: pages[first]).first)
+                    expect(whole.table.rows.map(\.rowFrame.height))
+                        .to(equal([100, 100]), description: label)
+                    expect(whole.frame.minY).to(
+                        beCloseTo(Support.bodyTop(of: pages[first]), within: 0.01),
+                        description: label
+                    )
+                    expect(Support.cellTexts(on: pages[first + 1]))
+                        .to(equal(["다"]), description: label)
+                }
+            }
+        }
     }
 #endif

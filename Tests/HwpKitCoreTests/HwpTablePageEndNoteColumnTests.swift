@@ -260,5 +260,22 @@ import XCTest
                 }
             }
         }
+
+        /// 여백만 버리면 제 각주와 함께 빈 뒤 단에 들어가는 행은 다음 쪽으로 넘기지 않는다.
+        func testRowThatFitsWithoutMarginsStaysInTheFreshColumn() async throws {
+            for height in stride(from: CoreHwp.HWPUNIT(15000), through: 18600, by: 300) {
+                let rows = try [
+                    [HwpSynthetic.textParagraph("첫 행")],
+                    [Support.noted(HwpSynthetic.textParagraph("큰 행"), lineCount: 1)],
+                ]
+                let pages = try await Support.pages(columns: 2, bodyParagraphs: [try Support.host(
+                    rowHeights: [15000, height], cells: rows, pageBreakProperty: 1
+                )])
+                // 각주 한 줄(10pt)을 빼면 190.8pt가 남는다.
+                expect(pages.map { Support.cellTexts(on: $0) }.first)
+                    .to(equal(["첫 행", "큰 행"]), description: "\(height)")
+                Self.expectNotesBelowTables(on: pages[0], "\(height)")
+            }
+        }
     }
 #endif

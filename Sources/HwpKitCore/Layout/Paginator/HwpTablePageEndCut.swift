@@ -117,9 +117,10 @@ extension HwpTableSplitter {
     /// 호출자가 새 쪽으로 넘기고, 빈 쪽에서도 nil이면 `fillSegment`의 강제 절단으로 진행한다.
     ///
     /// `headerRowCount`는 `rows` 앞쪽에 남은, 반복할 제목 행 수다 — 그 행들(과 그 병합 칸이 덮는
-    /// 행들)은 자르지 않는다.
+    /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 위 조각을 비운 채 가른다.
     static func fillToPageEnd(
-        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat, headerRowCount: Int = 0
+        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat, headerRowCount: Int = 0,
+        cutsBlockedSpans: Bool = false
     ) -> SegmentFill? {
         guard let first = rows.first, remaining > 0 else { return nil }
         let pageEnd = first.rowFrame.minY + remaining
@@ -135,7 +136,9 @@ extension HwpTableSplitter {
         let cutsCoveredRow = rows[boundary].cells.isEmpty && !spans.isEmpty
             && pageEnd > rows[boundary].rowFrame.minY + roundingTolerance
         var cut = cutsCoveredRow ? [] : cutPieces(of: rows[boundary], at: pageEnd)
-        while let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row {
+        while !cutsBlockedSpans,
+              let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row
+        {
             boundary = blocked
             cut = nil
             spans = openSpans(in: rows[..<boundary], at: pageEnd)
@@ -156,12 +159,15 @@ extension HwpTableSplitter {
 
     /// 빈 자리에서도 `fillToPageEnd`가 시작하지 못하는 행들을 `remaining`에서 강제로 자른 조각 (진행 보장).
     ///
-    /// 묶어서 옮길 제목 행이 안 들어가는 것뿐이면 보통 행처럼 쪽 끝에서 가른다 — `fillSegment`는 들어가는
-    /// 행을 통째로 담아, 거기서 본문 행까지 뻗은 병합 칸이 조각 밖으로 넘친다.
+    /// 묶어서 옮길 제목 행이 안 들어가는 것뿐이면 보통 행처럼 쪽 끝에서 가른다. 병합 칸이 시작하지 못해서면
+    /// 그 칸의 위 조각을 비우고 가른다 — 한글 12.30 실측 (2026-12-25): 쪽보다 높은 개체가 든 병합 칸은 쪽 끝까지
+    /// 빈 칸으로 서고 개체는 다음 단에 놓인다. `fillSegment`는 들어가는 행을 통째로 담아, 거기서 뒤 행까지
+    /// 뻗은 병합 칸이 조각 밖으로 넘치고 나머지는 어디에도 안 그려진다.
     static func forcedPageEndFill(
         rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat
     ) -> SegmentFill {
         fillToPageEnd(rows: rows, remaining: remaining)
+            ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
             ?? fillSegment(rows: rows, remaining: remaining)
     }
 

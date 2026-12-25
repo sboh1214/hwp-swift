@@ -142,5 +142,43 @@ import XCTest
                 )
             }
         }
+
+        /// 줄 예산이 표식·개체 사이나 개체에 매달린 공백에서 글자를 끊어도 표식만의 줄을 내지 않는다 — 예산이
+        /// 모자라면 그 빈 줄 때문에 개체가 사라진다.
+        func testJoinedLineSurvivesATightLineBudget() throws {
+            for (markers, prefix) in [(1, ""), (2, ""), (3, ""), (2, "ab\u{0A}")] {
+                for suffix in ["", " ", " \t \t"] {
+                    let object = try objectParagraph(
+                        objectWidth: 43000, suffix: suffix, markers: markers, alignment: .left
+                    )
+                    let attributed = NSMutableAttributedString(
+                        string: prefix, attributes: object.attributes(at: 0, effectiveRange: nil)
+                            .filter { $0.key == .init(kCTFontAttributeName as String) }
+                    )
+                    attributed.append(object)
+                    let whole = drawnLines(attributed).map(\.range)
+                    for budget in 1 ... attributed.length {
+                        let text = (prefix + suffix).debugDescription
+                        let label = "표식 \(markers), \(text), \(budget)줄"
+                        let drawn = HwpDrawnTextLayout.lines(
+                            attributedString: attributed, origin: .zero, lineWidth: 400,
+                            maxLineFrames: budget
+                        ).map(\.stringRange).map {
+                            NSRange(location: $0.location, length: $0.length)
+                        }
+                        expect(drawn).to(equal(Array(whole.prefix(budget))), description: label)
+                        let measured = HwpParagraphLayout().layout(
+                            attributedString: attributed,
+                            paraShape: CoreHwp.HwpParaShape(
+                                property1: 0, marginLeft: 0, tabDefId: 0
+                            ),
+                            columnWidth: 400, maxLineFrames: budget
+                        )
+                        expect(measured.lines.map(\.attributedRange))
+                            .to(equal(drawn), description: label)
+                    }
+                }
+            }
+        }
     }
 #endif

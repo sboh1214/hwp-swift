@@ -185,17 +185,26 @@ private extension HwpLaidOutParagraph {
         max(0, frame.totalHeight - rect.height)
     }
 
-    /// 마지막 줄 상자의 아래 (빈 문단이면 그 한 줄).
+    /// 가장 낮은 줄 상자의 아래 (빈 문단이면 그 한 줄). 줄 간격이 글자보다 좁고 글자 크기가 섞이면 마지막 줄이
+    /// 아니라 그 위 큰 글자 줄의 상자다 — 한글도 그 줄이 안 들어가면 행을 가르지 않는다 (12.30 실측).
     ///
     /// 저장본 줄 캐시로 잰 높이가 우리 줄들보다 낮으면(캐시 한 줄 ↔ CoreText 네 줄) 캐시가 정본이다 —
     /// 문단 바닥에서 캐시의 마지막 줄 상자 아래 몫(`HwpParagraphFrame.trailingGap`)을 뺀다. 우리가 잰 문단이
     /// 바닥을 넘는 것은 줄 간격이 글자보다 좁아서라 그 줄 상자가 정본이다.
     var textBottom: CGFloat {
         guard let last = frame.lines.last else { return blankLineBottom ?? rect.maxY }
+        var top = rect.minY
+        var above = -CGFloat.greatestFiniteMagnitude
         let advances = HwpTableSplitter.lineAdvances(of: self)
-        let measured = rect.minY + advances.dropLast().reduce(0, +) + last.boxHeight
-        guard !heightIsMeasured else { return measured }
-        return min(measured, rect.maxY - min(rect.height, frame.trailingGap ?? 0))
+        for (line, advance) in zip(frame.lines.dropLast(), advances) {
+            above = max(above, top + line.boxHeight)
+            top += advance
+        }
+        let measured = top + last.boxHeight
+        guard !heightIsMeasured else { return max(above, measured) }
+        let cached = min(measured, rect.maxY - min(rect.height, frame.trailingGap ?? 0))
+        // 줄들이 캐시 높이를 넘으면 앞 줄의 자리도 캐시와 다르다.
+        return drawsBelowItsRect ? cached : max(above, cached)
     }
 
     /// 줄 전진량의 합이 저장본 줄 캐시로 잰 높이보다 큰가 — 줄이 문단 상자 밖에 그려진다.

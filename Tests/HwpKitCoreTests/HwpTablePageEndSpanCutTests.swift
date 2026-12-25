@@ -172,6 +172,42 @@ import XCTest
             expect(fill.replacement?.cells.map(\.column)).to(equal([0, 1]))
         }
 
+        /// 빈 쪽에서도 시작 못 하는 병합 칸(쪽보다 높은 줄 안 개체)은 위 조각을 비운 채 가르고 개체는 다음 쪽으로 간다
+        /// — 한글 12.30 실측 (2026-12-25). 덮는 행만 소비하면 병합 칸의 나머지가 어디에도 안 그려진다.
+        func testSpanThatNeverFitsIsCutWithAnEmptyTop() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .topAndBottom] {
+                let host = try TablePageBreakSupport.host(
+                    rowHeights: [8000, 8000, 3000],
+                    cells: try TablePageBreakSupport.lines("행", 3).map { [$0] }, textWrap: wrap
+                ) { table in
+                    var span = table.cellArray[0]
+                    span.paragraphArray = [Self.objectParagraph(height: 13000)]
+                    span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                        columnAddress: 1, rowAddress: 0, rowSpan: 2, width: 10000, height: 16000
+                    )
+                    table.cellArray.insert(span, at: 1)
+                    table.tableProperty.columnCount = 2
+                }
+                // 본문 120.8pt
+                let pages = try await TablePageBreakSupport.pages(
+                    pageHeight: 22000, bodyParagraphs: [host]
+                )
+                let fragments = pages.flatMap { TablePageBreakSupport.tables(on: $0) }.map(\.table)
+                let spans = fragments.map { fragment in
+                    fragment.rows.flatMap(\.cells).filter { $0.column == 1 }
+                }
+                let label = "\(wrap)"
+                expect(fragments.count).to(beGreaterThan(1), description: label)
+                expect(spans.first?.first?.shapes.count).to(equal(0), description: label)
+                expect(spans.first?.first?.cellFrame.maxY)
+                    .to(beCloseTo(fragments[0].outerFrame.height, within: 0.01), description: label)
+                expect(spans.dropFirst().first?.first?.shapes.count).to(equal(1), description: label)
+                expect(pages.flatMap { TablePageBreakSupport.cellTexts(on: $0) }.filter {
+                    $0.hasPrefix("행")
+                }).to(equal((0 ..< 3).map { "행 \($0)" }), description: label)
+            }
+        }
+
         // MARK: 도우미
 
         private static func paragraphs(_ count: Int) -> [CoreHwp.HwpParagraph] {

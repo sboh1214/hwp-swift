@@ -16,6 +16,7 @@ import XCTest
         /// 절대 캐시 판정은 첫 줄 위치가 0보다 큰 문단이 다수일 때라 꼬리 문단 셋을 붙인다.
         private static func pages(
             anchorText: String = "",
+            anchorControls: [CoreHwp.HwpCtrlId] = [],
             rowCount: Int,
             pageBreakProperty: UInt32 = 2,
             verticalOffset: Int32 = 0,
@@ -33,6 +34,7 @@ import XCTest
                 table.tableProperty.cellSpacing = cellSpacing
                 host.ctrlHeaderArray = [.table(table)]
             }
+            host.ctrlHeaderArray = anchorControls + (host.ctrlHeaderArray ?? [])
             let tail = try (1 ... 3).map {
                 try HwpSynthetic.lineSegParagraph(
                     "꼬리 \($0)", segments: [(location: follower + 1600 * Int32($0), height: 1000)]
@@ -71,6 +73,25 @@ import XCTest
                 $0.attributedString?.string.contains("뒤 문단") == true
             })
             expect(follower.frame.minY).to(beCloseTo(rest.frame.maxY + 2.83, within: 0.02))
+        }
+
+        /// 보이는 것이 없는 컨트롤만 든 앵커도 빈 문단이다 — 한글 12.30 실측 (2026-12-25): 책갈피·찾아보기
+        /// 표시·새 번호.
+        func testInvisibleControlsLeaveTheAnchorEmpty() async throws {
+            guard case let .bookmark(mark) = HwpSynthetic.bookmarkControl(nil) else {
+                return fail("책갈피 컨트롤이 아니다")
+            }
+            for (label, control) in [
+                ("책갈피", CoreHwp.HwpCtrlId.bookmark(mark)), ("찾아보기", .indexmark(mark)),
+                ("새 번호", .newNumber(mark)),
+            ] {
+                let pages = try await Self.pages(anchorControls: [control], rowCount: 24)
+                let table = try XCTUnwrap(Support.tables(on: pages[0]).first)
+                expect(table.frame.minY).to(
+                    beCloseTo(Support.bodyTop(of: pages[0]) + 16 + 2.83, within: 0.01),
+                    description: label
+                )
+            }
         }
 
         // MARK: 대상이 아닌 것

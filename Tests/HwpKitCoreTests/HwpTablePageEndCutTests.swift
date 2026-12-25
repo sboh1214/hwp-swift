@@ -200,6 +200,32 @@ import XCTest
             }
         }
 
+        /// 줄 간격이 글자보다 좁으면 마지막 줄 상자가 가장 낮은 것이 아니다 — 큰 글자 줄의 상자까지 들어가야 그
+        /// 줄을 위에 둔다. 한글 12.30 실측 (2026-12-25): 40pt 줄 뒤에 10pt 줄이 겹친 칸은 마지막 줄이 들어가는
+        /// 자리에서도 행째 다음 단으로 간다.
+        func testTallLineAboveASmallOneMustFit() throws {
+            // 30pt 줄(16pt 간격) + 10pt 줄: 상자 바닥은 30pt와 26pt다.
+            for cached in [false, true] {
+                let table = try HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [6000], cellParagraphs: [[[
+                        HwpContainerContentExtentTests.overlappingParagraph(cached: cached),
+                    ]]]
+                )
+                let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                    table: table, availableWidth: 400,
+                    index: HwpContainerContentExtentTests.overlappingIndex()
+                ).get().rows
+                let whole = rows[0].cells[0].paragraphs[0]
+                expect(whole.frame.lines.map(\.boxHeight)).to(equal([30, 10]))
+                for (room, starts) in [(CGFloat(28), false), (30, false), (32, true)] {
+                    let fill = HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: room)
+                    let label = "캐시 \(cached), \(room)pt"
+                    expect(fill?.segment.first?.cells[0].paragraphs.first?.frame.lines.count)
+                        .to(starts ? equal(2) : beNil(), description: label)
+                }
+            }
+        }
+
         /// 빈 쪽에도 한 줄이 안 들어가는 행은 강제로 잘라 진행한다 — 쪽이 끝없이 늘지 않는다.
         func testLineTallerThanThePageStillProgresses() async throws {
             var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
