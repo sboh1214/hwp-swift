@@ -110,7 +110,7 @@ extension HwpTableLayout {
         }
 
         /// 칸이 좁거나 글꼴이 달라 우리 줄이 저장된 줄보다 많은데, 저장된 높이 `height`에는 그 자리가 없어 줄에
-        /// 놓은 표가 앞의 글이나 표를 덮거나 뒤 글줄이 문단 밖으로 나가는가.
+        /// 놓은 표가 앞뒤의 글이나 표와 겹치거나 뒤 글줄이 문단 밖으로 나가는가.
         private static func outgrowsSavedLines(
             _ tables: [PlacedNestedTable], at origins: [Int: CGPoint],
             measured: HwpParagraphMeasurer.Result, height: CGFloat
@@ -118,24 +118,28 @@ extension HwpTableLayout {
             let text = measured.attributed.string as NSString
             let ownIndexes = Set(tables.map(\.controlIndex))
             let held = Dictionary(uniqueKeysWithValues: tables.map { ($0.controlIndex, $0) })
-            // 지금까지 본 줄의 글과 개체, 표의 아래.
+            // 지금까지 본 줄의 글과 개체, 표의 아래. `boxBottom`은 표만 본다.
             var bottom = -CGFloat.greatestFiniteMagnitude
+            var boxBottom = bottom
             for line in measured.frame.lines {
                 let boxes = line.inlineAnchors.compactMap { anchor in
                     origins[anchor.controlIndex].flatMap { origin in
                         held[anchor.controlIndex].map { (top: origin.y, table: $0) }
                     }
                 }
-                // 우리 줄에서도 겹치는 좁은 줄 간격은 따지지 않는다 — 끌어올린 표만 본다.
-                if boxes.contains(where: { box in
-                    box.top < line.origin.y - 0.5 && box.top < bottom - 0.5
-                }) {
-                    return true
-                }
-                bottom = boxes.reduce(bottom) { max($0, $1.top + $1.table.boxHeight) }
                 let isVisible = line.inlineAnchors.contains {
                     $0.ascent > 0 && !ownIndexes.contains($0.controlIndex)
                 } || !isBlank(text.substring(with: line.attributedRange))
+                // 앞줄의 표가 저장된 줄 간격까지 썼는데 우리 줄 간격이 더 좁으면 이 줄의 글과 표가 걸린다. 앞줄의
+                // 글과는 끌어올린 표만 본다 — 글끼리도 겹치는 좁은 줄 간격은 따지지 않는다.
+                if isVisible && line.origin.y < boxBottom - 0.5 || boxes.contains(where: { box in
+                    box.top < boxBottom - 0.5
+                        || box.top < min(line.origin.y, bottom) - 0.5
+                }) {
+                    return true
+                }
+                boxBottom = boxes.reduce(boxBottom) { max($0, $1.top + $1.table.boxHeight) }
+                bottom = max(bottom, boxBottom)
                 if isVisible {
                     bottom = max(
                         bottom, line.origin.y + HwpContainerContentExtent.lineBoxHeight(of: line)
@@ -598,18 +602,20 @@ extension HwpTableLayout {
                 let boxOrigin = content.lineOrigins[nested.controlIndex].map {
                     CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y)
                 }
-                nestedTables.append(HwpNestedTableFrame(
+                var placed = HwpNestedTableFrame(
                     boxOrigin: boxOrigin
                         ?? CGPoint(x: innerX, y: tableTops.popFirst() ?? rect.maxY),
                     table: nested.frame,
                     controlInstanceId: nested.instanceId,
-                    // 자리를 쓰지 않는 표는 뒤 글과 겹친다. 쌓은 표는 겹치지 않아 종전대로 맨 나중에 그린다.
                     paintsBehindText: stack.overlaysFloat && nested.isBehindText,
                     zOrder: nested.zOrder,
                     sourceOrder: collected.tableSourceOrders[nested.controlIndex] ?? 0,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
-                ))
+                )
+                // 자리를 쓰지 않는 표는 뒤 내용과 겹친다. 쌓기만 하는 칸의 표는 종전대로 맨 나중에 그린다.
+                placed.sharesObjectOrder = stack.overlaysFloat
+                nestedTables.append(placed)
             }
         }
         return LaidOutCellContents(

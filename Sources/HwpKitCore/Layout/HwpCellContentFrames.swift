@@ -14,6 +14,9 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R47 #1). 이 값이 없으면 walker가 표를 무조건 마지막에 그려 글 뒤로 표가
     /// 텍스트 앞에 나온다.
     public let paintsBehindText: Bool
+    /// 셀 안에서 그림·도형과 한 차례(zOrder → 원본 순서)로 그리는가. 셀의 표는 보통 겹치지 않게 쌓여 모든
+    /// 개체 뒤에 그리지만, 자리를 쓰지 않고 다른 내용과 겹치는 표가 있는 셀에서는 표도 차례를 지킨다.
+    var sharesObjectOrder = false
     /// 같은 평면 안 정렬 키 (zOrder → 원본 ctrlHeaderArray 순서)
     public let zOrder: Int32
     public let sourceOrder: Int
@@ -53,13 +56,14 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         self.wrapperURL = wrapperURL
     }
 
-    /// rect만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
+    /// 일부만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
     /// 손으로 재구성하면 감싼 링크 열쇠와 평면·정렬 키가 기본값으로 떨어진다 (R52).
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
+    private func copy(
+        rect: CGRect? = nil, table: HwpTableFrame? = nil, wrapperURL: String?
+    ) -> HwpNestedTableFrame {
+        var copy = HwpNestedTableFrame(
+            rect: rect ?? self.rect,
+            table: table ?? self.table,
             controlInstanceId: controlInstanceId,
             paintsBehindText: paintsBehindText,
             zOrder: zOrder,
@@ -68,35 +72,23 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.sharesObjectOrder = sharesObjectOrder
+        return copy
     }
 
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
+        copy(wrapperURL: wrapperURL)
+    }
+
+    /// rect만 바꾼 사본
     public func withRect(_ rect: CGRect) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 
     /// 안쪽 레이아웃만 바꾼 사본 (반복 제목 클론 표식)
     public func withTable(_ table: HwpTableFrame) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(table: table, wrapperURL: wrapperURL)
     }
 }
 

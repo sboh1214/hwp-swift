@@ -129,6 +129,68 @@ import XCTest
             }
         }
 
+        /// 표가 저장된 줄의 넓은 줄 간격까지 썼는데 우리 줄 간격이 그보다 좁아도 뒤 글줄은 표와 겹치지 않는다.
+        func testTextAfterATableHeldByWideLineSpacingClearsIt() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                for height in [Int32(2600), 2900, 3200, 3800] {
+                    // 표와 캡션은 38pt이고 우리 줄 간격은 6pt다.
+                    let spacing = max(600, 3800 - height)
+                    var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                        .init(
+                            textIndex: 0, location: 0, height: height, width: 40000, spacing: spacing
+                        ),
+                        .init(textIndex: 9, location: height + spacing, height: 1000, width: 40000),
+                    ])
+                    host.paraText?.charArray = [
+                        CoreHwp.HwpChar(type: .extended, value: 11), CoreHwp.HwpChar(type: .char, value: 10),
+                    ] + "뒤".utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction))
+                    ))]
+                    let cell = try await cell([host])
+                    let name = "\(direction) \(height)"
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let drawn = try XCTUnwrap(cell.paragraphs.first)
+                    let last = try XCTUnwrap(HwpDrawnTextLayout.lines(
+                        attributedString: drawn.attributedString,
+                        origin: drawn.rect.origin, lineWidth: drawn.rect.width
+                    ).last).baselineOrigin.y
+                    expect(last - 8.5)
+                        .to(beGreaterThanOrEqualTo(box.maxY - 0.01), description: name)
+                    expect(last + 1.5)
+                        .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+                }
+            }
+        }
+
+        /// 저장된 줄의 넓은 줄 간격까지 쓴 표의 다음 줄에 있는 표도 앞 표와 겹치지 않는다.
+        func testTableAfterATableHeldByWideLineSpacingClearsIt() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 1800, width: 40000, spacing: 2000),
+                    .init(textIndex: 9, location: 3800, height: 3800, width: 40000),
+                ])
+                host.paraText?.charArray = [
+                    CoreHwp.HwpChar(type: .extended, value: 11), CoreHwp.HwpChar(type: .char, value: 10),
+                    CoreHwp.HwpChar(type: .extended, value: 11),
+                ]
+                host.ctrlHeaderArray = try (0 ..< 2).map { _ in
+                    try .table(HwpSynthetic.placed(
+                        Support.table(caption: Support.caption(direction))
+                    ))
+                }
+                let cell = try await cell([host])
+                let boxes = cell.nestedTables.map(\.boxRect)
+                expect(boxes.count) == 2
+                expect(boxes[1].minY).to(
+                    beGreaterThanOrEqualTo(boxes[0].maxY - 0.01), description: "\(direction)"
+                )
+                expect(boxes[1].maxY).to(
+                    beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)"
+                )
+            }
+        }
+
         /// 글 뒤에서 겹치는 표와 그림은 저장된 차례로 그린다.
         func testOverlaidTablesKeepTheOrderOfTheirControls() async throws {
             let captioned = CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(

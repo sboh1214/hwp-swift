@@ -112,32 +112,53 @@ extension HwpEditorTextLocator {
     }
 
     /// 점을 담은 가장 안쪽 셀. 중첩 표의 깊이는 조판이 제한한다 (`HwpTableLayout.maximumNestingDepth`).
+    ///
+    /// 그린 순서의 거꾸로 본다 — 모든 셀의 바탕 위에 셀마다 글 뒤 개체, 글, 글 앞 개체가 차례로 쌓인다.
     private static func cell(
         at point: CGPoint, in table: HwpTableFrame, origin: CGPoint
     ) -> Container? {
         func contains(_ rect: CGRect) -> Bool {
             rect.offsetBy(dx: origin.x, dy: origin.y).contains(point)
         }
-        for cell in table.rows.flatMap(\.cells) {
-            let isOnText = cell.paragraphs.contains { contains($0.rect) }
-            for nested in cell.nestedTables where !(isOnText && nested.paintsBehindText) {
-                let nestedOrigin = CGPoint(
-                    x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
-                )
-                if let found = Self.cell(at: point, in: nested.table, origin: nestedOrigin) {
+        func editable(_ cell: HwpTableCellFrame) -> Container {
+            .cell(cell.paragraphs.compactMap(\.path))
+        }
+        func hit(
+            _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame
+        ) -> Container? {
+            layers.reversed().lazy.compactMap { layer in
+                switch layer {
+                case let .nestedTable(nested):
+                    Self.cell(at: point, in: nested.table, origin: CGPoint(
+                        x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
+                    ))
+                case let .textbox(textbox):
+                    // 캡션은 셀 밖으로 나간 자리도 가린다. 글상자는 제 셀 안에서만 가린다.
+                    contains(textbox.rect)
+                        && (!textbox.textbox.hasBackground || contains(cell.cellFrame))
+                        ? .notEditable : nil
+                case .image, .shape:
+                    nil
+                }
+            }.first
+        }
+        let cells = table.rows.flatMap(\.cells)
+        for cell in cells.reversed() {
+            let layers = HwpBlockContentWalker.cellLayersInPaintOrder(cell)
+            if let found = hit(layers.inFrontOfText, of: cell) {
+                return found
+            }
+            guard cell.paragraphs.contains(where: { contains($0.rect) }) else {
+                if let found = hit(layers.behindText, of: cell) {
                     return found
                 }
-                if let caption = nested.caption, contains(caption.rect) {
-                    return .notEditable
-                }
+                continue
             }
-            guard contains(cell.cellFrame) else { continue }
-            let isInTextbox = cell.textboxes.contains {
-                contains($0.rect) && !(isOnText && $0.paintsBehindText)
+            if contains(cell.cellFrame) {
+                return editable(cell)
             }
-            return isInTextbox ? .notEditable : .cell(cell.paragraphs.compactMap(\.path))
         }
-        return nil
+        return cells.first { contains($0.cellFrame) }.map(editable)
     }
 
     /// 점에서 가장 가까운 단위. 먼저 가로로 가장 가까운 단을 정하고 그 단 안에서 세로로 고른다 —

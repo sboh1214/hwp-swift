@@ -59,6 +59,58 @@ import XCTest
             }
         }
 
+        /// 칸 안에서 겹치는 표는 위에 그려진 표의 칸을 누른다. 위에 그려진 캡션은 아래 표를 가린다.
+        func testCaretEntersTheTableDrawnOnTop() async throws {
+            let captioned = HwpSynthetic.placed(
+                try Support.table(text: "캡션", caption: Support.caption(.top)), treatAsChar: false
+            )
+            for (wrap, order) in [
+                (CoreHwp.HwpCommonCtrlTextWrap.behindText, Int32(9)), (.inFrontOfText, -1),
+                (.inFrontOfText, 1),
+            ] {
+                for overlayFirst in [true, false] {
+                    var overlay = HwpSynthetic.placed(
+                        try Support.table(rows: 3, text: "겹침", caption: nil),
+                        treatAsChar: false, textWrap: wrap
+                    )
+                    overlay.commonCtrlProperty.zOrder = order
+                    let outer = HwpSynthetic.placed(try Support.table(caption: nil, cell: [
+                        Support.host(
+                            overlayFirst ? overlay : captioned, overlayFirst ? captioned : overlay,
+                            suffix: ""
+                        ),
+                    ]), treatAsChar: false)
+                    let laid = try await EditorFixture.lay(
+                        sections: [Support.section([Support.host(outer)])],
+                        index: HwpIndex(from: CoreHwp.HwpFile())
+                    )
+                    let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table })
+                    guard case let .table(frame)? = block.payload else { return fail() }
+                    let nested = try XCTUnwrap(frame.rows.first?.cells.first).nestedTables
+                    let front = try XCTUnwrap(nested.first { $0.caption != nil })
+                    let name = "\(wrap) \(order) \(overlayFirst)"
+                    let caption = try XCTUnwrap(front.caption).rect
+                    func control(at rect: CGRect) -> Int? {
+                        laid.locator.caret(at: CGPoint(
+                            x: block.frame.minX + rect.minX + 150, y: block.frame.minY + rect.midY
+                        ), pageIndex: 0).flatMap { laid.locator.editPosition(for: $0.position) }?
+                            .path.steps.last?.control
+                    }
+                    // 뒤에 두거나 차례가 앞인 표는 가려지고, 차례가 뒤인 표는 덮는다.
+                    let overlayIndex = overlayFirst ? 0 : 1
+                    let covers = order == 1
+                    expect(control(at: front.rect))
+                        .to(equal(covers ? overlayIndex : 1 - overlayIndex), description: name)
+                    let inCaption = control(at: caption)
+                    if covers {
+                        expect(inCaption).to(equal(overlayIndex), description: name)
+                    } else {
+                        expect(inCaption).to(beNil(), description: name)
+                    }
+                }
+            }
+        }
+
         /// 어떤 편집이든 처음부터 매긴 번호와 같다.
         func testUpdatedCaptionNumbersMatchGeneration() throws {
             var base = try document(tables: 4, spacing: 2)

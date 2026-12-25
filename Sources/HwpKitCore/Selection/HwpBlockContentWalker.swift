@@ -279,8 +279,26 @@ public enum HwpBlockContentWalker {
     static func sortedCellObjects(_ cell: HwpTableCellFrame) -> [CellObject] {
         sortedObjects(
             images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
-            nestedTables: cell.nestedTables.filter(\.paintsBehindText)
+            nestedTables: cell.nestedTables.filter(ordersWithObjects)
         )
+    }
+
+    /// 셀의 표를 개체와 한 차례로 그리는가. 아니면 모든 개체 뒤에 그린다 (R48).
+    static func ordersWithObjects(_ nested: HwpNestedTableFrame) -> Bool {
+        nested.sharesObjectOrder || nested.paintsBehindText
+    }
+
+    /// 셀 하나의 개체와 표를 **페인트 순서**로 나눠 돌려준다. `walkListedTable`이 그리는 그 순서다.
+    static func cellLayersInPaintOrder(
+        _ cell: HwpTableCellFrame
+    ) -> (behindText: [ContentLayer], inFrontOfText: [ContentLayer]) {
+        var layers = layersInPaintOrder(
+            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+            nestedTables: cell.nestedTables.filter(ordersWithObjects)
+        )
+        layers.inFrontOfText += cell.nestedTables.filter { !ordersWithObjects($0) }
+            .flatMap(nestedTableLayers)
+        return layers
     }
 
     /// 컨테이너 개체 정렬의 단일 지점 (표 셀·각주 공용, #94) — 종류 버킷을

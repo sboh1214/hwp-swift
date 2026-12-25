@@ -35,6 +35,11 @@ struct HwpTableSegmentCaption {
         )
     }
 
+    /// 자리를 쓰지 않는 옆 캡션까지, 캡션이 있는 표인가.
+    var isPresent: Bool {
+        direction != nil
+    }
+
     var isBesideTable: Bool {
         direction == .left || direction == .right
     }

@@ -463,12 +463,12 @@ public struct HwpHitTester {
 
     /// 셀 하나의 **내용** 층(중첩 표 → 개체·문단) — 채움·칸막이는 `tableHit`의 둘째 단계
     private func cellContentHit(_ cell: HwpTableCellFrame, at point: CGPoint) -> LayerHit {
-        // 셀 안 표는 글 뒤로 그리는 것만 **평면 정렬에 넣는다** (R48). 셀 페인터
-        // (`walkListedTable`)가 나머지 표를 모든 개체 **뒤에** 그리므로, 그 순서를
-        // 그대로 따라 최상단으로 먼저 훑는다. 모든 표를 정렬에 넣는 각주(R47 #1)와
-        // 갈린다.
+        // 셀 안 표는 다른 내용과 겹칠 수 있는 것만 **평면 정렬에 넣는다** (R48,
+        // `ordersWithObjects`). 셀 페인터(`walkListedTable`)가 나머지 표를 모든 개체
+        // **뒤에** 그리므로, 그 순서를 그대로 따라 최상단으로 먼저 훑는다. 모든 표를
+        // 정렬에 넣는 각주(R47 #1)와 갈린다.
         let nestedHit = layerHit(
-            cell.nestedTables.filter { !$0.paintsBehindText }
+            cell.nestedTables.filter { !HwpBlockContentWalker.ordersWithObjects($0) }
                 .flatMap(HwpBlockContentWalker.nestedTableLayers),
             wrappedBy: cell.paragraphs, at: point
         )
@@ -476,7 +476,8 @@ public struct HwpHitTester {
             return containerHit(
                 paragraphs: cell.paragraphs,
                 images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
-                nestedTables: cell.nestedTables.filter(\.paintsBehindText), at: point
+                nestedTables: cell.nestedTables.filter(HwpBlockContentWalker.ordersWithObjects),
+                at: point
             )
         }
         return nestedHit

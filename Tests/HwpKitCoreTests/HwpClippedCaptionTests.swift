@@ -52,6 +52,37 @@ import XCTest
             }
         }
 
+        /// 남은 자리를 꼭 채우는 합친 칸이 있는 표를 나눌 때도 옆 캡션은 그 칸의 끝까지 보인다.
+        func testCaptionShowsUpToTheMergedCellsOfTheFirstFragment() async throws {
+            // 첫 줄 16pt 아래에 300pt가 남는 쪽
+            let sectionDef = HwpSynthetic.sectionDef(pageHeight: 41520)
+            for direction in [Support.Direction.left, .right] {
+                for merges in [false, true] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: [15000, 15000, 2000],
+                        cellParagraphs: try (0 ..< 3).map { row in
+                            try ["왼", "오"].map { [try HwpSynthetic.textParagraph("\($0)\(row)")] }
+                        }
+                    ), treatAsChar: false)
+                    if merges {
+                        table.cellArray[0].header.cellProperty?.rowSpan = 2
+                        table.cellArray[0].header.cellProperty?.height = 30000
+                        table.cellArray.remove(at: 2)
+                    }
+                    table.caption = Support.caption(direction, paragraphs: try lines(18))
+                    let placed = try await Support.pages(
+                        [Support.host(table)], sectionDef: sectionDef
+                    ).map(Support.placed)
+                    let name = "\(direction) \(merges)"
+                    expect(placed.map { $0.filter { $0.kind == .table }.map(\.rowCount) })
+                        .to(equal([[2], [1]]), description: name)
+                    let caption = try XCTUnwrap(placed.first?.first { $0.kind == .textbox })
+                    expect(caption.text.components(separatedBy: "/").count)
+                        .to(equal(18), description: name)
+                }
+            }
+        }
+
         /// 셀 간격이 있는 표는 그려지는 높이가 조판한 높이보다 낮다. 캡션은 그려지는 높이를 따른다.
         func testCaptionIsCutToTheDrawnTable() async throws {
             for (treatAsChar, wrap) in [

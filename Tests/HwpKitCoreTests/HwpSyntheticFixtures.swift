@@ -136,12 +136,16 @@ enum HwpSynthetic {
         let location: Int32
         let height: Int32
         let width: Int32
+        let spacing: Int32
 
-        init(textIndex: UInt32, location: Int32, height: Int32, width: Int32) {
+        init(
+            textIndex: UInt32, location: Int32, height: Int32, width: Int32, spacing: Int32 = 600
+        ) {
             self.textIndex = textIndex
             self.location = location
             self.height = height
             self.width = width
+            self.spacing = spacing
         }
     }
 
@@ -165,7 +169,7 @@ enum HwpSynthetic {
             withUnsafeBytes(of: segment.height.littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: segment.height.littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: Int32(850).littleEndian) { payload.append(contentsOf: $0) }
-            withUnsafeBytes(of: Int32(600).littleEndian) { payload.append(contentsOf: $0) }
+            withUnsafeBytes(of: segment.spacing.littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: Int32(0).littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: segment.width.littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: UInt32(393_216).littleEndian) { payload.append(contentsOf: $0) }
