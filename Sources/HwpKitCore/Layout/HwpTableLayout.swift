@@ -179,13 +179,13 @@ extension HwpTableLayout {
         let frame: HwpTableFrame
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
         /// 아래에 쌓는다.
-        var heldLineTop: CGFloat?
-        /// 저장된 줄에 있었으나 칸이 좁아 문단 아래에 쌓는 표인가 — 저장된 칸 높이에 그 자리가 없다.
-        var isReflowed = false
+        let heldLineTop: CGFloat?
         /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
-        let lineMargins: HwpObjectAnchorGeometry.OuterMargins
+        private(set) var lineMargins: HwpObjectAnchorGeometry.OuterMargins
+        /// 표에 적힌 바깥 여백.
+        let outerMargins: HwpObjectAnchorGeometry.OuterMargins
         /// 그 줄의 저장된 높이.
-        let savedLineHeight: CGFloat
+        private(set) var savedLineHeight: CGFloat
         /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
         /// (`growsContainer`와 같은 규칙).
         let growsCell: Bool
@@ -205,6 +205,12 @@ extension HwpTableLayout {
         /// 줄이 담는 높이 — 표와 캡션에 위·아래 바깥 여백을 더한 것.
         var lineBoxHeight: CGFloat {
             boxHeight + lineMargins.vertical
+        }
+
+        /// 저장된 줄 대신 우리가 조판하는 줄에 놓는다. 그 줄은 표와 캡션, 바깥 여백을 모두 담는다.
+        mutating func leaveSavedLine() {
+            lineMargins = outerMargins
+            savedLineHeight = .greatestFiniteMagnitude
         }
     }
 
@@ -446,29 +452,35 @@ extension HwpTableLayout {
             // 문단 위 간격 절반: CT는 프레임 첫 문단에 paragraphSpacingBefore를
             // 적용하지 않으므로 (셀은 문단별 개별 조판) 항상 직접 더한다.
             // 렌더 배치에서 같은 값만큼 문단 상단을 내린다 (noori 부제 실물)
-            func measure() -> HwpParagraphMeasurer.Result {
+            func measure(prefersSavedLines: Bool) -> HwpParagraphMeasurer.Result {
                 measurer.measure(
                     paragraph,
                     width: innerWidth,
                     options: .init(
-                        preferCachedHeight: true, addHalfSpacingBefore: true,
+                        preferCachedHeight: prefersSavedLines, addHalfSpacingBefore: true,
                         number: numbering?.number,
                         inlineTableLineHeights: PlacedCellContent.lineHeights(holding: nestedTables)
                     )
                 )
             }
-            var measured = measure()
-            // 줄이 갈리는 자리는 폭만 정하므로 한 번만 다시 재면 된다.
-            if PlacedCellContent.stackReflowed(&nestedTables, lines: measured.frame.lines) {
-                measured = measure()
+            func content(prefersSavedLines: Bool) -> PlacedCellContent {
+                PlacedCellContent(
+                    paragraph: paragraph,
+                    measured: measure(prefersSavedLines: prefersSavedLines),
+                    numbering: numbering,
+                    spacingBefore: halfSpacingBefore(of: paragraph, index: context.index),
+                    nestedTables: nestedTables
+                )
             }
-            contents.append(PlacedCellContent(
-                paragraph: paragraph,
-                measured: measured,
-                numbering: numbering,
-                spacingBefore: halfSpacingBefore(of: paragraph, index: context.index),
-                nestedTables: nestedTables
-            ))
+            var placed = content(prefersSavedLines: true)
+            // 줄이 갈리는 자리는 폭만 정하므로 한 번만 다시 재면 된다.
+            if placed.outgrowsSavedLines {
+                for index in nestedTables.indices {
+                    nestedTables[index].leaveSavedLine()
+                }
+                placed = content(prefersSavedLines: false)
+            }
+            contents.append(placed)
         }
         return contents
     }
@@ -510,6 +522,7 @@ extension HwpTableLayout {
                 frame: frame,
                 heldLineTop: holdingLine?.top,
                 lineMargins: margins,
+                outerMargins: HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty),
                 savedLineHeight: holdingLine?.height ?? 0,
                 growsCell: info.treatAsChar
                     || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),

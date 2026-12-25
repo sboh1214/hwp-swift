@@ -173,14 +173,13 @@ import XCTest
         /// 구분선 자리를 이미 낸 셈이라 셀 각주가 더 작아 보인다.
         func testWholeTableLeavesRoomForTheNoteOnItsOwnPage() async throws {
             let noted = try Support.noted("본문", note: [HwpSynthetic.textParagraph("앞 각주")])
-            var sectionDef = HwpSynthetic.sectionDef()
-            sectionDef.footNoteShape.dividerMarginBottom = 2000
+            let sectionDef = Self.sectionDef(dividerMarginBottom: 2000)
             // 옆 캡션이 있는 표는 나눌 수 있어도 통째로 놓는다.
             for (direction, property) in [
                 (Support.Direction.top, UInt32(0)), (.bottom, 0), (.left, 0), (.left, 2), (.right, 2),
             ] {
                 // 나눌 수 없는 표는 각주와 한 쪽에 못 들어가도 넘쳐 놓인다.
-                for slack in stride(from: CGFloat(property == 0 ? 20 : 4), through: 60, by: 1) {
+                for slack in stride(from: CGFloat(property == 0 ? 31 : 4), through: 60, by: 1) {
                     var table = HwpSynthetic.placed(try Support.table(
                         property: property, caption: Support.caption(direction),
                         cell: [Support.noted("칸", note: [HwpSynthetic.textParagraph("각주")])]
@@ -212,6 +211,49 @@ import XCTest
                 expect(last.map(\.kind)).to(equal([.table, .textbox]), description: "\(rows)")
                 expectSound(pages, cells: ["높음", "칸 \(rows - 1)"], name: "\(rows)")
             }
+        }
+
+        /// 표와 캡션이 다음 쪽에 함께 들어가는지는 그 쪽에서 각주가 쓸 자리로 정한다 — 앞 쪽 각주와의 사이
+        /// 간격은 다음 쪽에 없다.
+        func testNoteSpacingOfThePrecedingPageDoesNotSplitTheTable() async throws {
+            let noted = try Support.noted("본문", note: [HwpSynthetic.textParagraph("앞 각주")])
+            let sectionDef = Self.sectionDef(dividerMarginBottom: 500, noteSpacing: 6000)
+            // 위·아래 캡션은 18pt, 각주는 10pt, 구분선은 5pt다. 앞 쪽에는 16pt 글줄과 각주가 있다. 옆 캡션이
+            // 있는 표와 나누지 않는 표는 다음 쪽에 겨우 들어가고, 합친 칸이 모든 행에 걸친 표는 앞 쪽에도 제
+            // 각주만 빼면 들어간다.
+            for (direction, property, merges, room) in [
+                (Support.Direction.left, UInt32(2), false, CGFloat(16)), (.right, 2, false, 16),
+                (.top, 0, false, 34), (.bottom, 0, false, 34), (.top, 2, true, 67), (.bottom, 2, true, 67),
+            ] {
+                var table = try table(
+                    heights: [20, content.height - room - 20], merges: merges, notes: [0: 1]
+                )
+                table.tableProperty.property = property
+                table.caption = Support.caption(direction)
+                let placed = try await Support.pages(
+                    [noted, Support.host(table)], sectionDef: sectionDef
+                ).map(Support.placed)
+                let name = "\(direction) \(property)"
+                expect(placed.first).to(beEmpty(), description: name)
+                let drawn = placed.filter { !$0.isEmpty }
+                expect(drawn.map(\.count)).to(equal([2]), description: name)
+                expect(drawn.first?.first { $0.kind == .table }?.rowCount)
+                    .to(equal(2), description: name)
+            }
+        }
+
+        /// 각주 구분선의 아래 여백과 각주 사이 간격(HWPUNIT)을 정한 구역. 조판은 필드가 아니라 원본
+        /// 바이트를 읽는다.
+        private static func sectionDef(
+            dividerMarginBottom: Int16, noteSpacing: Int16 = 283
+        ) -> CoreHwp.HwpSectionDef {
+            var payload = Data(count: 16)
+            for value in [0, dividerMarginBottom, noteSpacing, 0, 0, 0] {
+                withUnsafeBytes(of: value.littleEndian) { payload.append(contentsOf: $0) }
+            }
+            var sectionDef = HwpSynthetic.sectionDef()
+            sectionDef.footNoteShape.rawPayload = payload
+            return sectionDef
         }
     }
 #endif

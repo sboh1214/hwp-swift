@@ -27,7 +27,10 @@ extension HwpTableLayout {
         /// 글도 줄에 놓인 개체도 없는가. 표가 없는 문단은 따지지 않고 거짓이다.
         let isBlank: Bool
         /// 줄에 놓는 표의 컨트롤 서수 → 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준).
-        private(set) var lineOrigins: [Int: CGPoint] = [:]
+        let lineOrigins: [Int: CGPoint]
+        /// 저장된 줄에 놓은 표와 우리 글줄이 저장된 높이에 함께 안 들어가는가. 그러면 저장된 줄을 버리고 우리가
+        /// 조판한 줄로 문단을 다시 잰다.
+        let outgrowsSavedLines: Bool
 
         init(
             paragraph: CoreHwp.HwpParagraph,
@@ -44,10 +47,23 @@ extension HwpTableLayout {
             self.spacingBefore = spacingBefore
             self.nestedTables = nestedTables
             isBlank = !nestedTables.isEmpty && Self.isBlank(measured)
+            guard nestedTables.contains(where: \.isHeldByLine) else {
+                lineOrigins = [:]
+                outgrowsSavedLines = false
+                return
+            }
             let height = frame.totalHeight - spacingBefore
-            lineOrigins = Self.lineOrigins(
-                of: nestedTables, lines: frame.lines, height: height, trailingGap: trailingGap
-            )
+            if cachedLineExtent == nil {
+                lineOrigins = Self.measuredOrigins(of: nestedTables, lines: frame.lines)
+                outgrowsSavedLines = false
+            } else {
+                lineOrigins = Self.savedOrigins(
+                    of: nestedTables, lines: frame.lines, height: height, trailingGap: trailingGap
+                )
+                outgrowsSavedLines = Self.outgrowsSavedLines(
+                    nestedTables, at: lineOrigins, measured: measured, height: height
+                )
+            }
             for nested in nestedTables {
                 guard let origin = lineOrigins[nested.controlIndex] else { continue }
                 trailingGap = min(
@@ -64,11 +80,15 @@ extension HwpTableLayout {
         /// 조판한 글로 본다 — 문단 번호와 글머리표는 문단의 글자에 없다.
         private static func isBlank(_ measured: HwpParagraphMeasurer.Result) -> Bool {
             !measured.frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
-                && measured.attributed.string.unicodeScalars.allSatisfy {
-                    $0 == "\u{FFFC}" || $0.properties.isWhitespace
-                        || $0.properties.isDefaultIgnorableCodePoint
-                        || $0.properties.generalCategory == .control
-                }
+                && isBlank(measured.attributed.string)
+        }
+
+        private static func isBlank(_ text: String) -> Bool {
+            text.unicodeScalars.allSatisfy {
+                $0 == "\u{FFFC}" || $0.properties.isWhitespace
+                    || $0.properties.isDefaultIgnorableCodePoint
+                    || $0.properties.generalCategory == .control
+            }
         }
 
         /// 저장된 줄로 본 다음 문단까지의 거리. 저장된 줄이 없으면 nil이다.
@@ -89,40 +109,58 @@ extension HwpTableLayout {
             })
         }
 
-        /// 저장된 줄 하나에 나란히 있던 표가 칸이 좁아 여러 줄로 갈리면, 첫 줄에 남은 표만 그 줄에 놓고
-        /// 나머지는 문단 아래에 쌓게 한다 — 저장된 줄에는 한 줄의 높이뿐이라 서로 덮는다. 바꾼 표가 있으면
-        /// 참이다.
-        static func stackReflowed(
-            _ tables: inout [PlacedNestedTable], lines: [HwpLineFrame]
+        /// 칸이 좁거나 글꼴이 달라 우리 줄이 저장된 줄보다 많은데, 저장된 높이 `height`에는 그 자리가 없어 줄에
+        /// 놓은 표가 앞의 글이나 표를 덮거나 뒤 글줄이 문단 밖으로 나가는가.
+        private static func outgrowsSavedLines(
+            _ tables: [PlacedNestedTable], at origins: [Int: CGPoint],
+            measured: HwpParagraphMeasurer.Result, height: CGFloat
         ) -> Bool {
-            guard tables.filter(\.isHeldByLine).count > 1 else { return false }
-            var lineIndexes: [Int: Int] = [:]
-            for (index, line) in lines.enumerated() {
-                for anchor in line.inlineAnchors {
-                    lineIndexes[anchor.controlIndex] = index
+            let text = measured.attributed.string as NSString
+            let ownIndexes = Set(tables.map(\.controlIndex))
+            let held = Dictionary(uniqueKeysWithValues: tables.map { ($0.controlIndex, $0) })
+            // 지금까지 본 줄의 글과 개체, 표의 아래.
+            var bottom = -CGFloat.greatestFiniteMagnitude
+            for line in measured.frame.lines {
+                let boxes = line.inlineAnchors.compactMap { anchor in
+                    origins[anchor.controlIndex].flatMap { origin in
+                        held[anchor.controlIndex].map { (top: origin.y, table: $0) }
+                    }
+                }
+                // 우리 줄에서도 겹치는 좁은 줄 간격은 따지지 않는다 — 끌어올린 표만 본다.
+                if boxes.contains(where: { box in
+                    box.top < line.origin.y - 0.5 && box.top < bottom - 0.5
+                }) {
+                    return true
+                }
+                bottom = boxes.reduce(bottom) { max($0, $1.top + $1.table.boxHeight) }
+                let isVisible = line.inlineAnchors.contains {
+                    $0.ascent > 0 && !ownIndexes.contains($0.controlIndex)
+                } || !isBlank(text.substring(with: line.attributedRange))
+                if isVisible {
+                    bottom = max(
+                        bottom, line.origin.y + HwpContainerContentExtent.lineBoxHeight(of: line)
+                    )
                 }
             }
-            var firstLines: [CGFloat: Int] = [:]
-            var changed = false
-            for index in tables.indices {
-                guard let top = tables[index].heldLineTop,
-                      let line = lineIndexes[tables[index].controlIndex]
-                else { continue }
-                if line > firstLines[top, default: line] {
-                    tables[index].heldLineTop = nil
-                    tables[index].isReflowed = true
-                    changed = true
-                }
-                firstLines[top] = min(line, firstLines[top] ?? line)
-            }
-            return changed
+            return bottom > height + 0.5
         }
 
-        /// 줄에 놓는 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준). 우리 줄이 저장된 줄보다 길어도 칸
+        /// 우리가 조판한 줄에 놓는 표와 캡션의 왼쪽 위.
+        private static func measuredOrigins(
+            of tables: [PlacedNestedTable], lines: [HwpLineFrame]
+        ) -> [Int: CGPoint] {
+            Dictionary(uniqueKeysWithValues: tables.filter(\.isHeldByLine).map { nested in
+                var origin = measuredOrigin(of: nested, lines: lines)
+                origin.y += nested.lineMargins.top
+                return (nested.controlIndex, origin)
+            })
+        }
+
+        /// 저장된 줄에 놓는 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준). 우리 줄이 저장된 줄보다 길어도 칸
         /// 밖으로 나가거나 아래 줄의 표를 덮지 않게, 마지막 줄부터 거슬러 올라가며 끌어올린다. 저장된 줄은
         /// 저마다 제 표를 담으므로(`SavedLine.holds`) 저장된 자리보다 위로는 올라가지 않는다. 마지막 줄은
         /// 저장된 자리에서부터 줄 상자에 안 들어갈 때만 줄 간격까지 쓴다. 표의 바깥 여백도 줄이 담는다.
-        private static func lineOrigins(
+        private static func savedOrigins(
             of tables: [PlacedNestedTable], lines: [HwpLineFrame], height: CGFloat, trailingGap: CGFloat
         ) -> [Int: CGPoint] {
             var origins: [Int: CGPoint] = [:]
@@ -180,15 +218,14 @@ extension HwpTableLayout {
         private(set) var entries: [Entry] = []
         /// 마지막 줄 상자나 그 아래 표의 끝.
         private(set) var bottom: CGFloat
-        /// 위·아래 캡션이 있거나 줄에서 밀려났고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가
-        /// 없으면 nil이다.
+        /// 위·아래 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
         private(set) var captionedBottom: CGFloat?
         /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가.
         let overlaysFloat: Bool
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
             func isCaptioned(_ table: PlacedNestedTable) -> Bool {
-                table.frame.captionRooms.vertical > 0 || table.isReflowed
+                table.frame.captionRooms.vertical > 0
             }
             let overlaysFloat = contents.contains { $0.stackedTables.contains(where: isCaptioned) }
             self.overlaysFloat = overlaysFloat

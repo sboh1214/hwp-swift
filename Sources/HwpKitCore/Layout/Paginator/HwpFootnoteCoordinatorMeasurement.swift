@@ -286,17 +286,29 @@ extension HwpFootnoteCoordinator {
             + (firstOnPage ? metrics.separatorOverhead : 0)
     }
 
+    /// 셀 각주가 예약할 높이. 쪽의 첫 각주에는 구분선이, 뒤 각주에는 사이 간격이 붙어 쪽마다 다르다.
+    struct TableNoteRoom {
+        /// 지금 쪽에서.
+        var here: CGFloat = 0
+        /// 각주가 없는 새 쪽에서. 앞 각주가 이어져 이 쪽에 새 각주를 못 싣는 때에는 `here`와 달리 0이
+        /// 아니다.
+        var fresh: CGFloat = 0
+    }
+
     /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
     /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
-    /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
-    mutating func anticipatedTableCellFootnoteHeight(
+    /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다. `measuresFreshPage`가 거짓이면
+    /// `fresh`를 재지 않고 0으로 둔다.
+    mutating func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
+        measuresFreshPage: Bool,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
-    ) -> CGFloat {
-        var state = PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit)
+    ) -> TableNoteRoom {
+        guard measuresFreshPage || !reservationStopsAtSplit else { return TableNoteRoom() }
+        var state = PreflightState(preview: footnoteCounter, stopped: false)
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
@@ -311,10 +323,15 @@ extension HwpFootnoteCoordinator {
                 )
             }
         }
-        return Self.preflightTotal(
-            body: body, landed: state.landed,
-            metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: pendingFootnotes.isEmpty
+        let metrics = footnoteReservationMetrics(environment: environment)
+        func total(firstOnPage: Bool) -> CGFloat {
+            Self.preflightTotal(
+                body: body, landed: state.landed, metrics: metrics, firstOnPage: firstOnPage
+            )
+        }
+        return TableNoteRoom(
+            here: reservationStopsAtSplit ? 0 : total(firstOnPage: pendingFootnotes.isEmpty),
+            fresh: measuresFreshPage ? total(firstOnPage: true) : 0
         )
     }
 

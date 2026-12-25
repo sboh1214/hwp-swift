@@ -56,6 +56,79 @@ import XCTest
             }
         }
 
+        /// 저장된 줄에서 글 뒤에 있던 표도 줄이 갈리면 앞 글줄을 덮지 않는다.
+        func testTableWrappedToItsOwnLineClearsTheTextBeforeIt() async throws {
+            for direction in [Support.Direction.top, .bottom, .left] {
+                for lineCount in 1 ... 3 {
+                    let text = String(repeating: "가", count: lineCount * 12)
+                    var host = try HwpSynthetic.columnCacheParagraph(text, segments: [
+                        .init(textIndex: 0, location: 0, height: 3800, width: 40000),
+                    ])
+                    host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction))
+                    ))]
+                    let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                        .init(textIndex: 0, location: 4400, height: 1000, width: 40000),
+                    ])
+                    let cell = try await cell([host, after])
+                    let name = "\(direction) \(lineCount)"
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let drawn = try XCTUnwrap(cell.paragraphs.first)
+                    // 10pt 글자의 줄 상자는 베이스라인 아래로 1.5pt까지다.
+                    let bottom = try XCTUnwrap(HwpDrawnTextLayout.lines(
+                        attributedString: drawn.attributedString,
+                        origin: drawn.rect.origin, lineWidth: drawn.rect.width
+                    ).dropLast().last).baselineOrigin.y + 1.5
+                    expect(box.minY).to(beGreaterThanOrEqualTo(bottom - 0.01), description: name)
+                    let last = try XCTUnwrap(cell.paragraphs.last).rect
+                    expect(last.minY)
+                        .to(beGreaterThanOrEqualTo(box.maxY - 0.01), description: name)
+                    expect(last.minY + 10)
+                        .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+                }
+            }
+        }
+
+        /// 저장된 줄에서 표 뒤에 있던 글도 줄이 갈리면 표나 다음 문단과 겹치지 않는다.
+        func testTextWrappedBelowItsTableClearsTheNextParagraph() async throws {
+            for direction in [Support.Direction.top, .bottom, .left] {
+                for lineCount in 1 ... 3 {
+                    var host = try HwpSynthetic.columnCacheParagraph(
+                        String(repeating: "가", count: lineCount * 15), segments: [
+                            .init(textIndex: 0, location: 0, height: 3800, width: 40000),
+                        ]
+                    )
+                    host.paraText?.charArray.insert(
+                        CoreHwp.HwpChar(type: .extended, value: 11), at: 0
+                    )
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction))
+                    ))]
+                    let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                        .init(textIndex: 0, location: 4400, height: 1000, width: 40000),
+                    ])
+                    let cell = try await cell([host, after])
+                    let name = "\(direction) \(lineCount)"
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let drawn = try XCTUnwrap(cell.paragraphs.first)
+                    // 10pt 글자의 줄 상자는 베이스라인 위 8.5pt, 아래 1.5pt다.
+                    let baselines = HwpDrawnTextLayout.lines(
+                        attributedString: drawn.attributedString,
+                        origin: drawn.rect.origin, lineWidth: drawn.rect.width
+                    ).dropFirst().map(\.baselineOrigin.y)
+                    expect(try XCTUnwrap(baselines.first) - 8.5)
+                        .to(beGreaterThanOrEqualTo(box.maxY - 0.01), description: name)
+                    let last = try XCTUnwrap(cell.paragraphs.last).rect
+                    expect(last.minY).to(
+                        beGreaterThanOrEqualTo(try XCTUnwrap(baselines.last) + 1.49), description: name
+                    )
+                    expect(last.minY + 10)
+                        .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+                }
+            }
+        }
+
         /// 글 뒤에서 겹치는 표와 그림은 저장된 차례로 그린다.
         func testOverlaidTablesKeepTheOrderOfTheirControls() async throws {
             let captioned = CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(
