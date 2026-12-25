@@ -131,10 +131,30 @@ extension HwpEditorTextLocator {
             textbox.paintsBackground
                 ? (block.frame.contains(point) ? .notEditable : nil)
                 : caption(textbox, frame: block.frame, at: point)
-        case .footnote:
-            block.frame.contains(point) ? .notEditable : nil
+        case let .footnote(footnote):
+            block.frame.contains(point)
+                || showsCaption(of: footnote.nestedTables, origin: block.frame.origin, at: point)
+                ? .notEditable : nil
         case .shape, .image, .chart, nil:
             nil
+        }
+    }
+
+    /// 각주에 든 표의 캡션이나, 그 칸에 든 캡션이 점을 칠했는가. 캡션은 각주의 자리 밖으로 나갈 수 있다.
+    private static func showsCaption(
+        of tables: [HwpNestedTableFrame], origin: CGPoint, at point: CGPoint
+    ) -> Bool {
+        tables.contains { nested in
+            let own = nested.caption.flatMap {
+                caption($0.textbox, frame: $0.rect.offsetBy(dx: origin.x, dy: origin.y), at: point)
+            }
+            let inner = cell(at: point, in: nested.table, origin: CGPoint(
+                x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
+            ))
+            return [own, inner].contains { container in
+                guard case .caption(isPainted: true)? = container else { return false }
+                return true
+            }
         }
     }
 

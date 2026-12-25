@@ -263,6 +263,30 @@ import XCTest
             }
         }
 
+        /// 칸에 든 표의 각주도 바깥 표가 실린 쪽에 놓이므로 그 자리까지 비운다.
+        func testNoteOfATableInACellTakesItsRoom() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                for slack in [CGFloat(4), 20, 24] {
+                    let half = (content.height - slack) / 2
+                    var table = try table(heights: [half, half], merges: false, notes: [:])
+                    table.cellArray[1].paragraphArray.append(Support.host(HwpSynthetic.placed(
+                        HwpSynthetic.table(
+                            cellWidth: 5000, rowHeights: [2000],
+                            cellParagraphs: [[[
+                                try Support.noted("안", note: [HwpSynthetic.textParagraph("각주")]),
+                            ]]]
+                        ), treatAsChar: false
+                    ), suffix: ""))
+                    table.caption = Support.caption(direction)
+                    let pages = try await Support.pages([Support.host(table)])
+                    let name = "\(direction) \(slack)"
+                    expect(pages.flatMap(\.blocks).contains { $0.kind == .footnote })
+                        .to(beTrue(), description: name)
+                    expectSound(pages, cells: ["왼0", "오0", "왼1", "오1"], name: name)
+                }
+            }
+        }
+
         /// 각주 구분선의 아래 여백과 각주 사이 간격(HWPUNIT)을 정한 구역. 조판은 필드가 아니라 원본
         /// 바이트를 읽는다.
         private static func sectionDef(

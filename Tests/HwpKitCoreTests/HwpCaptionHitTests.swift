@@ -205,6 +205,40 @@ import XCTest
             expect(url) == "https://example.com/block"
         }
 
+        /// 각주 밖으로 나간 옆 캡션을 누르면 본문에 캐럿이 서지 않는다.
+        func testCaretDoesNotEnterTheBodyUnderACaptionOutsideItsNote() async throws {
+            func table(_ paragraph: CoreHwp.HwpParagraph) throws -> CoreHwp.HwpTable {
+                HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 42500, rowHeights: [4000], cellParagraphs: [[[paragraph]]]
+                ), treatAsChar: false)
+            }
+            let caption = Support.caption(.right, paragraphs: [try HwpSynthetic.textParagraph("옆글")])
+            var captioned = try table(HwpSynthetic.textParagraph("칸"))
+            captioned.caption = caption
+            for (name, note) in [
+                ("note", captioned), ("cell", try table(Support.host(captioned, suffix: ""))),
+            ] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([
+                        try Support.noted("본문", note: [Support.host(note, suffix: "")]),
+                    ])],
+                    index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let block = try XCTUnwrap(
+                    laid.document.pages[0].blocks.first { $0.kind == .footnote }, name
+                )
+                guard case let .footnote(footnote) = block.payload else { return fail(name) }
+                let outer = try XCTUnwrap(footnote.nestedTables.first, name)
+                let inner = outer.table.rows[0].cells[0].nestedTables.first?.caption
+                    .map { $0.rect.offsetBy(dx: outer.rect.minX, dy: outer.rect.minY) }
+                let rect = try XCTUnwrap(outer.caption?.rect ?? inner, name)
+                    .offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                expect(rect.minX).to(beGreaterThan(block.frame.maxX), description: name)
+                let point = CGPoint(x: rect.minX + 4, y: rect.minY + 5)
+                expect(laid.locator.caret(at: point, pageIndex: 0)).to(beNil(), description: name)
+            }
+        }
+
         /// 첫 캡션의 첫 그림 (쪽 좌표).
         private func captionImageRect(on page: HwpPage) throws -> CGRect {
             let caption = try captionRect(on: page)

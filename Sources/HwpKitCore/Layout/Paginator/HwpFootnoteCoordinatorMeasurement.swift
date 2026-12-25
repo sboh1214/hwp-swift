@@ -193,6 +193,8 @@ extension HwpFootnoteCoordinator {
         var preview: Int
         var landed = 0
         var stopped: Bool
+        /// 안쪽 표의 각주도 재는가 (`anticipatedTableCellFootnoteRoom`).
+        var walksTables = false
     }
 
     /// 흐름 분할 비최종 조각 예약의 증분 커서 (#207 PR 리뷰 2) — 후보 줄마다 서수 범위가 늘 때
@@ -297,23 +299,28 @@ extension HwpFootnoteCoordinator {
 
     /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
     /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
-    /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다. `measuresFreshPage`가 거짓이면
-    /// `fresh`를 재지 않고 0으로 둔다.
+    /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
+    ///
+    /// 캡션이 있는 표는 수집(`collectTableCellFootnotes`)과 같은 깊이까지 안쪽 표의 각주도 잰다. 캡션이 없는
+    /// 표는 종전대로 안쪽 표를 건너뛰고, `fresh`를 재지 않고 0으로 둔다.
     mutating func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
-        measuresFreshPage: Bool,
+        isCaptioned: Bool,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> TableNoteRoom {
-        guard measuresFreshPage || !reservationStopsAtSplit else { return TableNoteRoom() }
-        var state = PreflightState(preview: footnoteCounter, stopped: false)
+        guard isCaptioned || !reservationStopsAtSplit else { return TableNoteRoom() }
+        var state = PreflightState(
+            preview: footnoteCounter, stopped: false, walksTables: isCaptioned
+        )
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,
+                    depth: isCaptioned ? 1 : 0,
                     state: &state,
                     environment: environment,
                     childParagraphs: childParagraphs,
@@ -331,7 +338,7 @@ extension HwpFootnoteCoordinator {
         }
         return TableNoteRoom(
             here: reservationStopsAtSplit ? 0 : total(firstOnPage: pendingFootnotes.isEmpty),
-            fresh: measuresFreshPage ? total(firstOnPage: true) : 0
+            fresh: isCaptioned ? total(firstOnPage: true) : 0
         )
     }
 
@@ -395,7 +402,7 @@ extension HwpFootnoteCoordinator {
             }
             guard depth < 3 else { continue }
             // 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
-            if case .table = ctrl {
+            if case .table = ctrl, !state.walksTables {
                 continue
             }
             // 각주 컨트롤의 자식은 그 조각이, 나머지 컨테이너(글상자·도형·미주)의 자식은

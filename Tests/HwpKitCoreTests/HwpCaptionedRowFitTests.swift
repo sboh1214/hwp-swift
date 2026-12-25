@@ -36,6 +36,24 @@ import XCTest
             }
         }
 
+        /// 합친 칸이 없는 행도 남은 자리에 꼭 맞으면 소수점 오차가 있어도 다음 쪽으로 넘기지 않는다.
+        func testRoundingKeepsAnOrdinaryRowInTheRemainingRoom() async throws {
+            for step in 0 ..< 140 {
+                let gap = 1000 + CoreHwp.HWPUNIT16(step) * 7
+                // 쪽의 본문은 316pt, 앞 글줄은 16pt, 캡션은 10pt, 위·아래 여백은 3.33pt다.
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [31600 - 3266 - UInt32(gap)],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                ), treatAsChar: false, margins: [0, 0, 333, 333])
+                table.caption = Support.caption(.top, gap: gap)
+                let pages = try await Support.pages(
+                    [Support.host(table)], sectionDef: HwpSynthetic.sectionDef(pageHeight: 41520)
+                )
+                let kinds = pages.first.map { Support.placed(on: $0).map(\.kind) }
+                expect(kinds).to(equal([.textbox, .table]), description: "\(step)")
+            }
+        }
+
         /// 캡션을 표에서 떼어야 하는 묶음은 앞 행과 한 조각에 놓는다 — 같은 단에서 갈라 제목을 두 번 그리지
         /// 않는다.
         func testMergedCellsThatDetachTheCaptionStayWithTheHeader() async throws {

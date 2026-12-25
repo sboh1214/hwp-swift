@@ -4744,7 +4744,7 @@ private extension HwpPaginator {
             ? HwpTableSplitter.mergedGroupHeight(rows, capacity: freshColumnHeight) : nil
         let spanHeight = HwpTableSplitter.firstRowSpanningHeight(rows)
         let deferForSpan = merged.map { remaining + HwpTableSplitter.fitTolerance < $0 }
-            ?? (remaining < spanHeight && spanHeight <= freshPage)
+            ?? (remaining + fit.tolerance < spanHeight && spanHeight <= freshPage + fit.tolerance)
         guard contentHeightUsed > 0 || (fit.isCaptioned && hasFresherColumn),
               remaining + fit.tolerance < HwpTableSplitter.minimumRowHeight(rows) || deferForSpan
         else { return room }
@@ -4824,7 +4824,7 @@ private extension HwpPaginator {
         anticipatedNotesForNextSegment(
             cellsByRow: cellsByRow, remainingRows: frame.rows[...], columnHeight: nil,
             remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
-            measuresFreshPage: frame.caption != nil, numbering: cellNumbering
+            isCaptioned: frame.caption != nil, numbering: cellNumbering
         )
     }
 
@@ -5126,7 +5126,7 @@ private extension HwpPaginator {
             anticipatedNotesForNextSegment(
                 cellsByRow: cellsByRow, remainingRows: rows, columnHeight: columnHeight,
                 remaining: remaining, highestCollectedRow: highestCollectedRow,
-                measuresFreshPage: isCaptioned, numbering: numbering
+                isCaptioned: isCaptioned, numbering: numbering
             )
         }
         // 캡션이 있는 표는 세로로 합친 칸이 통째로 들어가는지 본다 — 안 들어가면 넘기거나 캡션 자리를
@@ -6073,14 +6073,14 @@ private extension HwpPaginator {
     private func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
-        measuresFreshPage: Bool,
+        isCaptioned: Bool,
         numbering: HwpNumberingScope.TableCells?
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !isInsideCaption else { return .init() }
         return footnoteCoordinator.anticipatedTableCellFootnoteRoom(
             cellsByRow: cellsByRow,
             rows: rows,
-            measuresFreshPage: measuresFreshPage,
+            isCaptioned: isCaptioned,
             environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:),
             numbering: numbering
@@ -6095,7 +6095,7 @@ private extension HwpPaginator {
         columnHeight: CGFloat?,
         remaining: CGFloat,
         highestCollectedRow: Int,
-        measuresFreshPage: Bool,
+        isCaptioned: Bool,
         numbering: HwpNumberingScope.TableCells?
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         let trial = HwpTableSplitter.fillSegment(
@@ -6107,7 +6107,7 @@ private extension HwpPaginator {
         guard startRow <= maxRow else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: cellsByRow, rows: startRow ... maxRow,
-            measuresFreshPage: measuresFreshPage, numbering: numbering
+            isCaptioned: isCaptioned, numbering: numbering
         )
     }
 
