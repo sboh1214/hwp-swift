@@ -262,6 +262,25 @@ import XCTest
             }
         }
 
+        /// 문단이 없는 캡션은 그리지 않으므로, 폭을 적지 않은 표의 줄도 캡션이 없는 표와 같다.
+        func testEmptyCaptionDoesNotChangeTheLineOfAnUnsizedTable() async throws {
+            var frames: [[CGRect]] = []
+            for caption in [nil, Support.caption(.top, paragraphs: [])] {
+                var table = try inner(height: 40)
+                table.caption = caption
+                table.commonCtrlProperty.width = 0
+                table.cellArray[0].header.cellProperty?.width = 0
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: "앞글", suffix: "뒷글")
+                host.ctrlHeaderArray = [.table(table)]
+                let blocks = try await XCTUnwrapAsync(await Support.pages([host]).first).blocks
+                frames.append(blocks.map(\.frame) + blocks.flatMap { block in
+                    HwpBlockContentWalker.plainText(of: block)
+                        .map { Self.textRects($0, in: block.frame) } ?? []
+                })
+            }
+            expect(frames[1]) == frames[0]
+        }
+
         /// 문단에 제 글자가 없는 표는 줄에 자리가 없으므로 문단 아래에 쌓는다.
         func testTableWithoutItsCharacterIsStackedBelowTheParagraph() async throws {
             var host = try HwpSynthetic.textParagraph("글자 없음")

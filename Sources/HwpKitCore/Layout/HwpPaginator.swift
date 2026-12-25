@@ -5130,7 +5130,8 @@ private extension HwpPaginator {
             )
         }
         // 캡션이 있는 표는 세로로 합친 칸이 통째로 들어가는지 본다 — 안 들어가면 넘기거나 캡션 자리를
-        // 내준다. 따로 놓은 캡션 뒤에 남은 자리도 마찬가지다.
+        // 내준다. 따로 놓은 캡션 뒤에 남은 자리도 마찬가지다. 제 각주와 한 단에 못 들어가는 합친 칸은 캡션이
+        // 없는 표처럼 행마다 나눈다 — 칸은 가르지 않으므로 아래 행만큼 조각 밖으로 나간다.
         func needed(besides freshNotes: CGFloat) -> CGFloat {
             let merged = isCaptioned ? HwpTableSplitter.mergedGroupHeight(
                 rows, capacity: freshColumnHeight - freshNotes

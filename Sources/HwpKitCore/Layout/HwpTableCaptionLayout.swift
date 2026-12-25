@@ -258,8 +258,11 @@ struct HwpTableCaptionFrame: Hashable {
 }
 
 extension HwpTableCaptionFrame {
-    /// 우리가 나눈 줄의 자리. `bottom`은 마지막 줄 상자의 아래다.
+    /// 우리가 나눈 줄의 자리. `bottom`은 마지막 줄 상자의 아래다. 저장된 높이를 따르는 문단은 우리 줄이 더
+    /// 많아도 그 높이를 넘지 않은 것으로 본다. 우리가 잰 문단에서는 큰 개체가 든 줄이 마지막 줄보다 아래로
+    /// 내려갈 수 있다(고정 줄 간격).
     static func measuredLines(of paragraph: HwpLaidOutParagraph, bottom: CGFloat) -> [Line] {
+        let limit = paragraph.heightIsMeasured ? .greatestFiniteMagnitude : bottom
         var top = paragraph.rect.minY
         var lines: [Line] = []
         for (line, advance) in zip(
@@ -267,7 +270,7 @@ extension HwpTableCaptionFrame {
         ) {
             lines.append(Line(
                 top: top,
-                bottom: min(bottom, top + HwpContainerContentExtent.lineBoxHeight(of: line)),
+                bottom: min(limit, top + HwpContainerContentExtent.lineBoxHeight(of: line)),
                 textEnd: NSMaxRange(line.attributedRange)
             ))
             top += advance
@@ -384,6 +387,11 @@ extension HwpNestedTableFrame {
 
     var readsCaptionFirst: Bool {
         table.caption?.precedesTable == true
+    }
+
+    /// 표나 캡션, 그것을 감싼 필드가 하이퍼링크를 품는가.
+    var hasHyperlink: Bool {
+        wrapperURL != nil || table.hasHyperlink || table.caption?.textbox.hasHyperlink == true
     }
 
     /// 캡션 자리까지 담은 상자.

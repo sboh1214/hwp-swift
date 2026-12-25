@@ -146,6 +146,27 @@ import XCTest
             }
         }
 
+        /// 제 각주와 한 단에 못 들어가는 합친 칸은 캡션이 없는 표처럼 행마다 나눈다.
+        func testMergedCellTallerThanTheRoomBesideItsNoteSplitsAsWithoutACaption() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                let half = content.height / 2 - 10
+                var table = try table(heights: [half, half], merges: true, notes: [0: 1])
+                func rows(_ caption: CoreHwp.HwpCaption?) async throws -> [[CGRect]] {
+                    table.caption = caption
+                    return try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+                        .compactMap { block in
+                            guard case let .table(frame) = block.payload else { return nil }
+                            return [CGRect(origin: .zero, size: block.frame.size)]
+                                + frame.rows.flatMap(\.cells).map(\.cellFrame)
+                        }
+                }
+                let plain = try await rows(nil)
+                expect(plain.count) == 2
+                let captioned = try await rows(Support.caption(direction))
+                expect(captioned).to(equal(plain), description: "\(direction)")
+            }
+        }
+
         /// 각주 때문에 캡션을 따로 놓게 되면, 캡션과 함께 놓으려고 버린 바깥 여백을 되살린다.
         func testDetachingForANoteRestoresTheMargins() async throws {
             let lines = try (0 ..< 5).map { try HwpSynthetic.textParagraph("캡션 \($0)") }

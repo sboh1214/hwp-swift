@@ -70,6 +70,6 @@ public extension HwpFootnoteBlock {
             || images.contains { $0.wrapperURL != nil }
             || shapes.contains { $0.wrapperURL != nil }
             || textboxes.contains { $0.wrapperURL != nil || $0.textbox.hasHyperlink }
-            || nestedTables.contains { $0.wrapperURL != nil || $0.table.hasHyperlink }
+            || nestedTables.contains(where: \.hasHyperlink)
     }
 }

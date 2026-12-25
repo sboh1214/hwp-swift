@@ -300,14 +300,14 @@ public extension HwpTableCellFrame {
             || images.contains { $0.wrapperURL != nil }
             || shapes.contains { $0.wrapperURL != nil }
             || textboxes.contains { $0.wrapperURL != nil || $0.textbox.hasHyperlink }
-            || nestedTables.contains { $0.wrapperURL != nil || $0.table.hasHyperlink }
+            || nestedTables.contains(where: \.hasHyperlink)
     }
 }
 
 public extension HwpTableFrame {
-    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61) — 표가 지닌 캡션도 본다
+    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61). 캡션은 표를 담은 쪽이 그리므로 보지 않는다
+    /// (`HwpNestedTableFrame.hasHyperlink`).
     var hasHyperlink: Bool {
         rows.contains { $0.cells.contains { $0.hasHyperlink } }
-            || caption?.textbox.hasHyperlink == true
     }
 }

@@ -7,7 +7,8 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 옆 캡션의 줄 가운데가 잘려도 글자처럼 놓인 개체가 제 글자를 따라가는지.
+    /// 옆 캡션의 줄 가운데가 잘려도 글자처럼 놓인 개체가 제 글자를 따라가고, 높이가 다른 줄도 저마다의 아래에서
+    /// 잘리는지.
     final class HwpClippedCaptionAlignmentTests: XCTestCase {
         private typealias Support = TableCaptionSupport
 
@@ -70,6 +71,37 @@ import XCTest
                     let shape = try XCTUnwrap(box.shapes.first)
                     expect(shape.rect.minX).to(beCloseTo(marker, within: 0.1), description: name)
                 }
+            }
+        }
+
+        /// 고정 줄 간격에서 큰 개체가 든 줄은 마지막 줄보다 아래로 내려간다. 표 밖으로 나가면 가린다.
+        func testTallLineIsCutAtItsOwnBottom() async throws {
+            var paragraph = try HwpSynthetic.textParagraph("첫줄\n\n끝줄")
+            paragraph.paraText?.charArray.insert(.init(type: .extended, value: 11), at: 3)
+            paragraph.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 500, height: 5000)),
+            ]
+            var paraShape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 3200, tabDefId: 0, lineSpacing2: 3200
+            )
+            paraShape.property3 = 1
+            // 줄은 16pt마다 있고 가운데 줄은 66pt까지 내려간다.
+            for (height, text) in [(UInt32(4500), "첫줄"), (7000, "첫줄\n\n끝줄")] {
+                var table = try Support.table(
+                    caption: Support.caption(.left, paragraphs: [paragraph], width: 20000)
+                )
+                table.cellArray[0].header.cellProperty?.height = height
+                let pages = try await Support.pages(
+                    in: [Support.section([
+                        Support.host(HwpSynthetic.placed(table, treatAsChar: false)),
+                    ])],
+                    index: HwpSynthetic.outlineIndex(paraShapes: [0: paraShape])
+                )
+                let caption = try XCTUnwrap(
+                    pages.flatMap(Support.placed).first { $0.kind == .textbox }
+                )
+                expect(caption.text.trimmingCharacters(in: .newlines))
+                    .to(equal(text), description: "\(height)")
             }
         }
     }

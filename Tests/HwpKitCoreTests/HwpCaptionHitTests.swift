@@ -150,6 +150,61 @@ import XCTest
             }
         }
 
+        /// 글 뒤로 보낸 캡션의 빈 자리와 문단의 빈 자리가 겹치면 아무 글자도 안 보이므로 캐럿이 서지 않는다.
+        func testCaretDoesNotEnterTheBlankOfAParagraphOverABlankCaption() async throws {
+            var table = try Support.table(caption: Support.caption(
+                .top, paragraphs: [HwpSynthetic.textParagraph("위")]
+            ))
+            table = HwpSynthetic.placed(table, treatAsChar: false, textWrap: .behindText)
+            let texts = try (0 ..< 4).map { _ in try HwpSynthetic.textParagraph("글") }
+            let body = [Support.host(table, suffix: "글")] + texts
+            let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[body]]
+            ), treatAsChar: false))
+            for (name, paragraphs) in [("body", body), ("cell", [cell])] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section(paragraphs)], index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let page = laid.document.pages[0]
+                let caption = try captionRect(on: page)
+                let line = try XCTUnwrap(textRects(on: page).first {
+                    caption.minY <= $0.minY + 0.01 && $0.minY + 3 < caption.maxY
+                        && $0.maxX > caption.maxX + 20
+                }, name)
+                func caret(atX x: CGFloat) -> HwpEditorCaret? {
+                    laid.locator.caret(at: CGPoint(x: x, y: line.minY + 3), pageIndex: 0)
+                }
+                expect(caret(atX: line.minX + 4)).toNot(beNil(), description: name)
+                expect(caret(atX: caption.midX)).to(beNil(), description: name)
+                expect(caret(atX: caption.maxX + 10)).toNot(beNil(), description: name)
+            }
+        }
+
+        /// 캡션은 표를 담은 쪽이 그린다. 조판한 표 하나를 그대로 블록에 담으면 캡션이 그려지지 않으므로, 캡션의
+        /// 링크가 블록의 링크를 막지 않는다.
+        func testUndrawnCaptionDoesNotHideTheLinkOfTheBlock() throws {
+            let table = try Support.table(caption: Support.caption(
+                .top, paragraphs: [Support.linked(link: "링크")]
+            ))
+            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let block = AnyHwpBlock(
+                frame: frame.outerFrame.offsetBy(dx: 10, dy: 10), kind: .table,
+                hyperlinkURL: "https://example.com/block", payload: .table(frame)
+            )
+            let page = HwpPage(
+                size: CGSize(width: 500, height: 500),
+                margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0),
+                blocks: [block], pageNumber: 1
+            )
+            expect(Support.linkRects(on: page, url: "https://example.com/block")) == [block.frame]
+            guard case let .hyperlink(url, _) = HwpHitTester().hit(
+                page: page, point: CGPoint(x: block.frame.midX, y: block.frame.midY)
+            ) else { return fail("no link") }
+            expect(url) == "https://example.com/block"
+        }
+
         /// 첫 캡션의 첫 그림 (쪽 좌표).
         private func captionImageRect(on page: HwpPage) throws -> CGRect {
             let caption = try captionRect(on: page)

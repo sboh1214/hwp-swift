@@ -101,7 +101,8 @@ extension HwpTableLayout {
     static func reservesDrawnWidth(
         of table: CoreHwp.HwpTable, sizeResolver: HwpObjectSizeResolver?
     ) -> Bool {
-        table.caption != nil && table.commonCtrlProperty.propertyInfo.treatAsChar
+        table.caption?.paragraphArray.isEmpty == false
+            && table.commonCtrlProperty.propertyInfo.treatAsChar
             && reservedWidth(of: table, sizeResolver: sizeResolver) == nil
     }
 

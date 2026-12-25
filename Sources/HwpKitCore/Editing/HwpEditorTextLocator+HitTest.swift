@@ -105,7 +105,7 @@ extension HwpEditorTextLocator {
                 isUnderText = isUnderText || block.frame.contains(point)
                     && HwpBlockContentWalker.plainText(of: block) != nil
             case .caption(isPainted: false)?:
-                isInCaption = isInCaption || !yieldsToText
+                isInCaption = true
             case .caption(isPainted: true)?:
                 // 캡션 위에 그려진 본문 글자는 그대로 누른다.
                 return (isUnderText || yieldsToText) && showsBodyText(at: point, page: page)
@@ -210,8 +210,11 @@ extension HwpEditorTextLocator {
             }
         }
         var isInCaption = false
-        // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리에 보이는 캡션은 못 가린다.
+        // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리의 캡션은 못 가린다.
         var textCell: HwpTableCellFrame?
+        func text(of cell: HwpTableCellFrame) -> Container {
+            !isInCaption || showsText(in: cell) ? editable(cell) : .caption(isPainted: false)
+        }
         func hit(
             _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame,
             isUnderText: Bool = false
@@ -221,7 +224,7 @@ extension HwpEditorTextLocator {
                 case nil:
                     continue
                 case .caption(isPainted: false)?:
-                    isInCaption = isInCaption || textCell == nil
+                    isInCaption = true
                 case .caption(isPainted: true)?:
                     guard let textCell, showsText(in: textCell) else {
                         return .caption(isPainted: true)
@@ -229,7 +232,7 @@ extension HwpEditorTextLocator {
                     return editable(textCell)
                 case let found?:
                     if let textCell {
-                        return editable(textCell)
+                        return text(of: textCell)
                     }
                     guard isUnderText else { return found }
                 }
@@ -254,7 +257,7 @@ extension HwpEditorTextLocator {
             }
         }
         if let textCell {
-            return editable(textCell)
+            return text(of: textCell)
         }
         return isInCaption ? .caption(isPainted: false)
             : cells.first { placed($0.cellFrame).contains(point) }.map(editable)
