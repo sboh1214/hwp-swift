@@ -127,6 +127,9 @@ extension HwpEditorTextLocator {
                 if let found = Self.cell(at: point, in: nested.table, origin: nestedOrigin) {
                     return found
                 }
+                if let caption = nested.caption, contains(caption.rect) {
+                    return .notEditable
+                }
             }
             guard contains(cell.cellFrame) else { continue }
             let isInTextbox = cell.textboxes.contains {

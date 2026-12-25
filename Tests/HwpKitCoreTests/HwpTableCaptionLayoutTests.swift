@@ -236,9 +236,9 @@ import XCTest
                 guard case let .table(frame) = block?.payload else { return fail("no table") }
                 let cell = try XCTUnwrap(frame.rows.first?.cells.first)
                 let nested = try XCTUnwrap(cell.nestedTables.first)
-                let caption = try XCTUnwrap(cell.textboxes.first)
+                let caption = try XCTUnwrap(nested.caption)
                 expect(caption.textbox.paragraphs.map(Support.text)) == ["표 2"]
-                expect(nested.table.caption).to(beNil())
+                expect(cell.textboxes).to(beEmpty())
                 expect(cell.cellFrame.maxY) >= max(nested.rect.maxY, caption.rect.maxY) - 0.01
                 switch direction {
                 case .top: expect(caption.rect.maxY + 8)
@@ -265,7 +265,7 @@ import XCTest
             let footnote = pages[0].blocks.first { $0.kind == .footnote }
             guard case let .footnote(block) = footnote?.payload else { return fail("no footnote") }
             let table = try XCTUnwrap(block.nestedTables.first)
-            let caption = try XCTUnwrap(block.textboxes.first)
+            let caption = try XCTUnwrap(table.caption)
             expect(caption.textbox.paragraphs.map(Support.text)) == ["표 1"]
             expect(caption.rect.minY).to(beCloseTo(table.rect.maxY + 8, within: 0.01))
         }

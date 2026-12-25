@@ -10,6 +10,7 @@ import Foundation
 /// - '바깥 여백 포함'이면 폭이 표 폭 + 좌우 바깥 여백이고 왼쪽 여백만큼 왼쪽에서 시작한다.
 /// - 옆 캡션은 저장된 폭으로 조판해 (폭 + 간격)만큼 표 옆자리를 쓴다. 표보다 길어도 표의 자리는
 ///   높아지지 않고, 넘친 줄은 보이지 않는다. 세로 정렬은 표 높이가 기준이다.
+/// - 바탕이 없다. 칸의 색이나 뒤에 놓인 것이 글 사이로 비친다.
 struct HwpTableCaptionFrame: Hashable {
     let direction: CoreHwp.HwpCaptionDirection
     /// 캡션 글. 영역은 글 폭과 글 높이다.
@@ -19,10 +20,16 @@ struct HwpTableCaptionFrame: Hashable {
     /// 표 왼쪽에서 캡션 왼쪽까지.
     let originX: CGFloat
     let verticalAlignment: CoreHwp.HwpListHeaderVerticalAlignment
+    /// 문단마다 글이 끝나는 자리 — 마지막 줄 상자의 아래.
+    let contentBottoms: [CGFloat]
 
-    /// 쪽을 넘겨 나뉜 표에서 첫 조각에 붙는 캡션인가. 아래 캡션만 마지막 조각에 붙는다.
-    var isPlacedOnFirstSegment: Bool {
-        direction != .bottom
+    /// 표보다 앞에 읽는 캡션인가. 그리는 순서가 곧 선택·복사·검색·낭독 순서다.
+    var precedesTable: Bool {
+        direction == .top || direction == .left
+    }
+
+    private var isBesideTable: Bool {
+        direction == .left || direction == .right
     }
 
     /// `tableRect`에 놓인 표의 캡션 영역.
@@ -41,6 +48,146 @@ struct HwpTableCaptionFrame: Hashable {
         }
         return CGRect(origin: CGPoint(x: tableRect.minX + originX, y: y), size: size)
     }
+
+    /// 높이가 `tableHeight`인 표나 표 조각 옆에 보이는 만큼만 남긴 캡션. 위·아래 캡션은 그대로다.
+    ///
+    /// 줄은 상자가 표 안에서 끝나야 남고, 첫 줄은 언제나 남는다. 개체는 가려진 첫 줄보다 위에서
+    /// 시작하면 남는다. 잘린 캡션은 정렬과 무관하게 표 위쪽에서 시작한다.
+    func fitting(tableHeight: CGFloat) -> HwpTableCaptionFrame {
+        guard isBesideTable,
+              let cut = contentBottoms.firstIndex(where: { $0 > tableHeight + 0.5 })
+        else { return self }
+        let (visible, hiddenTop) = Self.visibleLines(
+            of: textbox.paragraphs[cut], above: tableHeight, keepsFirstLine: cut == 0
+        )
+        let bottom = visible.map { min(tableHeight, $0.rect.maxY) }
+            ?? contentBottoms[..<cut].last ?? 0
+        var clipped = HwpTextboxFrame(
+            outerFrame: CGRect(
+                x: 0, y: 0, width: textbox.outerFrame.width, height: max(0, bottom)
+            ),
+            paragraphs: textbox.paragraphs[..<cut] + [visible].compactMap { $0 },
+            borderColor: textbox.borderColor,
+            borderWidth: textbox.borderWidth,
+            fillColor: textbox.fillColor,
+            images: textbox.images.filter { $0.rect.minY < hiddenTop },
+            shapes: textbox.shapes.filter { $0.rect.minY < hiddenTop }
+        )
+        clipped.hasBackground = textbox.hasBackground
+        return HwpTableCaptionFrame(
+            direction: direction,
+            textbox: clipped,
+            rooms: rooms,
+            originX: originX,
+            verticalAlignment: .top,
+            contentBottoms: contentBottoms[..<cut] + (visible == nil ? [] : [bottom])
+        )
+    }
+
+    /// 문단만 바꾼 사본 (반복 제목 클론 표식).
+    func mappingParagraphs(
+        _ transform: (HwpLaidOutParagraph) -> HwpLaidOutParagraph
+    ) -> HwpTableCaptionFrame {
+        HwpTableCaptionFrame(
+            direction: direction,
+            textbox: textbox.withParagraphs(textbox.paragraphs.map(transform)),
+            rooms: rooms,
+            originX: originX,
+            verticalAlignment: verticalAlignment,
+            contentBottoms: contentBottoms
+        )
+    }
+
+    /// 줄 상자가 `limit` 위에서 끝나는 앞쪽 줄만 남긴 문단(남는 줄이 없으면 nil)과, 가려진 첫 줄의
+    /// 위쪽.
+    private static func visibleLines(
+        of paragraph: HwpLaidOutParagraph, above limit: CGFloat, keepsFirstLine: Bool
+    ) -> (paragraph: HwpLaidOutParagraph?, hiddenTop: CGFloat) {
+        let lines = paragraph.frame.lines
+        guard lines.count > 1 else {
+            return keepsFirstLine
+                ? (paragraph, paragraph.rect.maxY) : (nil, paragraph.rect.minY)
+        }
+        let advances = HwpTableSplitter.lineAdvances(of: paragraph)
+        var count = 0
+        var top = paragraph.rect.minY
+        for (line, advance) in zip(lines, advances) {
+            let lineBottom = top + HwpContainerContentExtent.lineBoxHeight(of: line)
+            guard lineBottom <= limit + 0.5 else { break }
+            top += advance
+            count += 1
+        }
+        if count == 0 {
+            guard keepsFirstLine else { return (nil, top) }
+            top += advances[0]
+        }
+        let kept = HwpTableSplitter.slicedParagraph(paragraph, at: top + 0.01)
+        guard kept.bottom != nil else { return (kept.top, top) }
+        return (kept.top.map(markedAsClipped), top)
+    }
+
+    /// 뒷줄을 그리지 않는 문단에 표식을 단다 — 다음 쪽으로 이어지는 조각과 달리 복사가 다음 글을
+    /// 붙여 읽으면 안 된다 (`HwpAttributedStringKey.clippedParagraph`).
+    private static func markedAsClipped(_ paragraph: HwpLaidOutParagraph) -> HwpLaidOutParagraph {
+        let attributed = NSMutableAttributedString(attributedString: paragraph.attributedString)
+        attributed.addAttribute(
+            HwpAttributedStringKey.clippedParagraph, value: NSNumber(value: true),
+            range: NSRange(location: 0, length: attributed.length)
+        )
+        return HwpLaidOutParagraph(
+            attributedString: attributed,
+            frame: paragraph.frame,
+            rect: paragraph.rect,
+            paragraphId: paragraph.paragraphId,
+            hyperlinkURL: paragraph.hyperlinkURL,
+            heightIsMeasured: paragraph.heightIsMeasured,
+            path: paragraph.path
+        )
+    }
+}
+
+/// 쪽을 넘겨 나뉘는 표의 캡션 — 조각마다 비울 자리와 붙을 조각을 정한다.
+struct HwpTableSegmentCaption {
+    enum Placement {
+        /// 이 조각에 붙는다.
+        case attached
+        /// 이 조각 뒤에 따로 놓는다.
+        case detached
+        case absent
+    }
+
+    let direction: CoreHwp.HwpCaptionDirection?
+    let rooms: HwpObjectAnchorGeometry.OuterMargins
+    /// 조각에서 캡션 자리를 비우는가. 한글은 자리를 비우고 남은 높이에서 첫 행을 나눈다. 빈 단에
+    /// 캡션과 한 줄이 함께 안 들어가면 비우지 않고 캡션을 따로 놓는다 — 비우면 행이 1pt씩 잘려
+    /// 쪽이 끝없이 늘고, 표에 붙이면 행이 쪽 밖에 그려진다.
+    let reservesRoom: Bool
+    /// 표 위에 자리를 쓰는 캡션이 아직 안 놓였는가.
+    var awaitsTop: Bool
+
+    init(of frame: HwpTableFrame, columnHeight: CGFloat) {
+        direction = frame.caption?.direction
+        rooms = frame.captionRooms
+        reservesRoom = rooms.vertical + HwpTableSplitter.minimumSliceHeight(frame.rows[...])
+            <= columnHeight
+        awaitsTop = rooms.top > 0
+    }
+
+    /// 다음 조각에서 비워 둘 높이. 어느 조각이 마지막일지는 행을 채운 뒤에야 알 수 있어 아래 캡션
+    /// 자리는 조각마다 비운다.
+    var reservedRoom: CGFloat {
+        reservesRoom ? rooms.bottom + (awaitsTop ? rooms.top : 0) : 0
+    }
+
+    /// `reservedRoom`은 이 조각이 실제로 비운 높이다.
+    func placement(isFirst: Bool, isLast: Bool, reservedRoom: CGFloat) -> Placement {
+        switch direction {
+        case .top where isFirst && (rooms.top == 0 || awaitsTop): .attached
+        case .left where isFirst, .right where isFirst: .attached
+        case .bottom where isLast: rooms.bottom > 0 && reservedRoom == 0 ? .detached : .attached
+        default: .absent
+        }
+    }
 }
 
 extension HwpNestedTableFrame {
@@ -56,7 +203,7 @@ extension HwpNestedTableFrame {
                 origin: CGPoint(x: boxOrigin.x + rooms.left, y: boxOrigin.y + rooms.top),
                 size: table.outerFrame.size
             ),
-            table: table.withoutCaption,
+            table: table,
             controlInstanceId: controlInstanceId,
             paintsBehindText: paintsBehindText,
             zOrder: zOrder,
@@ -66,9 +213,10 @@ extension HwpNestedTableFrame {
         )
     }
 
-    /// 이 표 옆에 놓이는 캡션. 표와 같은 겹침 순서를 쓴다.
-    func captionTextbox(_ caption: HwpTableCaptionFrame?, sourceOrder: Int) -> HwpCellTextbox? {
-        caption.map {
+    /// 이 표에 붙은 캡션 — 표와 같은 컨테이너 좌표의 글상자다. 표를 옮기거나 나누는 쪽이 캡션을 따로
+    /// 챙기지 않도록 표에서 셈한다.
+    var caption: HwpCellTextbox? {
+        table.caption.map {
             HwpCellTextbox(
                 rect: $0.rect(beside: rect),
                 textbox: $0.textbox,
@@ -77,9 +225,23 @@ extension HwpNestedTableFrame {
                 sourceOrder: sourceOrder,
                 controlInstanceId: controlInstanceId,
                 controlIndex: controlIndex,
-                paragraphId: paragraphId
+                paragraphId: paragraphId,
+                wrapperURL: wrapperURL
             )
         }
+    }
+
+    var readsCaptionFirst: Bool {
+        table.caption?.precedesTable == true
+    }
+
+    /// 캡션 자리까지 담은 상자.
+    var boxRect: CGRect {
+        let rooms = table.captionRooms
+        return CGRect(
+            x: rect.minX - rooms.left, y: rect.minY - rooms.top,
+            width: rect.width + rooms.horizontal, height: rect.height + rooms.vertical
+        )
     }
 }
 
@@ -109,7 +271,9 @@ extension HwpTableLayout {
     static func sideCaptionRooms(
         of table: CoreHwp.HwpTable
     ) -> HwpObjectAnchorGeometry.OuterMargins {
-        guard let property = table.caption?.header.captionProperty else { return .zero }
+        // 문단이 없는 캡션은 그리지 않으므로 자리도 비우지 않는다 (`captionFrame`).
+        guard let caption = table.caption, !caption.paragraphArray.isEmpty else { return .zero }
+        let property = caption.header.captionProperty
         let width = HwpUnits.points(fromHwpUnitU: property.width)
         let room = max(0, width + HwpUnits.points(fromHwpUnit16: property.gap))
         return switch property.direction {
@@ -136,7 +300,7 @@ extension HwpTableLayout {
         let width = isBeside
             ? HwpUnits.points(fromHwpUnitU: property.width)
             : tableSize.width + (spansMargins ? margins.horizontal : 0)
-        let (textbox, isCut) = captionTextbox(
+        let (textbox, contentBottoms) = captionTextbox(
             of: table, caption: caption, width: max(1, width),
             maximumHeight: isBeside ? tableSize.height : nil,
             index: index, sizeResolver: sizeResolver, numbering: numbering
@@ -161,13 +325,12 @@ extension HwpTableLayout {
             textbox: textbox,
             rooms: rooms,
             originX: originX,
-            // 표보다 긴 캡션은 정렬과 무관하게 표 위쪽에서 시작한다.
-            verticalAlignment: isCut
-                ? .top : caption.header.propertyInfo.verticalAlignment ?? .top
-        )
+            verticalAlignment: caption.header.propertyInfo.verticalAlignment ?? .top,
+            contentBottoms: contentBottoms
+        ).fitting(tableHeight: tableSize.height)
     }
 
-    /// 캡션 글과, `maximumHeight`를 넘는 줄을 뺐는지.
+    /// 캡션 글과 문단마다 글이 끝나는 자리. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
     private func captionTextbox(
         of table: CoreHwp.HwpTable,
         caption: CoreHwp.HwpCaption,
@@ -176,7 +339,7 @@ extension HwpTableLayout {
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
-    ) -> (textbox: HwpTextboxFrame, isCut: Bool) {
+    ) -> (textbox: HwpTextboxFrame, contentBottoms: [CGFloat]) {
         let resolver = sizeResolver?.withParagraphWidth(width)
         let measurer = HwpParagraphMeasurer(
             index: index, fontResolver: fontResolver, sizeResolver: resolver,
@@ -190,8 +353,7 @@ extension HwpTableLayout {
         var paragraphs: [HwpLaidOutParagraph] = []
         var objects = HwpParagraphObjectCollector.Objects()
         var cursorY: CGFloat = 0
-        var bottom: CGFloat = 0
-        var isCut = false
+        var contentBottoms: [CGFloat] = []
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
             let scope = numbering?.paragraph(childIndex: firstChildIndex + offset)
             // 셀 문단과 같은 방식으로 잰다 — 저장된 줄 높이가 있으면 그것을 따른다.
@@ -206,7 +368,7 @@ extension HwpTableLayout {
                 x: 0, y: cursorY + spacingBefore,
                 width: width, height: measured.frame.totalHeight - spacingBefore
             )
-            let laidOut = HwpLaidOutParagraph(
+            paragraphs.append(HwpLaidOutParagraph(
                 attributedString: measured.attributed,
                 frame: measured.frame,
                 rect: rect,
@@ -214,19 +376,7 @@ extension HwpTableLayout {
                 hyperlinkURL: paragraph.hyperlinkURL,
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
-            )
-            let contentBottom = cursorY + measured.frame.totalHeight - measured.trailingGap
-            if let maximumHeight, contentBottom > maximumHeight + 0.5 {
-                isCut = true
-                if let visible = Self.lines(
-                    of: laidOut, above: maximumHeight, keepsFirstLine: paragraphs.isEmpty
-                ) {
-                    paragraphs.append(visible)
-                    bottom = min(maximumHeight, visible.rect.maxY)
-                }
-                break
-            }
-            paragraphs.append(laidOut)
+            ))
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.count, numbering: scope
@@ -234,10 +384,16 @@ extension HwpTableLayout {
             objects.images.append(contentsOf: collected.images)
             objects.shapes.append(contentsOf: collected.shapes)
             cursorY += measured.frame.totalHeight
-            bottom = contentBottom
+            let bottom = cursorY - measured.trailingGap
+            contentBottoms.append(bottom)
+            if let maximumHeight, bottom > maximumHeight + 0.5 {
+                break
+            }
         }
-        let textbox = HwpTextboxFrame(
-            outerFrame: CGRect(x: 0, y: 0, width: width, height: max(0, bottom)),
+        var textbox = HwpTextboxFrame(
+            outerFrame: CGRect(
+                x: 0, y: 0, width: width, height: max(0, contentBottoms.last ?? 0)
+            ),
             paragraphs: paragraphs,
             borderColor: nil,
             borderWidth: 0,
@@ -245,28 +401,7 @@ extension HwpTableLayout {
             images: objects.images,
             shapes: objects.shapes
         )
-        return (textbox, isCut)
-    }
-
-    /// 줄 상자가 `limit` 위에서 끝나는 앞쪽 줄만 남긴 문단. 남는 줄이 없으면 nil.
-    private static func lines(
-        of paragraph: HwpLaidOutParagraph, above limit: CGFloat, keepsFirstLine: Bool
-    ) -> HwpLaidOutParagraph? {
-        let lines = paragraph.frame.lines
-        guard lines.count > 1 else { return keepsFirstLine ? paragraph : nil }
-        let advances = HwpTableSplitter.lineAdvances(of: paragraph)
-        var count = 0
-        var top = paragraph.rect.minY
-        for (line, advance) in zip(lines, advances) {
-            let lineBottom = top + HwpContainerContentExtent.lineBoxHeight(of: line)
-            guard lineBottom <= limit + 0.5 else { break }
-            top += advance
-            count += 1
-        }
-        if count == 0 {
-            guard keepsFirstLine else { return nil }
-            top += advances[0]
-        }
-        return HwpTableSplitter.slicedParagraph(paragraph, at: top + 0.01).top
+        textbox.hasBackground = false
+        return (textbox, contentBottoms)
     }
 }

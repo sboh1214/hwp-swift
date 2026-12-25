@@ -88,6 +88,9 @@ public actor HwpPaginator {
     /// 탐색 목록이 그려지지 않은 행의 앵커를 내지 않게 하는 입력이다.
     /// id로 버킷만 좁히고 표 값으로 확정하는 근거는 `truncatedRowLimit(of:)`.
     private var truncatedTableRowLimits: [UInt32: [(table: CoreHwp.HwpTable, rowLimit: Int)]] = [:]
+    /// 이 문단에서 쪽을 넘겨 나뉜 표의 옆 캡션 — 첫 조각의 높이가 보이는 문단 수를 정한다. 문단의
+    /// 탐색 목록을 모을 때만 쓴다 (문단마다 리셋).
+    private var splitSideCaptions: [(table: CoreHwp.HwpTable, drawnParagraphCount: Int)] = []
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
     private var pendingFootnotes: HwpFootnoteLayout.PendingNotes {
         get { footnoteCoordinator.pendingFootnotes }
@@ -879,6 +882,7 @@ private extension HwpPaginator {
         // 유지된다 (PR 리뷰: 제목 문단의 표가 1쪽부터인데 목록이 글줄의 3쪽을 가리켰다).
         if !isRetryingParagraphWithPlacedTables {
             currentParagraphFirstPlacedPage = nil
+            splitSideCaptions = []
         }
         // 번호/개요 문단 머리의 진단 페이지는 문단이 시작하는 첫 페이지다 —
         // placeParagraphText가 다중 페이지 문단의 앞 조각 페이지를 먼저
@@ -3134,6 +3138,7 @@ private extension HwpPaginator {
         // 각주 텍스트가 렌더에 있는데 목록은 비어 있었다).
         switch ctrl {
         case .footnote, .endnote:
+            guard context.drawsNotes else { return [] }
             return Self.childParagraphs(of: ctrl).map {
                 HwpOutlineCollector.ChildParagraph(paragraph: $0.0, rendersText: true)
             }
@@ -3147,8 +3152,7 @@ private extension HwpPaginator {
             // 배치가 거부한 셀(선언 격자 밖·occupancy 충돌)은 그려지지 않는다.
             // 세그먼트 상한에 걸려 방출되지 않은 행도 같다 — 배치는 받아들였지만
             // 페이지에 그려진 적이 없다.
-            outlineTableParagraphs(of: table)
-                .map { HwpOutlineCollector.ChildParagraph(paragraph: $0, rendersText: true) }
+            outlineTableParagraphs(of: table, context: context)
         case let .shape(shape),
              let .line(shape),
              let .rectangle(shape),
@@ -3177,16 +3181,51 @@ private extension HwpPaginator {
         }
     }
 
-    /// 표에서 그려지는 문단 — 배치된 셀과 캡션. 행이 잘린 표는 마지막 조각이 나오지 않아 아래
-    /// 캡션도 그려지지 않는다.
-    private func outlineTableParagraphs(of table: CoreHwp.HwpTable) -> [CoreHwp.HwpParagraph] {
+    /// 표에서 그려지는 문단 — 배치된 셀과 캡션.
+    private func outlineTableParagraphs(
+        of table: CoreHwp.HwpTable, context: HwpOutlineCollector.RenderContext
+    ) -> [HwpOutlineCollector.ChildParagraph] {
         let rowLimit = truncatedRowLimit(of: table)
         let cells = tableLayout.renderedCells(of: table, rowLimit: rowLimit)
             .flatMap(\.paragraphArray)
-        guard let caption = table.caption,
-              rowLimit == nil || caption.header.captionProperty.direction != .bottom
-        else { return cells }
-        return cells + caption.paragraphArray
+            .map { HwpOutlineCollector.ChildParagraph(paragraph: $0, rendersText: true) }
+        guard let caption = table.caption else { return cells }
+        let drawnCount = drawnCaptionParagraphCount(of: caption, table: table, rowLimit: rowLimit)
+        return cells + caption.paragraphArray.enumerated().map { index, paragraph in
+            HwpOutlineCollector.ChildParagraph(
+                paragraph: paragraph, rendersText: index < drawnCount,
+                context: context.tableCaption
+            )
+        }
+    }
+
+    /// 캡션에서 글이 그려지는 앞쪽 문단의 수. 행이 잘린 표는 마지막 조각이 나오지 않아 아래 캡션이
+    /// 없고, 옆 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
+    private func drawnCaptionParagraphCount(
+        of caption: CoreHwp.HwpCaption, table: CoreHwp.HwpTable, rowLimit: Int?
+    ) -> Int {
+        let count = caption.paragraphArray.count
+        switch caption.header.captionProperty.direction {
+        case .top:
+            return count
+        case .bottom:
+            return rowLimit == nil ? count : 0
+        case .left, .right:
+            // 첫 문단은 언제나 보인다. 나머지에 앵커가 없으면 다시 조판해 볼 것도 없다.
+            guard caption.paragraphArray.dropFirst().contains(where: { paragraph in
+                (paragraph.ctrlHeaderArray ?? []).contains {
+                    if case .bookmark = $0 { true } else { false }
+                }
+            }) else { return count }
+            if let split = splitSideCaptions.first(where: { $0.table == table }) {
+                return split.drawnParagraphCount
+            }
+            guard case let .success(frame) = tableLayout.layout(
+                table: table, availableWidth: currentColumnFrame.width, index: index,
+                sizeResolver: objectSizeResolver
+            ) else { return count }
+            return frame.caption?.textbox.paragraphs.count ?? count
+        }
     }
 
     /// 이 컨트롤의 **전 컴포넌트가** 그려지는가.
@@ -4093,22 +4132,31 @@ private extension HwpPaginator {
             zOrder: zOrder
         )
         let captionBlock = caption.map {
-            AnyHwpBlock(
-                frame: $0.rect(beside: tableRect),
-                kind: .textbox,
-                payload: .textbox($0.textbox),
-                source: HwpBlockSource(controlInstanceId: instanceId),
-                paintPlane: paintPlane,
-                zOrder: zOrder
+            captionBlock(
+                $0, beside: tableRect, instanceId: instanceId,
+                paintPlane: paintPlane, zOrder: zOrder
             )
         }
-        switch caption?.direction {
-        case .top, .left:
-            currentBlocks.append(contentsOf: [captionBlock, table].compactMap { $0 })
-        case .bottom, .right, nil:
-            currentBlocks.append(contentsOf: [table, captionBlock].compactMap { $0 })
-        }
+        let blocks = caption?.precedesTable == true ? [captionBlock, table] : [table, captionBlock]
+        currentBlocks.append(contentsOf: blocks.compactMap { $0 })
         bandHasNonTextContent = true
+    }
+
+    private func captionBlock(
+        _ caption: HwpTableCaptionFrame,
+        beside tableRect: CGRect,
+        instanceId: UInt32,
+        paintPlane: HwpBlockPaintPlane = .normal,
+        zOrder: Int32 = 0
+    ) -> AnyHwpBlock {
+        AnyHwpBlock(
+            frame: caption.rect(beside: tableRect),
+            kind: .textbox,
+            payload: .textbox(caption.textbox),
+            source: HwpBlockSource(controlInstanceId: instanceId),
+            paintPlane: paintPlane,
+            zOrder: zOrder
+        )
     }
 
     /// 문단 진입 시점의 흐름 위치·페이지·단을 잡아 둔다 — 자리 차지 표의 띠 판정
@@ -4312,15 +4360,12 @@ private extension HwpPaginator {
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil
     ) -> Int? {
         guard !frame.rows.isEmpty else { return nil }
-        let rooms = frame.captionRooms
-        // 캡션 자리가 빈 단에서도 첫 행을 못 싣게 하면 자리를 비우지 않는다 — 행이 1pt씩 잘린다.
-        let reservesCaption = rooms.vertical + HwpTableSplitter.minimumRowHeight(frame.rows[...])
-            <= currentColumnFrame.height
+        var caption = HwpTableSegmentCaption(of: frame, columnHeight: currentColumnFrame.height)
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`effectiveContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
         var margins = fittingTableMargins(
             margins, rows: frame.rows[...],
-            capacity: currentColumnFrame.height - (reservesCaption ? rooms.vertical : 0)
+            capacity: currentColumnFrame.height - caption.reservedRoom
         )
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
@@ -4330,9 +4375,11 @@ private extension HwpPaginator {
         let cellNumbering = table.flatMap { table in numbering?.tableCells(of: table) }
         // 한글은 옆 캡션이 있는 표를 나누지 않고 다음 쪽으로 넘긴다. 빈 단에도 안 들어가는 표는
         // 내용을 잃지 않게 나눈다.
-        let movesWhole = rooms.horizontal > 0
-            && frame.flowBlockHeight + margins.total <= currentColumnFrame.height
-        if pageBreakMode == .none || movesWhole {
+        if pageBreakMode == .none || caption.rooms.horizontal > 0 && wholeTableHeight(of: frame)
+            + margins.total
+            + wholeTableNotes(of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering)
+            <= currentColumnFrame.height
+        {
             return appendWholeTable(
                 frame, instanceId: instanceId, margins: margins,
                 cellsByRow: table == nil ? nil : cellsByRow, cellNumbering: cellNumbering,
@@ -4371,8 +4418,7 @@ private extension HwpPaginator {
                 margins: margins,
                 repeatsHeader: !isFirstSegment && !repeatedRows.isEmpty,
                 repeatedHeight: repeatedHeight,
-                captionRoom: reservesCaption
-                    ? rooms.bottom + (isFirstSegment ? rooms.top : 0) : 0
+                captionRoom: caption.reservedRoom
             )
             var remaining = effectiveContentHeight - contentHeightUsed - fit.headerAllowance
             let freshPage = effectiveContentHeight - fit.headerAllowance
@@ -4403,6 +4449,11 @@ private extension HwpPaginator {
             }
             // 한 번 버린 여백은 남은 조각에도 없다.
             margins = fit.margins
+            if caption.awaitsTop, fit.captionRoom == 0 {
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+                caption.awaitsTop = false
+                continue
+            }
 
             let fill = HwpTableSplitter.fillSegment(rows: rows[cursor...], remaining: remaining)
             let segmentRows = fill.segment
@@ -4416,34 +4467,30 @@ private extension HwpPaginator {
             // 분할된 행은 조각이 같은 rowAddress를 유지하므로, 이미 수집한 행보다
             // 큰 행만 수집해 조각 간 중복 각주를 막는다.
             let rowIndexes = segmentRows.flatMap(\.cells).map(\.row)
-            if let maxRow = rowIndexes.max() {
-                highestEmittedRow = max(highestEmittedRow, maxRow)
-            }
-            if table != nil, let maxRow = rowIndexes.max() {
-                let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
-                if startRow <= maxRow {
-                    collectTableCellFootnotes(
-                        cellsByRow: cellsByRow, rows: startRow ... maxRow,
-                        numbering: cellNumbering
-                    )
-                    highestCollectedRow = maxRow
-                }
-            }
+            highestEmittedRow = max(highestEmittedRow, rowIndexes.max() ?? highestEmittedRow)
+            highestCollectedRow = collectSegmentFootnotes(
+                rowIndexes: rowIndexes, after: highestCollectedRow,
+                cellsByRow: cellsByRow, numbering: cellNumbering
+            )
             contentHeightUsed += margins.top
             if isFirstSegment {
                 firstSegmentPage = cachedPages.count + 1
             }
-            appendTableSegmentBlock(
-                rows: segmentRows,
-                original: frame,
-                instanceId: instanceId,
-                repeatedHeaderRows: fit.repeatsHeader ? repeatedRows : [],
-                anchor: anchor,
-                isFirst: isFirstSegment,
-                isLast: cursor >= rows.count
+            let placement = caption.placement(
+                isFirst: isFirstSegment, isLast: cursor >= rows.count, reservedRoom: fit.captionRoom
             )
+            let drawnCaption = appendTableSegmentBlock(
+                rows: segmentRows, original: frame, instanceId: instanceId,
+                repeatedHeaderRows: fit.repeatsHeader ? repeatedRows : [], anchor: anchor,
+                hasCaption: placement == .attached
+            )
+            recordSplitSideCaption(drawnCaption, of: table)
+            if placement == .detached {
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+            }
             consumeTableBottomMargin(margins)
             isFirstSegment = false
+            caption.awaitsTop = false
             segmentCount += 1
         }
         // 세그먼트 상한(또는 취소)에 걸려 **방출되지 않은 행**이 남았다면 기록해
@@ -4454,6 +4501,58 @@ private extension HwpPaginator {
             truncatedTableRowLimits[instanceId, default: []].append((table, highestEmittedRow + 1))
         }
         return firstSegmentPage
+    }
+
+    /// 조각에 실린 행 가운데 아직 안 걷은 행의 셀 각주를 걷고, 이제 걷은 마지막 행을 돌려준다.
+    private func collectSegmentFootnotes(
+        rowIndexes: [Int],
+        after highestCollectedRow: Int,
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+        numbering: HwpNumberingScope.TableCells?
+    ) -> Int {
+        guard let maxRow = rowIndexes.max() else { return highestCollectedRow }
+        let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
+        guard startRow <= maxRow else { return highestCollectedRow }
+        collectTableCellFootnotes(
+            cellsByRow: cellsByRow, rows: startRow ... maxRow, numbering: numbering
+        )
+        return maxRow
+    }
+
+    private func recordSplitSideCaption(
+        _ caption: HwpTableCaptionFrame?, of table: CoreHwp.HwpTable?
+    ) {
+        guard let table, let caption, caption.rooms.horizontal > 0 else { return }
+        splitSideCaptions.append((table, caption.textbox.paragraphs.count))
+    }
+
+    /// 통째로 놓는 표가 차지할 높이 (위·아래 캡션 자리 포함).
+    ///
+    /// **실제로 방출할 블록**(`segmentFrame`)으로 잰다 — `rowFrame.maxY` 최댓값은 셀 간격(표 76
+    /// `cellSpacing`)이 있는 표에서 첫 행 앞 간격 한 칸을 더 담는데 방출은 그것을 0으로
+    /// 정규화하므로, 그대로 쓰면 들어가는 여백을 버리거나 이르게 넘긴다 (PR 리뷰 — 띠 판정
+    /// `floatingTableBand`와 같은 처방).
+    private func wholeTableHeight(of frame: HwpTableFrame) -> CGFloat {
+        frame.captionRooms.vertical + (HwpTableSplitter.segmentFrame(
+            rows: frame.rows, original: frame, repeatedHeaderRows: []
+        )?.outerFrame.height ?? frame.flowBlockHeight)
+    }
+
+    /// 통째로 놓는 표의 셀 각주가 예약할 높이 (#6, 분할 경로의 `remainingAfterCellNotes`와 같은
+    /// 시산) — 수집은 놓기 직전이라 그 뒤에 재면 표 + 여백이 예약 전엔 들어가고 예약 뒤엔 안
+    /// 들어가는 표가 각주 자리로 넘친다 (PR 리뷰).
+    private func wholeTableNotes(
+        of frame: HwpTableFrame,
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]]?,
+        cellNumbering: HwpNumberingScope.TableCells?
+    ) -> CGFloat {
+        cellsByRow.map {
+            anticipatedNotesForNextSegment(
+                cellsByRow: $0, remainingRows: frame.rows[...],
+                remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
+                numbering: cellNumbering
+            )
+        } ?? 0
     }
 
     /// 쪽 경계 나눔이 없는 표(표 76 bits 0-1 == 0)를 통째로 놓는다 — 남은 공간에 여백까지
@@ -4467,25 +4566,9 @@ private extension HwpPaginator {
         cellNumbering: HwpNumberingScope.TableCells?,
         anchor: CoreHwp.HwpCommonCtrlProperty?
     ) -> Int {
-        // 높이는 **실제로 방출할 블록**(`segmentFrame`)으로 잰다 — `rowFrame.maxY` 최댓값은 셀
-        // 간격(표 76 `cellSpacing`)이 있는 표에서 첫 행 앞 간격 한 칸을 더 담는데 방출은 그것을
-        // 0으로 정규화하므로, 그대로 쓰면 들어가는 여백을 버리거나 이르게 넘긴다 (PR 리뷰 —
-        // 띠 판정 `floatingTableBand`와 같은 처방).
-        let tableHeight = frame.captionRooms.vertical + (HwpTableSplitter.segmentFrame(
-            rows: frame.rows, original: frame, repeatedHeaderRows: []
-        )?.outerFrame.height ?? frame.flowBlockHeight)
-        // 이 표 자신의 셀 각주가 예약할 높이를 미리 반영한다 (#6, 분할 경로의
-        // `remainingAfterCellNotes`와 같은 시산) — 수집은 놓기 직전이라 그 뒤에 재면 표 + 여백이
-        // 예약 전엔 들어가고 예약 뒤엔 안 들어가는 표가 각주 자리로 넘친다 (PR 리뷰).
-
+        let tableHeight = wholeTableHeight(of: frame)
         func anticipatedNotes() -> CGFloat {
-            cellsByRow.map {
-                anticipatedNotesForNextSegment(
-                    cellsByRow: $0, remainingRows: frame.rows[...],
-                    remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
-                    numbering: cellNumbering
-                )
-            } ?? 0
+            wholeTableNotes(of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering)
         }
         if contentHeightUsed > 0,
            contentHeightUsed + tableHeight + margins.total + anticipatedNotes()
@@ -4538,7 +4621,9 @@ private extension HwpPaginator {
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>, reserved: CGFloat = 0
     ) {
         var capacity = effectiveContentHeight - reserved
-        if fit.captionRoom + HwpTableSplitter.minimumRowHeight(rows) > capacity {
+        if fit.captionRoom > 0,
+           fit.captionRoom + HwpTableSplitter.minimumSliceHeight(rows) > capacity
+        {
             fit.captionRoom = 0
         }
         capacity -= fit.captionRoom
@@ -4641,27 +4726,43 @@ private extension HwpPaginator {
         return notes > 0 ? max(1, remaining - notes) : remaining
     }
 
-    /// 세그먼트 표 프레임 산출 (제목 줄 반복 포함)은 HwpTableSplitter에 위임하고,
-    /// 여기서는 페이지 좌표 블록 방출과 흐름 상태 갱신만 한다. 캡션은 `original`의 것이고,
-    /// 아래 캡션은 마지막 조각에, 나머지는 첫 조각에 붙는다.
-    func appendTableSegmentBlock(
-        rows: [HwpTableRowFrame],
-        original: HwpTableFrame,
-        instanceId: UInt32,
-        repeatedHeaderRows: [HwpTableRowFrame] = [],
-        anchor: CoreHwp.HwpCommonCtrlProperty? = nil,
-        isFirst: Bool = true,
-        isLast: Bool = true
+    /// 위·아래 캡션을 표 조각에 붙이지 않고 흐름에 따로 놓는다 — 캡션과 표의 한 줄이 한 단에 함께
+    /// 안 들어갈 때다. 남은 자리에 안 들어가면 단을 넘긴다. 빈 단보다 긴 캡션은 나누지 않으므로
+    /// 넘친 줄이 단 아래로 나간다.
+    private func appendDetachedCaption(
+        of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?
     ) {
-        guard let segmentFrame = HwpTableSplitter.segmentFrame(
-            rows: rows,
-            original: original,
-            repeatedHeaderRows: repeatedHeaderRows
-        ) else { return }
-        let segmentHeight = segmentFrame.outerFrame.height
-        // 글줄 앞 표(#190)의 첫 조각이 문단의 첫 콘텐츠면 보류된 쪽 번호 리셋과 앞선 쪽 장식
-        // 등록을 여기서 확정하고 개요의 시작 쪽도 여기가 된다 (글줄 뒤 표는 글줄이 이미 확정해
-        // 무동작). 조각을 내기 전에 넘긴 단·쪽 뒤라 문단이 실제로 시작하는 쪽에 걸린다.
+        guard let caption = frame.caption else { return }
+        let room = caption.rooms.vertical
+        if contentHeightUsed > 0, contentHeightUsed + room > effectiveContentHeight {
+            advanceColumn()
+        }
+        beginTableContent()
+        let width = frame.outerFrame.width
+        // 높이 0인 표 옆에 놓는 셈이다 — 위 캡션은 그 위, 아래 캡션은 그 아래에 자리를 쓴다.
+        let tableRect = CGRect(
+            x: flowTableBoxOriginX(anchor, width: width),
+            y: currentColumnFrame.minY + contentHeightUsed + caption.rooms.top,
+            width: width, height: 0
+        )
+        currentBlocks.append(captionBlock(caption, beside: tableRect, instanceId: instanceId))
+        bandHasNonTextContent = true
+        contentHeightUsed += room
+        markBandUsage()
+    }
+
+    /// 흐름에 놓는 표 상자의 왼쪽. 자리 차지·어울림 표는 앵커 규칙의 가로 자리, 그 밖(줄 앵커를 못
+    /// 얻은 글자처럼 취급 표)은 단 왼쪽이다 (#254).
+    private func flowTableBoxOriginX(
+        _ anchor: CoreHwp.HwpCommonCtrlProperty?, width: CGFloat
+    ) -> CGFloat {
+        anchor.map { flowTableOriginX($0, width: width) } ?? currentColumnFrame.minX
+    }
+
+    /// 글줄 앞 표(#190)의 첫 조각이 문단의 첫 콘텐츠면 보류된 쪽 번호 리셋과 앞선 쪽 장식 등록을
+    /// 여기서 확정하고 개요의 시작 쪽도 여기가 된다 (글줄 뒤 표는 글줄이 이미 확정해 무동작). 조각을
+    /// 내기 전에 넘긴 단·쪽 뒤에 불러 문단이 실제로 시작하는 쪽에 걸리게 한다.
+    private func beginTableContent() {
         applyPendingPageNumberReset()
         if let pending = pendingChromeRegistration {
             registerPageChromePreceding(
@@ -4672,25 +4773,45 @@ private extension HwpPaginator {
         if currentParagraphFirstPlacedPage == nil {
             currentParagraphFirstPlacedPage = cachedPages.count + 1
         }
+    }
 
-        let columnFrame = currentColumnFrame
-        // 자리 차지·어울림 표는 앵커 규칙의 가로 자리, 그 밖(줄 앵커를 못 얻은 글자처럼 취급 표)은
-        // 단 왼쪽이다 (#254). 정렬하는 상자에는 옆 캡션의 자리도 든다.
-        let boxWidth = segmentFrame.outerFrame.width + original.captionRooms.horizontal
-        let caption = original.caption.flatMap {
-            ($0.isPlacedOnFirstSegment ? isFirst : isLast) ? $0 : nil
-        }
+    /// 세그먼트 표 프레임 산출 (제목 줄 반복 포함)은 HwpTableSplitter에 위임하고,
+    /// 여기서는 페이지 좌표 블록 방출과 흐름 상태 갱신만 한다. `hasCaption`이면 `original`의
+    /// 캡션을 이 조각에 붙인다 — 아래 캡션은 마지막 조각에, 나머지는 첫 조각에 붙는다. 그린 캡션을
+    /// 돌려준다.
+    @discardableResult
+    func appendTableSegmentBlock(
+        rows: [HwpTableRowFrame],
+        original: HwpTableFrame,
+        instanceId: UInt32,
+        repeatedHeaderRows: [HwpTableRowFrame] = [],
+        anchor: CoreHwp.HwpCommonCtrlProperty? = nil,
+        hasCaption: Bool = true
+    ) -> HwpTableCaptionFrame? {
+        guard let segmentFrame = HwpTableSplitter.segmentFrame(
+            rows: rows,
+            original: original,
+            repeatedHeaderRows: repeatedHeaderRows
+        ) else { return nil }
+        let segmentHeight = segmentFrame.outerFrame.height
+        beginTableContent()
+        let caption = hasCaption ? original.caption?.fitting(tableHeight: segmentHeight) : nil
         appendTable(
             segmentFrame, caption: caption, height: segmentHeight,
             boxOrigin: CGPoint(
-                x: anchor.map { flowTableOriginX($0, width: boxWidth) } ?? columnFrame.minX,
-                y: columnFrame.minY + contentHeightUsed
+                // 정렬하는 상자에는 옆 캡션의 자리도 든다.
+                x: flowTableBoxOriginX(
+                    anchor,
+                    width: segmentFrame.outerFrame.width + original.captionRooms.horizontal
+                ),
+                y: currentColumnFrame.minY + contentHeightUsed
             ),
             sideRoom: original.captionRooms.left,
             instanceId: instanceId
         )
         contentHeightUsed += segmentHeight + (caption?.rooms.vertical ?? 0)
         markBandUsage()
+        return caption
     }
 
     // MARK: 개체 (글상자/도형/그림)

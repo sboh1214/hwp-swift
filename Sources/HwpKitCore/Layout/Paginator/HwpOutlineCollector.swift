@@ -33,8 +33,10 @@ struct HwpOutlineCollector {
         /// 그 수집기가 건너뛴 것을 **흐름 경로가 받는가**. 각주는 아니다 —
         /// `.footnote` 케이스가 `appendNestedControlBlocks`를 부르지 않는다.
         let hasFlowFallback: Bool
+        /// 이 자리의 각주가 쪽에 실리는가. 표 캡션 속 각주만 아니다.
+        var drawsNotes = true
 
-        /// 둘 다 아니면 이 아래로는 아무것도 그려지지 않는다.
+        /// 앞의 둘이 다 아니면 이 아래로는 아무것도 그려지지 않는다.
         var drawsAnything: Bool {
             containerDraws || hasFlowFallback
         }
@@ -50,6 +52,14 @@ struct HwpOutlineCollector {
         /// 문단) — `HwpTextboxLayout`이 안쪽 컨테이너를 수집하지 않아 아무것도
         /// 그려지지 않는다.
         static let undrawn = RenderContext(containerDraws: false, hasFlowFallback: false)
+
+        /// 이 자리에 놓인 표의 캡션 — 글상자와 표는 흐름이 그리고(`HwpTableLayout.captionFrame`은
+        /// 글과 그림·도형만 그린다), 각주는 쪽에 싣지 않는다.
+        var tableCaption: RenderContext {
+            RenderContext(
+                containerDraws: false, hasFlowFallback: hasFlowFallback, drawsNotes: false
+            )
+        }
     }
 
     /// 자식 문단 하나.
@@ -59,6 +69,8 @@ struct HwpOutlineCollector {
         /// 자식 컨트롤만 따라 내려간다 — 흐름 개체의 둘째 이후 컴포넌트가 그렇다
         /// (텍스트는 안 그려지는데 그 안 중첩 표·글상자는 방출된다).
         let rendersText: Bool
+        /// 부모 컨트롤의 종류만으로 정해지지 않는 문맥 (표 캡션). 없으면 `childContext(of:in:)`다.
+        var context: RenderContext?
     }
 
     typealias ChildParagraphs = (CoreHwp.HwpCtrlId, RenderContext) -> [ChildParagraph]
@@ -327,7 +339,7 @@ private extension HwpOutlineCollector {
                     page: page,
                     depth: isTable ? depth : depth + 1,
                     tableDepth: isTable ? tableDepth + 1 : tableDepth,
-                    context: nestedContext,
+                    context: child.context ?? nestedContext,
                     rendersText: child.rendersText,
                     childParagraphs: childParagraphs
                 )
@@ -362,13 +374,23 @@ private extension HwpOutlineCollector {
             return .note
         }
         // 아무것도 안 그려지는 자리의 자손은 계속 안 그려진다.
-        guard current.drawsAnything else { return .undrawn }
+        guard current.drawsAnything else {
+            var undrawn = RenderContext.undrawn
+            undrawn.drawsNotes = current.drawsNotes
+            return undrawn
+        }
         // 각주 안 표는 실제로 그려지지만(`collectsTables: true`, #94) 그 셀에도
         // **흐름 폴백은 없다** — 폴백 축을 그대로 물려준다.
         if case .table = ctrl {
-            return RenderContext(containerDraws: true, hasFlowFallback: current.hasFlowFallback)
+            return RenderContext(
+                containerDraws: true, hasFlowFallback: current.hasFlowFallback,
+                drawsNotes: current.drawsNotes
+            )
         }
-        return RenderContext(containerDraws: false, hasFlowFallback: current.hasFlowFallback)
+        return RenderContext(
+            containerDraws: false, hasFlowFallback: current.hasFlowFallback,
+            drawsNotes: current.drawsNotes
+        )
     }
 
     static func isTable(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {

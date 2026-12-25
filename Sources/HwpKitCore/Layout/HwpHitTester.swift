@@ -429,40 +429,18 @@ public struct HwpHitTester {
         // 히트가 가장 나중에 본다. 반면 셀 페인터 (`walkTable`) 는 표를
         // 모든 개체 **뒤에** 그린다 — 그 순서를 그대로 따라 최상단으로
         // 먼저 훑는다.
-        for nested in cell.nestedTables.reversed() {
-            var innerOccluded = false
-            switch tableHit(nested.table, at: CGPoint(
-                x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
-            )) {
-            case let .found(url):
-                return .found(url)
-            case .occluded:
-                innerOccluded = true
-            case .miss:
-                break
-            }
-            // 감싼 링크는 **표 rect 전체**의 것이다 (R60) — 층 경로
-            // (`layerHit`) 와 같은 규약이고 (R50 #2), 셀 안 표는 R48이 평면
-            // 정렬에서 빠져 그 경로 밖에 있으므로 여기서 되풀이한다.
-            if nested.rect.contains(point),
-               let url = nested.wrapperURL
-               ?? HwpDrawnTextLayout.wrapperHyperlinkURL(
-                   in: cell.paragraphs,
-                   paragraphId: nested.paragraphId,
-                   controlIndex: nested.controlIndex
-               )
-            {
-                return .found(url)
-            }
-            if innerOccluded {
-                return .occluded
-            }
-        }
-        return containerHit(
-            paragraphs: cell.paragraphs,
-            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
-            nestedTables: [], at: point
+        let nestedHit = layerHit(
+            cell.nestedTables.flatMap(HwpBlockContentWalker.nestedTableLayers),
+            wrappedBy: cell.paragraphs, at: point
         )
+        if case .miss = nestedHit {
+            return containerHit(
+                paragraphs: cell.paragraphs,
+                images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+                nestedTables: [], at: point
+            )
+        }
+        return nestedHit
     }
 }
 

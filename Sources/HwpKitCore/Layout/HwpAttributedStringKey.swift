@@ -146,6 +146,11 @@ public enum HwpAttributedStringKey {
     /// 않는다(`HwpDrawnLine.endsParagraph`). 쪽·단·표·각주의 모든 분할 경로가 단다.
     public static let continuedParagraphFragment =
         NSAttributedString.Key("hwp.continuedParagraphFragment")
+    /// 뒷줄을 어디에도 그리지 않는 문단의 마커 (NSNumber true, 남은 글자 전체) — 표보다 긴 옆
+    /// 캡션이 표 아래에서 잘린 자리다. 끝 줄이 문단의 마지막 줄이 아닌 것은 이어지는 조각과 같아
+    /// `continuedParagraphFragment`도 함께 지니지만, 이어질 조각이 없어 복사는 다음 글을 새 줄에서
+    /// 시작한다.
+    static let clippedParagraph = NSAttributedString.Key("hwp.clippedParagraph")
     /// 문단 조판 문자열에서 이 조각이 시작하는 자리 (NSNumber, UTF-16) — 쪽·단·표 행·각주의
     /// 모든 분할이 지나는 `HwpParagraphLayout.continuationFragment`가 문단 첫머리가 아닌 조각
     /// **전체**에 붙인다. 없으면 0이다. 이미 잘린 조각을 다시 자르면 앞 값에 더해 언제나 문단

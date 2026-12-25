@@ -86,6 +86,19 @@ import XCTest
             return host
         }
 
+        /// 표를 품은 문단들의 표를 한 문단에 모은다.
+        static func joined(_ hosts: [CoreHwp.HwpParagraph]) -> CoreHwp.HwpParagraph {
+            var joined = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            joined.paraText?.charArray.insert(
+                contentsOf: Array(
+                    repeating: CoreHwp.HwpChar(type: .extended, value: 11), count: hosts.count - 1
+                ),
+                at: 0
+            )
+            joined.ctrlHeaderArray = hosts.flatMap { $0.ctrlHeaderArray ?? [] }
+            return joined
+        }
+
         static func section(
             _ paragraphs: [CoreHwp.HwpParagraph],
             sectionDef: CoreHwp.HwpSectionDef = HwpSynthetic.sectionDef()

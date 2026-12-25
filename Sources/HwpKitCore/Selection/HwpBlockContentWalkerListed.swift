@@ -98,17 +98,10 @@ extension HwpBlockContentWalker {
         onNestedTable: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in },
         onNestedTableEnd: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in }
     ) {
-        /// 중첩 표는 셀 안 위치를 origin으로 재귀 순회한다 —
-        /// origin 합성 산식은 여기 한 곳에만 둔다.
         func walkNested(_ nested: HwpNestedTableFrame) {
-            let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
-            onNestedTable(nested, rect)
-            walkListedTable(
-                nested.table,
-                origin: CGPoint(
-                    x: origin.x + nested.rect.minX,
-                    y: origin.y + nested.rect.minY
-                ),
+            walkListedNestedTable(
+                nested,
+                origin: origin,
                 onCellStart: onCellStart,
                 onParagraphText: onParagraphText,
                 onCellImage: onCellImage,
@@ -117,7 +110,6 @@ extension HwpBlockContentWalker {
                 onNestedTable: onNestedTable,
                 onNestedTableEnd: onNestedTableEnd
             )
-            onNestedTableEnd(nested, rect)
         }
         for row in table.rows {
             for cell in row.cells {
@@ -155,6 +147,41 @@ extension HwpBlockContentWalker {
         }
     }
 
+    /// 컨테이너(표 셀·각주) 안의 표 하나를 컨테이너 안 위치를 origin으로 재귀 순회한다 —
+    /// origin 합성 산식은 여기 한 곳에만 둔다. 캡션은 표 바깥의 글상자 이벤트로 낸다.
+    private static func walkListedNestedTable(
+        _ nested: HwpNestedTableFrame,
+        origin: CGPoint,
+        onCellStart: (HwpTableCellFrame, CGRect) -> Void = { _, _ in },
+        onParagraphText: ListedParagraphVisit = { _, _, _, _ in },
+        onCellImage: (HwpCellImage, CGRect) -> Void = { _, _ in },
+        onCellShape: (HwpCellShape, CGRect) -> Void = { _, _ in },
+        onCellTextbox: (HwpCellTextbox, CGRect) -> Void = { _, _ in },
+        onNestedTable: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in },
+        onNestedTableEnd: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in }
+    ) {
+        for layer in nestedTableLayers(nested) {
+            let rect = layer.rect.offsetBy(dx: origin.x, dy: origin.y)
+            if case let .textbox(caption) = layer {
+                onCellTextbox(caption, rect)
+                continue
+            }
+            onNestedTable(nested, rect)
+            walkListedTable(
+                nested.table,
+                origin: rect.origin,
+                onCellStart: onCellStart,
+                onParagraphText: onParagraphText,
+                onCellImage: onCellImage,
+                onCellShape: onCellShape,
+                onCellTextbox: onCellTextbox,
+                onNestedTable: onNestedTable,
+                onNestedTableEnd: onNestedTableEnd
+            )
+            onNestedTableEnd(nested, rect)
+        }
+    }
+
     static func walkListedFootnote(
         _ footnote: HwpFootnoteBlock,
         origin: CGPoint,
@@ -183,16 +210,9 @@ extension HwpBlockContentWalker {
             case let .textbox(textbox):
                 onCellTextbox(textbox, textbox.rect.offsetBy(dx: origin.x, dy: origin.y))
             case let .nestedTable(nested):
-                // 각주 안 표는 블록-로컬 위치를 origin으로 재귀 순회한다
-                // (셀 경로와 같은 origin 합성 산식).
-                let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
-                onNestedTable(nested, rect)
-                walkListedTable(
-                    nested.table,
-                    origin: CGPoint(
-                        x: origin.x + nested.rect.minX,
-                        y: origin.y + nested.rect.minY
-                    ),
+                walkListedNestedTable(
+                    nested,
+                    origin: origin,
                     onCellStart: onCellStart,
                     onParagraphText: onParagraphText,
                     onCellImage: onCellImage,
@@ -201,7 +221,6 @@ extension HwpBlockContentWalker {
                     onNestedTable: onNestedTable,
                     onNestedTableEnd: onNestedTableEnd
                 )
-                onNestedTableEnd(nested, rect)
             }
         }
         for object in objects where object.paintsBehindText {

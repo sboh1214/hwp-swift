@@ -163,7 +163,9 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
     public let rows: [HwpTableRowFrame]
     public let borderColor: HwpRGBColor
     public let borderWidth: CGFloat
-    /// 표 바깥에 놓이는 캡션. 표를 놓는 쪽이 따로 그리므로, 그려지는 표(블록·중첩 표)에는 없다.
+    /// 표 바깥에 놓이는 캡션. 본문의 표는 옆에 놓인 다른 블록으로 그리므로 표 블록에는 없고
+    /// (`withoutCaption`), 셀과 각주 안의 표는 그대로 지녀 표를 따라다닌다
+    /// (`HwpNestedTableFrame.caption`).
     var caption: HwpTableCaptionFrame?
 
     /// 셀 테두리의 맥락(단선 이음·모서리·그리는 차례)은 이 표의 셀 배치로 셈한다 (#238·#246) —
@@ -303,8 +305,9 @@ public extension HwpTableCellFrame {
 }
 
 public extension HwpTableFrame {
-    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61)
+    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61) — 표가 지닌 캡션도 본다
     var hasHyperlink: Bool {
         rows.contains { $0.cells.contains { $0.hasHyperlink } }
+            || caption?.textbox.hasHyperlink == true
     }
 }

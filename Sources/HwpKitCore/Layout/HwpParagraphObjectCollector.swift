@@ -120,11 +120,8 @@ struct HwpParagraphObjectCollector {
             )
             if collectsTables, case let .table(nested) = ctrl {
                 let marker = collected.marker
-                if let (table, caption) = table(nested, placement: placement, state: &state) {
+                if let table = table(nested, placement: placement, state: &state) {
                     collected.nestedTables.append(table)
-                    if let caption {
-                        collected.textboxes.append(caption)
-                    }
                 }
                 // 줄이 표의 그려지는 높이를 예약해도(#214) 문단 높이가 **줄 캐시**에서 왔으면 그 캐시가
                 // 표보다 작을 수 있다 (저작 뒤 셀 내용이 커진 문서) — 캐시 줄 상자를 넘친 만큼도 하한이다.
@@ -210,7 +207,7 @@ struct HwpParagraphObjectCollector {
         _ nested: CoreHwp.HwpTable,
         placement: Placement,
         state: inout CollectState
-    ) -> (table: HwpNestedTableFrame, caption: HwpCellTextbox?)? {
+    ) -> HwpNestedTableFrame? {
         let commonProperty = nested.commonCtrlProperty
         let info = commonProperty.propertyInfo
         guard case let .success(frame) = HwpTableLayout(
@@ -246,11 +243,7 @@ struct HwpParagraphObjectCollector {
             paragraphId: placement.paragraphId
         )
         state.sourceOrder += 1
-        let caption = table.captionTextbox(frame.caption, sourceOrder: state.sourceOrder)
-        if caption != nil {
-            state.sourceOrder += 1
-        }
-        return (table, caption)
+        return table
     }
 
     /// 줄이 컨트롤 마커에 내준 자리 — 위치와 **예약 치수**.

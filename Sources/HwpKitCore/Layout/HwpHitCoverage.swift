@@ -208,8 +208,9 @@ extension HwpHitTester {
                     .paints(Self.payloadPoint(point, page: rect, payload: shape.rect)))
             },
             onCellTextbox: { textbox, rect in
-                // 글상자는 `textboxCommands`가 늘 칠한다 (fillColor 없어도 .hwpWhite)
-                note(rect.contains(point))
+                // 글상자는 `textboxCommands`가 늘 칠한다 (fillColor 없어도 .hwpWhite) — 바탕이
+                // 없는 표 캡션은 아래의 글자와 개체만 칠이다
+                note(textbox.textbox.paintsBackground && rect.contains(point))
                 HwpBlockContentWalker.walkParagraphs(
                     textbox.textbox.paragraphs, offset: rect.origin
                 ) { attributed, inner, _ in note(paintsText(attributed, in: inner)) }

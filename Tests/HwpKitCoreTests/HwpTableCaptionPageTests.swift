@@ -80,6 +80,71 @@ import XCTest
             }
         }
 
+        /// 첫 행이 캡션과 함께 한 쪽에 안 들어가면, 캡션 자리를 비우고 그 행을 나눈다.
+        func testRowTooTallForTheCaptionIsSplit() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let lines = try (0 ..< 30).map { try HwpSynthetic.textParagraph("줄 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                for (leading, rows) in [(0, 1), (3, 1), (0, 2)] {
+                    var table = HwpSynthetic.placed(
+                        try Support.table(
+                            rows: rows, caption: Support.caption(direction), cell: lines
+                        ),
+                        treatAsChar: false
+                    )
+                    for index in table.cellArray.indices {
+                        table.cellArray[index].header.cellProperty?.height =
+                            UInt32((content.height - 10) * 100)
+                    }
+                    let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                    let pages = try await Support.pages(before + [Support.host(table)])
+                        .map(Support.placed)
+                    let placed = pages.flatMap { $0 }
+                    let name = "\(direction) \(leading) \(rows)"
+                    for block in placed {
+                        expect(block.frame.maxY)
+                            .to(beLessThanOrEqualTo(content.maxY + 0.01), description: name)
+                    }
+                    expect(placed.filter { $0.kind == .textbox }.count)
+                        .to(equal(1), description: name)
+                    expect(placed.map(\.text).joined().components(separatedBy: "줄 ").count - 1)
+                        .to(equal(30 * rows), description: name)
+                    expect(pages.count).to(beLessThanOrEqualTo(rows * 2 + 1), description: name)
+                }
+            }
+        }
+
+        /// 캡션과 한 줄이 한 쪽에 함께 안 들어가면 캡션만 따로 놓고, 행은 쪽 안에 남는다.
+        func testCaptionThatLeavesNoRoomIsPlacedAlone() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            // 한 줄이 16pt라 캡션이 쪽의 거의 전부를 쓴다.
+            let count = Int(content.height / 16)
+            let long = try (0 ..< count).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            let cell = try (0 ..< 12).map { try HwpSynthetic.textParagraph("줄 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                for leading in [0, 5] {
+                    let table = HwpSynthetic.placed(
+                        try Support.table(
+                            caption: Support.caption(direction, paragraphs: long), cell: cell
+                        ),
+                        treatAsChar: false
+                    )
+                    let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                    let placed = try await Support.pages(before + [Support.host(table)])
+                        .flatMap(Support.placed)
+                    let kinds: [HwpBlockKind] = direction == .top
+                        ? [.textbox, .table] : [.table, .textbox]
+                    expect(placed.map(\.kind)).to(equal(kinds), description: "\(direction) \(leading)")
+                    for block in placed {
+                        expect(block.frame.maxY).to(
+                            beLessThanOrEqualTo(content.maxY + 0.01),
+                            description: "\(direction) \(leading)"
+                        )
+                    }
+                }
+            }
+        }
+
         /// 쪽보다 긴 캡션이 있어도 행을 잃거나 조각내지 않는다.
         func testCaptionTallerThanThePageKeepsEveryRow() async throws {
             let long = try (0 ..< 120).map { try HwpSynthetic.textParagraph("캡션 \($0)") }

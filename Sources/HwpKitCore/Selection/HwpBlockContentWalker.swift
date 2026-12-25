@@ -108,7 +108,8 @@ public enum HwpBlockContentWalker {
         ///   `geometry.path`만 칠하므로 바운딩 rect로 보면 타원·다각형의 투명한
         ///   모서리까지 가림으로 잡혀 그 아래 보이는 링크가 안 눌린다 (R43 #3)
         /// - 글상자: 항상. `textboxCommands`는 `fillColor`가 없으면
-        ///   `.hwpWhite`로 칠하므로 "채우기 없음 = 투명"이 아니다 (R43 #2)
+        ///   `.hwpWhite`로 칠하므로 "채우기 없음 = 투명"이 아니다 (R43 #2). 바탕을 칠하지 않는
+        ///   표 캡션만 예외다 — 글자와 개체는 히트가 안쪽을 따로 훑어 가린다.
         func occludes(_ point: CGPoint) -> Bool {
             switch self {
             case let .image(image):
@@ -121,7 +122,7 @@ public enum HwpBlockContentWalker {
                     CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY)
                 )
             case let .textbox(textbox):
-                textbox.paintedRect.contains(point)
+                textbox.textbox.paintsBackground && textbox.paintedRect.contains(point)
             case .nestedTable:
                 false
             }
@@ -216,16 +217,24 @@ public enum HwpBlockContentWalker {
             images: images, shapes: shapes, textboxes: textboxes, nestedTables: nestedTables
         )
         func layers(behindText: Bool) -> [ContentLayer] {
-            ordered.filter { $0.paintsBehindText == behindText }.map { object in
+            ordered.filter { $0.paintsBehindText == behindText }.flatMap { object in
                 switch object {
-                case let .image(image): ContentLayer.image(image)
-                case let .shape(shape): ContentLayer.shape(shape)
-                case let .textbox(textbox): ContentLayer.textbox(textbox)
-                case let .nestedTable(nested): ContentLayer.nestedTable(nested)
+                case let .image(image): [ContentLayer.image(image)]
+                case let .shape(shape): [ContentLayer.shape(shape)]
+                case let .textbox(textbox): [ContentLayer.textbox(textbox)]
+                case let .nestedTable(nested): nestedTableLayers(nested)
                 }
             }
         }
         return (behindText: layers(behindText: true), inFrontOfText: layers(behindText: false))
+    }
+
+    /// 중첩 표와 그 캡션을 그리는 순서로 — 위·왼쪽 캡션은 표보다 먼저, 아래·오른쪽 캡션은 나중이다.
+    /// 그리는 순서가 곧 선택·복사·낭독 순서다.
+    static func nestedTableLayers(_ nested: HwpNestedTableFrame) -> [ContentLayer] {
+        let table = ContentLayer.nestedTable(nested)
+        guard let caption = nested.caption else { return [table] }
+        return nested.readsCaptionFirst ? [.textbox(caption), table] : [table, .textbox(caption)]
     }
 
     /// 셀 개체 (종류 무관 통합 순회 단위). 표도 그림·도형과 같은 평면·정렬 키를

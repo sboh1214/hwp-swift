@@ -172,14 +172,16 @@ enum HwpTableSplitter {
         )
     }
 
-    /// 중첩 표의 모든 행을 반복 제목 클론으로 표식한다 (재귀, 깊이 ≤ 3).
+    /// 중첩 표의 모든 행과 캡션을 반복 제목 클론으로 표식한다 (재귀, 깊이 ≤ 3).
     private static func markedNestedClone(_ nested: HwpNestedTableFrame) -> HwpNestedTableFrame {
-        nested.withTable(HwpTableFrame(
+        var table = HwpTableFrame(
             outerFrame: nested.table.outerFrame,
             rows: nested.table.rows.map(markedAsRepeatedHeaderClone),
             borderColor: nested.table.borderColor,
             borderWidth: nested.table.borderWidth
-        ))
+        )
+        table.caption = nested.table.caption?.mappingParagraphs(markedCloneParagraph)
+        return nested.withTable(table)
     }
 
     private static func markedCloneParagraph(
@@ -288,8 +290,9 @@ enum HwpTableSplitter {
                 }
             }
         }
-        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY }
-        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY }
+        // 캡션은 표와 떨어지지 않는다 — 둘을 담은 상자의 위쪽으로 가른다.
+        let topNested = cell.nestedTables.filter { $0.boxRect.minY < cutY }
+        let bottomNested = cell.nestedTables.filter { $0.boxRect.minY >= cutY }
         let objects = partitionedObjects(
             of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
         )
@@ -537,6 +540,16 @@ extension HwpTableSplitter {
     /// pass × 문단 스캔으로 로드를 지연시킨다 (R56 #1).
     private static let maxAlignmentPasses = 32
 
+    /// 첫 행을 나눠 실을 수 있는 가장 낮은 자리 — 칸마다 첫 줄 가운데 가장 높은 줄. 이보다 낮은
+    /// 자리에서는 글이 하나도 실리지 않아 빈 조각만 이어진다.
+    static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
+        guard let row = rows.first else { return 1 }
+        let line = row.cells
+            .compactMap { $0.paragraphs.first.flatMap { lineAdvances(of: $0).first } }
+            .max() ?? 1
+        return max(1, min(line, row.rowFrame.height))
+    }
+
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
     /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
     static func lineAlignedCut(
@@ -555,6 +568,10 @@ extension HwpTableSplitter {
                 return (paragraph.rect, lineAdvances(of: paragraph))
             }
         }
+        // 위 캡션과 그 표 사이는 끊지 않는다 — 캡션부터 아래 조각으로 보낸다.
+        let topCaptions = row.cells.flatMap(\.nestedTables)
+            .filter { $0.boxRect.minY < $0.rect.minY }
+            .map { (top: $0.boxRect.minY, tableTop: $0.rect.minY) }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
         // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
@@ -563,6 +580,10 @@ extension HwpTableSplitter {
             guard passes < Self.maxAlignmentPasses else { return cutY }
             passes += 1
             changed = false
+            for caption in topCaptions where caption.top < aligned && aligned <= caption.tableTop {
+                aligned = caption.top
+                changed = true
+            }
             for candidates in cellCandidates {
                 for (rect, advances) in candidates {
                     guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5 else { continue }

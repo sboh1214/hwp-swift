@@ -252,7 +252,7 @@ extension HwpTableLayout {
         // 한다 — 문단만 보면 slack이 과대돼 자식이 셀 하단을 넘긴다 (#7).
         // 문단은 마지막 줄 상자 아래까지다 — 줄 간격 여분·아래 간격은 범위 밖 (#193).
         let bottom = ([contents.paragraphContentBottom].compactMap { $0 }
-            + contents.nestedTables.map(\.rect.maxY)
+            + contents.nestedTables.map(\.boxRect.maxY)
             + contents.images.map(\.rect.maxY)
             + contents.shapes.map(\.rect.maxY)
             + contents.textboxes.map(\.rect.maxY))
@@ -350,19 +350,13 @@ extension HwpTableLayout {
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             for nested in content.nestedTables {
-                let table = HwpNestedTableFrame(
+                nestedTables.append(HwpNestedTableFrame(
                     boxOrigin: CGPoint(x: innerX, y: cursorY),
                     table: nested.frame,
                     controlInstanceId: nested.instanceId,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
-                )
-                nestedTables.append(table)
-                if let caption = table.captionTextbox(
-                    nested.frame.caption, sourceOrder: objects.count
-                ) {
-                    objects.textboxes.append(caption)
-                }
+                ))
                 cursorY += nested.boxHeight
             }
         }

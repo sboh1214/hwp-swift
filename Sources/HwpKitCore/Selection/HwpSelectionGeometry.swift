@@ -364,11 +364,9 @@ public final class HwpSelectionGeometry {
 
     private static func isContinuedFragment(_ attributed: NSAttributedString) -> Bool {
         guard attributed.length > 0 else { return false }
-        return attributed.attribute(
-            HwpAttributedStringKey.continuedParagraphFragment,
-            at: attributed.length - 1,
-            effectiveRange: nil
-        ) != nil
+        let marks = attributed.attributes(at: attributed.length - 1, effectiveRange: nil)
+        return marks[HwpAttributedStringKey.continuedParagraphFragment] != nil
+            && marks[HwpAttributedStringKey.clippedParagraph] == nil
     }
 
     /// 검색(#75)의 목록 dedup이 같은 판정을 재사용한다 — 각자

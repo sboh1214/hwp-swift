@@ -45,7 +45,7 @@ extension HwpParagraphObjectCollector {
             let bottoms = images[marker.images...].map(\.rect.maxY)
                 + shapes[marker.shapes...].map(\.rect.maxY)
                 + textboxes[marker.textboxes...].map(\.rect.maxY)
-                + nestedTables[marker.nestedTables...].map(\.rect.maxY)
+                + nestedTables[marker.nestedTables...].map(\.boxRect.maxY)
             guard let bottom = bottoms.max() else { return }
             // 줄이 잡아 준 상자 안이면 줄 높이가 이미 담는다 — 넘친 만큼만 하한이다
             if let reserved, bottom <= reserved {

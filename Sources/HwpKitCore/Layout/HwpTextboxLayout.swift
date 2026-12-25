@@ -14,6 +14,9 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
     public let images: [HwpCellImage]
     /// 글상자 안 도형 (블록-로컬 rect, R29 #1)
     public let shapes: [HwpCellShape]
+    /// 채우기(`fillColor`)가 없을 때 흰 바탕을 칠하는가. 글상자는 칠하고, 표 캡션은 글과 개체만
+    /// 그려 밑에 놓인 것이 비친다.
+    var hasBackground = true
 
     public init(
         outerFrame: CGRect,
@@ -37,7 +40,7 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
     /// 손으로 재구성하면 테두리·채움·개체 필드를 떨어뜨린다 (R52와 같은 이유로
     /// 관례가 아니라 타입으로 막는다).
     public func withParagraphs(_ paragraphs: [HwpLaidOutParagraph]) -> HwpTextboxFrame {
-        HwpTextboxFrame(
+        var copy = HwpTextboxFrame(
             outerFrame: outerFrame,
             paragraphs: paragraphs,
             borderColor: borderColor,
@@ -46,6 +49,13 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
             images: images,
             shapes: shapes
         )
+        copy.hasBackground = hasBackground
+        return copy
+    }
+
+    /// 글과 개체 밑을 불투명하게 칠하는가 — 페인터와 가림·claim 판정이 함께 쓴다.
+    var paintsBackground: Bool {
+        fillColor != nil || hasBackground
     }
 
     /// 하위 호환: 문단 지오메트리만 필요할 때
