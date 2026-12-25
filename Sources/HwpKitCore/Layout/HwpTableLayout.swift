@@ -99,7 +99,7 @@ public struct HwpTableLayout {
         let totalHeight = rowHeights.reduce(CGFloat(0), +)
             + metrics.spacing * CGFloat(rowCount + 1)
 
-        let frame = HwpTableFrame(
+        var frame = HwpTableFrame(
             outerFrame: CGRect(x: 0, y: 0, width: outerWidth, height: totalHeight),
             rows: rows(
                 placed: placed,
@@ -109,6 +109,10 @@ public struct HwpTableLayout {
             ),
             borderColor: outerBorderColor(table: table, index: index),
             borderWidth: 1
+        )
+        frame.caption = captionFrame(
+            of: table, tableSize: frame.outerFrame.size,
+            index: index, sizeResolver: sizeResolver, numbering: numbering
         )
         return .success(frame)
     }
@@ -173,6 +177,11 @@ extension HwpTableLayout {
         let controlIndex: Int
         let paragraphId: UInt32
         let frame: HwpTableFrame
+
+        /// 표와 위·아래 캡션 자리의 높이.
+        var boxHeight: CGFloat {
+            frame.boxSize(tableHeight: frame.outerFrame.height).height
+        }
     }
 
     struct PlacedCell {

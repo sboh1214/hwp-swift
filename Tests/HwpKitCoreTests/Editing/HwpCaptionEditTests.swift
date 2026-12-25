@@ -1,0 +1,130 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 캡션이 있는 문서의 편집 — 셀은 고치고 캡션에는 캐럿이 서지 않으며, 번호는 편집을 따라간다.
+    final class HwpCaptionEditTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+        private typealias Change = HwpRelayoutRequest.Change
+
+        private func captioned(
+            _ direction: Support.Direction = .bottom
+        ) throws -> CoreHwp.HwpParagraph {
+            Support.host(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(direction)), treatAsChar: false
+            ))
+        }
+
+        /// 문단 `count`개마다 캡션 있는 표가 하나씩 있는 문서.
+        private func document(tables: Int, spacing count: Int) throws -> EditedDocument {
+            EditedDocument(sections: [Support.section(try (0 ..< tables).flatMap { table in
+                try [captioned(table.isMultiple(of: 2) ? .bottom : .top)]
+                    + (0 ..< count).map { try HwpSynthetic.textParagraph("문단 \(table)-\($0)") }
+            })])
+        }
+
+        func testCaretEntersTheCellButNotTheCaption() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([try captioned(direction)])],
+                    index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let placed = Support.placed(on: laid.document.pages[0])
+                let table = try XCTUnwrap(placed.first { $0.kind == .table }).frame
+                let caption = try XCTUnwrap(placed.first { $0.kind == .textbox }).frame
+
+                let inCell = try XCTUnwrap(laid.locator.caret(
+                    at: CGPoint(x: table.midX, y: table.midY), pageIndex: 0
+                ))
+                let position = try XCTUnwrap(laid.locator.editPosition(for: inCell.position))
+                expect(position.path) == HwpEditPath(
+                    section: 0, paragraph: 1, steps: [.init(control: 0, cell: 0, paragraph: 0)]
+                )
+                expect(laid.locator.caret(
+                    at: CGPoint(x: caption.midX, y: caption.midY), pageIndex: 0
+                )).to(beNil(), description: "\(direction)")
+
+                let units = laid.geometry.units(forPage: 0)
+                let unit = try XCTUnwrap(units.first {
+                    $0.attributedString.string.hasPrefix("표")
+                })
+                expect(laid.locator.editPosition(for: HwpTextPosition(
+                    pageIndex: 0, blockIndex: unit.blockIndex, unitIndex: unit.unitIndex,
+                    characterOffset: 0
+                ))).to(beNil(), description: "\(direction)")
+            }
+        }
+
+        /// 어떤 편집이든 처음부터 매긴 번호와 같다.
+        func testUpdatedCaptionNumbersMatchGeneration() throws {
+            let base = try document(tables: 4, spacing: 2)
+            let numbering = HwpParagraphNumbering.generate(
+                sections: base.sections, index: base.index
+            )
+            func check(
+                _ label: String, _ body: (inout EditedDocument) throws -> Change
+            ) throws -> HwpParagraphNumbering {
+                var edited = base
+                let edits = HwpLayoutEdit.sectionEdits(
+                    [try body(&edited)], from: base.sections, to: edited.sections
+                )
+                let updated = numbering.updated(
+                    by: edits, from: .init(sections: base.sections, index: base.index),
+                    to: .init(sections: edited.sections, index: edited.index)
+                )
+                let expected = HwpParagraphNumbering.generate(
+                    sections: edited.sections, index: edited.index
+                )
+                expect(updated).to(equal(expected), description: label)
+                return updated
+            }
+            for paragraph in base.sections[0].paragraph.indices {
+                let typed = try check("type \(paragraph)") {
+                    $0.append("가", section: 0, paragraph: paragraph)
+                }
+                expect(typed.sharesStorage(with: numbering)) == true
+                _ = try check("insert \(paragraph)") {
+                    try $0.insert(["나"], section: 0, after: paragraph)
+                }
+                _ = try check("remove \(paragraph)") {
+                    $0.remove(section: 0, paragraphs: paragraph ..< paragraph + 1)
+                }
+            }
+        }
+
+        /// 표를 지우면 뒤 표들의 번호가 당겨지고, 화면은 처음부터 조판한 것과 같다.
+        func testRelayoutRenumbersTheLaterCaptions() async throws {
+            let harness = EditLayoutSessionHarness(try document(tables: 6, spacing: 25))
+            let log = LayoutUpdateLog()
+            await harness.session.layoutAll { log.append($0) }
+            try await harness.verify(log.updates, "initial")
+
+            func texts(_ updates: [HwpLayoutUpdate]) throws -> [String] {
+                try XCTUnwrap(updates.last).pages.flatMap(Support.placed)
+                    .filter { $0.kind == .textbox }.map(\.text)
+            }
+            expect(try texts(log.updates)) == (1 ... 6).map { "표 \($0)" }
+
+            let removed = try await harness.edit("remove the second table") {
+                $0.remove(section: 0, paragraphs: 27 ..< 28)
+            }
+            expect(try texts(removed)) == (1 ... 5).map { "표 \($0)" }
+
+            let table = try captioned()
+            let inserted = try await harness.edit("insert a table first") {
+                $0.sections[0].paragraph.insert(table, at: 1)
+                $0.clearLineCaches(section: 0, from: 1)
+                return Change(section: 0, firstParagraph: 1, oldCount: 0, newCount: 1)
+            }
+            expect(try texts(inserted)) == (1 ... 6).map { "표 \($0)" }
+
+            try await harness.edit("type in the middle") {
+                $0.append("글자", section: 0, paragraph: 60)
+            }
+        }
+    }
+#endif

@@ -163,6 +163,8 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
     public let rows: [HwpTableRowFrame]
     public let borderColor: HwpRGBColor
     public let borderWidth: CGFloat
+    /// 표 바깥에 놓이는 캡션. 표를 놓는 쪽이 따로 그리므로, 그려지는 표(블록·중첩 표)에는 없다.
+    var caption: HwpTableCaptionFrame?
 
     /// 셀 테두리의 맥락(단선 이음·모서리·그리는 차례)은 이 표의 셀 배치로 셈한다 (#238·#246) —
     /// `rows`의 칸이 싣고 온 맥락은 버리고 새로 셈한다 (쪽 조각·옮겨 온 칸도 이 표 기준이 된다).
