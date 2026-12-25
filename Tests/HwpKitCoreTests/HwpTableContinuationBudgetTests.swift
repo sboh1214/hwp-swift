@@ -92,6 +92,35 @@ import XCTest
             }
         }
 
+        /// 같은 자리에 겹쳐 놓인 칸은 열 수보다 많이 이어진다 — 그 수로 한도를 가늠해야 앞 단부터 각주 자리를 비운다
+        /// (PR 리뷰).
+        func testNotesAreReservedWhenOverlappingCellsSpendTheBudget() async throws {
+            for overlaps in 1 ... 4 {
+                let host = try Support.host(
+                    rowHeights: [90000], cells: [[Support.noted(
+                        HwpSynthetic.textParagraph("행 0"), lineCount: 2
+                    )] + Support.lines("줄", 30)]
+                ) { table in
+                    var twin = table.cellArray[0]
+                    twin.paragraphArray = [twin.paragraphArray[1]]
+                    table.cellArray += Array(repeating: twin, count: overlaps - 1)
+                }
+                for budget in 1 ... 6 {
+                    let pages = try await Self.pages(
+                        columns: 3, [host], budget: .init(continuedCells: budget)
+                    )
+                    let label = "겹친 칸 \(overlaps)개, 몫 \(budget)칸"
+                    expect(pages.flatMap { Support.notes(on: $0) })
+                        .toNot(beEmpty(), description: label)
+                    for page in pages {
+                        let top = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity
+                        expect(Support.tables(on: page).map(\.frame.maxY).max() ?? 0)
+                            .to(beLessThanOrEqualTo(top + 0.5), description: label)
+                    }
+                }
+            }
+        }
+
         /// 제목의 몫이 다하면 뒤 단의 조각은 제목 없이 끝난다 — 앞 단부터 각주 자리를 비운다 (PR 리뷰).
         func testNotesAreReservedWhenTheHeaderBudgetIsGone() async throws {
             for height in stride(from: CoreHwp.HWPUNIT(3000), through: 10000, by: 500) {

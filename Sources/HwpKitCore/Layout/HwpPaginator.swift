@@ -4697,8 +4697,7 @@ private extension HwpPaginator {
         // 표 하나가 만드는 세그먼트 수를 상한하고 (병적 행 페이지 증폭 방어, #5) 문서의 몫도 여기서 뗀다.
         var limits = HwpTableSegmentLimits(
             segments: maximumTableSegments, budget: flowTableBudget,
-            headerCells: HwpTableContinuationBudget.cellCount(of: header.repeated),
-            columnCount: table.map { Int($0.tableProperty.columnCount) } ?? 0
+            header: header.repeated, rows: frame.rows
         )
         defer { flowTableBudget = limits.budget }
 

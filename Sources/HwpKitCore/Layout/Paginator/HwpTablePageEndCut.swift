@@ -159,20 +159,17 @@ extension HwpTableSplitter {
             return SegmentFill(segment: Array(rows), consumed: rows.count)
         }
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
-        var boundary = overflowing
-        var spans = openSpans(in: rows[..<boundary], at: pageEnd, sendsCrossing: cutsBlockedSpans)
-        // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
-        let crossing = rows[boundary]
-        let cutsCoveredRow = crossing.cells.isEmpty && !spans.isEmpty
-            && pageEnd > crossing.rowFrame.minY + roundingTolerance
-        var cut = cutsCoveredRow
-            ? [] : cutPieces(of: crossing, at: pageEnd, sendsCrossing: cutsBlockedSpans)
-        while !cutsBlockedSpans,
-              let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row
-        {
-            boundary = blocked
-            cut = nil
-            spans = openSpans(in: rows[..<boundary], at: pageEnd)
+        let (boundary, spans) = openSpans(
+            in: rows[..<overflowing], at: pageEnd, sendsCrossing: cutsBlockedSpans
+        )
+        var cut: [HwpTableCellPieces]?
+        if boundary == overflowing {
+            // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
+            let crossing = rows[boundary]
+            let cutsCoveredRow = crossing.cells.isEmpty && !spans.isEmpty
+                && pageEnd > crossing.rowFrame.minY + roundingTolerance
+            cut = cutsCoveredRow
+                ? [] : cutPieces(of: crossing, at: pageEnd, sendsCrossing: cutsBlockedSpans)
         }
         guard boundary > rows.startIndex || cut != nil else { return nil }
         // 행 앞에서 끝나면 그 경계와 견주고, 행을 가르면 쪽 끝에 들어가는지를 본다 — 여유를 섞으면 거의 들어가는
@@ -239,23 +236,41 @@ extension HwpTableSplitter {
         let pieces: HwpTableCellPieces
     }
 
-    /// `rows`(조각에 담을 행들)의 바닥 아래로 뻗은 병합 칸들을 `cutY`에서 가른 것 — 행 순서.
+    /// `rows`(쪽에 들어가는 행들) 가운데 조각에 담을 행의 끝과, 그 아래로 뻗은 병합 칸들을 `cutY`에서 가른 것 — 행
+    /// 순서. `sendsCrossing`이 아니면 이 자리에서 시작하지 못하는 병합 칸은 담지 않는다: 그 칸이 시작한 행 앞에서 끝낸다.
+    ///
+    /// 끝을 앞으로 물리면 그 자리에 걸친 병합 칸이 새로 생긴다. 바닥이 낮은 칸부터 보면 칸마다 한 번만 본다 — 물릴 때마다
+    /// 앞 행을 다시 훑으면 엇갈려 이어진 칸들에서 행 수의 제곱이 든다 (PR 리뷰).
     private static func openSpans(
-        in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool = false
-    ) -> [OpenSpan] {
-        guard let bottom = rows.last?.rowFrame.maxY else { return [] }
-        return zip(rows.indices, rows).flatMap { row, frame in
+        in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool
+    ) -> (boundary: Int, spans: [OpenSpan]) {
+        let candidates = zip(rows.indices, rows).flatMap { row, frame in
             frame.cells.enumerated().compactMap { index, cell in
-                guard cell.rowSpan > 1, cell.cellFrame.maxY > bottom + edgeTolerance else {
-                    return nil
-                }
-                return OpenSpan(
-                    row: row, cell: index, pieces: HwpTableCellPieces(
-                        cell, cutAt: cutY, sendsCrossing: sendsCrossing
-                    )
-                )
+                cell.rowSpan > 1 ? (row: row, index: index, cell: cell) : nil
             }
         }
+        let bottomUp = candidates.indices.sorted {
+            candidates[$0].cell.cellFrame.maxY > candidates[$1].cell.cellFrame.maxY
+        }
+        var boundary = rows.endIndex
+        var spans: [OpenSpan] = []
+        for position in bottomUp {
+            let (row, index, cell) = candidates[position]
+            guard boundary > rows.startIndex,
+                  cell.cellFrame.maxY > rows.rowFrame(at: boundary - 1).maxY + edgeTolerance
+            else { break }
+            guard row < boundary else { continue }
+            let pieces = HwpTableCellPieces(cell, cutAt: cutY, sendsCrossing: sendsCrossing)
+            if pieces.startsAboveCut || sendsCrossing {
+                spans.append(OpenSpan(row: row, cell: index, pieces: pieces))
+            } else {
+                boundary = row
+            }
+        }
+        return (
+            boundary,
+            spans.filter { $0.row < boundary }.sorted { ($0.row, $0.cell) < ($1.row, $1.cell) }
+        )
     }
 
     /// 행의 칸들을 `cutY`에서 가른 조각. 이 자리에서 시작하지 못하는 칸이 있으면 nil이다.

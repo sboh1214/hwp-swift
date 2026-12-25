@@ -55,8 +55,32 @@ struct HwpTableSegmentLimits {
     private(set) var budget: HwpTableContinuationBudget
     /// 되풀이할 제목의 칸 수
     let headerCells: Int
-    /// 표의 열 수 — 조각 하나가 이어 받는 칸은 열마다 많아야 하나다.
-    let columnCount: Int
+    /// 조각 하나가 이어 받을 수 있는 가장 많은 칸 수 — 한 행을 함께 덮는 칸들이다. 열 수로는 모자란다: 배치는 같은
+    /// 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
+    private let continuedCellLimit: Int
+
+    /// `rows`는 표의 모든 행이고 `header`는 조각마다 되풀이할 제목 행이다.
+    init(
+        segments: Int, budget: HwpTableContinuationBudget,
+        header: [HwpTableRowFrame], rows: [HwpTableRowFrame]
+    ) {
+        self.segments = segments
+        self.budget = budget
+        headerCells = HwpTableContinuationBudget.cellCount(of: header)
+        // 행마다 거기서 시작하는 칸 수에서 바로 앞 행까지만 덮는 칸 수를 뺀 것
+        var changes = Array(repeating: 0, count: rows.count + 1)
+        for (index, row) in rows.enumerated() {
+            changes[index] += row.cells.count
+            for cell in row.cells {
+                changes[min(index + max(1, cell.rowSpan), rows.count)] -= 1
+            }
+        }
+        var covering = 0
+        continuedCellLimit = changes.reduce(0) { widest, change in
+            covering += change
+            return max(widest, covering)
+        }
+    }
 
     func allows(_ rows: HwpTableRows) -> Bool {
         segments > 0 && budget.continues(rows)
@@ -83,6 +107,6 @@ struct HwpTableSegmentLimits {
 
     /// 조각을 `count`개 더 내는 사이에 한도에 걸릴 수 있는가 — 걸리지 않는 것이 확실할 때만 거짓이다.
     func mayStop(within count: Int) -> Bool {
-        segments <= count || budget.continuedCells <= count * columnCount
+        segments <= count || budget.continuedCells <= count * continuedCellLimit
     }
 }
