@@ -74,8 +74,11 @@ import XCTest
             }
         }
 
-        /// 고정 줄 간격에서 큰 개체가 든 줄은 마지막 줄보다 아래로 내려간다. 표 밖으로 나가면 가린다.
-        func testTallLineIsCutAtItsOwnBottom() async throws {
+        /// 고정 줄 간격이라 줄은 16pt마다 있고, 큰 개체가 든 가운데 줄은 66pt까지 내려가는 세 줄을 옆 캡션으로
+        /// 지닌 표의 쪽.
+        private static func page(
+            tableHeight: UInt32, alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
+        ) async throws -> [Support.Placed] {
             var paragraph = try HwpSynthetic.textParagraph("첫줄\n\n끝줄")
             paragraph.paraText?.charArray.insert(.init(type: .extended, value: 11), at: 3)
             paragraph.ctrlHeaderArray = [
@@ -85,23 +88,40 @@ import XCTest
                 property1: 1, marginLeft: 0, lineSpacing: 3200, tabDefId: 0, lineSpacing2: 3200
             )
             paraShape.property3 = 1
-            // 줄은 16pt마다 있고 가운데 줄은 66pt까지 내려간다.
+            var table = try Support.table(caption: Support.caption(
+                .left, paragraphs: [paragraph], width: 20000, verticalAlignment: alignment
+            ))
+            table.cellArray[0].header.cellProperty?.height = tableHeight
+            return try await Support.pages(
+                in: [Support.section([
+                    Support.host(HwpSynthetic.placed(table, treatAsChar: false)),
+                ])],
+                index: HwpSynthetic.outlineIndex(paraShapes: [0: paraShape])
+            ).flatMap(Support.placed)
+        }
+
+        /// 고정 줄 간격에서 큰 개체가 든 줄은 마지막 줄보다 아래로 내려간다. 표 밖으로 나가면 가린다.
+        func testTallLineIsCutAtItsOwnBottom() async throws {
             for (height, text) in [(UInt32(4500), "첫줄"), (7000, "첫줄\n\n끝줄")] {
-                var table = try Support.table(
-                    caption: Support.caption(.left, paragraphs: [paragraph], width: 20000)
-                )
-                table.cellArray[0].header.cellProperty?.height = height
-                let pages = try await Support.pages(
-                    in: [Support.section([
-                        Support.host(HwpSynthetic.placed(table, treatAsChar: false)),
-                    ])],
-                    index: HwpSynthetic.outlineIndex(paraShapes: [0: paraShape])
-                )
-                let caption = try XCTUnwrap(
-                    pages.flatMap(Support.placed).first { $0.kind == .textbox }
-                )
+                let page = try await Self.page(tableHeight: height)
+                let caption = try XCTUnwrap(page.first { $0.kind == .textbox })
                 expect(caption.text.trimmingCharacters(in: .newlines))
                     .to(equal(text), description: "\(height)")
+            }
+        }
+
+        /// 세로 정렬은 가장 낮은 줄이 아니라 마지막 줄의 아래가 기준이다 — 칸과 같다. 한글 12.30 실측.
+        func testSideCaptionIsAlignedByItsLastLine() async throws {
+            // 마지막 줄은 42pt에서 끝나고 표는 70pt다.
+            for (alignment, offset) in [
+                (CoreHwp.HwpListHeaderVerticalAlignment.top, CGFloat(0)), (.center, 14), (.bottom, 28),
+            ] {
+                let page = try await Self.page(tableHeight: 7000, alignment: alignment)
+                let caption = try XCTUnwrap(page.first { $0.kind == .textbox }).frame
+                let table = try XCTUnwrap(page.first { $0.kind == .table }).frame
+                expect(caption.height).to(beCloseTo(42, within: 0.01))
+                expect(caption.minY - table.minY)
+                    .to(beCloseTo(offset, within: 0.01), description: "\(alignment)")
             }
         }
     }

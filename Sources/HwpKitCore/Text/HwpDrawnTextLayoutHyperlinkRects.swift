@@ -85,43 +85,42 @@ extension HwpDrawnTextLayout {
     /// 줄의 run별 진행 폭 범위 — 화면 순서(`CTLineGetGlyphRuns` 순서). 글리프가 없는 run은
     /// 자리가 없으니 뺀다.
     static func runExtents(of line: CTLine) -> [RunExtent] {
-        guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return [] }
-        var extents: [RunExtent] = []
-        extents.reserveCapacity(runs.count)
-        for run in runs {
-            let glyphCount = CTRunGetGlyphCount(run)
-            guard glyphCount > 0 else { continue }
-            let matrix = CTRunGetTextMatrix(run)
-            let width = CGFloat(
-                CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
-            )
-            var position = CGPoint.zero
-            let start: CGFloat
-            if CTRunGetStatus(run).contains(.rightToLeft) {
-                // 마지막 글리프 = 논리 첫 글자의 기저 (RTL run은 부호가 기저 앞이다).
-                // advance는 run 끝까지의 델타라 위치 + advance가 run의 오른쪽 끝이다.
-                CTRunGetPositions(run, CFRange(location: glyphCount - 1, length: 1), &position)
-                var advance = CGSize.zero
-                CTRunGetAdvances(run, CFRange(location: glyphCount - 1, length: 1), &advance)
-                start = position.applying(matrix).x + advance.width - width
-            } else {
-                CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
-                start = position.applying(matrix).x
-            }
-            var minX = min(start, start + width)
-            var maxX = max(start, start + width)
-            if width <= 0 {
-                // 접힌·클램프된 진행 폭만으로는 보이는 글리프가 빠진다 — 잉크까지 넓힌다 (위 주석).
-                // 잉크가 있는 폭 0 run은 드물어 속성 브리징은 그때만 치른다.
-                let ink = CTRunGetImageBounds(run, nil, CFRange(location: 0, length: 0))
-                if !ink.isNull, ink.width > 0, drawsGlyphs(run) {
-                    minX = min(minX, ink.minX)
-                    maxX = max(maxX, ink.maxX)
-                }
-            }
-            extents.append(RunExtent(range: CTRunGetStringRange(run), minX: minX, maxX: maxX))
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).compactMap(runExtent)
+    }
+
+    /// run 하나의 진행 폭 범위. 글리프가 없으면 nil이다.
+    static func runExtent(of run: CTRun) -> RunExtent? {
+        let glyphCount = CTRunGetGlyphCount(run)
+        guard glyphCount > 0 else { return nil }
+        let matrix = CTRunGetTextMatrix(run)
+        let width = CGFloat(
+            CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
+        )
+        var position = CGPoint.zero
+        let start: CGFloat
+        if CTRunGetStatus(run).contains(.rightToLeft) {
+            // 마지막 글리프 = 논리 첫 글자의 기저 (RTL run은 부호가 기저 앞이다).
+            // advance는 run 끝까지의 델타라 위치 + advance가 run의 오른쪽 끝이다.
+            CTRunGetPositions(run, CFRange(location: glyphCount - 1, length: 1), &position)
+            var advance = CGSize.zero
+            CTRunGetAdvances(run, CFRange(location: glyphCount - 1, length: 1), &advance)
+            start = position.applying(matrix).x + advance.width - width
+        } else {
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
+            start = position.applying(matrix).x
         }
-        return extents
+        var minX = min(start, start + width)
+        var maxX = max(start, start + width)
+        if width <= 0 {
+            // 접힌·클램프된 진행 폭만으로는 보이는 글리프가 빠진다 — 잉크까지 넓힌다 (위 주석).
+            // 잉크가 있는 폭 0 run은 드물어 속성 브리징은 그때만 치른다.
+            let ink = CTRunGetImageBounds(run, nil, CFRange(location: 0, length: 0))
+            if !ink.isNull, ink.width > 0, drawsGlyphs(run) {
+                minX = min(minX, ink.minX)
+                maxX = max(maxX, ink.maxX)
+            }
+        }
+        return RunExtent(range: CTRunGetStringRange(run), minX: minX, maxX: maxX)
     }
 
     /// 렌더러(`drawRun`)가 이 run의 글리프를 그리는가 — 개체 마커(run delegate)는 개체 명령이

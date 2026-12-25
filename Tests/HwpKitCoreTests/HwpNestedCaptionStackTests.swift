@@ -56,6 +56,37 @@ import XCTest
             }
         }
 
+        /// 저장된 줄에 안 담겨 쌓는 표는 글자처럼 취급해도 제 글자를 글로 보지 않는다. 글이 없으면 다음 문단이
+        /// 비워 둔 자리에 놓여 다음 문단이 저장된 자리에 남는다.
+        func testInlineTableStackedBelowABlankLineUsesTheSavedGap() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                // 표와 캡션은 38pt다. 글이 있으면 10pt 줄과 6pt 줄 간격이 더해진다.
+                for (prefix, distance, gap) in [("", CGFloat(45), CGFloat(0)), ("앞", 54, 6)] {
+                    var host = try HwpSynthetic.columnCacheParagraph(prefix, segments: [
+                        .init(textIndex: 0, location: 0, height: 1000, width: 40000),
+                    ])
+                    host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+                    var table = HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction))
+                    )
+                    table.commonCtrlProperty.width = 20000
+                    table.commonCtrlProperty.height = 2000
+                    host.ctrlHeaderArray = [.table(table)]
+                    let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                        .init(textIndex: 0, location: 4500, height: 1000, width: 40000),
+                    ])
+                    let cell = try await cell([host, after])
+                    let name = "\(direction) \(prefix)"
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    expect(box.height).to(beCloseTo(38, within: 0.01), description: name)
+                    let (first, last) = (cell.paragraphs[0].rect, cell.paragraphs[1].rect)
+                    expect(last.minY - first.minY)
+                        .to(beCloseTo(distance, within: 0.01), description: name)
+                    expect(box.maxY).to(beCloseTo(last.minY - gap, within: 0.01), description: name)
+                }
+            }
+        }
+
         /// 저장된 줄에서 글 뒤에 있던 표도 줄이 갈리면 앞 글줄을 덮지 않는다.
         func testTableWrappedToItsOwnLineClearsTheTextBeforeIt() async throws {
             for direction in [Support.Direction.top, .bottom, .left] {

@@ -80,6 +80,36 @@ final class HwpxObjectNumberingMapperTests: XCTestCase {
         }
     }
 
+    /// 아는 요소라도 본문이 읽는 자리에 있을 때만 센다.
+    func testMisplacedElementsAreNotCounted() throws {
+        let content = Self.table + #"<hp:newNum num="7" numType="PICTURE"/>"#
+        let list = "<hp:subList><hp:p><hp:run>\(content)</hp:run></hp:p></hp:subList>"
+        let counted: [HwpObjectNumberingStep] = [.object(.table), .newNumber(.picture, 7)]
+        for (text, expected) in [
+            (list, counted),
+            ("<hp:subList><hp:p><hp:run><hp:ctrl>\(content)</hp:ctrl></hp:run></hp:p></hp:subList>", counted),
+            (content, []),
+            ("<hp:subList>\(content)</hp:subList>", []),
+            ("<hp:subList><hp:p>\(content)</hp:p></hp:subList>", []),
+            ("<hp:subList><hp:p><hp:ctrl>\(content)</hp:ctrl></hp:p></hp:subList>", []),
+            ("<hp:p><hp:run>\(content)</hp:run></hp:p>", []),
+            ("<hp:subList><hp:run>\(content)</hp:run></hp:subList>", []),
+            // 글은 첫 목록에만 있다.
+            ("<hp:subList/>\(list)", []),
+            ("<hp:subList><hp:p><hp:run><hp:tbl numberingType=\"NONE\">\(list)</hp:tbl></hp:run></hp:p>"
+                + "</hp:subList>", []),
+            ("<hp:subList><hp:p><hp:run><hp:ctrl><hp:footNote><hp:p><hp:run>\(content)</hp:run></hp:p>"
+                + "</hp:footNote></hp:ctrl></hp:run></hp:p></hp:subList>", []),
+            ("<hp:subList><hp:p><hp:run><hp:ctrl><hp:footNote>\(list)</hp:footNote></hp:ctrl></hp:run></hp:p>"
+                + "</hp:subList>", counted),
+        ] {
+            expect(try self.steps(
+                "<hp:rect numberingType=\"NONE\"><hp:drawText>\(text)</hp:drawText></hp:rect>"
+            )).to(equal(expected), description: text)
+        }
+        expect(try self.steps("<hp:rect numberingType=\"NONE\">\(content)\(list)</hp:rect>")).to(beEmpty())
+    }
+
     /// 메모의 글과 낯선 이름공간의 요소는 개체가 아니다.
     func testMemoTextAndForeignElementsAreNotCounted() throws {
         let memo = "<hp:ctrl><hp:fieldBegin type=\"MEMO\"><hp:subList><hp:p><hp:run>\(Self.table)</hp:run>"

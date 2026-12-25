@@ -43,23 +43,34 @@ extension HwpDrawnLine {
 }
 
 private extension HwpDrawnLine {
-    /// 글자처럼 놓인 개체가 줄에서 쓰는 가로 범위 (바깥 여백까지).
-    var objectRanges: [Range<CGFloat>] {
-        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        return runs.compactMap { run in
-            let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
-            guard HwpInlineObjectReservation.reservesLineSpace(attributes) else { return nil }
-            let all = CFRange(location: 0, length: 0)
-            let left = baselineOrigin.x
-                + CTLineGetOffsetForStringIndex(line, CTRunGetStringRange(run).location, nil)
-            return left ..< left + max(0, CTRunGetTypographicBounds(run, all, nil, nil, nil))
+    /// 줄 상자에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
+    var textBoxes: [CGRect] {
+        let box = selectionRect
+        // 문자열 자리로 재면 오른쪽에서 왼쪽으로 쓰는 글 안의 개체가 제 폭만큼 어긋난다.
+        let objects = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
+            HwpInlineObjectReservation.reservesLineSpace(
+                CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+            )
+        }.compactMap(HwpDrawnTextLayout.runExtent).sorted { $0.minX < $1.minX }
+        var boxes: [CGRect] = []
+        var left = box.minX
+        func append(upTo right: CGFloat) {
+            guard right > left else { return }
+            boxes.append(CGRect(x: left, y: box.minY, width: right - left, height: box.height))
         }
+        for object in objects {
+            append(upTo: min(box.maxX, baselineOrigin.x + object.minX))
+            left = max(left, baselineOrigin.x + object.maxX)
+        }
+        append(upTo: box.maxX)
+        return boxes
     }
 }
 
 extension HwpDrawnTextLayout {
-    /// 글자가 칠한 자리 — 줄 상자와 옮겨진 밴드(`HwpDrawnLine.paintedRects`)에서 글자처럼 놓인 개체의 자리를
-    /// 뺀 것이다. 거기 무엇이 칠해지는지는 개체가 안다. 개체의 바깥 여백에는 아무것도 없다.
+    /// 글자가 칠한 자리 — 줄 상자와 옮겨진 밴드(`HwpDrawnLine.paintedRects`)인데, 줄 상자에서는 글자처럼 놓인
+    /// 개체의 자리를 뺀다. 거기 무엇이 칠해지는지는 개체가 안다. 개체의 바깥 여백에는 아무것도 없다. 밴드는
+    /// 글자의 잉크라 개체의 자리와 겹쳐도 남는다.
     static func textRegions(
         of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
     ) -> [CGRect] {
@@ -74,18 +85,8 @@ extension HwpDrawnTextLayout {
         }
         return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
             .flatMap { line, bands in
-                let objects = holdsObjects ? line.objectRanges : []
-                return objects.reduce(line.paintedRects(bands: bands)) { rects, object in
-                    rects.flatMap { rect in
-                        [rect.minX ..< min(rect.maxX, max(rect.minX, object.lowerBound)),
-                         max(rect.minX, min(rect.maxX, object.upperBound)) ..< rect.maxX]
-                            .filter { !$0.isEmpty }
-                            .map { CGRect(
-                                x: $0.lowerBound, y: rect.minY,
-                                width: $0.upperBound - $0.lowerBound, height: rect.height
-                            ) }
-                    }
-                }
+                let painted = line.paintedRects(bands: bands)
+                return holdsObjects ? line.textBoxes + painted.dropFirst() : painted
             }
     }
 

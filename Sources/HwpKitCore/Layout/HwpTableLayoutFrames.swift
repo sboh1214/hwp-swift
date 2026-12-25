@@ -46,7 +46,7 @@ extension HwpTableLayout {
             trailingGap = measured.trailingGap
             self.spacingBefore = spacingBefore
             self.nestedTables = nestedTables
-            isBlank = !nestedTables.isEmpty && Self.isBlank(measured)
+            isBlank = !nestedTables.isEmpty && Self.isBlank(measured, stacking: nestedTables)
             guard nestedTables.contains(where: \.isHeldByLine) else {
                 lineOrigins = [:]
                 outgrowsSavedLines = false
@@ -85,10 +85,15 @@ extension HwpTableLayout {
             return held.subtracting(frame.lines.flatMap(\.inlineAnchors).map(\.controlIndex))
         }
 
-        /// 조판한 글로 본다 — 문단 번호와 글머리표는 문단의 글자에 없다.
-        private static func isBlank(_ measured: HwpParagraphMeasurer.Result) -> Bool {
-            !measured.frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
-                && isBlank(measured.attributed.string)
+        /// 조판한 글로 본다 — 문단 번호와 글머리표는 문단의 글자에 없다. 문단 아래에 쌓는 표의 글자는 줄에
+        /// 자리를 비워도 거기에 아무것도 그리지 않는다.
+        private static func isBlank(
+            _ measured: HwpParagraphMeasurer.Result, stacking tables: [PlacedNestedTable]
+        ) -> Bool {
+            let stacked = Set(tables.filter { !$0.isHeldByLine }.map(\.controlIndex))
+            return !measured.frame.lines.contains { line in
+                line.inlineAnchors.contains { $0.ascent > 0 && !stacked.contains($0.controlIndex) }
+            } && isBlank(measured.attributed.string)
         }
 
         private static func isBlank(_ text: String) -> Bool {
