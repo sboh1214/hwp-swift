@@ -78,17 +78,15 @@ public struct HwpHitTester {
             // 절반이 표 프레임 밖이고(#191), 그 선 위의 탭이 그냥 내려가면 위 문단의 링크가
             // 열린다 (R54 `자격 ⊇ 칠`). 프레임 밖으로 넘친 자식 개체(그림·도형·글상자)의
             // 가림(`containerLayerHit`의 `.occluded`)과 글상자 블록 자신의 테두리 바깥 절반은
-            // 아직 claim하지 않는다 — 각주 갈래(R45 #3)와 비대칭인 기존 격차로 #191 밖이다
+            // 표 캡션 말고는 아직 claim하지 않는다 — 각주 갈래(R45 #3)와 비대칭인 기존 격차로 #191 밖이다
             // (R60·R63은 **이 블록의** 링크 폴백을 막는 근거이지 아래 블록 링크가 열려도 된다는
             // 뜻이 아니다).
             if tableBorderPaints(block, at: point) {
                 return .final(ownHit(for: block, index: index, at: point))
             }
-            // 바탕이 없는 글상자(표 캡션)는 프레임 안팎 모두 칠한 자리만 갖는다 — 캡션 폭보다 넓은
-            // 그림이 표 밖의 본문을 덮을 수 있다.
-            if case let .textbox(textbox) = block.payload, !textbox.paintsBackground,
-               case .occluded = containerLayerHit(block: block, point: point)
-            {
+            // 표 캡션은 프레임 밖에서도 칠한 자리를 갖는다 — 캡션 폭보다 넓은 그림이 표 밖의 본문을
+            // 덮을 수 있다.
+            if captionPaints(block, at: point) {
                 return .final(ownHit(for: block, index: index, at: point))
             }
             // 프레임 밖이라도 **이 블록의 글자가 칠해진 자리**면 링크가 없어도 이 블록이
@@ -309,6 +307,37 @@ public struct HwpHitTester {
         return tableFrame.paints(
             CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY)
         )
+    }
+
+    /// 표 캡션의 글이나 개체가 점을 칠했는가 — 캡션 블록 자신과, 표의 칸에 든 안쪽 표의 캡션이다.
+    private func captionPaints(_ block: AnyHwpBlock, at point: CGPoint) -> Bool {
+        switch block.payload {
+        case let .textbox(textbox) where !textbox.paintsBackground:
+            guard case .occluded = containerLayerHit(block: block, point: point) else { return false }
+            return true
+        case let .table(table):
+            return nestedCaptionPaints(
+                in: table, at: CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY)
+            )
+        default:
+            return false
+        }
+    }
+
+    private func nestedCaptionPaints(in table: HwpTableFrame, at point: CGPoint) -> Bool {
+        table.rows.lazy.flatMap(\.cells).contains { cell in
+            cell.nestedTables.contains { nested in
+                if let caption = nested.caption, case .occluded = layerHit(
+                    [.textbox(caption)], wrappedBy: cell.paragraphs, at: point
+                ) {
+                    return true
+                }
+                return nestedCaptionPaints(
+                    in: nested.table,
+                    at: CGPoint(x: point.x - nested.rect.minX, y: point.y - nested.rect.minY)
+                )
+            }
+        }
     }
 
     /// 점이 든 셀의 (행, 열) — 셀 안이 아니면 그 점을 제 변으로 칠한 셀(테두리 띠, 그 셀 안 중첩 표의

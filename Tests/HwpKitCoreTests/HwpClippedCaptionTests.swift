@@ -190,6 +190,21 @@ import XCTest
             expect(wrappedBox.shapes.count) == 1
         }
 
+        /// 가려진 문단에 달렸어도 가려진 첫 줄보다 위에 떠 있는 개체는 남는다.
+        func testFloatingObjectAboveTheCutIsKept() async throws {
+            // 문단은 16pt씩이고 표는 20pt다.
+            for (offset, isKept) in [(Int32(-3000), true), (-1200, false), (0, false)] {
+                var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "숨음", suffix: "")
+                paragraph.ctrlHeaderArray = [.genShapeObject(
+                    HwpSynthetic.floatingShapeObject(width: 800, height: 800, verticalOffset: offset)
+                )]
+                let pages = try await Support.pages([host(lines(2) + [paragraph])])
+                let box = try captionBox(on: pages.first)
+                expect(box.shapes.count).to(equal(isKept ? 1 : 0), description: "\(offset)")
+                expect(box.paragraphs.map(Support.text)) == ["캡션 0"]
+            }
+        }
+
         /// 글자처럼 놓인 개체는 그 글자가 남을 때 남는다 — 우리 글꼴이 줄을 다르게 나눠도 그렇다.
         func testInlineObjectFollowsItsSavedLine() async throws {
             let digits = String(repeating: "0123456789", count: 3)

@@ -97,23 +97,35 @@ extension HwpParagraphLayout {
             offset += char.type == .char ? 1 : 8
         }
         guard offsets.count == ctrls.count else { return nil }
+        // 앞에서부터 한 번만 훑는다 — `earliest[i]`는 i번째부터의 가장 이른 시작이다.
+        var earliest = segments.map { Int($0.textStartingIndex) }
+        for index in earliest.indices.dropLast().reversed() {
+            earliest[index] = min(earliest[index], earliest[index + 1])
+        }
+        var next = 0
         return offsets.map { offset in
-            segments.lastIndex { Int($0.textStartingIndex) <= offset }
+            while next < earliest.count, earliest[next] <= offset {
+                next += 1
+            }
+            return next > 0 ? next - 1 : nil
         }
     }
 
-    /// 컨트롤을 실은 저장된 줄이 줄 간격까지 더해 `height`를 담는가. 높이를 줄 캐시로 재지 않는 문단은
-    /// 거짓이다.
-    static func savedLine(
-        of paragraph: CoreHwp.HwpParagraph, holds controlIndex: Int, height: CGFloat
-    ) -> Bool {
+    /// 컨트롤마다 그것을 실은 저장된 줄의 전진량 (줄 높이 + 줄 간격, pt). 높이를 줄 캐시로 재지 않는
+    /// 문단은 nil이다.
+    static func savedLineAdvances(of paragraph: CoreHwp.HwpParagraph) -> [CGFloat?]? {
         let segments = paragraph.paraLineSeg.paraLineSegInternalArray
-        guard cachedLineExtent(paragraph) != nil,
-              let host = controlHostSegments(of: paragraph)?[controlIndex]
-              ?? (segments.count == 1 ? 0 : nil)
-        else { return false }
-        let advance = Int(segments[host].lineHeight) + max(0, Int(segments[host].lineSpacing))
-        return HwpUnits.points(fromHwpUnit: Int32(clamping: advance)) >= height
+        guard cachedLineExtent(paragraph) != nil, let ctrls = paragraph.ctrlHeaderArray
+        else { return nil }
+        let hosts = controlHostSegments(of: paragraph)
+            ?? Array(repeating: segments.count == 1 ? 0 : nil, count: ctrls.count)
+        return hosts.map { host in
+            host.map {
+                HwpUnits.points(fromHwpUnit: Int32(
+                    clamping: Int(segments[$0].lineHeight) + max(0, Int(segments[$0].lineSpacing))
+                ))
+            }
+        }
     }
 
     /// 문단의 줄 캐시가 글자처럼 취급 표보다 낡았는가 (#214 리뷰) — 한글이 저장한 캐시에서 표를

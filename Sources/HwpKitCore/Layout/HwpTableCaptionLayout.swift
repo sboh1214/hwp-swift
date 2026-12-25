@@ -390,7 +390,6 @@ extension HwpTableLayout {
             : tableSize.width + (spansMargins ? margins.horizontal : 0)
         let (textbox, lines, inlineObjects) = captionTextbox(
             of: table, caption: caption, width: max(1, width),
-            maximumHeight: isBeside ? tableSize.height : nil,
             index: index, sizeResolver: sizeResolver, numbering: numbering
         )
         let room = max(0, textbox.outerFrame.height + gap)
@@ -421,12 +420,12 @@ extension HwpTableLayout {
         return frame
     }
 
-    /// 캡션 글과, 문단마다 줄의 자리와, 글자처럼 놓인 개체의 문단. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
+    /// 캡션 글과, 문단마다 줄의 자리와, 글자처럼 놓인 개체의 문단. 가려질 문단도 조판한다 — 거기 달린
+    /// 개체가 위로 올라와 보일 수 있다.
     private func captionTextbox(
         of table: CoreHwp.HwpTable,
         caption: CoreHwp.HwpCaption,
         width: CGFloat,
-        maximumHeight: CGFloat?,
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
@@ -491,9 +490,6 @@ extension HwpTableLayout {
                 measurer.savedLines(of: paragraph, laidOut: laidOut, bottom: bottom, options: options)
                     ?? HwpTableCaptionFrame.measuredLines(of: laidOut, bottom: bottom)
             )
-            if let maximumHeight, bottom > maximumHeight + 0.5 {
-                break
-            }
         }
         var textbox = HwpTextboxFrame(
             outerFrame: CGRect(

@@ -320,9 +320,9 @@ extension HwpTableLayout {
             measurer: measurer,
             context: context
         )
+        let stack = CellContentStack(contents, from: 0)
         // 내용은 마지막 줄 상자 아래에서 끝난다 — 줄 간격 여분·아래 간격은 행에 들지 않는다 (#193).
-        let contentHeight = contents.reduce(CGFloat(0)) { $0 + $1.totalHeight }
-            - (contents.last?.trailingGapIfLast ?? 0) + margins.top + margins.bottom
+        let contentHeight = stack.bottom + margins.top + margins.bottom
         let authoredHeight = cell.header.cellProperty.map {
             HwpUnits.points(fromHwpUnitU: $0.height)
         } ?? 0
@@ -336,13 +336,13 @@ extension HwpTableLayout {
             authoredHeight: authoredHeight,
             floatingObjectHeight: floatingObjectHeight(
                 contents: contents,
+                stack: stack,
                 innerWidth: innerWidth,
                 margins: margins,
                 context: context
             ),
             cachedCellHeight: Self.cachedLineBoxHeight(of: contents).map {
-                Self.heightHoldingCaptionedTables(in: contents, lines: $0)
-                    + margins.top + margins.bottom
+                max($0, stack.captionedBottom ?? 0) + margins.top + margins.bottom
             },
             cell: cell,
             contents: contents
@@ -363,6 +363,7 @@ extension HwpTableLayout {
     /// 몰라도 상대 하단이 같다. 산식을 복제하면 측정과 배치가 갈린다.
     private func floatingObjectHeight(
         contents: [PlacedCellContent],
+        stack: CellContentStack,
         innerWidth: CGFloat,
         margins: CellMargins,
         context: LayoutContext
@@ -379,15 +380,13 @@ extension HwpTableLayout {
             collectsTextboxes: true,
             attributeCache: attributeCache
         )
-        var cursorY: CGFloat = 0
         var bottom: CGFloat = 0
-        for content in contents {
-            let spacingBefore = halfSpacingBefore(of: content.paragraph, index: context.index)
+        for (content, top) in zip(contents, stack.tops) {
             let rect = CGRect(
                 x: 0,
-                y: cursorY + spacingBefore,
+                y: top.paragraph + content.spacingBefore,
                 width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
+                height: content.frame.totalHeight - content.spacingBefore
             )
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame, paragraphRect: rect,
@@ -396,7 +395,6 @@ extension HwpTableLayout {
             if let floatingBottom = collected.floatingBottom {
                 bottom = max(bottom, floatingBottom)
             }
-            cursorY += content.totalHeight
         }
         guard bottom > 0 else { return 0 }
         return margins.top + bottom + margins.bottom
@@ -437,10 +435,9 @@ extension HwpTableLayout {
             )
             contents.append(PlacedCellContent(
                 paragraph: paragraph,
-                frame: measured.frame,
+                measured: measured,
                 numbering: numbering,
-                cachedLineExtent: measured.cachedLineExtent,
-                trailingGap: measured.trailingGap,
+                spacingBefore: halfSpacingBefore(of: paragraph, index: context.index),
                 nestedTables: nestedTables
             ))
         }
@@ -458,6 +455,7 @@ extension HwpTableLayout {
         guard context.depth < Self.maximumNestingDepth,
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
+        let lineAdvances = HwpParagraphLayout.savedLineAdvances(of: paragraph)
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
             guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
@@ -471,11 +469,8 @@ extension HwpTableLayout {
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
                 isHeldByLine: nested.commonCtrlProperty.propertyInfo.treatAsChar
-                    && frame.caption != nil
-                    && HwpParagraphLayout.savedLine(
-                        of: paragraph, holds: controlIndex,
-                        height: frame.boxSize(tableHeight: frame.outerFrame.height).height
-                    )
+                    && frame.caption != nil && (lineAdvances?[controlIndex] ?? 0)
+                    >= frame.boxSize(tableHeight: frame.outerFrame.height).height
             )
         }
     }

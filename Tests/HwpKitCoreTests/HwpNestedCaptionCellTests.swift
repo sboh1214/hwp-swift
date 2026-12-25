@@ -1,0 +1,190 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 저장된 줄이 있는 칸에서 캡션 있는 안쪽 표가 놓이는 자리와 칸의 높이.
+    final class HwpNestedCaptionCellTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        /// 문단들을 담은 한 칸짜리 표의 칸.
+        private func cell(
+            _ paragraphs: [CoreHwp.HwpParagraph], storedHeight: UInt32
+        ) async throws -> HwpTableCellFrame {
+            var table = HwpSynthetic.placed(
+                try Support.table(caption: nil, cell: paragraphs), treatAsChar: false
+            )
+            table.cellArray[0].header.cellProperty?.height = storedHeight
+            let blocks = try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+            return try XCTUnwrap(blocks.lazy.compactMap { block -> HwpTableCellFrame? in
+                guard case let .table(frame) = block.payload else { return nil }
+                return frame.rows.first?.cells.first
+            }.first)
+        }
+
+        /// 저장된 줄과 칸 높이가 있어도 칸은 안쪽 표의 캡션과 그 뒤 문단까지 담는다. 한글이 줄에 이미
+        /// 담은 자리는 두 번 세지 않는다.
+        func testCellWithStoredHeightHoldsTheNestedCaption() async throws {
+            func row(
+                _ caption: CoreHwp.HwpCaption?, treatAsChar: Bool = false,
+                lineHeight: Int32 = 1000, trailingAt location: Int32? = nil,
+                storedHeight: UInt32 = 4000
+            ) async throws -> HwpTableCellFrame {
+                var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                    segments: [(location: 0, height: lineHeight)]
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: caption), treatAsChar: treatAsChar
+                ))]
+                let after = try location.map {
+                    try HwpSynthetic.cachedInlineControlParagraph(
+                        segments: [(location: $0, height: 1000)]
+                    )
+                }
+                return try await cell([paragraph, after].compactMap { $0 }, storedHeight: storedHeight)
+            }
+            let plain = try await row(nil)
+            expect(plain.cellFrame.height).to(beCloseTo(40, within: 0.01))
+            for direction in [Support.Direction.top, .bottom] {
+                let cell = try await row(Support.caption(direction))
+                let nested = try XCTUnwrap(cell.nestedTables.first)
+                expect(nested.boxRect.maxY)
+                    .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)")
+                let followed = try await row(Support.caption(direction), trailingAt: 0)
+                expect(followed.paragraphs.count) == 2
+                // 저장된 줄은 10pt다.
+                expect(try XCTUnwrap(followed.paragraphs.last).rect.minY + 10).to(
+                    beLessThanOrEqualTo(followed.cellFrame.maxY + 0.01), description: "\(direction)"
+                )
+                // 한글이 표 자리를 비우고 놓은 줄은 그 끝이 곧 칸의 끝이다.
+                let spaced = try await row(Support.caption(direction), trailingAt: 4500)
+                expect(spaced.cellFrame.height)
+                    .to(beCloseTo(55, within: 0.01), description: "\(direction)")
+                let reserved = try await row(
+                    Support.caption(direction), treatAsChar: true, lineHeight: 4600
+                )
+                expect(reserved.cellFrame.height)
+                    .to(beCloseTo(46, within: 0.01), description: "\(direction)")
+                // 줄이 비운 자리에 놓는다. 줄 간격까지 써야 들어가면 칸이 그만큼 는다.
+                let tight = try await row(
+                    Support.caption(direction), treatAsChar: true, lineHeight: 3200, storedHeight: 100
+                )
+                for cell in [reserved, tight] {
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    expect(box.minY).to(
+                        beGreaterThanOrEqualTo(cell.cellFrame.minY), description: "\(direction)"
+                    )
+                    expect(box.maxY).to(
+                        beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)"
+                    )
+                }
+            }
+        }
+
+        /// 줄 아래에 놓이는 캡션 표는 다음 문단과 겹치지 않고 칸 안에 든다. 한글이 다음 줄을 내려 표
+        /// 자리를 비워 두었으면 그 자리에 놓는다.
+        func testTableBelowTheLineKeepsItsSavedPlace() async throws {
+            // 표와 캡션은 38pt, 줄은 10pt와 줄 간격 6pt다.
+            for (text, next, height) in [
+                ("", Int32(1800), CGFloat(64)), ("", 4500, 55), ("", 5400, 64),
+                ("앞", 1800, 64), ("앞", 4500, 64), ("앞", 4900, 59), ("앞", 5400, 64),
+            ] {
+                var host = try HwpSynthetic.columnCacheParagraph(text, segments: [
+                    .init(textIndex: 0, location: 0, height: 1000, width: 20000),
+                ])
+                host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom)), treatAsChar: false
+                ))]
+                let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                    .init(textIndex: 0, location: next, height: 1000, width: 20000),
+                ])
+                let cell = try await cell([host, after], storedHeight: 100)
+                let name = "\(text) \(next)"
+                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                expect(cell.cellFrame.height).to(beCloseTo(height, within: 0.01), description: name)
+                expect(box.minY).to(beGreaterThanOrEqualTo(
+                    cell.paragraphs[0].rect.minY + (text.isEmpty ? 0 : 9.99)
+                ), description: name)
+                expect(cell.paragraphs[1].rect.minY)
+                    .to(beGreaterThanOrEqualTo(box.maxY - 0.01), description: name)
+                expect(cell.paragraphs[1].rect.minY + 10)
+                    .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+            }
+        }
+
+        /// 저장된 줄마다 놓인 표는 저마다의 줄에 그려져 서로 겹치지 않는다. 줄이 담지 못하는 표는
+        /// 문단 아래에 쌓는다.
+        func testNestedTablesFollowTheirSavedLines() async throws {
+            func boxes(lineHeights: [Int32]) async throws -> (boxes: [CGRect], cell: CGRect) {
+                var location: Int32 = 0
+                // 표 하나가 8 WCHAR이고 줄마다 하나씩이다.
+                let segments = lineHeights.enumerated().map { index, height in
+                    defer { location += height + 600 }
+                    return HwpSynthetic.ColumnCacheSegment(
+                        textIndex: UInt32(index * 8), location: location, height: height, width: 40000
+                    )
+                }
+                var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: segments)
+                let tables = try lineHeights.map { _ in
+                    HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)))
+                }
+                paragraph.paraText?.charArray = tables.map { _ in
+                    CoreHwp.HwpChar(type: .extended, value: 11)
+                }
+                paragraph.ctrlHeaderArray = tables.map { .table($0) }
+                let cell = try await cell([paragraph], storedHeight: 4000)
+                return (cell.nestedTables.map(\.boxRect), cell.cellFrame)
+            }
+            // 표와 캡션은 38pt다.
+            for lineHeights in [[3800, 3800], [3800, 1000], [1000, 3800], [1000, 1000]] as [[Int32]] {
+                let (boxes, cell) = try await boxes(lineHeights: lineHeights)
+                expect(boxes.count) == 2
+                expect(boxes.map(\.minY).min()).to(
+                    beGreaterThanOrEqualTo(cell.minY), description: "\(lineHeights)"
+                )
+                expect(boxes.map(\.maxY).max()).to(
+                    beLessThanOrEqualTo(cell.maxY + 0.01), description: "\(lineHeights)"
+                )
+                expect(boxes[0].intersection(boxes[1]).height)
+                    .to(beLessThan(0.01), description: "\(lineHeights)")
+            }
+            let (held, _) = try await boxes(lineHeights: [3800, 3800])
+            expect(held[1].minY - held[0].minY).to(beCloseTo(44, within: 0.01))
+        }
+
+        /// 같은 문단에서 표 앞뒤에 놓인 글줄은 표와 캡션을 피한다.
+        func testTextAroundANestedTableAvoidsTheCaption() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                // 표와 캡션은 38pt다.
+                var paragraph = try HwpSynthetic.columnCacheParagraph("앞\n\n뒤", segments: [
+                    .init(textIndex: 0, location: 0, height: 1000, width: 40000),
+                    .init(textIndex: 2, location: 1600, height: 3800, width: 40000),
+                    .init(textIndex: 11, location: 6000, height: 1000, width: 40000),
+                ])
+                paragraph.paraText?.charArray.insert(
+                    CoreHwp.HwpChar(type: .extended, value: 11), at: 2
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(direction))
+                ))]
+                let cell = try await cell([paragraph], storedHeight: 2000)
+                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                let text = try XCTUnwrap(cell.paragraphs.first)
+                let lines = HwpDrawnTextLayout.lines(
+                    attributedString: text.attributedString,
+                    origin: text.rect.origin, lineWidth: text.rect.width
+                )
+                expect(lines.count) == 3
+                // 10pt 글자의 베이스라인은 줄 위에서 8.5pt다.
+                expect(lines.first?.baselineOrigin.y)
+                    .to(beLessThanOrEqualTo(box.minY - 1.49), description: "\(direction)")
+                expect(lines.last?.baselineOrigin.y)
+                    .to(beGreaterThanOrEqualTo(box.maxY + 8.49), description: "\(direction)")
+            }
+        }
+    }
+#endif

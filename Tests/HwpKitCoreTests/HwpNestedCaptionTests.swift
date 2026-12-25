@@ -202,149 +202,36 @@ import XCTest
             expect(url(atX: image.maxX + 10)) == "https://example.com/link"
         }
 
-        /// 저장된 줄과 칸 높이가 있어도 칸은 안쪽 표의 캡션과 그 뒤 문단까지 담는다. 한글이 줄에 이미
-        /// 담은 자리는 두 번 세지 않는다.
-        func testCellWithStoredHeightHoldsTheNestedCaption() async throws {
-            func row(
-                _ caption: CoreHwp.HwpCaption?, treatAsChar: Bool = false,
-                lineHeight: Int32 = 1000, trailingAt location: Int32? = nil
-            ) async throws -> HwpTableCellFrame {
-                var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
-                    segments: [(location: 0, height: lineHeight)]
-                )
-                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
-                    try Support.table(caption: caption), treatAsChar: treatAsChar
-                ))]
-                let after = try location.map {
-                    try HwpSynthetic.cachedInlineControlParagraph(
-                        segments: [(location: $0, height: 1000)]
-                    )
-                }
-                var table = HwpSynthetic.placed(try Support.table(
-                    caption: nil, cell: [paragraph, after].compactMap { $0 }
-                ), treatAsChar: false)
-                table.cellArray[0].header.cellProperty?.height = 4000
-                let page = try await firstPage(Support.host(table))
-                return try XCTUnwrap(page.blocks.lazy.compactMap { block -> HwpTableCellFrame? in
-                    guard case let .table(frame) = block.payload else { return nil }
-                    return frame.rows.first?.cells.first
-                }.first)
+        /// 안쪽 표의 캡션에 든 그림이 바깥 표 밖으로 나가도 그 뒤 링크를 가린다.
+        func testObjectInANestedCaptionCoversTheBodyLink() async throws {
+            let picture = HwpSynthetic.inlinePictureObject(width: 26000, height: 1000, binItemId: 1)
+            var caption = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            caption.ctrlHeaderArray = [.genShapeObject(picture)]
+            var host = try Support.linked(link: String(repeating: "링크 ", count: 200))
+            host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+            let nested = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: [caption])),
+                treatAsChar: false
+            )
+            host.ctrlHeaderArray?.append(.table(HwpSynthetic.placed(
+                try Support.table(caption: nil, cell: [Support.host(nested)]),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )))
+            let page = try await firstPage(host)
+            let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+            guard case let .table(frame) = block.payload else { return fail("no table") }
+            let box = try XCTUnwrap(frame.rows[0].cells[0].nestedTables.first?.caption)
+            let image = try XCTUnwrap(box.textbox.images.first).rect
+                .offsetBy(dx: block.frame.minX + box.rect.minX, dy: block.frame.minY + box.rect.minY)
+            expect(image.maxX) > block.frame.maxX + 40
+            func url(atX x: CGFloat) -> String? {
+                let point = CGPoint(x: x, y: image.midY)
+                guard case let .hyperlink(url, _) = HwpHitTester().hit(page: page, point: point)
+                else { return nil }
+                return url
             }
-            let plain = try await row(nil)
-            expect(plain.cellFrame.height).to(beCloseTo(40, within: 0.01))
-            for direction in [Support.Direction.top, .bottom] {
-                let cell = try await row(Support.caption(direction))
-                let nested = try XCTUnwrap(cell.nestedTables.first)
-                expect(nested.boxRect.maxY)
-                    .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)")
-                let followed = try await row(Support.caption(direction), trailingAt: 0)
-                expect(followed.paragraphs.count) == 2
-                // 저장된 줄은 10pt다.
-                expect(try XCTUnwrap(followed.paragraphs.last).rect.minY + 10).to(
-                    beLessThanOrEqualTo(followed.cellFrame.maxY + 0.01), description: "\(direction)"
-                )
-                // 한글이 표 자리를 비우고 놓은 줄은 그 끝이 곧 칸의 끝이다.
-                let spaced = try await row(Support.caption(direction), trailingAt: 4500)
-                expect(spaced.cellFrame.height)
-                    .to(beCloseTo(55, within: 0.01), description: "\(direction)")
-                let reserved = try await row(
-                    Support.caption(direction), treatAsChar: true, lineHeight: 4600
-                )
-                expect(reserved.cellFrame.height)
-                    .to(beCloseTo(46, within: 0.01), description: "\(direction)")
-                // 줄이 비운 자리에 놓는다.
-                let box = try XCTUnwrap(reserved.nestedTables.first).boxRect
-                expect(box.minY).to(
-                    beGreaterThanOrEqualTo(reserved.cellFrame.minY), description: "\(direction)"
-                )
-                expect(box.maxY).to(
-                    beLessThanOrEqualTo(reserved.cellFrame.maxY + 0.01), description: "\(direction)"
-                )
-            }
-        }
-
-        /// 저장된 줄마다 놓인 표는 저마다의 줄에 그려져 서로 겹치지 않는다. 줄이 담지 못하는 표는
-        /// 문단 아래에 쌓는다.
-        func testNestedTablesFollowTheirSavedLines() async throws {
-            func boxes(lineHeights: [Int32]) async throws -> (boxes: [CGRect], cell: CGRect) {
-                var location: Int32 = 0
-                // 표 하나가 8 WCHAR이고 줄마다 하나씩이다.
-                let segments = lineHeights.enumerated().map { index, height in
-                    defer { location += height + 600 }
-                    return HwpSynthetic.ColumnCacheSegment(
-                        textIndex: UInt32(index * 8), location: location, height: height, width: 40000
-                    )
-                }
-                var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: segments)
-                let tables = try lineHeights.map { _ in
-                    HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)))
-                }
-                paragraph.paraText?.charArray = tables.map { _ in
-                    CoreHwp.HwpChar(type: .extended, value: 11)
-                }
-                paragraph.ctrlHeaderArray = tables.map { .table($0) }
-                var table = HwpSynthetic.placed(
-                    try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
-                )
-                table.cellArray[0].header.cellProperty?.height = 4000
-                let page = try await firstPage(Support.host(table))
-                let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
-                guard case let .table(frame) = block.payload else { return ([], .zero) }
-                let cell = frame.rows[0].cells[0]
-                return (cell.nestedTables.map(\.boxRect), cell.cellFrame)
-            }
-            // 표와 캡션은 38pt다.
-            for lineHeights in [[3800, 3800], [3800, 1000], [1000, 3800], [1000, 1000]] as [[Int32]] {
-                let (boxes, cell) = try await boxes(lineHeights: lineHeights)
-                expect(boxes.count) == 2
-                expect(boxes.map(\.minY).min()).to(
-                    beGreaterThanOrEqualTo(cell.minY), description: "\(lineHeights)"
-                )
-                expect(boxes.map(\.maxY).max()).to(
-                    beLessThanOrEqualTo(cell.maxY + 0.01), description: "\(lineHeights)"
-                )
-                expect(boxes[0].intersection(boxes[1]).height)
-                    .to(beLessThan(0.01), description: "\(lineHeights)")
-            }
-            let (held, _) = try await boxes(lineHeights: [3800, 3800])
-            expect(held[1].minY - held[0].minY).to(beCloseTo(44, within: 0.01))
-        }
-
-        /// 같은 문단에서 표 앞뒤에 놓인 글줄은 표와 캡션을 피한다.
-        func testTextAroundANestedTableAvoidsTheCaption() async throws {
-            for direction in [Support.Direction.top, .bottom] {
-                // 표와 캡션은 38pt다.
-                var paragraph = try HwpSynthetic.columnCacheParagraph("앞\n\n뒤", segments: [
-                    .init(textIndex: 0, location: 0, height: 1000, width: 40000),
-                    .init(textIndex: 2, location: 1600, height: 3800, width: 40000),
-                    .init(textIndex: 11, location: 6000, height: 1000, width: 40000),
-                ])
-                paragraph.paraText?.charArray.insert(
-                    CoreHwp.HwpChar(type: .extended, value: 11), at: 2
-                )
-                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
-                    try Support.table(caption: Support.caption(direction))
-                ))]
-                let table = HwpSynthetic.placed(
-                    try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
-                )
-                let page = try await firstPage(Support.host(table))
-                let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
-                guard case let .table(frame) = block.payload else { return fail("no table") }
-                let cell = frame.rows[0].cells[0]
-                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
-                let text = try XCTUnwrap(cell.paragraphs.first)
-                let lines = HwpDrawnTextLayout.lines(
-                    attributedString: text.attributedString,
-                    origin: text.rect.origin, lineWidth: text.rect.width
-                )
-                expect(lines.count) == 3
-                // 10pt 글자의 베이스라인은 줄 위에서 8.5pt다.
-                expect(lines.first?.baselineOrigin.y)
-                    .to(beLessThanOrEqualTo(box.minY - 1.49), description: "\(direction)")
-                expect(lines.last?.baselineOrigin.y)
-                    .to(beGreaterThanOrEqualTo(box.maxY + 8.49), description: "\(direction)")
-            }
+            expect(url(atX: block.frame.maxX + 20)).to(beNil())
+            expect(url(atX: image.maxX + 10)) == "https://example.com/link"
         }
 
         /// 캡션 자리를 눌러도 바깥 셀에 캐럿이 서지 않는다.

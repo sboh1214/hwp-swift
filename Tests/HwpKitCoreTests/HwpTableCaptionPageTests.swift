@@ -189,7 +189,10 @@ import XCTest
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
             // 마지막 두 행이 합쳐진 묶음은 캡션 없이는 한 쪽에 들어가고, 캡션과 함께는 안 들어간다.
             let half = UInt32((content.height - 10) * 50)
-            for direction in [Support.Direction.top, .bottom] {
+            // 바깥 여백까지 더하면 캡션이 없어도 안 들어간다.
+            for (direction, margin) in [
+                (Support.Direction.top, CoreHwp.HWPUNIT16(0)), (.bottom, 0), (.top, 600), (.bottom, 600),
+            ] {
                 for (leading, plainRows) in [(0, 0), (3, 0), (0, 2), (3, 2)] {
                     var table = HwpSynthetic.placed(HwpSynthetic.table(
                         cellWidth: 10000,
@@ -197,14 +200,14 @@ import XCTest
                         cellParagraphs: try (0 ..< plainRows + 2).map { row in
                             try ["왼", "오"].map { [try HwpSynthetic.textParagraph("\($0)\(row)")] }
                         }
-                    ), treatAsChar: false)
+                    ), treatAsChar: false, margins: [0, 0, margin, margin])
                     table.caption = Support.caption(direction)
                     table.cellArray[plainRows * 2].header.cellProperty?.rowSpan = 2
                     table.cellArray[plainRows * 2].header.cellProperty?.height = half * 2
                     table.cellArray.remove(at: plainRows * 2 + 2)
                     let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
                     let pages = try await Support.pages(before + [Support.host(table)])
-                    let name = "\(direction) \(leading) \(plainRows)"
+                    let name = "\(direction) \(margin) \(leading) \(plainRows)"
                     for block in pages.flatMap(\.blocks) {
                         var bottom = block.frame.maxY
                         if case let .table(drawn) = block.payload {

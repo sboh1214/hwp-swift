@@ -18,19 +18,57 @@ extension HwpTableLayout {
         let cachedLineExtent: HwpParagraphLayout.CachedLineExtent?
         /// `frame.totalHeight` 가운데 마지막 줄 상자 아래 몫 — 그 줄의 줄 간격 여분과 문단
         /// 아래 간격 (#193, `HwpParagraphMeasurer.Result.trailingGap` — 음수일 수 있다). 셀
-        /// 내용 범위(행 높이·세로 정렬)는 마지막 문단에서 이만큼을 뺀 자리에서 끝난다.
-        let trailingGap: CGFloat
+        /// 내용 범위(행 높이·세로 정렬)는 마지막 문단에서 이만큼을 뺀 자리에서 끝난다. 줄에 놓은
+        /// 표가 이 자리까지 쓰면 그만큼 준다.
+        private(set) var trailingGap: CGFloat
+        /// 문단 위 간격 절반 — `frame.totalHeight`에 들어 있다.
+        let spacingBefore: CGFloat
         let nestedTables: [PlacedNestedTable]
+
+        init(
+            paragraph: CoreHwp.HwpParagraph,
+            measured: HwpParagraphMeasurer.Result,
+            numbering: HwpNumberingScope?,
+            spacingBefore: CGFloat,
+            nestedTables: [PlacedNestedTable]
+        ) {
+            self.paragraph = paragraph
+            frame = measured.frame
+            self.numbering = numbering
+            cachedLineExtent = measured.cachedLineExtent
+            trailingGap = measured.trailingGap
+            self.spacingBefore = spacingBefore
+            self.nestedTables = nestedTables
+            let rect = CGRect(
+                x: 0, y: spacingBefore, width: 0, height: frame.totalHeight - spacingBefore
+            )
+            for nested in nestedTables {
+                guard let origin = lineOrigin(of: nested, paragraphRect: rect) else { continue }
+                trailingGap = min(trailingGap, rect.maxY - origin.y - nested.boxHeight)
+            }
+        }
 
         /// 문단 아래에 쌓는 표.
         var stackedTables: [PlacedNestedTable] {
             nestedTables.filter { !$0.isHeldByLine }
         }
 
-        var totalHeight: CGFloat {
-            frame.totalHeight + stackedTables.reduce(CGFloat(0)) {
-                $0 + $1.boxHeight
+        /// 글도 줄에 놓인 개체도 없는가.
+        var isBlank: Bool {
+            numbering?.number == nil
+                && !frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
+                && !(paragraph.paraText?.charArray ?? []).contains {
+                    $0.type == .char && $0.value > 32
+                }
+        }
+
+        /// 저장된 줄로 본 다음 문단까지의 거리. 저장된 줄이 없으면 nil이다.
+        func savedDistance(to next: PlacedCellContent) -> CGFloat? {
+            guard let extent = cachedLineExtent, let nextExtent = next.cachedLineExtent else {
+                return nil
             }
+            return spacingBefore - next.spacingBefore
+                + HwpUnits.points(fromHwpUnit: Int32(clamping: nextExtent.top - extent.top))
         }
 
         /// 저장된 줄이 담은 표가 조판하는 줄에서 비울 높이 — 캡션 자리를 비워야 뒤 글줄이 캡션을 덮지 않는다.
@@ -60,14 +98,56 @@ extension HwpTableLayout {
                 outerBoxOrigin: origin,
                 margins: HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
             )
-            origin.y = max(rect.minY, min(origin.y, rect.maxY - nested.boxHeight))
+            origin.y = max(
+                rect.minY, min(origin.y, rect.maxY - max(0, trailingGap) - nested.boxHeight)
+            )
             return origin
         }
+    }
 
-        /// 이 문단이 셀의 마지막 콘텐츠일 때 내용 범위 밖으로 빠지는 몫 — 중첩 표가 뒤에
-        /// 붙으면 범위가 그 표 바닥에서 끝나므로 0이다.
-        var trailingGapIfLast: CGFloat {
-            stackedTables.isEmpty ? trailingGap : 0
+    /// 셀 문단과 그 아래에 쌓는 표의 세로 자리 — 셀 높이를 재는 곳과 내용을 놓는 곳이 함께 쓴다.
+    struct CellContentStack {
+        /// 문단마다 위 간격을 포함한 위와, 그 아래 첫 표의 위.
+        private(set) var tops: [(paragraph: CGFloat, tables: CGFloat)] = []
+        /// 마지막 줄 상자나 그 아래 표의 끝.
+        private(set) var bottom: CGFloat
+        /// 위·아래 캡션이 있는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
+        private(set) var captionedBottom: CGFloat?
+
+        init(_ contents: [PlacedCellContent], from top: CGFloat) {
+            bottom = top
+            var cursorY = top
+            for (index, content) in contents.enumerated() {
+                let paragraphTop = cursorY
+                cursorY += content.frame.totalHeight
+                var tablesTop = cursorY
+                bottom = cursorY - content.trailingGap
+                let tables = content.stackedTables
+                for nested in tables {
+                    cursorY += nested.boxHeight
+                    bottom = cursorY
+                }
+                if tables.contains(where: { $0.frame.captionRooms.vertical > 0 }) {
+                    let height = cursorY - tablesTop
+                    // 줄 간격은 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다.
+                    tablesTop -= max(0, content.trailingGap)
+                    // 한글이 다음 문단을 내려 비워 둔 자리가 있으면 거기에 놓는다.
+                    let earliest = content.isBlank ? paragraphTop : tablesTop
+                    if contents.indices.contains(index + 1),
+                       let distance = content.savedDistance(to: contents[index + 1]),
+                       paragraphTop + distance < cursorY,
+                       paragraphTop + distance - height >= earliest - 0.5
+                    {
+                        tablesTop = max(earliest, paragraphTop + distance - height)
+                        cursorY = tablesTop + height
+                    }
+                    bottom = tablesTop + height
+                    captionedBottom = bottom
+                } else if captionedBottom != nil {
+                    captionedBottom = bottom
+                }
+                tops.append((paragraphTop, tablesTop))
+            }
         }
     }
 
@@ -133,44 +213,14 @@ extension HwpTableLayout {
     /// 같은 산술이어야 하한이 그려진 글자를 실제로 담기 때문이다 (첫 문단의 문단
     /// 위 간격, 누적이 깨진 캐시 — 헌법주석 s22/p201/c16의 셋째 문단이 0으로
     /// 되돌아간다). 중첩 표는 세지 않는다 — 저작 높이가 담는 몫이다 (캡션이 있는 표만
-    /// `heightHoldingCaptionedTables`가 따로 본다). 어느 문단이든
+    /// `CellContentStack.captionedBottom`이 따로 본다 — 한글이 자리 차지 표가 든 셀의 저작 높이를 여백
+    /// 합으로만 적기도 해, 그것을 믿으면 캡션과 표가 다음 행을 덮는다). 어느 문단이든
     /// 캐시가 없으면 nil — 그 셀은 CT 측정(`contentHeight`)이 맡는다.
     static func cachedLineBoxHeight(of contents: [PlacedCellContent]) -> CGFloat? {
         guard let last = contents.last, last.cachedLineExtent != nil,
               contents.allSatisfy({ $0.cachedLineExtent != nil })
         else { return nil }
         return max(0, contents.reduce(CGFloat(0)) { $0 + $1.frame.totalHeight } - last.trailingGap)
-    }
-
-    /// 줄 캐시를 믿는 셀의 내용 높이 (pt, 여백 제외) — 줄(`lines`)에 위·아래 캡션이 있는 중첩 표의
-    /// 자리를 더한다. 한글은 자리 차지 표가 든 셀의 저작 높이를 여백 합(282)으로만 적기도 해, 저작
-    /// 높이를 믿으면 캡션과 표가 다음 행을 덮는다.
-    ///
-    /// 한글이 이미 담아 둔 자리는 다시 세지 않는다 — 세면 실제 저장본의 쪽이 는다. 글자처럼 취급
-    /// 표는 줄 높이에, 자리 차지 표는 줄 **위치**에 담긴다. 마지막 줄이 줄 높이의 합보다 아래에서
-    /// 끝나면 그 자리가 곧 셀의 끝이다 (배치는 표를 문단 아래에 쌓아 한 줄쯤 더 내려간다).
-    static func heightHoldingCaptionedTables(
-        in contents: [PlacedCellContent], lines: CGFloat
-    ) -> CGFloat {
-        var stacked: CGFloat = 0
-        var cursorY: CGFloat = 0
-        for content in contents {
-            cursorY += content.frame.totalHeight
-            if stacked > 0 {
-                stacked = cursorY - content.trailingGap
-            }
-            for nested in content.stackedTables {
-                cursorY += nested.boxHeight
-                if nested.frame.captionRooms.vertical > 0 {
-                    stacked = cursorY
-                }
-            }
-        }
-        guard stacked > lines else { return lines }
-        let stored = contents.last?.cachedLineExtent.map {
-            HwpUnits.points(fromHwpUnit: Int32(clamping: $0.bottom))
-        } ?? 0
-        return stored > lines + 1 ? min(stored, stacked) : stacked
     }
 
     func rows(
@@ -365,7 +415,7 @@ extension HwpTableLayout {
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?
     ) -> LaidOutCellContents {
-        var cursorY = cellRect.minY + margins.top
+        let stack = CellContentStack(cell.contents, from: cellRect.minY + margins.top)
         let innerX = cellRect.minX + margins.left
         let innerWidth = max(1, cellRect.width - margins.left - margins.right)
         let cellResolver = sizeResolver?.withParagraphWidth(innerWidth)
@@ -384,14 +434,13 @@ extension HwpTableLayout {
         var nestedTables: [HwpNestedTableFrame] = []
         var objects = HwpParagraphObjectCollector.Objects()
         var paragraphContentBottom: CGFloat?
-        for content in cell.contents {
+        for (content, top) in zip(cell.contents, stack.tops) {
             // 문단 위 간격 (프레임 높이에 포함됨)만큼 텍스트 상단을 내린다
-            let spacingBefore = halfSpacingBefore(of: content.paragraph, index: index)
             let rect = CGRect(
                 x: innerX,
-                y: cursorY + spacingBefore,
+                y: top.paragraph + content.spacingBefore,
                 width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
+                height: content.frame.totalHeight - content.spacingBefore
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
@@ -417,19 +466,19 @@ extension HwpTableLayout {
             objects.images.append(contentsOf: collected.images)
             objects.shapes.append(contentsOf: collected.shapes)
             objects.textboxes.append(contentsOf: collected.textboxes)
-            cursorY += content.frame.totalHeight
-            paragraphContentBottom = cursorY - content.trailingGap
+            paragraphContentBottom = top.paragraph + content.frame.totalHeight - content.trailingGap
+            var tableY = top.tables
             for nested in content.nestedTables {
                 nestedTables.append(HwpNestedTableFrame(
                     boxOrigin: content.lineOrigin(of: nested, paragraphRect: rect)
-                        ?? CGPoint(x: innerX, y: cursorY),
+                        ?? CGPoint(x: innerX, y: tableY),
                     table: nested.frame,
                     controlInstanceId: nested.instanceId,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
                 ))
                 if !nested.isHeldByLine {
-                    cursorY += nested.boxHeight
+                    tableY += nested.boxHeight
                 }
             }
         }

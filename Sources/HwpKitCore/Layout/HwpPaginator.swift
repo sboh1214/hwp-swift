@@ -4803,10 +4803,22 @@ private extension HwpPaginator {
         }
     }
 
-    /// 캡션 자리를 비우면 첫 덩어리가 높이 `capacity`인 단에 안 들어가는 조각에서는 비우지 않는다.
+    /// 캡션 자리를 비우면 첫 덩어리가 높이 `capacity`인 단에 안 들어가는 조각에서는 비우지 않는다. 세로로
+    /// 합친 칸은 나누지 못하므로, 여백이나 반복 제목 때문에 안 들어가면 그것을 먼저 버린다.
     private func releaseCaptionRoom(
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
     ) {
+        if fit.isCaptioned,
+           let merged = HwpTableSplitter.mergedGroupHeight(rows, capacity: capacity)
+        {
+            let header = fit.repeatsHeader ? fit.repeatedHeight : 0
+            if header + merged + fit.margins.total > capacity {
+                fit.margins = .none
+            }
+            if header + merged > capacity {
+                fit.repeatsHeader = false
+            }
+        }
         let height = HwpTableSplitter.minimumSegmentHeight(
             rows, overhead: fit.headerAllowance - fit.captionRoom, capacity: capacity
         )
@@ -4895,7 +4907,6 @@ private extension HwpPaginator {
         func needed(besides notes: CGFloat) -> CGFloat {
             let merged = fit.isCaptioned ? HwpTableSplitter.mergedGroupHeight(
                 rows, capacity: currentColumnFrame.height - notes
-                    - (fit.headerAllowance - fit.captionRoom)
             ) : nil
             return merged ?? HwpTableSplitter.minimumRowHeight(rows)
         }
