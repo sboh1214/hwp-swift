@@ -86,6 +86,99 @@ import XCTest
             expect(cell(atX: placed.image.maxX + 5)) == 1
         }
 
+        /// 떠 있는 개체만 감싼 링크는 그 개체에서만 열린다. 캡션의 글로 번지지 않는다.
+        func testLinkAroundAFloatingObjectDoesNotSpreadToTheCaption() async throws {
+            var linked = try Support.linked("설명 글", link: "")
+            linked.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 5)
+            linked.ctrlHeaderArray?.append(.genShapeObject(
+                HwpSynthetic.floatingShapeObject(width: 800, height: 800, verticalOffset: 0)
+            ))
+            let pages = try await Support.pages([Support.host(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: [linked])),
+                treatAsChar: false
+            ))])
+            let page = try XCTUnwrap(pages.first)
+            let block = try XCTUnwrap(page.blocks.first { $0.kind == .textbox })
+            guard case let .textbox(caption) = block.payload else { return fail("no caption") }
+            let origin = block.frame.origin
+            let shape = try XCTUnwrap(caption.shapes.first).rect.offsetBy(dx: origin.x, dy: origin.y)
+            expect(Support.linkRects(on: page)) == [shape]
+            func opensLink(_ point: CGPoint) -> Bool {
+                guard case .hyperlink = HwpHitTester().hit(page: page, point: point) else { return false }
+                return true
+            }
+            expect(opensLink(CGPoint(x: shape.midX, y: shape.midY))) == true
+            expect(opensLink(CGPoint(x: shape.maxX + 10, y: shape.midY))) == false
+        }
+
+        /// 문단의 글이 없는 자리에 보이는 캡션을 누르면 캐럿이 서지 않는다. 글자는 그 위에 그려져 눌린다.
+        func testCaretDoesNotEnterTheBlankOfAParagraphOverACaption() async throws {
+            // 앞 칸에서 넘친 그림이 뒤 칸의 짧은 문단 뒤로 지난다.
+            var host = try host(column: 0)
+            guard case var .table(outer)? = host.ctrlHeaderArray?.first else { return fail("no table") }
+            outer.cellArray[1].paragraphArray = try (0 ..< 4).map { _ in
+                try HwpSynthetic.textParagraph("옆")
+            }
+            host.ctrlHeaderArray = [.table(outer)]
+            // 같은 칸의 문단 뒤로 보낸 캡션.
+            let behind = HwpSynthetic.placed(
+                try table(cellWidth: 5000), treatAsChar: false, textWrap: .behindText
+            )
+            let texts = try (0 ..< 4).map { _ in try HwpSynthetic.textParagraph("글") }
+            let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [2000],
+                cellParagraphs: [[[Support.host(behind, suffix: "글")] + texts]]
+            ), treatAsChar: false))
+            for (name, paragraphs) in [
+                ("neighbor", [host]), ("behind", [cell]), ("body", [Support.host(behind, suffix: "글")] + texts),
+            ] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section(paragraphs)], index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let page = laid.document.pages[0]
+                let image = try captionImageRect(on: page)
+                let line = try XCTUnwrap(textRects(on: page).first {
+                    $0.minX >= image.minX - 1 && image.minY < $0.midY && $0.midY < image.maxY
+                        && $0.maxX > image.minX + 60
+                }, name)
+                func caret(atX x: CGFloat) -> HwpEditorCaret? {
+                    laid.locator.caret(at: CGPoint(x: x, y: line.midY), pageIndex: 0)
+                }
+                expect(caret(atX: line.minX + 4)).toNot(beNil(), description: name)
+                expect(caret(atX: image.maxX - 20)).to(beNil(), description: name)
+                expect(caret(atX: image.maxX + 5)).toNot(beNil(), description: name)
+            }
+        }
+
+        /// 첫 캡션의 첫 그림 (쪽 좌표).
+        private func captionImageRect(on page: HwpPage) throws -> CGRect {
+            let caption = try captionRect(on: page)
+            let image = page.blocks.lazy.compactMap { block -> CGRect? in
+                switch block.payload {
+                case let .textbox(textbox): textbox.images.first?.rect
+                case let .table(table):
+                    table.rows.flatMap(\.cells).flatMap(\.nestedTables)
+                        .compactMap(\.caption).first?.textbox.images.first?.rect
+                default: nil
+                }
+            }.first
+            return try XCTUnwrap(image).offsetBy(dx: caption.minX, dy: caption.minY)
+        }
+
+        /// 본문과, 본문에 놓인 표의 칸에 든 문단의 자리 (쪽 좌표).
+        private func textRects(on page: HwpPage) -> [CGRect] {
+            page.blocks.flatMap { block -> [CGRect] in
+                switch block.payload {
+                case let .table(table):
+                    table.rows.flatMap(\.cells).flatMap(\.paragraphs).map {
+                        $0.rect.offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                    }
+                case nil: [block.frame]
+                default: []
+                }
+            }
+        }
+
         /// 캡션의 빈 자리로 비치는 글은 그대로 누른다. 글자처럼 놓인 표의 캡션에는 비치는 글이 없다.
         func testCaretEntersTheTextSeenThroughACaption() async throws {
             var table = try Support.table(caption: Support.caption(

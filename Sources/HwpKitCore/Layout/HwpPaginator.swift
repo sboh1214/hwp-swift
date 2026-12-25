@@ -3238,6 +3238,9 @@ private extension HwpPaginator {
     /// 각주·미주 안 표의 옆 캡션에서 보일 몫을 아직 모르면 미리 잰다. 탐색 목록은 주를 단 문단에서
     /// 모으는데, 미주는 구역이나 문서 끝에 놓이고, 앞 각주가 다음 쪽으로 이어진 뒤의 각주는 재지 않고
     /// 미룬다. 놓을 때와 같은 폭과 모양으로 잰다. 주의 번호는 표의 높이에 들지 않아 아무 값이나 준다.
+    ///
+    /// 밀린 각주가 폭이 다른 다음 구역에 놓여도 단 구역의 폭으로 정한 목록을 그대로 둔다. 어느 구역에
+    /// 놓일지는 앞 각주를 다 놓아야 아는데, 그때는 뒤 항목까지 이미 내보낸 뒤라 고치면 서수가 밀린다.
     private func measureSideCaptions(
         inNote children: [HwpOutlineCollector.ChildParagraph], isEndnote: Bool
     ) {

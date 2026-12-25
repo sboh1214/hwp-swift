@@ -538,7 +538,9 @@ extension HwpTableLayout {
                 frame: measured.frame,
                 rect: rect,
                 paragraphId: paragraph.paraHeader.paraId,
-                hyperlinkURL: paragraph.hyperlinkURL,
+                // 떠 있는 개체만 감싼 링크는 글에 폭이 없어, 문단에 남기면 캡션 전체로 번진다.
+                hyperlinkURL: HwpDrawnTextLayout.hasHyperlinkSpan(measured.attributed)
+                    ? nil : paragraph.hyperlinkURL,
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
             )

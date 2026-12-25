@@ -675,20 +675,9 @@ extension HwpTableSplitter {
     private static func hyperlinkURL(
         of paragraph: HwpLaidOutParagraph, inFragment fragment: NSAttributedString
     ) -> String? {
-        func hasLinkSpan(_ attributed: NSAttributedString) -> Bool {
-            var found = false
-            attributed.enumerateAttribute(
-                HwpAttributedStringKey.hyperlink,
-                in: NSRange(location: 0, length: attributed.length)
-            ) { value, _, stop in
-                guard value != nil else { return }
-                found = true
-                stop.pointee = true
-            }
-            return found
-        }
         guard let url = paragraph.hyperlinkURL,
-              hasLinkSpan(fragment) || !hasLinkSpan(paragraph.attributedString)
+              HwpDrawnTextLayout.hasHyperlinkSpan(fragment)
+              || !HwpDrawnTextLayout.hasHyperlinkSpan(paragraph.attributedString)
         else { return nil }
         return url
     }

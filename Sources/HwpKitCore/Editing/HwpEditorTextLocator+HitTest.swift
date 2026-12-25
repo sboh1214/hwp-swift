@@ -15,7 +15,7 @@ extension HwpEditorTextLocator {
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
         switch container(at: point, page: page) {
-        case .notEditable, .captionGap:
+        case .notEditable, .caption:
             return nil
         case let .cell(paths):
             candidates = paths.flatMap { ordinals[$0] ?? [] }
@@ -82,12 +82,13 @@ extension HwpEditorTextLocator {
         case body
         case cell([HwpParagraphPath])
         case notEditable
-        /// 캡션의 빈 자리. 아래에 비치는 글자가 있으면 그 글자를 누르고, 없으면 편집할 수 없다.
-        case captionGap
+        /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.
+        case caption(isPainted: Bool)
     }
 
     /// 점에 그려진 것 가운데 맨 위의 컨테이너. 글 뒤로 배치한 개체는 글자가 그 위에 있는 자리를 글자에
-    /// 내준다 — 배경으로 깐 글상자 하나가 그 위의 본문을 통째로 누를 수 없게 만들지 않는다.
+    /// 내준다 — 배경으로 깐 글상자 하나가 그 위의 본문을 통째로 누를 수 없게 만들지 않는다. 캡션은 바탕이
+    /// 없어, 문단의 자리라도 글자가 없으면 거기 보이는 캡션을 누른 것이다.
     private func container(at point: CGPoint, page: Int) -> Container {
         let isOnBodyText = pageIndex(page).ordinals.contains { path, ordinals in
             path.isTopLevel && ordinals.contains {
@@ -95,39 +96,46 @@ extension HwpEditorTextLocator {
             }
         }
         let blocks = AnyHwpBlock.paintOrdered(geometry.document.pages[page].blocks)
-        // 넘친 캡션 위에 그려진 본문 글자는 그대로 누른다.
         var isUnderText = false
         var isInCaption = false
         for (_, block) in blocks.reversed() where block.role == .body {
-            guard !(isOnBodyText && block.paintPlane == .behind) else { break }
-            switch block.payload {
-            case let .table(table):
-                switch Self.cell(at: point, in: table, origin: block.frame.origin) {
-                case nil:
-                    continue
-                case .captionGap?:
-                    isInCaption = true
-                case let cell?:
-                    return cell
-                }
-            case let .textbox(textbox):
-                let isInside = block.frame.contains(point)
-                if textbox.paintsBackground ? isInside : (isInside || !isUnderText)
-                    && Self.captionPaints(textbox, origin: block.frame.origin, at: point)
-                {
-                    return .notEditable
-                }
-                isInCaption = isInCaption || isInside
-            case .footnote:
-                if block.frame.contains(point) {
-                    return .notEditable
-                }
-            case .shape, .image, .chart, nil:
+            let yieldsToText = isOnBodyText && block.paintPlane == .behind
+            switch Self.container(at: point, in: block) {
+            case nil:
                 isUnderText = isUnderText || block.frame.contains(point)
                     && HwpBlockContentWalker.plainText(of: block) != nil
+            case .caption(isPainted: false)?:
+                isInCaption = isInCaption || !yieldsToText
+            case .caption(isPainted: true)?:
+                // 캡션 위에 그려진 본문 글자는 그대로 누른다.
+                return (isUnderText || yieldsToText) && showsBodyText(at: point, page: page)
+                    ? .body : .caption(isPainted: true)
+            case let found?:
+                guard yieldsToText else { return found }
+                return bodyContainer(at: point, page: page, isInCaption: isInCaption)
             }
         }
-        return !isInCaption || showsBodyText(at: point, page: page) ? .body : .captionGap
+        return bodyContainer(at: point, page: page, isInCaption: isInCaption)
+    }
+
+    private func bodyContainer(at point: CGPoint, page: Int, isInCaption: Bool) -> Container {
+        !isInCaption || showsBodyText(at: point, page: page) ? .body : .caption(isPainted: false)
+    }
+
+    /// 본문 블록이 점을 덮었으면 그 컨테이너. 글·그림·도형은 덮지 않는다.
+    private static func container(at point: CGPoint, in block: AnyHwpBlock) -> Container? {
+        switch block.payload {
+        case let .table(table):
+            cell(at: point, in: table, origin: block.frame.origin)
+        case let .textbox(textbox):
+            textbox.paintsBackground
+                ? (block.frame.contains(point) ? .notEditable : nil)
+                : caption(textbox, frame: block.frame, at: point)
+        case .footnote:
+            block.frame.contains(point) ? .notEditable : nil
+        case .shape, .image, .chart, nil:
+            nil
+        }
     }
 
     private func showsBodyText(at point: CGPoint, page: Int) -> Bool {
@@ -150,21 +158,17 @@ extension HwpEditorTextLocator {
         }
     }
 
-    /// 캡션의 글과 개체가 점을 칠했는가 — 캡션보다 넓은 그림은 캡션 밖의 셀도 덮는다. 보통 글상자는 제 상자만
-    /// 가린다.
-    private static func captionPaints(
-        _ caption: HwpTextboxFrame, origin: CGPoint, at point: CGPoint
-    ) -> Bool {
-        guard !caption.paintsBackground else { return false }
+    /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다.
+    private static func caption(
+        _ caption: HwpTextboxFrame, frame: CGRect, at point: CGPoint
+    ) -> Container? {
         let hit = HwpHitTester().containerHit(
             paragraphs: caption.paragraphs, images: caption.images, shapes: caption.shapes,
             textboxes: [], nestedTables: [],
-            at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         )
-        if case .miss = hit {
-            return false
-        }
-        return true
+        guard case .miss = hit else { return .caption(isPainted: true) }
+        return frame.contains(point) ? .caption(isPainted: false) : nil
     }
 
     /// 점을 담은 가장 안쪽 셀. 중첩 표의 깊이는 조판이 제한한다 (`HwpTableLayout.maximumNestingDepth`).
@@ -173,60 +177,64 @@ extension HwpEditorTextLocator {
     private static func cell(
         at point: CGPoint, in table: HwpTableFrame, origin: CGPoint
     ) -> Container? {
-        func contains(_ rect: CGRect) -> Bool {
-            rect.offsetBy(dx: origin.x, dy: origin.y).contains(point)
+        func placed(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: origin.x, dy: origin.y)
         }
         func editable(_ cell: HwpTableCellFrame) -> Container {
             .cell(cell.paragraphs.compactMap(\.path))
         }
+        func showsText(in cell: HwpTableCellFrame) -> Bool {
+            cell.paragraphs.contains { paragraph in
+                placed(paragraph.rect).contains(point) && Self.showsText(HwpDrawnTextLayout.lines(
+                    attributedString: paragraph.attributedString,
+                    origin: placed(paragraph.rect).origin, lineWidth: paragraph.rect.width
+                ), at: point)
+            }
+        }
+        func container(
+            of layer: HwpBlockContentWalker.ContentLayer, in cell: HwpTableCellFrame
+        ) -> Container? {
+            switch layer {
+            case let .nestedTable(nested):
+                Self.cell(at: point, in: nested.table, origin: placed(nested.rect).origin)
+            case let .textbox(textbox):
+                // 캡션은 셀 밖으로 나간 자리도 가린다. 글상자는 제 셀 안에서만 가린다.
+                if textbox.textbox.paintsBackground {
+                    placed(textbox.rect).contains(point) && placed(cell.cellFrame).contains(point)
+                        ? .notEditable : nil
+                } else {
+                    caption(textbox.textbox, frame: placed(textbox.rect), at: point)
+                }
+            case .image, .shape:
+                nil
+            }
+        }
         var isInCaption = false
+        // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리에 보이는 캡션은 못 가린다.
+        var textCell: HwpTableCellFrame?
         func hit(
-            _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame
+            _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame,
+            isUnderText: Bool = false
         ) -> Container? {
             for layer in layers.reversed() {
-                switch layer {
-                case let .nestedTable(nested):
-                    switch Self.cell(at: point, in: nested.table, origin: CGPoint(
-                        x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
-                    )) {
-                    case nil:
-                        continue
-                    case .captionGap?:
-                        isInCaption = true
-                    case let found?:
-                        return found
-                    }
-                case let .textbox(textbox):
-                    if covers(textbox, in: cell) {
-                        return .notEditable
-                    }
-                case .image, .shape:
+                switch container(of: layer, in: cell) {
+                case nil:
                     continue
+                case .caption(isPainted: false)?:
+                    isInCaption = isInCaption || textCell == nil
+                case .caption(isPainted: true)?:
+                    guard let textCell, showsText(in: textCell) else {
+                        return .caption(isPainted: true)
+                    }
+                    return editable(textCell)
+                case let found?:
+                    if let textCell {
+                        return editable(textCell)
+                    }
+                    guard isUnderText else { return found }
                 }
             }
             return nil
-        }
-        // 캡션은 셀 밖으로 나간 자리도 가린다. 글상자는 제 셀 안에서만 가린다.
-        func covers(_ textbox: HwpCellTextbox, in cell: HwpTableCellFrame) -> Bool {
-            let isInside = contains(textbox.rect)
-            guard !textbox.textbox.paintsBackground else {
-                return isInside && contains(cell.cellFrame)
-            }
-            isInCaption = isInCaption || isInside
-            return captionPaints(textbox.textbox, origin: CGPoint(
-                x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY
-            ), at: point)
-        }
-        func hasText(_ cell: HwpTableCellFrame) -> Bool {
-            cell.paragraphs.contains { paragraph in
-                contains(paragraph.rect) && (!isInCaption || showsText(HwpDrawnTextLayout.lines(
-                    attributedString: paragraph.attributedString,
-                    origin: CGPoint(
-                        x: origin.x + paragraph.rect.minX, y: origin.y + paragraph.rect.minY
-                    ),
-                    lineWidth: paragraph.rect.width
-                ), at: point))
-            }
         }
         let cells = table.rows.flatMap(\.cells)
         for cell in cells.reversed() {
@@ -234,17 +242,22 @@ extension HwpEditorTextLocator {
             if let found = hit(layers.inFrontOfText, of: cell) {
                 return found
             }
-            guard hasText(cell) else {
-                if let found = hit(layers.behindText, of: cell) {
-                    return found
+            var isUnderText = false
+            if textCell == nil, cell.paragraphs.contains(where: { placed($0.rect).contains(point) }) {
+                isUnderText = !isInCaption || showsText(in: cell)
+                if isUnderText, placed(cell.cellFrame).contains(point) {
+                    textCell = cell
                 }
-                continue
             }
-            if contains(cell.cellFrame) {
-                return editable(cell)
+            if let found = hit(layers.behindText, of: cell, isUnderText: isUnderText) {
+                return found
             }
         }
-        return isInCaption ? .captionGap : cells.first { contains($0.cellFrame) }.map(editable)
+        if let textCell {
+            return editable(textCell)
+        }
+        return isInCaption ? .caption(isPainted: false)
+            : cells.first { placed($0.cellFrame).contains(point) }.map(editable)
     }
 
     /// 점에서 가장 가까운 단위. 먼저 가로로 가장 가까운 단을 정하고 그 단 안에서 세로로 고른다 —

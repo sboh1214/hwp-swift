@@ -8,6 +8,19 @@ import Foundation
 /// 하나여야 한다** (R63): 히트는 점 조회(`wrapperHyperlinkURL`), 방출은 일괄
 /// 색인(`wrapperHyperlinkIndex`)을 쓰고, 둘이 갈리면 밑줄과 탭이 다른 URL을 연다.
 extension HwpDrawnTextLayout {
+    /// 글이나 개체를 감싼 링크가 하나라도 있는가. 있으면 문단의 링크를 문단 전체로 넓힐 까닭이 없다.
+    static func hasHyperlinkSpan(_ attributed: NSAttributedString) -> Bool {
+        var found = false
+        attributed.enumerateAttribute(
+            HwpAttributedStringKey.hyperlink, in: NSRange(location: 0, length: attributed.length)
+        ) { value, _, stop in
+            guard value != nil else { return }
+            found = true
+            stop.pointee = true
+        }
+        return found
+    }
+
     /// 이 컨트롤을 감싼 `%hlk` 의 URL — 링크가 붙은 run 중 `controlIndex` 가
     /// 일치하는 것만 본다 (R50 #1). 개체의 링크는 개체가 아니라 부모 문단의
     /// U+FFFC run에 살지만, 지점 포함만으로 고르면 그 개체가 **덮고 있을 뿐인**
