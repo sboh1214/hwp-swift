@@ -956,7 +956,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   쪽의 `effectiveContentHeight`로 표 전체의 반복을 끄면 앞 문단의 큰 각주가 남은 쪽에서
   시작한 표는 첫 조각이 바로 넘어가는데도 뒤 쪽의 제목이 전부 사라진다(PR #212 리뷰 2차).
   **넘김 경로는 둘이고 둘 다 같은 재평가를 거친다** — 조각 루프의 넘김과 셀 각주 예약의 넘김
-  (`remainingAfterCellNotes`, 그 조각의 예약을 `reserved`로 뺀 용량). 후자만 낡은 여백을
+  (`remainingAfterCellNotes`, 그 조각의 예약을 뺀 용량). 후자만 낡은 여백을
   들면 여백만 버리면 통째로 들어갈 행을 잘라 조각과 쪽이 는다(PR #212 리뷰 3차: 행 100 +
   예약 78 + 여백 30 → 92.6 + 7.4). 진단(`collectUnsupported`)의 쪽은 종전대로 문단이
   **들어선** 쪽(`paragraphFirstPage`, 표를 놓기 전에 포착)이고 표의 첫 조각 쪽을 따르는 것은
@@ -1093,12 +1093,13 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   (`PlacedNestedTable.heldLineTop`). 담는지는 HWPUNIT으로 견준다 — pt로 견주면 꼭 맞는 표가
   부동소수 오차로 떨어진다. 그 줄은 조판할 때도 캡션 자리까지 비워야 뒤 글줄이 캡션을 덮지
   않는다(`inlineTableLineHeights`). 위·아래 바깥 여백도 줄이 담고, 줄에 다 안 들어가면 남는 만큼만 비운다
-  (`lineMargins`). 조판하는 줄에 비우는 높이는 저장된 줄의 높이까지다 — 줄 간격은 따로 붙는다. 저장된 줄에
-  나란히 있던 표가 칸이 좁아 여러 줄로 갈리면 첫 줄에 남은 표만 그 줄에 놓고 나머지는 문단 아래에 쌓는다
-  (`stackReflowed`). 저장된 칸 높이에는 그 자리가 없으므로 옆 캡션뿐인 표라도 칸을 키운다
-  (`isReflowed`). 마지막 줄의 줄 간격은 칸의 높이에 들지 않으므로, 표가 그 자리를 쓰면
-  그만큼 칸이 는다(`trailingGap`). 우리 줄이 저장된 줄보다 길면 뒤 줄의 표부터 거꾸로 끌어올려 서로
-  겹치지 않게 한다(`lineOrigins`). 캡션이 **없는** 표는 저장된 줄이 자리를 비웠어도 아직 문단 아래에
+  (`lineMargins`). 조판하는 줄에 비우는 높이는 저장된 줄의 높이까지다 — 줄 간격은 따로 붙는다. 마지막 줄의
+  줄 간격은 칸의 높이에 들지 않으므로, 표가 그 자리를 쓰면 그만큼 칸이 는다(`trailingGap`). 우리 줄이 저장된
+  줄보다 길면 뒤 줄의 표부터 거꾸로 끌어올려 서로 겹치지 않게 한다(`savedOrigins`). 칸이 좁거나 글꼴이 달라
+  저장된 한 줄이 우리 조판에서 여러 줄로 갈리면 끌어올릴 자리가 모자라 표가 앞의 글이나 표를 덮고 뒤 글줄이
+  문단 밖으로 나간다. 그때는 문단의 저장된 줄을 버리고 우리가 조판한 줄로 다시 잰다(`outgrowsSavedLines`·
+  `leaveSavedLine`) — 표는 우리 줄에 놓이고 칸은 그 높이만큼 커진다. 글이 없는 줄은 덮어도 되므로 따지지
+  않는다. 캡션이 **없는** 표는 저장된 줄이 자리를 비웠어도 아직 문단 아래에
   쌓여 칸 밖으로 나간다 — 캡션 이전부터의 동작이다.
 - **나뉜 표** — 위 캡션은 첫 조각에, 아래 캡션은 마지막 조각에 붙는다. 어느 조각이 마지막일지는 행을
   채운 뒤에야 알 수 있어 아래 캡션 자리는 조각마다 비운다(한글도 그렇다). 첫 행이 캡션 자리를 뺀 쪽보다
@@ -1120,11 +1121,19 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   아래로 넘친다. 덩어리가 캡션 자리와 함께 안 들어가면 바깥 여백, 반복 제목, 캡션 자리의 차례로 버리고,
   캡션 자리를 거두면 여백과 제목을 되살려 다시 본다(`releaseCaptionRoom`). 캡션 자리를 지키려고 버린 것도
   되살려야 하므로 언제나 조각을 시작할 때의 값(`ContinuationFit.initial`)에서 다시 본다. 그래서 캡션 자리를
-  비울지 정하기 전에 여백을 버리거나(`fitCaption`) 여백까지 더해 반복할 제목을 고르면 안 된다. 함께
+  비울지 정하기 전에 여백을 버리거나 여백까지 더해 반복할 제목을 고르면 안 된다. 단을 넘길 때뿐 아니라 조각을
+  시작할 때마다 온전한 단에서 무엇을 버릴지 다시 본다(`refitContinuation`) — 단 맨 위에서 다시 채우는 조각이
+  이 판정을 건너뛰면, 한 줄 자리만 남기는 높은 제목을 되풀이해 쪽이 몇 배로 는다. 함께
   들어가는지는 셀 각주가 쓸 자리까지 빼고 본다. 이때 보는 각주는 첫 덩어리의 것이다 — 뒤 행의 각주 때문에
   모자라면 캡션을 떼지 않고 그 행을 다음 조각에 남긴다. 조각에는 실은 행의 각주까지 들어가는 데까지
   싣는다(`heightHoldingNotes`). 남긴 행의 각주까지 빼면 들어갈 행이 덜 실린다. 각주 자리는 쪽마다 다르므로
-  (쪽의 첫 각주에는 구분선이 붙는다) 쪽을 넘기면 다시 잰다(`remainingAfterCellNotes`·`appendWholeTable`).
+  (쪽의 첫 각주에는 구분선이, 다음 각주에는 각주 사이 간격이 붙는다) 쪽을 넘기면 다시 잰다
+  (`remainingAfterCellNotes`·`appendWholeTable`). 온전한 단과 견줄 때는 이 쪽의 값이 아니라 각주가 없는 쪽에서
+  쓸 높이를 뺀다(`TableNoteRoom.fresh`).
+- **한 단에는 제목을 한 번만 그린다** — 아래 캡션의 자리를 비우느라 조각을 끝냈는데 다음 덩어리가 어차피 그
+  자리를 거두면, 자리를 비우지 않고 그 조각을 다시 채운다(`detachesCaption`). 그러고도 같은 단에 이어지는
+  조각은 제목을 그리지 않는다(`ContinuationFit.startsColumn`). 다만 제목까지 들어갈 자리가 없으면 잇지 않고
+  다음 단으로 넘겨 제목과 함께 싣는다(`omittedHeaderHeight`). 캡션이 없는 표는 종전대로다.
 - **넘길지는 온전한 단으로 정한다** — 이 쪽의 앞 각주나 앞 단 띠 때문에만 모자라면 넘긴다. 다음 단도 같은
   쪽이면 같은 각주가 줄이므로, 캡션 자리를 거두거나 덩어리나 한 줄을 잘라야 하는 단은 비어 있어도 건너뛴다
   (`advanceForSegment`·`hasFresherColumn`). 새 쪽의 첫 단까지 갔으면 거기서 버릴 것을 정한다. 따로 놓는
@@ -1160,8 +1169,9 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 
 가드: `HwpTableCaptionLayoutTests`(자리·폭·정렬·줄·떠 있는 표·각주·탐색 목록), `HwpClippedCaptionTests`
 (표보다 긴 옆 캡션), `HwpCaptionOutlineTests`(그 캡션의 탐색 목록), `HwpNestedCaptionTests`(셀·각주 안),
-`HwpNestedCaptionCellTests`(저장된 줄이 있는 칸의 자리와 높이), `HwpCaptionedRowSplitTests`(합친 칸·한 줄
-문단·안쪽 표를 가르지 않는 자리),
+`HwpNestedCaptionCellTests`(저장된 줄이 있는 칸의 자리와 높이), `HwpNestedCaptionStackTests`(갈린 줄과 겹치는
+표의 차례), `HwpCaptionedRowSplitTests`(합친 칸·한 줄 문단·안쪽 표를 가르지 않는 자리),
+`HwpCaptionedRowFitTests`(조각에 싣는 행과 반복 제목),
 `HwpTableCaptionPageTests`(쪽 넘김), `HwpTableCaptionNoteRoomTests`(셀 각주와 나눠 쓰는 자리),
 `HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호와 캐럿).
 
