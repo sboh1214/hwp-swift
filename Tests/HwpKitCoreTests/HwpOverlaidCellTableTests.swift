@@ -51,7 +51,7 @@ import XCTest
                         onCellShape: { shape, _ in painted.append(shape.controlIndex) },
                         onNestedTable: { nested, _ in painted.append(nested.controlIndex) }
                     )
-                    expect(painted.filter { $0 < controls.count })
+                    expect(painted.filter { controls.indices.contains($0) })
                         .to(equal(expected), description: "\(wrap) \(expected)")
                 }
             }

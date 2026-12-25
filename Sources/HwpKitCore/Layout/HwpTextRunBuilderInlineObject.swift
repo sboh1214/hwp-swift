@@ -43,7 +43,8 @@ extension HwpTextRunBuilder {
             // 표의 폭은 레이아웃이 그릴 바깥 폭이다 — 칸 폭 합, 상대 기준이면 기준 폭 100%
             // (#254, `HwpTableLayout.resolvedWidths`). 상대 기준은 다른 단으로 다시 풀 때도 100%로
             // 풀리게 저장값을 고쳐 싣는다.
-            width = HwpTableLayout.reservedWidth(of: table, sizeResolver: sizeResolver) ?? 0
+            width = HwpTableLayout.reservedWidth(of: table, sizeResolver: sizeResolver)
+                ?? inlineTableLineBoxes[controlIndex]?.width ?? 0
             if let basis = commonProperty.propertyInfo.widthRelativeTo, basis != .absolute {
                 widthRaw = HwpTableLayout.fullBasisWidthRaw
             }
@@ -74,7 +75,7 @@ extension HwpTextRunBuilder {
                 height = HwpUnits.points(fromHwpUnitU: detail.currentHeight)
             }
         }
-        let lineHeight = inlineTableLineHeights[controlIndex]
+        let lineHeight = inlineTableLineBoxes[controlIndex]?.height
             ?? (height > 0 ? height + margins.vertical : 0)
         guard width > 0, lineHeight > 0 else { return nil }
         return InlineObjectReservation(

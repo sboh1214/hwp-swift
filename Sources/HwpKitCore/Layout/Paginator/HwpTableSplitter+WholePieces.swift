@@ -1,0 +1,96 @@
+import CoreGraphics
+
+// MARK: - 절단선이 지나면 안 되는 것 (캡션이 있는 안쪽 표와, 그런 표와 한 행에 놓인 한 줄짜리 문단)
+
+extension HwpTableRowFrame {
+    /// 캡션이 있는 안쪽 표가 있는 행인가. 그런 행만 나누지 못하는 것을 쪽 끝에 걸치지 않게 자른다 — 다른 행은
+    /// 종전대로 나눈다.
+    var holdsCaptionedTable: Bool {
+        cells.contains(where: \.holdsCaptionedTable)
+    }
+}
+
+extension HwpTableCellFrame {
+    var holdsCaptionedTable: Bool {
+        nestedTables.contains { $0.table.caption != nil }
+    }
+}
+
+extension HwpTableSplitter {
+    /// 어느 칸의 줄도 가르지 않는 절단선. 그런 자리가 없으면 nil이다. `keepsUnsplittable`이거나 캡션이 있는 안쪽
+    /// 표가 있는 행이면 한 줄짜리 문단과 안쪽 표도 가르지 않는다.
+    ///
+    /// 나누지 못하는 것을 다음 조각으로 보내느라 이 조각에 아무것도 안 남으면 그것을 피하지 않는다 — 다음 단에도
+    /// 안 들어가는 표 때문에 빈 띠만 있는 쪽이 생긴다.
+    static func alignedCut(
+        for row: HwpTableRowFrame,
+        proposed cutY: CGFloat,
+        keepsUnsplittable: Bool
+    ) -> CGFloat? {
+        guard keepsUnsplittable || row.holdsCaptionedTable else {
+            return alignedCut(for: row, proposed: cutY, around: [])
+        }
+        let room = cutY - row.rowFrame.minY
+        let pieces = wholePieces(in: row).filter {
+            $0.minY > row.rowFrame.minY + 1
+                && ($0.height <= room || holdsContent(row, above: $0.minY))
+        }
+        let cut = alignedCut(for: row, proposed: cutY, around: pieces)
+        guard let cut, pieces.contains(where: { $0.minY > cut + 0.5 && $0.minY < cutY }),
+              !holdsContent(row, above: cut)
+        else { return cut }
+        return alignedCut(for: row, proposed: cutY, around: [])
+    }
+
+    /// 한 줄짜리 문단과 안쪽 표. 한글처럼 캡션과 표를 함께 아래 조각으로 보내고, 한 줄짜리 문단의 줄에 놓인 표는
+    /// 그 줄과 함께 보낸다 — 줄은 표의 위 바깥 여백만큼 위에서 시작한다.
+    private static func wholePieces(in row: HwpTableRowFrame) -> [CGRect] {
+        row.cells.flatMap { cell in
+            cell.nestedTables.map(\.boxRect)
+                + cell.paragraphs.filter { $0.frame.lines.count <= 1 && $0.rect.height > 0 }
+                .map(singleLineRect(of:))
+        }
+    }
+
+    /// 높이 `cut` 위에 온전히 놓이는 줄이나 개체가 있는가.
+    private static func holdsContent(_ row: HwpTableRowFrame, above cut: CGFloat) -> Bool {
+        row.cells.contains { cell in
+            cell.paragraphs.contains { $0.rect.minY + firstLineHeight(of: $0) <= cut + 0.5 }
+                || cell.nestedTables.contains { $0.boxRect.maxY <= cut + 0.5 }
+                || cell.images.contains { $0.rect.maxY <= cut + 0.5 }
+                || cell.shapes.contains { $0.rect.maxY <= cut + 0.5 }
+                || cell.textboxes.contains { $0.rect.maxY <= cut + 0.5 }
+        }
+    }
+
+    /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서
+    /// 끝낸다 — 남기면 다음 쪽에 빈 띠만 놓인다. 더 보낼 곳이 없는 표가 절단선을 넘은 채 위 조각에 남을 때도
+    /// 그렇다. 한 줄이 들어갈 만큼 높으면 행의 저작 높이이므로 남긴다.
+    static func leavesOnlyPadding(
+        of row: HwpTableRowFrame,
+        in fragments: (top: HwpTableRowFrame, bottom: HwpTableRowFrame)
+    ) -> Bool {
+        guard row.holdsCaptionedTable, fragments.bottom.cells.allSatisfy({ cell in
+            cell.rowSpan <= 1 && cell.paragraphs.isEmpty && cell.nestedTables.isEmpty
+                && cell.images.isEmpty && cell.shapes.isEmpty && cell.textboxes.isEmpty
+        }) else { return false }
+        let bottom = fragments.top.cells.flatMap(\.nestedTables).map(\.boxRect.maxY)
+            .reduce(fragments.top.rowFrame.maxY, max)
+        return row.rowFrame.maxY - bottom < Self.lowestLineHeight
+    }
+
+    /// 보통 글 한 줄(10pt)의 높이. 이보다 낮은 띠에는 글이 놓이지 않는다.
+    private static let lowestLineHeight: CGFloat = 10
+
+    /// 여러 줄인 문단에서 쪽 끝을 넘으면 안 되는 부분. 캡션이 있는 표가 있는 칸에서는 마지막 줄의 줄 간격을
+    /// 뺀다 — 표를 마지막 줄 바로 아래에 쌓으므로, 표 위로 끌어올린 절단선이 그 간격을 지난다.
+    static func visibleRect(of paragraph: HwpLaidOutParagraph, in cell: HwpTableCellFrame) -> CGRect {
+        var rect = paragraph.rect
+        guard cell.holdsCaptionedTable,
+              let line = paragraph.frame.lines.last, line.boxHeight > 0,
+              let last = lineAdvances(of: paragraph).last
+        else { return rect }
+        rect.size.height -= max(0, last - line.boxHeight)
+        return rect
+    }
+}

@@ -42,7 +42,8 @@ enum HwpTableSplitter {
         remaining: CGFloat,
         columnHeight: CGFloat? = nil
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
-        let limit = remaining + (columnHeight == nil ? 0 : fitTolerance)
+        let allowsRounding = columnHeight != nil || rows.first?.holdsCaptionedTable == true
+        let limit = remaining + (allowsRounding ? fitTolerance : 0)
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
@@ -90,6 +91,9 @@ enum HwpTableSplitter {
                     keepsUnsplittable: columnHeight != nil
                 )
                 segmentRows.append(fragments.top)
+                if leavesOnlyPadding(of: row, in: fragments) {
+                    return (segmentRows, consumed + 1, nil)
+                }
                 return (segmentRows, consumed, fragments.bottom)
             }
             segmentRows.append(row)
@@ -307,7 +311,7 @@ extension HwpTableSplitter {
         var topParagraphs: [HwpLaidOutParagraph] = []
         var bottomParagraphs: [HwpLaidOutParagraph] = []
         for paragraph in cell.paragraphs {
-            if paragraph.rect.maxY <= cutY + 0.5 {
+            if visibleRect(of: paragraph, in: cell).maxY <= cutY + 0.5 {
                 topParagraphs.append(paragraph)
             } else if paragraph.rect.minY >= cutY - 0.5 {
                 bottomParagraphs.append(paragraph)
@@ -583,11 +587,11 @@ extension HwpTableSplitter {
         alignedCut(for: row, proposed: cutY, keepsUnsplittable: keepsUnsplittable) ?? cutY
     }
 
-    /// 어느 칸의 줄도 가르지 않는 절단선. 그런 자리가 없으면 nil이다.
+    /// 여러 줄인 문단의 줄과, 나누지 못하는 `pieces`를 가르지 않는 절단선. 그런 자리가 없으면 nil이다.
     static func alignedCut(
         for row: HwpTableRowFrame,
         proposed cutY: CGFloat,
-        keepsUnsplittable: Bool
+        around pieces: [CGRect]
     ) -> CGFloat? {
         var aligned = cutY
         var changed = true
@@ -595,20 +599,15 @@ extension HwpTableSplitter {
         // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
         let cellCandidates = row.cells.map { cell in
             cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
-                guard paragraph.rect.height > 0 else { return nil }
-                guard paragraph.frame.lines.count > 1 else {
-                    let rect = singleLineRect(of: paragraph)
-                    return keepsUnsplittable ? (rect, [rect.height]) : nil
+                guard paragraph.rect.height > 0, paragraph.frame.lines.count > 1 else {
+                    return nil
                 }
-                return (paragraph.rect, lineAdvances(of: paragraph))
+                var advances = lineAdvances(of: paragraph)
+                let rect = visibleRect(of: paragraph, in: cell)
+                advances[advances.count - 1] -= paragraph.rect.height - rect.height
+                return (rect, advances)
             }
         }
-        // 캡션이 있는 안쪽 표는 끊지 않는다 — 한글처럼 캡션과 표를 함께 아래 조각으로 보낸다.
-        // 조각 맨 위에 있으면 더 보낼 곳이 없다.
-        let boxes = row.cells.flatMap(\.nestedTables)
-            .filter { keepsUnsplittable || $0.table.caption != nil }
-            .map(\.boxRect)
-            .filter { $0.minY > row.rowFrame.minY + 1 }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
         // 있다 (R55 #3). pass 상한 초과는 미정렬(nil)로 폴백해 도중 값 반환과
@@ -617,7 +616,7 @@ extension HwpTableSplitter {
             guard passes < Self.maxAlignmentPasses else { return nil }
             passes += 1
             changed = false
-            for box in boxes where box.minY < aligned && box.maxY > aligned + 0.5 {
+            for box in pieces where box.minY < aligned && box.maxY > aligned + 0.5 {
                 aligned = box.minY
                 changed = true
             }

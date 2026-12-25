@@ -4522,7 +4522,8 @@ private extension HwpPaginator {
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
         // 캡션 자리까지 빼고 다시 보는 일은 그 자리를 비울지 정한 뒤에 한다 (조각 루프·`appendWholeTable`).
         // 캡션이 있는 표는 단 구성이 바뀐 짧은 단에서 시작해도 뒤 쪽의 제목을 반복한다.
-        let columnHeight = caption.isPresent ? freshColumnHeight : currentColumnFrame.height
+        let columnHeight = caption.isPresent
+            ? freshColumnHeight + HwpTableSplitter.fitTolerance : currentColumnFrame.height
         var margins = fittingTableMargins(margins, rows: frame.rows[...], capacity: columnHeight)
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
@@ -4723,7 +4724,7 @@ private extension HwpPaginator {
         let deferForSpan = merged.map { remaining + HwpTableSplitter.fitTolerance < $0 }
             ?? (remaining < spanHeight && spanHeight <= freshPage)
         guard contentHeightUsed > 0 || (fit.isCaptioned && hasFresherColumn),
-              remaining < HwpTableSplitter.minimumRowHeight(rows) || deferForSpan
+              remaining + fit.tolerance < HwpTableSplitter.minimumRowHeight(rows) || deferForSpan
         else { return room }
         // 넘긴 단·쪽의 용량으로 여백·제목 행 반복을 다시 잰다 — 새 쪽은 각주 예약이 다르다
         // (앞 쪽 값을 쓰면 앞 문단 각주만큼 덜 채우거나, 여백과 만나 들어갈 행을 자른다).
@@ -4821,10 +4822,14 @@ private extension HwpPaginator {
             )
             // 빈 단에서는 여백을 버릴 수 있다.
             let reserved = contentHeightUsed > 0 ? margins.total : 0
-            if contentHeightUsed + height + notes.here + reserved <= effectiveContentHeight {
+            let tolerance = HwpTableSplitter.fitTolerance
+            if contentHeightUsed + height + notes.here + reserved
+                <= effectiveContentHeight + tolerance
+            {
                 return true
             }
-            guard hasFresherColumn, height + notes.fresh <= freshColumnHeight else { return false }
+            guard hasFresherColumn, height + notes.fresh <= freshColumnHeight + tolerance
+            else { return false }
             advanceColumn()
         }
     }
@@ -4846,6 +4851,7 @@ private extension HwpPaginator {
             wholeTableNotes(of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering)
         }
         let bareHeight = wholeTableHeight(of: frame)
+        let tolerance = frame.caption == nil ? 0 : HwpTableSplitter.fitTolerance
         // 셀 각주가 쓸 자리는 쪽마다 다르다 — 쪽의 첫 각주에는 구분선이 붙는다. 단이나 쪽을 넘길 때만 다시
         // 잰다.
         var notes = anticipatedNotes()
@@ -4875,11 +4881,11 @@ private extension HwpPaginator {
         while true {
             let height = bareHeight + caption.reservedRoom
             let fits = contentHeightUsed + height + notes.here + margins.total
-                <= effectiveContentHeight
+                <= effectiveContentHeight + tolerance
             // 캡션이 있는 표는 앞 글의 각주나 앞 단 띠가 줄인 빈 단도 건너뛴다.
             let skipsEmptyColumn = frame.caption != nil
-                && height + notes.here > effectiveContentHeight
-                && height + notes.fresh <= freshColumnHeight
+                && height + notes.here > effectiveContentHeight + tolerance
+                && height + notes.fresh <= freshColumnHeight + tolerance
             guard !fits, hasFresherColumn, contentHeightUsed > 0 || skipsEmptyColumn else { break }
             advanceColumn()
             notes = anticipatedNotes()
@@ -4890,8 +4896,8 @@ private extension HwpPaginator {
         // (`fittingTableMargins`)을 지나도 표 + 여백이 안 들어갈 수 있다 (이월 각주 예약, 이 표의
         // 셀 각주 예약, 또는 표만 빈 단에 들어가는 경우). 그대로 두면 위 여백만큼 아래 여백·각주
         // 자리로 넘친다 (PR 리뷰). 여백만 버린다.
-        let margins = tableHeight + margins.total + notes.here <= effectiveContentHeight
-            ? margins : .none
+        let margins = tableHeight + margins.total + notes.here
+            <= effectiveContentHeight + tolerance ? margins : .none
         collectTableCellFootnotes(cellsByRow: cellsByRow, rows: nil, numbering: cellNumbering)
         contentHeightUsed += margins.top
         let page = cachedPages.count + 1
@@ -4940,6 +4946,11 @@ private extension HwpPaginator {
             self.startsColumn = startsColumn || !isCaptioned
         }
 
+        /// 꼭 맞는 조각을 안 들어간다고 보지 않게 하는 소수점 오차. 캡션이 없는 표는 종전대로 두지 않는다.
+        var tolerance: CGFloat {
+            isCaptioned ? HwpTableSplitter.fitTolerance : 0
+        }
+
         /// 이 조각이 제목 행을 반복해 그리는가.
         var drawsHeader: Bool {
             repeatsHeader && startsColumn
@@ -4968,7 +4979,7 @@ private extension HwpPaginator {
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
     ) {
         releaseCaptionRoom(&fit, rows: rows, capacity: capacity)
-        let capacity = capacity - fit.captionRoom
+        let capacity = capacity - fit.captionRoom + fit.tolerance
         let header = fit.repeatsHeader ? fit.repeatedHeight : 0
         let margins = fit.margins
         fit.margins = fittingTableMargins(margins, rows: rows, capacity: capacity - header)
@@ -5009,7 +5020,7 @@ private extension HwpPaginator {
         let height = HwpTableSplitter.minimumSliceHeight(rows)
         let cutsLine = !HwpTableSplitter.keepsLines(rows, at: capacity - fit.captionRoom)
             && HwpTableSplitter.keepsLines(rows, at: capacity)
-        if fit.captionRoom + height > capacity || cutsLine {
+        if fit.captionRoom + height > capacity + fit.tolerance || cutsLine {
             fit.captionRoom = 0
         }
     }
@@ -5112,7 +5123,9 @@ private extension HwpPaginator {
         var notes = anticipated(remaining).here
         guard notes > 0 else { return remaining }
         let reserved = isCaptioned ? decisive(remaining) : .init(here: notes)
-        if remaining - fit.omittedHeaderHeight - reserved.here < needed(besides: reserved.fresh) {
+        if remaining + fit.tolerance - fit.omittedHeaderHeight - reserved.here
+            < needed(besides: reserved.fresh)
+        {
             advanceForSegment(&fit, rows: rows) { fit in
                 decisive(effectiveContentHeight - contentHeightUsed - fit.headerAllowance)
             }
@@ -5161,7 +5174,7 @@ private extension HwpPaginator {
         of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?
     ) {
         guard let caption = frame.caption else { return }
-        let room = caption.rooms.vertical
+        let room = caption.rooms.vertical - HwpTableSplitter.fitTolerance
         while hasFresherColumn, contentHeightUsed + room > effectiveContentHeight,
               contentHeightUsed > 0 || room <= freshColumnHeight
         {
@@ -5177,7 +5190,7 @@ private extension HwpPaginator {
         )
         currentBlocks.append(captionBlock(caption, beside: tableRect, instanceId: instanceId))
         bandHasNonTextContent = true
-        contentHeightUsed += room
+        contentHeightUsed += caption.rooms.vertical
         markBandUsage()
     }
 

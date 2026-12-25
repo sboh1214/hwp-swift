@@ -24,7 +24,8 @@ struct HwpTableSegmentCaption {
     init(of frame: HwpTableFrame, minimumTableHeight: CGFloat, columnHeight: CGFloat) {
         direction = frame.caption?.direction
         rooms = frame.captionRooms
-        reservesRoom = rooms.vertical + minimumTableHeight <= columnHeight
+        reservesRoom = rooms.vertical + minimumTableHeight
+            <= columnHeight + HwpTableSplitter.fitTolerance
         awaitsTop = rooms.top > 0
     }
 

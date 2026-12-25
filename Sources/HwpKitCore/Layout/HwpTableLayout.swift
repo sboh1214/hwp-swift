@@ -459,7 +459,7 @@ extension HwpTableLayout {
                     options: .init(
                         preferCachedHeight: prefersSavedLines, addHalfSpacingBefore: true,
                         number: numbering?.number,
-                        inlineTableLineHeights: PlacedCellContent.lineHeights(holding: nestedTables)
+                        inlineTableLineBoxes: PlacedCellContent.lineBoxes(holding: nestedTables)
                     )
                 )
             }
@@ -507,7 +507,10 @@ extension HwpTableLayout {
             let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
             let line = isInline ? lines?[controlIndex] : nil
             let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
-            let holdingLine = line.flatMap { $0.holds(height: boxHeight) ? $0 : nil }
+            // 제 칸이 없는 행이 있는 표는 우리 높이가 한글보다 커 줄과 견주지 않는다 (본문과 같다).
+            let holdingLine = line.flatMap {
+                $0.holds(height: boxHeight) || !HwpParagraphLayout.rowsHaveOwnCells(nested) ? $0 : nil
+            }
             var margins = HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty)
             if let holdingLine {
                 let spare = max(0, CGFloat(holdingLine.advance) / 100 - boxHeight)

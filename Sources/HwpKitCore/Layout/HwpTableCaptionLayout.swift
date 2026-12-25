@@ -297,6 +297,17 @@ extension HwpNestedTableFrame {
         )
     }
 
+    /// 캡션이 있는 표를 감싼 링크를 문단에서 표로 옮긴다. 저장된 문단 번호는 흔히 겹치므로 표가 놓인 문단에서만
+    /// 찾고, 링크가 없는 표가 다른 문단의 링크를 열지 않게 찾는 열쇠도 지운다.
+    func resolvingCaptionLink(in paragraph: HwpLaidOutParagraph) -> HwpNestedTableFrame {
+        guard table.caption != nil else { return self }
+        var resolved = withWrapperURL(HwpDrawnTextLayout.wrapperHyperlinkURL(
+            in: [paragraph], paragraphId: paragraphId, controlIndex: controlIndex
+        ))
+        resolved.controlIndex = -1
+        return resolved
+    }
+
     /// 이 표에 붙은 캡션 — 표와 같은 컨테이너 좌표의 글상자다. 표를 옮기거나 나누는 쪽이 캡션을 따로
     /// 챙기지 않도록 표에서 셈한다.
     var caption: HwpCellTextbox? {

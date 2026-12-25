@@ -103,9 +103,14 @@ extension HwpTableLayout {
         /// 저장된 줄이 담은 표가 조판하는 줄에서 비울 높이 — 캡션과 바깥 여백의 자리까지 비워야 뒤 글줄이
         /// 캡션을 덮지 않는다. 줄 간격까지 쓰는 표는 저장된 줄의 높이만 비운다 — 줄 간격은 조판할 때 따로
         /// 붙으므로 더 비우면 뒤 글줄이 저장된 자리보다 내려가 칸 밖으로 나간다.
-        static func lineHeights(holding tables: [PlacedNestedTable]) -> [Int: CGFloat] {
+        ///
+        /// 폭은 표의 폭이다. 폭을 적지 않은 표(`HwpTableLayout.reservedWidth`가 nil)도 줄에 자리를 비우게 한다.
+        static func lineBoxes(holding tables: [PlacedNestedTable]) -> [Int: CGSize] {
             Dictionary(uniqueKeysWithValues: tables.filter(\.isHeldByLine).map {
-                ($0.controlIndex, min($0.lineBoxHeight, $0.savedLineHeight))
+                ($0.controlIndex, CGSize(
+                    width: $0.frame.outerFrame.width,
+                    height: min($0.lineBoxHeight, $0.savedLineHeight)
+                ))
             })
         }
 
@@ -573,9 +578,9 @@ extension HwpTableLayout {
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
-            textBuilder.inlineTableLineHeights = PlacedCellContent
-                .lineHeights(holding: content.nestedTables)
-            paragraphs.append(HwpLaidOutParagraph(
+            textBuilder.inlineTableLineBoxes = PlacedCellContent
+                .lineBoxes(holding: content.nestedTables)
+            let paragraph = HwpLaidOutParagraph(
                 attributedString: textBuilder.build(
                     paragraph: content.paragraph, number: content.numbering?.number
                 ),
@@ -586,7 +591,8 @@ extension HwpTableLayout {
                 // 측정이 라인 캐시 높이를 썼으면 rect 높이는 캐시 값이고 줄만 CT다 (#166).
                 heightIsMeasured: content.cachedLineExtent == nil,
                 path: content.numbering?.path
-            ))
+            )
+            paragraphs.append(paragraph)
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame,
                 paragraphRect: rect, firstSourceOrder: objects.nextSourceOrder,
@@ -615,7 +621,7 @@ extension HwpTableLayout {
                 )
                 // 자리를 쓰지 않는 표는 뒤 내용과 겹친다. 쌓기만 하는 칸의 표는 종전대로 맨 나중에 그린다.
                 placed.sharesObjectOrder = stack.overlaysFloat
-                nestedTables.append(placed)
+                nestedTables.append(placed.resolvingCaptionLink(in: paragraph))
             }
         }
         return LaidOutCellContents(
