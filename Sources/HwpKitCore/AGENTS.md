@@ -1079,10 +1079,11 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   보낸다(`lineAlignedCut`, 한글도 그렇다).
 - **셀의 높이** — 줄 캐시를 믿는 셀은 중첩 표를 세지 않지만, 위·아래 캡션이 있는 자리 차지 표와 그 뒤
   문단은 센다(`CellContentStack.captionedBottom`). 한글이 저작 높이를 여백 합으로만 적은 저장본이 있어
-  캡션과 표가 다음 행을 덮는다. 높이를 재는 곳과 내용을 놓는 곳은 같은 `CellContentStack`을 쓴다 — 따로
+  캡션과 표가 다음 행을 덮는다. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 캡션이 있어도 세지 않는다
+  (`PlacedNestedTable.growsCell`, `growsContainer`와 같은 규칙). 높이를 재는 곳과 내용을 놓는 곳은 같은 `CellContentStack`을 쓴다 — 따로
   셈하면 놓은 표가 칸 밖으로 나간다. 표는 마지막 줄 상자 바로 아래에 놓고, 다음 문단의 저장된 줄 위치가
-  표 자리만큼 내려가 있으면 그 비워 둔 자리에 놓는다(글이 없는 문단의 줄과는 겹쳐도 된다). 그 자리를
-  다시 세면 실제 문서의 쪽이 는다.
+  표 자리만큼 내려가 있으면 그 비워 둔 자리에 놓는다(글이 없는 문단의 줄과는 겹쳐도 된다 —
+  번호나 글머리표가 있으면 글이 있는 줄이다). 그 자리를 다시 세면 실제 문서의 쪽이 는다.
 - **줄에 놓인 표** — 저장된 줄이 줄 간격까지 써서 담은 글자처럼 취급 표는 그 줄에 놓는다
   (`PlacedNestedTable.heldLineTop`). 담는지는 HWPUNIT으로 견준다 — pt로 견주면 꼭 맞는 표가
   부동소수 오차로 떨어진다. 그 줄은 조판할 때도 캡션 자리까지 비워야 뒤 글줄이 캡션을 덮지
@@ -1100,8 +1101,9 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   나누고, 캡션은 첫 조각 높이까지만 보인다. 위·아래 캡션과 표의 한 덩어리가 한 쪽에 함께 안 들어가면
   캡션을 따로 놓는다(`appendDetachedCaption`). 덩어리는 한 줄이고, 우리가 나누지 못하는 것은 통째다 —
   나누지 않는 표는 표 전체, 세로로 합친 칸은 그 칸이 걸친 행 전부다(`minimumSegmentHeight`). 걸친
-  행이 서로 이어지는 합친 칸들은 한 덩어리로 본다. 한 줄짜리 첫 문단이 캡션 자리 때문에 절단선에
-  걸릴 때도 캡션을 따로 놓는다(`keepsFirstLines`) — 그 문단은 나누지 못해 쪽 아래로 넘친다. 바깥
+  행이 서로 이어지는 합친 칸들은 한 덩어리로 보고, 행을 채울 때도 그 덩어리를 가르지 않는다
+  (`fillSegment(isCaptioned:)`). 한 줄짜리 문단이 절단선에 걸리면 그 앞에서 자르고, 앞에 실을 줄이 없으면
+  캡션을 따로 놓는다(`keepsLines`). 캡션이 없는 표는 종전대로 그런 문단이 조각 아래로 넘친다. 바깥
   여백이나 반복 제목 때문에 그 행들이 안 들어가면 그것부터 버린다(`releaseCaptionRoom`). 함께
   들어가는지는 셀 각주가 쓸 자리까지 빼고 본다. 그 자리는 쪽마다 다르므로(쪽의 첫 각주에는 구분선이
   붙는다) 쪽을 넘기면 다시 잰다(`remainingAfterCellNotes`·`appendWholeTable`).
@@ -1112,12 +1114,13 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 - **캡션 속 각주는 싣지도 세지도 않는다** — 한글이 그렇다. 각주를 걷는 순회는 `childParagraphs(of:)`가
   아니라 `noteParagraphs(of:)`를 쓴다. 캡션 안의 표가 흐름으로 놓일 때는 `isInsideCaption`이 막는다.
 - **탐색 목록은 보이는 글만 따른다** — 가려진 줄의 책갈피는 빼고, 그 문단에 놓인 표와 글상자는 흐름이
-  그리므로 안의 책갈피를 남긴다(`HwpOutlineCollector.RenderContext.tableCaption`). 옆 캡션에서 무엇이
+  그리므로 안의 책갈피를 남긴다(`HwpOutlineCollector.RenderContext.tableCaption`). 흐름에 놓이는 표는
+  바깥 표의 깊이를 물려받지 않는다(`HwpOutlineCollector.Depth`). 옆 캡션에서 무엇이
   보였는지는 다시 셈하지 않고 조판한 자리에서 적는다(`HwpSideCaptionLog`) — 칸의 폭·쪽 나눔·셀 간격이
   모두 그 높이를 바꾼다. 열쇠는 표의 자리(`HwpNumberingScope.Container`)라, 표를 놓는 경로는 그 자리를 받아
   `recordSideCaption`을 불러야 한다. 같은 표를 다른 단의 폭으로 재 보기도 하므로, 조판 결과를 메모에서
-  다시 쓸 때는 그때의 기록도 되돌린다(`InlineTableFrameMemo.Entry`). 미주와, 앞 각주가 다음 쪽으로 이어진 뒤의 각주는 목록을 모은 뒤에
-  재므로 모으기 전에 한 번 잰다(`measureSideCaptions(inNote:isEndnote:)`). 미주는 단 구역이 아니라 놓일
+  다시 쓸 때는 그때의 기록도 되돌린다(`InlineTableFrameMemo.Entry`). 미주와, 앞 각주가 다음 쪽으로
+  이어진 뒤의 각주는 목록을 모은 뒤에 재므로 모으기 전에 한 번 잰다(`measureSideCaptions(inNote:isEndnote:)`). 미주는 단 구역이 아니라 놓일
   구역의 폭으로 잰다(`endnoteEnvironment`). 표를 놓은 뒤 글줄에서 이어 조판하면 그 표를 다시 놓지
   않으므로, 이어 조판할 상태에 그 문단의 기록을 함께 담는다(`HwpPaginatorState.sideCaptions`). 기록
   자체는 조판기 하나의 것이라 그 상태에 실으면 안 된다 — 쪽을 넘어 남는 각주 입력은 기록을 뗀 열쇠를
