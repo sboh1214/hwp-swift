@@ -13,9 +13,10 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     var alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
     /// 세로 정렬이 내용을 내린 양 (pt) — 위 정렬이면 0.
     var alignmentOffset: CGFloat = 0
-    /// 칸이 담지 않는 겹침 개체의 원본 순서 (`HwpParagraphObjectCollector.floatsFreeOfContainer`) — 칸 안에서
-    /// 겹치지 않는 번호다. 조각의 높이에도, 행을 가를 수 있는지에도 들지 않는다.
-    var freeOverlays: Set<Int> = []
+    /// 칸이 담지 않는 겹침 개체(`HwpParagraphObjectCollector.floatsFreeOfContainer`)의 원본 순서(칸 안에서
+    /// 겹치지 않는 번호) → 앵커 문단 상단에서 그려진 자리까지의 거리. 조각의 높이에도, 행을 가를 수 있는지에도
+    /// 들지 않고 앵커 문단을 따라간다.
+    var freeOverlays: [Int: CGFloat] = [:]
 }
 
 extension HwpTableCellFrame {

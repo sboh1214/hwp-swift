@@ -133,9 +133,9 @@ struct HwpTableCellPieces {
 }
 
 private extension HwpLaidOutParagraph {
-    /// 줄 프레임을 비운 빈 문단이면 그 한 줄 상자의 아래 (`HwpParagraphFrame.blankLineTrailingGap`).
+    /// 줄 프레임을 비운 빈 문단이면 그 한 줄 상자의 아래.
     var blankLineBottom: CGFloat? {
-        frame.lines.isEmpty ? rect.maxY - (frame.blankLineTrailingGap ?? 0) : nil
+        frame.lines.isEmpty ? rect.maxY - (frame.trailingGap ?? 0) : nil
     }
 
     /// `rect` 위에 비워 둔 문단 위 간격 — 측정 높이에는 들고 `rect`에는 안 든다. 문단을 가른 조각은 0이다.
@@ -146,16 +146,14 @@ private extension HwpLaidOutParagraph {
     /// 마지막 줄 상자의 아래 (빈 문단이면 그 한 줄).
     ///
     /// 저장본 줄 캐시로 잰 높이가 우리 줄들보다 낮으면(캐시 한 줄 ↔ CoreText 네 줄) 캐시가 정본이다 —
-    /// 문단 바닥에서 줄 아래 간격만 뺀다. 우리가 잰 문단이 바닥을 넘는 것은 줄 간격이 글자보다 좁아서라
-    /// 그 줄 상자가 정본이다.
+    /// 문단 바닥에서 캐시의 마지막 줄 상자 아래 몫(`HwpParagraphFrame.trailingGap`)을 뺀다. 우리가 잰 문단이
+    /// 바닥을 넘는 것은 줄 간격이 글자보다 좁아서라 그 줄 상자가 정본이다.
     var textBottom: CGFloat {
-        guard let last = frame.lines.last, let first = frame.lines.first else {
-            return blankLineBottom ?? rect.maxY
-        }
+        guard let last = frame.lines.last else { return blankLineBottom ?? rect.maxY }
         let advances = HwpTableSplitter.lineAdvances(of: self)
         let measured = rect.minY + advances.dropLast().reduce(0, +) + last.boxHeight
-        guard measured > rect.maxY, !heightIsMeasured else { return measured }
-        return rect.maxY - min(rect.height, max(0, (advances.first ?? 0) - first.boxHeight))
+        guard !heightIsMeasured else { return measured }
+        return min(measured, rect.maxY - min(rect.height, frame.trailingGap ?? 0))
     }
 
     /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리.
@@ -213,10 +211,15 @@ private extension HwpTableCellFrame {
             UncutObject(anchor: $0.anchorTop, bottom: $0.contentBottom, overlaps: $0.isOverlay)
         } + drawn.map { rect, order in
             UncutObject(
-                anchor: rect.minY, bottom: rect.maxY,
-                isFree: contentPlacement.freeOverlays.contains(order)
+                anchor: anchor(of: rect, order: order), bottom: rect.maxY,
+                isFree: contentPlacement.freeOverlays[order] != nil
             )
         }
+    }
+
+    /// 그려진 개체가 딸린 자리 — 칸이 담지 않는 겹침 개체는 앵커 문단의 상단, 나머지는 그려진 상단이다.
+    private func anchor(of rect: CGRect, order: Int) -> CGFloat {
+        rect.minY - (contentPlacement.freeOverlays[order] ?? 0)
     }
 
     /// `paragraphs`와 고른 개체의 바닥 — 문단은 마지막 줄 상자 아래까지다 (#193).
@@ -248,9 +251,9 @@ private extension HwpTableCellFrame {
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.filter { keeps($0.anchorTop) },
-            images: images.filter { keeps($0.visibleRect.minY) },
-            shapes: shapes.filter { keeps($0.rect.minY) },
-            textboxes: textboxes.filter { keeps($0.rect.minY) }
+            images: images.filter { keeps(anchor(of: $0.visibleRect, order: $0.sourceOrder)) },
+            shapes: shapes.filter { keeps(anchor(of: $0.rect, order: $0.sourceOrder)) },
+            textboxes: textboxes.filter { keeps(anchor(of: $0.rect, order: $0.sourceOrder)) }
         )
         .withContentPlacement(contentPlacement)
     }

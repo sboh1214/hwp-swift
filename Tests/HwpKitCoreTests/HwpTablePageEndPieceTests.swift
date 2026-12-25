@@ -143,6 +143,68 @@ import XCTest
             }
         }
 
+        /// 그런 개체는 세로 오프셋이 있어도 앵커 문단과 같은 조각에 남는다 — 그려진 자리로 가르면 이 쪽에 있어야
+        /// 할 도형이 다음 쪽으로 가거나 그 반대가 된다.
+        func testUnrestrictedOverlaysStayWithTheirAnchorParagraph() throws {
+            for relativeTo in [CoreHwp.HwpCommonCtrlVerticalRelativeTo.paragraph, .page] {
+                for (index, offset) in [(0, Int32(2000)), (1, -1500), (1, 0), (2, -3000)] {
+                    var shape = HwpSynthetic.floatingShapeObject(
+                        width: 5000, height: 500, verticalRelativeTo: relativeTo,
+                        verticalOffset: offset, textWrap: .inFrontOfText
+                    )
+                    shape.commonCtrlProperty.propertyInfo.restrictInPage = false
+                    var paragraphs = try Support.lines("줄", 3)
+                    paragraphs[index].ctrlHeaderArray = [.genShapeObject(shape)]
+                    let rows = try Self.rows(paragraphs, rowHeight: 4800)
+                    let whole = rows[0].cells[0]
+                    let fill = try XCTUnwrap(
+                        HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 14)
+                    )
+                    let pieces = [fill.segment[0], try XCTUnwrap(fill.replacement)].map { $0.cells[0] }
+                    let label = "\(relativeTo), \(index)번째 문단, \(offset)"
+                    let drawn = pieces.map { $0.shapes.map(\.rect) + $0.textboxes.map(\.rect) }
+                    expect(drawn.map(\.count))
+                        .to(equal(index == 0 ? [1, 0] : [0, 1]), description: label)
+                    // 앵커 문단과의 거리도 그대로다.
+                    let piece = index == 0 ? 0 : 1
+                    let anchor = pieces[piece].paragraphs[index - piece].rect.minY
+                    let original = whole.shapes.map(\.rect) + whole.textboxes.map(\.rect)
+                    expect(drawn[piece].first.map { $0.minY - anchor }).to(beCloseTo(
+                        original[0].minY - whole.paragraphs[index].rect.minY, within: 0.01
+                    ), description: label)
+                }
+            }
+        }
+
+        /// 저장본 줄 캐시로 잰 문단은 캐시의 마지막 줄 상자가 정본이다 — 문단 아래 간격까지 글로 세면 들어가는
+        /// 문단을 가른다.
+        func testCachedParagraphEndsAtItsLastLineBox() throws {
+            // 저장값은 두 배다 — 문단 아래 10pt
+            let index = try Self.index(shapes: [0: CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, paragraphSpacingBottom: 2000, tabDefId: 0,
+                lineSpacing2: 160
+            )])
+            for length in [30, 80] {
+                let paragraph = try HwpSynthetic.lineSegParagraph(
+                    String(repeating: "가", count: length), segments: [(0, 1000)]
+                )
+                let rows = try Self.rows(
+                    [paragraph, try HwpSynthetic.textParagraph("뒤")], index: index
+                )
+                let whole = rows[0].cells[0].paragraphs[0]
+                expect(whole.frame.lines.count) > 1
+                // 줄 상자 10 + 줄 간격 6 + 문단 아래 10
+                expect(whole.rect.height).to(beCloseTo(26, within: 0.01))
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 14)
+                )
+                expect(fill.segment[0].cells[0].paragraphs.map(\.frame.lines.count))
+                    .to(equal([whole.frame.lines.count]), description: "\(length)자")
+                expect(fill.replacement?.cells[0].paragraphs.map(\.attributedString.string))
+                    .to(equal(["뒤"]), description: "\(length)자")
+            }
+        }
+
         /// 줄 간격이 글자보다 좁은 문단은 마지막 줄 상자가 문단 바닥 아래로 나간다 — 아래 정렬한 조각도 그
         /// 상자까지 담는다.
         func testTightLastLineStaysInsideABottomAlignedPiece() throws {

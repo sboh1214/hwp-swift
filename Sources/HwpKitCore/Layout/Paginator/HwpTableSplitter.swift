@@ -44,13 +44,20 @@ enum HwpTableSplitter {
     /// `rows`를 ArraySlice로 받고 소비 개수(`consumed`)만 돌려줘 배열 앞을
     /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
+    ///
+    /// 끝나는 자리가 엇갈려 이어진 병합 칸들(`mergedGroupHeight`)의 가운데면 `keepsGroup`에 묶음부터의 행들을
+    /// 물어, 참이면 묶음 앞에서 끝낸다 — 다음 조각이 묶음을 통째로 담는다.
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
-        remaining: CGFloat
+        remaining: CGFloat,
+        keepsGroup: (ArraySlice<HwpTableRowFrame>) -> Bool = { _ in false }
     ) -> SegmentFill {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
+        // 담은 행들의 병합 칸 바닥과, 그 칸들이 뒤 행에 걸치지 않는 마지막 자리까지의 행 수
+        var spanBottom = -CGFloat.greatestFiniteMagnitude
+        var wholeCount = 0
         for row in rows {
             // 세그먼트 높이는 row 사이 cellSpacing까지 포함해
             // (첫 row 상단 ~ 이 row 하단) 실제 블록 높이로 판정한다.
@@ -84,10 +91,21 @@ enum HwpTableSplitter {
             segmentRows.append(row)
             segmentHeight = prospectiveHeight
             consumed += 1
+            spanBottom = max(spanBottom, rowExtent)
+            if spanBottom <= row.rowFrame.maxY + 0.5 {
+                wholeCount = consumed
+            }
             // 꼭 찼으면 다음 행에서 멈춘다 — 이 높이가 병합 칸의 것이면 그 칸이 덮는 행이 아직 남았다.
             if segmentHeight > remaining {
                 break
             }
+        }
+        if consumed < rows.count, wholeCount > 0, wholeCount < consumed,
+           keepsGroup(rows.dropFirst(wholeCount))
+        {
+            return SegmentFill(
+                segment: Array(segmentRows.prefix(wholeCount)), consumed: wholeCount
+            )
         }
         return SegmentFill(segment: segmentRows, consumed: consumed)
     }
@@ -475,7 +493,11 @@ enum HwpTableSplitter {
         )
         return mutable
     }
+}
 
+// MARK: - 하위 문단
+
+extension HwpTableSplitter {
     /// 지정한 라인들만 담은 하위 문단을 만든다. 라인 range는 하위 문자열 기준으로
     /// 재기준화해 (다중 페이지 row에서) 이후 분할에서도 라인 정보를 쓸 수 있게 한다.
     /// `heightIsMeasured`는 `rect.height`가 측정 줄 전진량에서 왔는지 — 그럴 때만 측정
@@ -523,9 +545,12 @@ enum HwpTableSplitter {
             ).isEmpty ? url : nil
         }
         let continued = range.location + range.length < paragraph.attributedString.length
+        var frame = HwpParagraphFrame(totalHeight: rect.height, lines: rebased)
+        // 캐시 높이의 잔여를 담은 조각이 문단의 끝이다 — 마지막 줄 상자 아래 몫도 물려받는다.
+        frame.trailingGap = heightIsMeasured ? nil : paragraph.frame.trailingGap
         return HwpLaidOutParagraph(
             attributedString: continued ? markedAsContinuedFragment(sub) : sub,
-            frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
+            frame: frame,
             rect: rect,
             paragraphId: paragraph.paragraphId,
             hyperlinkURL: hyperlinkURL,

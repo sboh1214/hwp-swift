@@ -243,8 +243,8 @@ extension HwpTableLayout {
         var paragraphContentBottom: CGFloat?
         /// 세로 정렬이 내용을 내린 양 (`verticallyAligned`) — 위 정렬이면 0.
         var alignmentOffset: CGFloat = 0
-        /// 칸이 담지 않는 겹침 개체의 원본 순서 (`HwpTableCellContentPlacement.freeOverlays`)
-        var freeOverlays: Set<Int> = []
+        /// 칸이 담지 않는 겹침 개체 (`HwpTableCellContentPlacement.freeOverlays`)
+        var freeOverlays: [Int: CGFloat] = [:]
     }
 
     /// 셀 세로 정렬 (표 89 리스트 헤더 속성): 콘텐츠가 셀보다 작으면
@@ -360,7 +360,7 @@ extension HwpTableLayout {
             objects.images.append(contentsOf: collected.images)
             objects.shapes.append(contentsOf: collected.shapes)
             objects.textboxes.append(contentsOf: collected.textboxes)
-            objects.freeOverlays.formUnion(collected.freeOverlays)
+            objects.freeOverlays.merge(collected.freeOverlays) { _, new in new }
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(

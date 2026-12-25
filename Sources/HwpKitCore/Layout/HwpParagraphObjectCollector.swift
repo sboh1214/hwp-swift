@@ -141,7 +141,6 @@ struct HwpParagraphObjectCollector {
                   Self.collectible(components, collectsTextboxes: collectsTextboxes)
             else { continue }
             let marker = collected.marker
-            let firstOrder = state.sourceOrder
             // 글상자 문단의 번호 경로 서수는 앞선 요소들의 글상자 문단 수를 더한 값
             // (`HwpNumberingScope.textboxChildOffset`과 같은 접두 합) — 요소마다 앞선
             // 요소 전체를 다시 더하면 요소 N개짜리 개체 하나가 O(N²)이라(리뷰 실측: 요소
@@ -165,7 +164,7 @@ struct HwpParagraphObjectCollector {
                 commonProperty, placement: placement, since: marker, into: &collected
             )
             if Self.floatsFreeOfContainer(commonProperty) {
-                collected.freeOverlays.formUnion(firstOrder ..< state.sourceOrder)
+                collected.noteFreeOverlays(since: marker, anchoredAt: paragraphRect.minY)
             }
         }
         collected.nextSourceOrder = state.sourceOrder

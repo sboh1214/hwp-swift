@@ -269,9 +269,9 @@ import XCTest
                     if cancels {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
-                    return carry.drawnRowLimit(
+                    return carry.estimate(
                         slots: [], laterPages: .init(count: 100, columnCount: 1, height: 200)
-                    )
+                    ).rowLimit
                 }.value
                 expect(limit).to(cancels ? beNil() : beGreaterThan(10))
             }

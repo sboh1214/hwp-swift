@@ -1,0 +1,102 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 쪽 끝을 넘는 글 앞·뒤로 표들이 문서 전체에서 나눠 쓰는 이어지는 조각의 상한과, 이어질 각주의 자리.
+    final class HwpFloatingTableCarryBudgetTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 30pt 행마다 책갈피 `T표-행`이 있는 글 앞으로 표.
+        private static func host(table: Int, rowCount: Int) throws -> CoreHwp.HwpParagraph {
+            try Support.host(
+                rowHeights: Array(repeating: 3000, count: rowCount),
+                cells: (0 ..< rowCount).map { row in
+                    var line = try HwpSynthetic.textParagraph("T\(table)-\(row)")
+                    line.ctrlHeaderArray = [HwpSynthetic.bookmarkControl("T\(table)-\(row)")]
+                    return [line]
+                },
+                textWrap: .inFrontOfText
+            )
+        }
+
+        private struct Result {
+            var fragments = 0
+            var drawn: Set<String> = []
+            var listed: Set<String> = []
+        }
+
+        private static func result(of paginator: HwpPaginator) async throws -> Result {
+            var result = Result()
+            for index in await 0 ..< paginator.totalPages() {
+                guard let page = try await paginator.page(at: index) else { continue }
+                result.fragments += Support.tables(on: page).count
+                result.drawn.formUnion(Support.cellTexts(on: page))
+            }
+            result.listed = await Set(paginator.outline().map(\.title))
+            return result
+        }
+
+        /// 이어지는 조각은 문서 전체에서 센다 — 표마다 상한이 따로면 긴 표를 나란히 둔 작은 문서가 표 수 × 쪽
+        /// 수만큼 조각을 만든다. 예산이 다하면 뒤 표는 첫 조각만 놓이고, 안 그린 행의 책갈피는 목록에 없다.
+        func testContinuationsShareADocumentWideBudget() async throws {
+            for (budget, fragments) in [(5, 9), (0, 4), (1000, 20)] {
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: try (0 ..< 4).map {
+                        try Self.host(table: $0, rowCount: 26)
+                    }
+                )
+                await paginator.overrideMaximumFloatingContinuations(budget)
+                let result = try await Self.result(of: paginator)
+                expect(result.fragments).to(equal(fragments), description: "예산 \(budget)")
+                expect(result.listed).to(equal(result.drawn), description: "예산 \(budget)")
+            }
+        }
+
+        /// 뒤에 온 각주로 쪽이 좁아져 모의보다 조각이 더 들어도 문서 예산을 넘지 않는다.
+        func testContinuationsBeyondTheEstimateDrawOnTheBudget() async throws {
+            for budget in [4, 6, 9] {
+                let hosts = try (0 ..< 3).map { try Self.host(table: $0, rowCount: 26) }
+                let noted = try (0 ..< 30).map {
+                    try Support.noted(HwpSynthetic.textParagraph("글 \($0)"), lineCount: 6)
+                }
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: hosts + noted
+                )
+                await paginator.overrideMaximumFloatingContinuations(budget)
+                let result = try await Self.result(of: paginator)
+                expect(result.fragments)
+                    .to(beLessThanOrEqualTo(3 + budget), description: "예산 \(budget)")
+            }
+        }
+
+        /// 앵커 쪽에서 이어지는 각주는 문단째 넘어가므로 쪽마다 남는 자리가 고르지 않다 — 실제 배치와 같은
+        /// 규칙으로 봐야 상한에 걸릴 행을 맞게 센다.
+        func testCarriedNotesKeepWholeParagraphsWhenCountingRows() async throws {
+            for lines in 2 ... 5 {
+                for count in 2 ... 6 {
+                    var noted = try HwpSynthetic.textParagraph("참조")
+                    noted.ctrlHeaderArray = [.footnote(HwpSynthetic.listControl(
+                        ctrlId: .footnote, paragraphs: try (0 ..< count).map { _ in
+                            try HwpSynthetic.textParagraph(String(repeating: "각", count: lines * 40))
+                        }
+                    ))]
+                    for cap in [2, 3] {
+                        let paginator = FloatingTablePrecedesTextSupport.paginator(
+                            pageHeight: 30000,
+                            bodyParagraphs: [noted, try Self.host(table: 0, rowCount: 40)]
+                        )
+                        await paginator.overrideMaximumTableSegments(cap)
+                        let result = try await Self.result(of: paginator)
+                        expect(result.listed).to(
+                            equal(result.drawn), description: "\(count)문단, \(lines)줄, 상한 \(cap)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+#endif

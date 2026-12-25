@@ -134,8 +134,8 @@ struct HwpParagraphMeasurer {
             cachedLineExtent = extent
             trailingGap = spacingAfter + extent.trailingLineSpacing
         }
-        if frame.lines.isEmpty {
-            frame.blankLineTrailingGap = trailingGap
+        if frame.lines.isEmpty || cachedLineExtent != nil {
+            frame.trailingGap = trailingGap
         }
         return Result(
             attributed: attributed,
