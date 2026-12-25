@@ -946,7 +946,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   리뷰 4차). 반면 본문 각주 예측(`anticipatedFootnoteHeight`)은 `.table`을 건너뛰므로 글줄 앞
   표의 셀 각주가 `effectiveContentHeight`와 예측에 **이중 계상되지 않는다**(같은 라운드의
   지적은 이 술어를 놓친 것 — 프로브로 반증). 그 판정은 **이 표 자신의 셀 각주
-  예약**(`anticipatedNotesForNextSegment`, 분할 경로의 `remainingAfterCellNotes`와 같은 시산)도
+  예약**(`anticipatedNotesForNextSegment`, 분할 경로의 `roomBesideCellNotes`와 같은 시산)도
   미리 넣는다 — 수집이 놓기 직전이라 그 뒤에 재면 예약 전엔 들어가고 예약 뒤엔 안 들어가는
   표가 각주 자리로 넘친다(PR #212 리뷰 2차: 2행 표 + 셀 각주 48pt + 여백 30·30이 17pt 겹쳤다).
   **제목 행 반복(표 76 bit 2)의 판정도 쪽마다다** — 진입 때는 빈 단 용량
@@ -956,7 +956,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   쪽의 `effectiveContentHeight`로 표 전체의 반복을 끄면 앞 문단의 큰 각주가 남은 쪽에서
   시작한 표는 첫 조각이 바로 넘어가는데도 뒤 쪽의 제목이 전부 사라진다(PR #212 리뷰 2차).
   **넘김 경로는 둘이고 둘 다 같은 재평가를 거친다** — 조각 루프의 넘김과 셀 각주 예약의 넘김
-  (`remainingAfterCellNotes`, 그 조각의 예약을 뺀 용량). 후자만 낡은 여백을
+  (`roomBesideCellNotes`, 그 조각의 예약을 뺀 용량). 후자만 낡은 여백을
   들면 여백만 버리면 통째로 들어갈 행을 잘라 조각과 쪽이 는다(PR #212 리뷰 3차: 행 100 +
   예약 78 + 여백 30 → 92.6 + 7.4). 진단(`collectUnsupported`)의 쪽은 종전대로 문단이
   **들어선** 쪽(`paragraphFirstPage`, 표를 놓기 전에 포착)이고 표의 첫 조각 쪽을 따르는 것은
@@ -1148,7 +1148,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 - **빈 쪽에도 안 들어가는 것은 한글과 다르다** — 넘친 내용을 잃지 않는 쪽을 골랐다. 옆 캡션이 있는 표도
   나누고, 캡션은 첫 조각 높이까지만 보인다. 위·아래 캡션과 표의 한 덩어리가 한 쪽에 함께 안 들어가면
   캡션을 따로 놓는다(`appendDetachedCaption`). 덩어리는 한 줄이고, 우리가 나누지 못하는 것은 통째다 —
-  나누지 않는 표는 표 전체, 세로로 합친 칸은 그 칸이 걸친 행 전부다(`mergedGroupHeight`). 걸친
+  나누지 않는 표는 표 전체, 세로로 합친 칸은 그 칸이 걸친 행 전부다(`mergedGroup`). 행 아래로
+  나간 줄은 덩어리의 높이에만 들고, 그 줄이 지나는 뒤 행은 덩어리가 아니다. 걸친
   행이 서로 이어지는 합친 칸들은 한 덩어리로 보고, 행을 채울 때도 그 덩어리를 가르지 않는다
   (`fillSegment(columnHeight:)`). 이 규칙은 자리를 쓰지 않는 옆 캡션에도 쓴다 — 첫 조각이 합친 칸의 첫
   행에서 끝나면 캡션이 그 행까지만 보인다(`HwpTableSegmentCaption.isPresent`). 이어진 덩어리가 온전한 단보다 길면 첫 행의 칸들만 한 덩어리로 보고(그보다
@@ -1160,7 +1161,9 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   절단선이 없을 때도 그렇다(`alignedCut`이 nil) — 그냥 자르면 다음 조각의 글이 표 위로 올라간다. 행의 높이는
   행 아래로 나간 줄까지 본다(`drawnBottom(of:)`) — 고정 줄 간격 16pt인 26pt 행의 첫 줄에 50pt 글자가 있으면,
   한글 12.30은 50pt가 남은 쪽에만 그 표를 놓는다. 높은 줄이 가운데면 그 앞에서 행을 나눈다. 캡션이 없는 표도
-  한글은 같지만, 우리는 종전대로 행의 높이만 봐 그런 것이 조각 밖으로 넘친다. 덩어리가 캡션 자리와 함께 안 들어가면 바깥 여백, 반복 제목, 캡션 자리의 차례로 버리고,
+  한글은 같지만, 우리는 종전대로 행의 높이만 봐 그런 것이 조각 밖으로 넘친다. 붙는 아래 캡션은 한글처럼 그 줄이 아니라
+  행 바로 아래에 놓는다(한글은 표 밖으로 나간 글자를 자르지만 우리는 자르지 못해 겹쳐 보일 수 있다). 따로 놓는
+  아래 캡션은 그 줄 아래에 놓는다. 제목의 줄이 캡션 자리나 각주까지 내려오면 반복하지 않는다(`headerOverflows`). 덩어리가 캡션 자리와 함께 안 들어가면 바깥 여백, 반복 제목, 캡션 자리의 차례로 버리고,
   캡션 자리를 거두면 여백과 제목을 되살려 다시 본다(`releaseCaptionRoom`). 캡션 자리를 지키려고 버린 것도
   되살려야 하므로 언제나 조각을 시작할 때의 값(`ContinuationFit.initial`)에서 다시 본다. 그래서 캡션 자리를
   비울지 정하기 전에 여백을 버리거나 여백까지 더해 반복할 제목을 고르면 안 된다. 단을 넘길 때뿐 아니라 조각을
@@ -1171,9 +1174,10 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   들어가는지는 셀 각주가 쓸 자리까지 빼고 본다. 칸에 든 표의 각주도 센다(캡션이 없는 표는 종전대로 세지 않는다).
   쪽마다 번호를 새로 매기면 다음 쪽의 높이는 처음부터 매긴 번호로 다시 잰다. 이때 보는 각주는 첫 덩어리의 것이다 — 뒤 행의 각주 때문에
   모자라면 캡션을 떼지 않고 그 행을 다음 조각에 남긴다. 조각에는 실은 행의 각주까지 들어가는 데까지
-  싣는다(`heightHoldingNotes`). 남긴 행의 각주까지 빼면 들어갈 행이 덜 실린다. 각주 자리는 쪽마다 다르므로
+  싣는다(`roomHoldingNotes`). 남긴 행의 각주까지 빼면 들어갈 행이 덜 실린다. 앞 행의 높은 줄 옆에 놓일 행은 조각을
+  높이지 않으면서 각주를 더하므로, 높이뿐 아니라 실을 행의 수로도 끊는다(`SegmentRoom`). 각주 자리는 쪽마다 다르므로
   (쪽의 첫 각주에는 구분선이, 다음 각주에는 각주 사이 간격이 붙는다) 쪽을 넘기면 다시 잰다
-  (`remainingAfterCellNotes`·`appendWholeTable`). 온전한 단과 견줄 때는 이 쪽의 값이 아니라 각주가 없는 쪽에서
+  (`roomBesideCellNotes`·`appendWholeTable`). 온전한 단과 견줄 때는 이 쪽의 값이 아니라 각주가 없는 쪽에서
   쓸 높이를 뺀다(`TableNoteRoom.fresh`). 각주는 쪽의 폭으로 놓이므로 이 쪽의 뒤 단에 실릴 행의 각주 자리도
   앞 단에서 미리 비운다. 비우면 이 쪽에 더 실릴 때만이고, 그렇게 끝낸 조각 아래에는 다음 행을 잇지 않고 단을
   넘긴다. 그래도 앞 단에 놓은 이 표의 조각(행 아래로 나간 줄까지)이나 캡션을 덮을 각주는 그 행과 함께 다음 쪽으로
@@ -1225,7 +1229,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 (표보다 긴 옆 캡션), `HwpCaptionOutlineTests`(그 캡션의 탐색 목록), `HwpNestedCaptionTests`(셀·각주 안),
 `HwpNestedCaptionCellTests`(저장된 줄이 있는 칸의 자리와 높이), `HwpNestedCaptionStackTests`(갈린 줄과 겹치는
 표의 차례), `HwpOverlaidCellTableTests`(겹치는 표와 개체의 앞뒤), `HwpCaptionedRowSplitTests`(합친 칸·한 줄 문단·안쪽 표를 가르지 않는 자리),
-`HwpCaptionedRowFitTests`(조각에 싣는 행과 반복 제목),
+`HwpCaptionedRowFitTests`(조각에 싣는 행과 반복 제목), `HwpCaptionedLineOverhangTests`(행 아래로 나간 줄),
 `HwpTableCaptionPageTests`(쪽 넘김), `HwpTableCaptionNoteRoomTests`(셀 각주와 나눠 쓰는 자리),
 `HwpCaptionedColumnNoteTests`(뒤 단의 각주), `HwpCaptionGlyphHitTests`·`HwpCaptionOverflowingGlyphHitTests`(글자와 캡션이 겹친 자리를 누르기),
 `HwpCaptionNumbersTests`(번호), `HwpCaptionEditTests`(편집 뒤 번호와 캐럿, 겹친 표에서 누른 칸).
