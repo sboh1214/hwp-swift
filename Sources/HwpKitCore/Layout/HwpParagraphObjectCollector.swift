@@ -108,11 +108,11 @@ struct HwpParagraphObjectCollector {
     ) -> Objects {
         var collected = Objects()
         var state = CollectState(cursorX: paragraphRect.minX, sourceOrder: firstSourceOrder)
-        for (controlIndex, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+        let controls = paragraph.ctrlHeaderArray ?? []
+        let anchors = controls.isEmpty ? [:] : lineAnchors(in: frame, paragraphRect: paragraphRect)
+        for (controlIndex, ctrl) in controls.enumerated() {
             let placement = Placement(
-                anchor: lineAnchor(
-                    for: controlIndex, frame: frame, paragraphRect: paragraphRect
-                ),
+                anchor: anchors[controlIndex],
                 paragraphRect: paragraphRect,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
@@ -399,19 +399,19 @@ struct HwpParagraphObjectCollector {
         )
     }
 
-    /// controlIndex 마커의 줄 앵커 (문단 rect 기준 좌표 + 줄이 예약한 치수) —
-    /// 좌표 산식은 HwpPaginator.inlineAnchorMap과 같다 (`HwpObjectAnchorGeometry`).
+    /// controlIndex 마커마다의 줄 앵커 (문단 rect 기준 좌표 + 줄이 예약한 치수) —
+    /// 좌표 산식은 HwpPaginator.inlineAnchorMap과 같다 (`HwpObjectAnchorGeometry`). 같은 마커가 여럿이면 첫
+    /// 자리다. 컨트롤마다 줄을 다시 훑지 않게 문단마다 한 번 만든다.
     ///
     /// 예약 치수를 **버리지 않는다**: 크기 0인 앵커와 실제로 자리를 잡은 앵커는
     /// 컨테이너 높이 하한에서 갈린다 (`escapesLineBox`, R53).
-    private func lineAnchor(
-        for controlIndex: Int,
-        frame: HwpParagraphFrame,
-        paragraphRect: CGRect
-    ) -> LineAnchor? {
+    private func lineAnchors(
+        in frame: HwpParagraphFrame, paragraphRect: CGRect
+    ) -> [Int: LineAnchor] {
+        var anchors: [Int: LineAnchor] = [:]
         for line in frame.lines {
-            for anchor in line.inlineAnchors where anchor.controlIndex == controlIndex {
-                return LineAnchor(
+            for anchor in line.inlineAnchors where anchors[anchor.controlIndex] == nil {
+                anchors[anchor.controlIndex] = LineAnchor(
                     origin: HwpObjectAnchorGeometry.inlineAnchorOrigin(
                         paragraphOrigin: paragraphRect.origin, line: line, anchor: anchor
                     ),
@@ -419,7 +419,7 @@ struct HwpParagraphObjectCollector {
                 )
             }
         }
-        return nil
+        return anchors
     }
 }
 

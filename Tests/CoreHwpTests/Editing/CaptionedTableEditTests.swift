@@ -107,5 +107,8 @@ final class CaptionedTableEditTests: XCTestCase {
         expect(plainText(caption: [], cells: cells)) == "가\t나"
         expect(plainText(caption: caption, cells: [])) == "표 "
         expect(plainText(caption: [], cells: [])).to(beEmpty())
+        let blank = HwpParagraph()
+        expect(plainText(caption: [blank, blank], cells: cells)) == "가\t나"
+        expect(plainText(caption: caption + [blank], cells: [])) == "표  "
     }
 }

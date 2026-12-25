@@ -6,11 +6,13 @@ import XCTest
 /// 해석하지 않은 개체가 그림·표·수식 번호에 미치는 몫. 기대값은 한글 12.30으로 합성 HWPX를 그려 읽은
 /// 캡션 번호와 같다 (`HwpxObjectNumberingMapper`).
 final class HwpxObjectNumberingMapperTests: XCTestCase {
-    private func steps(_ xml: String) throws -> [HwpObjectNumberingStep] {
+    private func steps(
+        _ xml: String, options: HwpLoadOptions = .default
+    ) throws -> [HwpObjectNumberingStep] {
         let section = try HwpxSectionFixture.mapSection(
             HwpxSectionFixture.blankBody + """
             <hp:p paraPrIDRef="4" styleIDRef="0"><hp:run charPrIDRef="7">\(xml)</hp:run></hp:p>
-            """
+            """, options: options
         )
         let controls = try XCTUnwrap(section.paragraph.last?.ctrlHeaderArray)
         guard controls.count == 1, case let .notImplemented(header) = controls[0] else {
@@ -108,6 +110,24 @@ final class HwpxObjectNumberingMapperTests: XCTestCase {
             )).to(equal(expected), description: text)
         }
         expect(try self.steps("<hp:rect numberingType=\"NONE\">\(content)\(list)</hp:rect>")).to(beEmpty())
+    }
+
+    /// 호출자가 정한 깊이까지만 내려간다. 글 목록과 묶음이 한 겹씩이다.
+    func testNestingLimitBoundsTheTraversal() throws {
+        let inner = Self.text(Self.table + Self.newNumber).replacingOccurrences(of: "drawText", with: "tc")
+        let nested = "<hp:tbl numberingType=\"TABLE\"><hp:tr>\(inner)</hp:tr></hp:tbl>"
+        let grouped = "<hp:container numberingType=\"NONE\"><hp:rect>\(Self.text(Self.table))</hp:rect>"
+            + "</hp:container>"
+        for (depth, content, expected) in [
+            (1, nested, [.object(.table)]),
+            (2, nested, [.object(.table), .object(.table), .newNumber(.picture, 7)]),
+            (2, grouped, []), (3, grouped, [.object(.table)]),
+        ] as [(Int, String, [HwpObjectNumberingStep])] {
+            let options = HwpLoadOptions(readLimits: HwpReadLimits(maxNestingDepth: depth))
+            expect(try self.steps(
+                "<hp:rect numberingType=\"NONE\">\(Self.text(content))</hp:rect>", options: options
+            )).to(equal(expected), description: "\(depth)")
+        }
     }
 
     /// 메모의 글과 낯선 이름공간의 요소는 개체가 아니다.

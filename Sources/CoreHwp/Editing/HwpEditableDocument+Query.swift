@@ -500,7 +500,10 @@ extension HwpParagraph {
             return text
         }
         // 자동 번호는 캡션에서도 글자가 아니다 — 본문의 자동 번호처럼 빠진다.
-        let line = Self.plainText(of: caption.paragraphArray)
+        let hasText = caption.paragraphArray.contains {
+            !$0.plainText(in: 0 ..< $0.editLength).isEmpty
+        }
+        let line = hasText ? Self.plainText(of: caption.paragraphArray) : ""
         let parts = switch caption.header.captionProperty.direction {
         case .left, .top: [line, text]
         case .right, .bottom: [text, line]

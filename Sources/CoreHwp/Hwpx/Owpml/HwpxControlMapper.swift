@@ -108,7 +108,7 @@ enum HwpxControlMapper {
             // 강등 상태로는 차트가 통째로 빠진다 (#134).
             return HwpxOleMapper.anchor(node, context: context)
         default:
-            return classifyAnchorObject(node, maxDepth: context.unknownDepthLimit)
+            return classifyAnchorObject(node, context: context)
         }
     }
 
@@ -116,15 +116,16 @@ enum HwpxControlMapper {
     /// 실어 `parseDiagnostics()`가 `notImplementedControl`로 종류까지
     /// 보고한다.
     private static func classifyAnchorObject(
-        _ node: HwpxXMLNode, maxDepth: Int
+        _ node: HwpxXMLNode, context: HwpxMappingContext
     ) -> HwpxRunChildAction {
+        let maxDepth = context.unknownDepthLimit
         if let fourCC = objectFourCCs[node.localName] {
             return .anchor(
                 code: 11,
                 fourCC: fourCC,
                 ctrl: degradedControl(
                     fourCC: fourCC, element: node, maxDepth: maxDepth,
-                    numberingSteps: HwpxObjectNumberingMapper.steps(in: node)
+                    numberingSteps: HwpxObjectNumberingMapper.steps(in: node, context: context)
                 )
             )
         }

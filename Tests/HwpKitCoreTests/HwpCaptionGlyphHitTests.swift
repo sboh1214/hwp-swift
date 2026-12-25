@@ -44,9 +44,14 @@ import XCTest
             return true
         }
 
-        /// 폭을 적지 않은 옆 캡션은 폭 1pt로 나뉘어 글자가 캡션 밖으로 나간다. 그 글자도 아래의 링크를 가린다.
+        /// 폭을 적지 않은 옆 캡션은 폭 1pt로 나뉘어 글자가 캡션 밖으로 나간다. 그 글자도 아래의 링크를 가린다 —
+        /// 장평으로 넓힌 글자도 그렇다.
         func testGlyphWiderThanItsCaptionCoversTheTextUnderIt() async throws {
-            for direction in [Support.Direction.left, .right] {
+            for (direction, scale, points) in [
+                (Support.Direction.left, UInt8(100), [(CGFloat(5), true), (14, false)]),
+                (.right, 100, [(5, true), (14, false)]),
+                (.left, 250, [(5, true), (18, true)]), (.right, 250, [(5, true), (20, true), (30, false)]),
+            ] {
                 var table = HwpSynthetic.placed(
                     try Support.table(rows: 3, caption: Support.caption(
                         direction, paragraphs: [HwpSynthetic.textParagraph("가나다")], width: 0, gap: 2000
@@ -55,12 +60,12 @@ import XCTest
                 table.commonCtrlProperty.horizontalOffset = 3000
                 let (laid, page) = try await lay([
                     Support.host(table, suffix: ""), Support.linked(link: text),
-                ])
+                ], index: Self.index(scaleX: scale))
                 let rect = try caption(on: page).rect
                 expect(rect.width) == 1
-                for (x, isCovered) in [(rect.minX + 5, true), (rect.minX + 14, false)] {
-                    let point = CGPoint(x: x, y: rect.minY + 24)
-                    let name = "\(direction) \(x)"
+                for (x, isCovered) in points {
+                    let point = CGPoint(x: rect.minX + x, y: rect.minY + 24)
+                    let name = "\(direction) \(scale) \(x)"
                     expect(Self.opensLink(point, on: page)).to(equal(!isCovered), description: name)
                     expect(laid.locator.caret(at: point, pageIndex: 0) == nil)
                         .to(equal(isCovered), description: name)
@@ -127,11 +132,11 @@ import XCTest
             }
         }
 
-        /// 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.
-        private static func index(position: Int8) throws -> HwpIndex {
+        /// 장평과 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.
+        private static func index(scaleX: UInt8 = 100, position: Int8 = 0) throws -> HwpIndex {
             var data = Data(count: 14) // faceId
-            for value in [100, 0, 100, position] { // 장평, 자간, 상대 크기, 글자 위치
-                data.append(contentsOf: [UInt8](repeating: UInt8(bitPattern: value), count: 7))
+            for value in [scaleX, 0, 100, UInt8(bitPattern: position)] { // 장평, 자간, 상대 크기, 글자 위치
+                data.append(contentsOf: [UInt8](repeating: value, count: 7))
             }
             withUnsafeBytes(of: Int32(1000).littleEndian) { data.append(contentsOf: $0) }
             data.append(Data(count: 4 + 2 + 16)) // 속성, 그림자 간격, 색
