@@ -648,6 +648,17 @@ private extension HwpPaginator {
         max(1, currentColumnFrame.height - footnoteReservedHeight)
     }
 
+    /// 각주 없는 새 쪽에서 단이 갖는 높이.
+    private var freshColumnHeight: CGFloat {
+        currentPageGeometry.contentFrame.height
+    }
+
+    /// 단이나 쪽을 넘기면 더 넓은 자리가 나올 수 있는가 — 새 쪽의 첫 단 맨 위가 아니다.
+    private var hasFresherColumn: Bool {
+        contentHeightUsed > 0 || band.columnIndex > 0
+            || currentColumnFrame.minY > currentPageGeometry.contentFrame.minY + 0.5
+    }
+
     var sectionDefaultColumnSpacing: CGFloat {
         currentSectionDef.map { HwpUnits.points(fromHwpUnit16: $0.columnSpacing) } ?? 0
     }
@@ -4476,7 +4487,7 @@ private extension HwpPaginator {
     ) -> Int? {
         guard !frame.rows.isEmpty else { return nil }
         var caption = HwpTableSegmentCaption(
-            splitting: frame, columnHeight: currentColumnFrame.height
+            splitting: frame, columnHeight: freshColumnHeight
         )
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`effectiveContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
@@ -4539,8 +4550,7 @@ private extension HwpPaginator {
             // 캡션 자리 때문에 빈 단에도 안 들어가는 덩어리는 그 자리를 비우지 않고 싣는다.
             releaseCaptionRoom(
                 &fit, rows: rows[cursor...],
-                capacity: contentHeightUsed > 0
-                    ? currentColumnFrame.height : effectiveContentHeight
+                capacity: hasFresherColumn ? freshColumnHeight : effectiveContentHeight
             )
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
@@ -4564,7 +4574,8 @@ private extension HwpPaginator {
             }
 
             let fill = HwpTableSplitter.fillSegment(
-                rows: rows[cursor...], remaining: remaining, isCaptioned: fit.isCaptioned
+                rows: rows[cursor...], remaining: remaining,
+                columnHeight: fit.isCaptioned ? freshColumnHeight : nil
             )
             let segmentRows = fill.segment
             guard !segmentRows.isEmpty else { break }
@@ -4632,19 +4643,46 @@ private extension HwpPaginator {
         // 통째로 유지한다 — 병합 셀 하단이 세그먼트 밖에 그려지거나 이월에서
         // 사라지는 것을 막는다 (#3). 새 페이지도 넘는 스팬은 물리 행 기준
         // 슬라이스로 폴백한다 (zero-height continuation 방지, round13 #1).
+        // 캡션이 있는 표는 이어지는 합친 칸들을 한 묶음으로 보고, 이 쪽의 각주 때문에만 모자란 묶음도 넘긴다.
         let merged = fit.isCaptioned
-            ? HwpTableSplitter.mergedGroupHeight(rows, capacity: freshPage + fit.captionRoom) : nil
-        let spanHeight = merged ?? HwpTableSplitter.firstRowSpanningHeight(rows)
-        // 캡션 자리가 이 쪽의 각주 때문에만 모자라면 넘긴 쪽에서는 함께 들어간다.
-        let deferForSpan = remaining < spanHeight && spanHeight <= freshPage + fit.captionRoom
-        guard contentHeightUsed > 0,
+            ? HwpTableSplitter.mergedGroupHeight(rows, capacity: freshColumnHeight) : nil
+        let spanHeight = HwpTableSplitter.firstRowSpanningHeight(rows)
+        let deferForSpan = merged.map { remaining + HwpTableSplitter.fitTolerance < $0 }
+            ?? (remaining < spanHeight && spanHeight <= freshPage)
+        guard contentHeightUsed > 0 || (fit.isCaptioned && hasFresherColumn),
               remaining < HwpTableSplitter.minimumRowHeight(rows) || deferForSpan
         else { return remaining }
-        advanceColumn()
         // 넘긴 단·쪽의 용량으로 여백·제목 행 반복을 다시 잰다 — 새 쪽은 각주 예약이 다르다
         // (앞 쪽 값을 쓰면 앞 문단 각주만큼 덜 채우거나, 여백과 만나 들어갈 행을 자른다).
-        refitContinuation(&fit, rows: rows)
+        advanceForSegment(&fit, rows: rows)
         return effectiveContentHeight - contentHeightUsed - fit.headerAllowance
+    }
+
+    /// 단이나 쪽을 넘기고 `fit`을 목적지 용량으로 다시 잰다. `notes`는 그 조각의 셀 각주 예약이다.
+    ///
+    /// 캡션이 있는 표는 앞 글의 각주나 앞 단 띠 때문에 좁은 단에서 캡션 자리를 거두거나 합친 칸을 잘라야
+    /// 하면, 온전한 단까지 더 넘긴다.
+    private func advanceForSegment(
+        _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>,
+        notes: (ContinuationFit) -> CGFloat = { _ in 0 }
+    ) {
+        let wanted = fit
+        if contentHeightUsed > 0 {
+            advanceColumn()
+        }
+        while true {
+            fit = wanted
+            let reserved = notes(fit)
+            refitContinuation(&fit, rows: rows, reserved: reserved)
+            guard fit.isCaptioned, hasFresherColumn else { return }
+            let available = effectiveContentHeight - reserved - fit.headerAllowance
+                + HwpTableSplitter.fitTolerance
+            let merged = HwpTableSplitter.mergedGroupHeight(
+                rows, capacity: freshColumnHeight - reserved
+            ) ?? 0
+            guard fit.captionRoom < wanted.captionRoom || merged > available else { return }
+            advanceColumn()
+        }
     }
 
     /// 조각에 실린 행 가운데 아직 안 걷은 행의 셀 각주를 걷고, 이제 걷은 마지막 행을 돌려준다.
@@ -4684,7 +4722,7 @@ private extension HwpPaginator {
         cellNumbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
         anticipatedNotesForNextSegment(
-            cellsByRow: cellsByRow, remainingRows: frame.rows[...], isCaptioned: false,
+            cellsByRow: cellsByRow, remainingRows: frame.rows[...], columnHeight: nil,
             remaining: .greatestFiniteMagnitude, highestCollectedRow: Int.min,
             numbering: cellNumbering
         )
@@ -4705,12 +4743,14 @@ private extension HwpPaginator {
                 of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering
             )
         }
-        if contentHeightUsed > 0 {
+        while hasFresherColumn {
             let needed = neededHeight()
-            if contentHeightUsed + needed + margins.total <= effectiveContentHeight {
+            // 빈 단에서는 여백을 버릴 수 있다.
+            let reserved = contentHeightUsed > 0 ? margins.total : 0
+            if contentHeightUsed + needed + reserved <= effectiveContentHeight {
                 return true
             }
-            guard needed <= currentColumnFrame.height else { return false }
+            guard needed <= freshColumnHeight else { return false }
             advanceColumn()
         }
         return neededHeight() <= effectiveContentHeight
@@ -4738,8 +4778,7 @@ private extension HwpPaginator {
         func fittedCaption() -> HwpTableSegmentCaption {
             var caption = HwpTableSegmentCaption(
                 of: frame, minimumTableHeight: bareHeight + anticipatedNotes(),
-                columnHeight: contentHeightUsed > 0
-                    ? currentColumnFrame.height : effectiveContentHeight
+                columnHeight: hasFresherColumn ? freshColumnHeight : effectiveContentHeight
             )
             caption.awaitsTop = caption.awaitsTop && awaitsTop
             if caption.awaitsTop, !caption.reservesRoom {
@@ -4752,10 +4791,13 @@ private extension HwpPaginator {
         var caption = fittedCaption()
         // 셀 각주가 쓸 자리는 쪽마다 다르다 — 쪽의 첫 각주에는 구분선이 붙는다. 그래서 넘긴 쪽에서 다시
         // 정하고, 거기서 캡션을 따로 놓았으면 표는 한 번 더 넘어갈 수 있다.
-        for _ in 0 ..< 2 where contentHeightUsed > 0
-            && contentHeightUsed + bareHeight + caption.reservedRoom + margins.total
-            + anticipatedNotes() > effectiveContentHeight
-        {
+        while true {
+            let needed = bareHeight + caption.reservedRoom + anticipatedNotes()
+            let fits = contentHeightUsed + needed + margins.total <= effectiveContentHeight
+            // 캡션이 있는 표는 앞 글의 각주나 앞 단 띠가 줄인 빈 단도 건너뛴다.
+            let skipsEmptyColumn = frame.caption != nil && hasFresherColumn
+                && needed > effectiveContentHeight && needed <= freshColumnHeight
+            guard !fits, contentHeightUsed > 0 || skipsEmptyColumn else { break }
             advanceColumn()
             caption = fittedCaption()
         }
@@ -4824,24 +4866,31 @@ private extension HwpPaginator {
     }
 
     /// 캡션 자리를 비우면 첫 덩어리가 높이 `capacity`인 단에 안 들어가는 조각에서는 비우지 않는다. 세로로
-    /// 합친 칸은 나누지 못하므로, 여백이나 반복 제목 때문에 안 들어가면 그것을 먼저 버린다.
+    /// 합친 칸은 나누지 못하므로 여백이나 반복 제목부터 버려 보고(캡션은 표에 붙어 있어야 한다), 그래도
+    /// 안 들어가면 캡션 자리를 거두고 다시 본다.
     private func releaseCaptionRoom(
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
     ) {
         if fit.isCaptioned,
            let merged = HwpTableSplitter.mergedGroupHeight(rows, capacity: capacity)
         {
-            let header = fit.repeatsHeader ? fit.repeatedHeight : 0
-            if header + merged + fit.margins.total > capacity {
-                fit.margins = .none
-            }
-            if header + merged > capacity {
-                fit.repeatsHeader = false
+            let available = capacity - merged + HwpTableSplitter.fitTolerance
+            for captionRoom in [fit.captionRoom, 0] {
+                var trial = fit
+                trial.captionRoom = captionRoom
+                if trial.headerAllowance > available {
+                    trial.margins = .none
+                }
+                if trial.headerAllowance > available {
+                    trial.repeatsHeader = false
+                }
+                if trial.headerAllowance <= available || captionRoom == 0 {
+                    fit = trial
+                    return
+                }
             }
         }
-        let height = HwpTableSplitter.minimumSegmentHeight(
-            rows, overhead: fit.headerAllowance - fit.captionRoom, capacity: capacity
-        )
+        let height = HwpTableSplitter.minimumSliceHeight(rows)
         let cutsLine = !HwpTableSplitter.keepsLines(rows, at: capacity - fit.captionRoom)
             && HwpTableSplitter.keepsLines(rows, at: capacity)
         if fit.captionRoom + height > capacity || cutsLine {
@@ -4918,9 +4967,10 @@ private extension HwpPaginator {
         highestCollectedRow: Int,
         numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
+        let columnHeight = fit.isCaptioned ? freshColumnHeight : nil
         func anticipated(_ remaining: CGFloat) -> CGFloat {
             anticipatedNotesForNextSegment(
-                cellsByRow: cellsByRow, remainingRows: rows, isCaptioned: fit.isCaptioned,
+                cellsByRow: cellsByRow, remainingRows: rows, columnHeight: columnHeight,
                 remaining: remaining, highestCollectedRow: highestCollectedRow, numbering: numbering
             )
         }
@@ -4928,18 +4978,16 @@ private extension HwpPaginator {
         // 내준다. 따로 놓은 캡션 뒤에 남은 자리도 마찬가지다.
         func needed(besides notes: CGFloat) -> CGFloat {
             let merged = fit.isCaptioned ? HwpTableSplitter.mergedGroupHeight(
-                rows, capacity: currentColumnFrame.height - notes
+                rows, capacity: freshColumnHeight - notes
             ) : nil
             return merged ?? HwpTableSplitter.minimumRowHeight(rows)
         }
         var remaining = remaining
         var notes = anticipated(remaining)
         if notes > 0, remaining - notes < needed(besides: notes) {
-            if contentHeightUsed > 0 {
-                advanceColumn()
+            advanceForSegment(&fit, rows: rows) { fit in
+                anticipated(effectiveContentHeight - contentHeightUsed - fit.headerAllowance)
             }
-            notes = anticipated(effectiveContentHeight - contentHeightUsed - fit.headerAllowance)
-            refitContinuation(&fit, rows: rows, reserved: notes)
             remaining = effectiveContentHeight - contentHeightUsed - fit.headerAllowance
             notes = anticipated(remaining)
         }
@@ -5844,13 +5892,13 @@ private extension HwpPaginator {
     private func anticipatedNotesForNextSegment(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         remainingRows: ArraySlice<HwpTableRowFrame>,
-        isCaptioned: Bool,
+        columnHeight: CGFloat?,
         remaining: CGFloat,
         highestCollectedRow: Int,
         numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
         let trial = HwpTableSplitter.fillSegment(
-            rows: remainingRows, remaining: remaining, isCaptioned: isCaptioned
+            rows: remainingRows, remaining: remaining, columnHeight: columnHeight
         )
         let rows = trial.segment.flatMap(\.cells).map(\.row)
         guard let maxRow = rows.max() else { return 0 }

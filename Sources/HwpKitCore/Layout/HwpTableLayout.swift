@@ -389,10 +389,10 @@ extension HwpTableLayout {
             attributeCache: attributeCache
         )
         var bottom: CGFloat = 0
-        for (content, top) in zip(contents, stack.tops) {
+        for (content, entry) in zip(contents, stack.entries) {
             let rect = CGRect(
                 x: 0,
-                y: top.paragraph + content.spacingBefore,
+                y: entry.top + content.spacingBefore,
                 width: innerWidth,
                 height: content.frame.totalHeight - content.spacingBefore
             )

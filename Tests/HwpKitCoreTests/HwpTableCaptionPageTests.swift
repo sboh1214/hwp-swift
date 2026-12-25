@@ -232,15 +232,17 @@ import XCTest
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
             var noted = HwpSynthetic.paragraphWithInlineControl(prefix: "본문", suffix: "")
             noted.ctrlHeaderArray = [try XCTUnwrap(HwpSynthetic.noteControl(
-                .footnote, paragraphs: [HwpSynthetic.textParagraph("각주")]
+                .footnote, paragraphs: (0 ..< 4).map { try HwpSynthetic.textParagraph("각주 \($0)") }
             ))]
             let probe = try await Support.pages([noted])
             let noteTop = try XCTUnwrap(
                 probe.first?.blocks.first { $0.kind == .footnote }?.frame.minY
             )
-            // 각주가 있는 쪽의 빈 단에 표만 겨우 들어간다.
-            let half = UInt32((noteTop - content.minY - 20) * 50)
-            for direction in [Support.Direction.top, .bottom] {
+            // 각주가 있는 쪽의 빈 단에 표만 겨우 들어가는 묶음과, 거기에도 안 들어가는 묶음.
+            let halves = [noteTop - content.minY - 20, noteTop - content.minY + 2].map { UInt32($0 * 50) }
+            for (direction, half) in [Support.Direction.top, .bottom].flatMap({ direction in
+                halves.map { (direction, $0) }
+            }) {
                 var table = HwpSynthetic.placed(HwpSynthetic.table(
                     cellWidth: 10000, rowHeights: [half, half],
                     cellParagraphs: try (0 ..< 2).map { row in
@@ -253,7 +255,7 @@ import XCTest
                 table.cellArray.remove(at: 2)
                 let pages = try await Support.pages([noted, Support.host(table)])
                     .map(Support.placed)
-                expect(pages.map(\.count)).to(equal([0, 2]), description: "\(direction)")
+                expect(pages.map(\.count)).to(equal([0, 2]), description: "\(direction) \(half)")
             }
         }
 

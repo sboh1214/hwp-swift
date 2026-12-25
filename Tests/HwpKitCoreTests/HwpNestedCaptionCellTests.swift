@@ -161,6 +161,45 @@ import XCTest
             }
         }
 
+        /// 같은 칸에 캡션 있는 표를 쌓아도 글 앞·뒤로 놓인 표는 자리를 쓰지 않는다.
+        func testOverlaidTableDoesNotPushTheCaptionedTable() async throws {
+            for (isCached, overlayFirst) in [
+                (true, true), (true, false), (false, true), (false, false),
+            ] {
+                func row(overlay: Bool) async throws -> HwpTableCellFrame {
+                    let captioned = HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(.top)), treatAsChar: false
+                    )
+                    var behind = HwpSynthetic.placed(
+                        try Support.table(caption: nil), treatAsChar: false, textWrap: .behindText
+                    )
+                    behind.cellArray[0].header.cellProperty?.height = 9000
+                    let tables = overlay
+                        ? overlayFirst ? [behind, captioned] : [captioned, behind] : [captioned]
+                    var host = isCached ? try HwpSynthetic.columnCacheParagraph("앞", segments: [
+                        .init(textIndex: 0, location: 0, height: 1000, width: 40000),
+                    ]) : try HwpSynthetic.textParagraph("앞")
+                    host.paraText?.charArray.append(contentsOf: tables.map { _ in
+                        CoreHwp.HwpChar(type: .extended, value: 11)
+                    })
+                    host.ctrlHeaderArray = tables.map { .table($0) }
+                    return try await cell(
+                        [host, try HwpSynthetic.textParagraph("뒤")], storedHeight: 100
+                    )
+                }
+                let plain = try await row(overlay: false)
+                let overlaid = try await row(overlay: true)
+                let name = "\(isCached) \(overlayFirst)"
+                expect(overlaid.nestedTables.count).to(equal(2), description: name)
+                expect(overlaid.cellFrame.height)
+                    .to(beCloseTo(plain.cellFrame.height, within: 0.01), description: name)
+                expect(overlaid.nestedTables.first { $0.table.caption != nil }?.boxRect)
+                    .to(equal(plain.nestedTables.first?.boxRect), description: name)
+                expect(overlaid.paragraphs.last?.rect)
+                    .to(equal(plain.paragraphs.last?.rect), description: name)
+            }
+        }
+
         /// 글머리표만 있는 줄도 빈 줄이 아니다 — 다음 문단이 비워 둔 자리가 좁아도 표가 그 줄을 덮지 않는다.
         func testBulletIsNotCoveredByTheTable() async throws {
             let index = try HwpNumberingHeadingRenderTests.index(
@@ -240,17 +279,23 @@ import XCTest
             // 표와 캡션은 38pt다.
             for lineHeights in [
                 [3800, 3800], [3800, 1000], [1000, 3800], [1000, 1000], [3200, 3200], [3800, 3200],
+                [3200, 3200, 3200], [3200, 3800, 3200], [3800, 3200, 3200], [3200, 1000, 3200],
+                [3200, 3200, 3200, 3200],
             ] as [[Int32]] {
                 let (boxes, cell) = try await boxes(lineHeights: lineHeights)
-                expect(boxes.count) == 2
+                expect(boxes.count).to(equal(lineHeights.count), description: "\(lineHeights)")
                 expect(boxes.map(\.minY).min()).to(
                     beGreaterThanOrEqualTo(cell.minY), description: "\(lineHeights)"
                 )
                 expect(boxes.map(\.maxY).max()).to(
                     beLessThanOrEqualTo(cell.maxY + 0.01), description: "\(lineHeights)"
                 )
-                expect(boxes[0].intersection(boxes[1]).height)
-                    .to(beLessThan(0.01), description: "\(lineHeights)")
+                let sorted = boxes.sorted { $0.minY < $1.minY }
+                for (upper, lower) in zip(sorted, sorted.dropFirst()) {
+                    expect(lower.minY).to(
+                        beGreaterThanOrEqualTo(upper.maxY - 0.01), description: "\(lineHeights)"
+                    )
+                }
             }
             let (held, _) = try await boxes(lineHeights: [3800, 3800])
             expect(held[1].minY - held[0].minY).to(beCloseTo(44, within: 0.01))
