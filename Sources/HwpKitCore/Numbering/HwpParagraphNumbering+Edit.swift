@@ -103,6 +103,7 @@ extension HwpParagraphNumbering {
             HwpCaptionNumbers.Owner, CoreHwp.HwpCommonCtrlNumberingCategory, hasCaption: Bool
         )
         case newNumber(CoreHwp.HwpAutoNumberKind, UInt16)
+        case uninterpreted([CoreHwp.HwpObjectNumberingStep])
 
         var hasCaption: Bool {
             if case .object(_, _, hasCaption: true) = self {
@@ -113,7 +114,7 @@ extension HwpParagraphNumbering {
 
         var countsObject: Bool {
             switch self {
-            case .object, .newNumber: true
+            case .object, .newNumber, .uninterpreted: true
             case .heading, .section: false
             }
         }
@@ -124,6 +125,11 @@ extension HwpParagraphNumbering {
                 guard let info = other.newNumberInfo, info.kind.objectCategory != nil
                 else { return nil }
                 self = .newNumber(info.kind, info.number)
+                return
+            }
+            if case let .notImplemented(header) = control {
+                guard !header.numberingSteps.isEmpty else { return nil }
+                self = .uninterpreted(header.numberingSteps)
                 return
             }
             guard let (property, _) = HwpTextRunBuilder.inlineObjectParts(of: control), let property

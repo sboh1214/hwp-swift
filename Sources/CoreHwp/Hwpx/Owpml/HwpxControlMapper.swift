@@ -122,7 +122,10 @@ enum HwpxControlMapper {
             return .anchor(
                 code: 11,
                 fourCC: fourCC,
-                ctrl: degradedControl(fourCC: fourCC, element: node, maxDepth: maxDepth)
+                ctrl: degradedControl(
+                    fourCC: fourCC, element: node, maxDepth: maxDepth,
+                    numberingSteps: HwpxObjectNumberingMapper.steps(in: node)
+                )
             )
         }
         if let (code, fourCC) = sectionAttachments[node.localName] {
@@ -139,13 +142,16 @@ enum HwpxControlMapper {
     /// 함께 실어 진단이 OWPML 이름까지 보존한다 (`.notImplemented`의
     /// unknownChildren은 diagnostics walker가 걷는다).
     static func degradedControl(
-        fourCC: UInt32, element: HwpxXMLNode, maxDepth: Int
+        fourCC: UInt32, element: HwpxXMLNode, maxDepth: Int,
+        numberingSteps: [HwpObjectNumberingStep] = []
     ) -> HwpCtrlId {
-        .notImplemented(HwpCtrlHeader(
+        var header = HwpCtrlHeader(
             ctrlId: fourCC,
             rawPayload: Data(element.localName.utf8),
             unknownChildren: [element.syntheticUnknownRecord(maxDepth: maxDepth)]
-        ))
+        )
+        header.numberingSteps = numberingSteps
+        return .notImplemented(header)
     }
 
     /// 코드 11(개체 앵커)로 자리하는 미구현 요소들의 4CC (tbl·pic·ole은 위에서

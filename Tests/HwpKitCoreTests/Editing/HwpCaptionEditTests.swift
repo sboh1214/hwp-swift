@@ -61,7 +61,14 @@ import XCTest
 
         /// 어떤 편집이든 처음부터 매긴 번호와 같다.
         func testUpdatedCaptionNumbersMatchGeneration() throws {
-            let base = try document(tables: 4, spacing: 2)
+            var base = try document(tables: 4, spacing: 2)
+            var header = CoreHwp.HwpCtrlHeader(
+                ctrlId: CoreHwp.HwpCommonCtrlId.rectangle.rawValue, rawPayload: Data()
+            )
+            header.numberingSteps = [.object(.table)]
+            var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            shape.ctrlHeaderArray = [.notImplemented(header)]
+            base.sections[0].paragraph.insert(shape, at: 5)
             let numbering = HwpParagraphNumbering.generate(
                 sections: base.sections, index: base.index
             )

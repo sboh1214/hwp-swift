@@ -105,6 +105,46 @@ import XCTest
             expect(self.numbers(sections, firstTableNumber: 5)) == [5, 6, 7, 8, 20, 21]
         }
 
+        /// 우리가 그리지 않는 도형도 한글은 센다 — 세지 않으면 저장된 번호보다 작아진다.
+        func testUninterpretedObjectsAreCounted() throws {
+            var header = CoreHwp.HwpCtrlHeader(
+                ctrlId: CoreHwp.HwpCommonCtrlId.rectangle.rawValue, rawPayload: Data()
+            )
+            header.numberingSteps = [.object(.figure), .object(.table), .object(.table)]
+            var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            shape.ctrlHeaderArray = [.notImplemented(header)]
+            let figure = try captioned("그림 ", category: .figure, kind: 3)
+            var paragraphs = [Support.host(try captioned()), shape, Support.host(try captioned())]
+            expect(self.numbers([Support.section(paragraphs + [Support.host(figure)])]))
+                == [1, 4, 2]
+
+            header.numberingSteps = [.newNumber(.table, 30), .newNumber(.page, 5)]
+            shape.ctrlHeaderArray = [.notImplemented(header)]
+            paragraphs[1] = shape
+            expect(self.numbers([Support.section(paragraphs)])) == [1, 30]
+        }
+
+        /// 번호를 찾느라 훑는 캡션도 걸음 상한에 든다.
+        func testLookingForTheNumberIsBounded() throws {
+            var paragraph = try HwpSynthetic.textParagraph("캡션")
+            paragraph.ctrlHeaderArray = Array(
+                repeating: HwpSynthetic.bookmarkControl("자리"), count: 1000
+            )
+            let table = try Support.table(
+                caption: Support.caption(.bottom, paragraphs: [paragraph]), cell: []
+            )
+            let sections = [Support.section([Support.host(table)])]
+            func isTruncated(limit: Int) -> Bool {
+                HwpParagraphNumbering.generate(
+                    sections: sections, index: HwpIndex(from: CoreHwp.HwpFile()),
+                    maximumEntries: 100, maximumVisitedNodes: limit
+                ).isTruncated
+            }
+            // 캡션은 번호를 찾을 때와 문단을 방문할 때 한 번씩 지난다.
+            expect(isTruncated(limit: 1500)) == true
+            expect(isTruncated(limit: 2100)) == false
+        }
+
         /// 모양과 꾸밈은 자동 번호 자신의 것이다 (모양 2 = 로마 대문자).
         func testNumberKeepsItsShapeAndDecoration() async throws {
             var paragraph = Support.numbered("표 ")

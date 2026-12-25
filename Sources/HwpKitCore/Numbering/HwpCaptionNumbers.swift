@@ -46,6 +46,8 @@ struct HwpCaptionNumbers: Sendable, Hashable {
 ///   센다. 표 안에서는 셀을 다 센 뒤에 캡션을 센다.
 /// - 구역 정의의 시작 번호는 0이면 앞 구역에 잇고, 아니면 그 값부터 다시 센다. 문서의 시작
 ///   번호(DocInfo)는 첫 개체의 번호다.
+/// - 도형과 묶음 개체도 하나로 센다. 우리가 해석하지 않는 HWPX 개체는 파서가 남긴 몫
+///   (`HwpCtrlHeader.numberingSteps`)으로 센다.
 /// - 새 번호 지정 컨트롤은 **다음** 개체의 번호를 정한다. 캡션 안에 있어도 그 캡션을 지닌
 ///   개체의 번호는 바뀌지 않는다.
 struct HwpObjectNumberCounter {
@@ -80,8 +82,17 @@ struct HwpObjectNumberCounter {
     }
 
     mutating func apply(_ info: CoreHwp.HwpOtherControlNewNumberInfo) {
-        guard let category = info.kind.objectCategory else { return }
-        next[category] = Int(info.number)
+        apply(.newNumber(info.kind, info.number))
+    }
+
+    mutating func apply(_ step: CoreHwp.HwpObjectNumberingStep) {
+        switch step {
+        case let .object(category):
+            _ = count(category)
+        case let .newNumber(kind, number):
+            guard let category = kind.objectCategory else { return }
+            next[category] = Int(number)
+        }
     }
 }
 
@@ -119,15 +130,18 @@ extension CoreHwp.HwpCommonCtrlPropertyInfo {
     }
 }
 
+extension CoreHwp.HwpCtrlId {
+    /// 캡션에서 개체의 번호를 보이는 자동 번호인가.
+    var isObjectAutoNumber: Bool {
+        guard case let .autoNumber(other) = self else { return false }
+        return other.autoNumberInfo?.kind.objectCategory != nil
+    }
+}
+
 extension CoreHwp.HwpCaption {
     /// 개체의 번호를 보이는 자동 번호가 있는가.
     var hasObjectNumber: Bool {
-        paragraphArray.contains { paragraph in
-            (paragraph.ctrlHeaderArray ?? []).contains { control in
-                guard case let .autoNumber(other) = control else { return false }
-                return other.autoNumberInfo?.kind.objectCategory != nil
-            }
-        }
+        paragraphArray.contains { ($0.ctrlHeaderArray ?? []).contains(where: \.isObjectAutoNumber) }
     }
 }
 

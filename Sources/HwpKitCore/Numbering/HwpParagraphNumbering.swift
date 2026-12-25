@@ -328,16 +328,37 @@ private extension HwpParagraphNumbering {
                 }
                 return
             }
+            if case let .notImplemented(header) = control {
+                for numberingStep in header.numberingSteps {
+                    guard step() else { return }
+                    objectCounter.apply(numberingStep)
+                }
+                return
+            }
             guard let (property, _) = HwpTextRunBuilder.inlineObjectParts(of: control), let property
             else { return }
             let number = objectCounter.count(property.propertyInfo.countedCategory)
-            guard case let .table(table) = control, table.caption?.hasObjectNumber == true
+            guard case let .table(table) = control, let caption = table.caption,
+                  showsObjectNumber(caption)
             else { return }
             guard paths.count + captions.owners.count < maximumEntries else {
                 didStop = true
                 return
             }
             captions.append(number, for: owner)
+        }
+
+        /// `HwpCaption.hasObjectNumber`와 같은 답을 걸음으로 세며 구한다 — 번호 없는 캡션이 책갈피
+        /// 수백만 개를 품어도 상한과 취소에서 멈춘다. 멈추면 false다.
+        private mutating func showsObjectNumber(_ caption: CoreHwp.HwpCaption) -> Bool {
+            for paragraph in caption.paragraphArray {
+                guard step() else { return false }
+                for control in paragraph.ctrlHeaderArray ?? [] {
+                    guard step() else { return false }
+                    if control.isObjectAutoNumber { return true }
+                }
+            }
+            return false
         }
 
         mutating func number(_ paragraph: CoreHwp.HwpParagraph, path: HwpParagraphPath) {

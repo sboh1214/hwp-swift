@@ -4,6 +4,8 @@ public struct HwpCtrlHeader {
     public var ctrlId: UInt32
     public var rawPayload: Data
     public var unknownChildren: [HwpUnknownRecord]
+    /// 해석하지 않은 HWPX 개체가 개체 번호에 미치는 몫. 문서 순서다.
+    package var numberingSteps: [HwpObjectNumberingStep] = []
 
     public init(ctrlId: UInt32, rawPayload: Data) {
         self.ctrlId = ctrlId
