@@ -310,9 +310,7 @@ enum HwpTableSplitter {
         }
         let topNested = cell.nestedTables.filter(staysAbove)
         let bottomNested = cell.nestedTables.filter { !staysAbove($0) }
-        let objects = partitionedObjects(
-            of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
-        )
+        let objects = partitionedObjects(of: cell, at: cutY)
         // 절단선이 내용 사이를 지나면 두 조각 모두 원래 정렬 몫이 남지 않는다. 내용이 통째로 한쪽에
         // 남으면 그 조각의 내용은 정렬로 내려간 자리 그대로다 — 다시 자를 때 걷을 수 있게 남긴다.
         func placement(leaving offset: CGFloat, whole: Bool) -> HwpTableCellContentPlacement {
@@ -371,11 +369,13 @@ enum HwpTableSplitter {
     /// (손실 방지, #13). 걸치지 않는 개체는 원본 그대로 (렌더 불변).
     private static func partitionedObjects(
         of cell: HwpTableCellFrame,
-        at cutY: CGFloat,
-        topFrame: CGRect,
-        bottomFrame: CGRect
+        at cutY: CGFloat
     ) -> (top: HwpParagraphObjectCollector.Objects, bottom: HwpParagraphObjectCollector.Objects) {
-        (
+        // 칸 밖으로 나간 그림은 절단선으로만 자른다 — 칸 바닥으로도 자르면 칸을 키우지 않는 겹침 그림이 사라진다.
+        let (topFrame, bottomFrame) = splitRect(
+            cell.images.reduce(cell.cellFrame) { $0.union($1.visibleRect) }, at: cutY
+        )
+        return (
             HwpParagraphObjectCollector.Objects(
                 images: cell.images.compactMap { clippedImage($0, band: topFrame) },
                 shapes: cell.shapes.filter { $0.rect.midY < cutY },
@@ -396,14 +396,14 @@ enum HwpTableSplitter {
         _ image: HwpCellImage,
         band: CGRect
     ) -> HwpCellImage? {
-        let visible = image.clipRect.map { $0.intersection(band) }
-            ?? CGRect(
-                x: image.rect.minX,
-                y: max(image.rect.minY, band.minY),
-                width: image.rect.width,
-                height: min(image.rect.maxY, band.maxY) - max(image.rect.minY, band.minY)
-            )
-        guard visible.height > 0.5 else { return nil }
+        // 높이를 재기 전에 겹치는지부터 본다 — `CGRect.height`는 음수 높이를 양수로 돌려주어, 대역에서 떨어진 그림이
+        // 두 조각에 모두 남는다.
+        let shown = image.clipRect ?? image.rect
+        let top = max(shown.minY, band.minY)
+        let height = min(shown.maxY, band.maxY) - top
+        guard height > 0.5 else { return nil }
+        let visible = image.clipRect?.intersection(band)
+            ?? CGRect(x: shown.minX, y: top, width: shown.width, height: height)
         if visible.minY <= image.rect.minY + 0.5, visible.maxY >= image.rect.maxY - 0.5 {
             return image
         }

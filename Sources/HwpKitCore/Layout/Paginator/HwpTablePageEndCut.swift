@@ -24,10 +24,8 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 앞 조각에 두고 온 문단 수와, 지금 첫 문단에서 두고 온 줄 수
     private(set) var dropped = LinePosition(paragraph: 0, line: 0)
 
-    /// 앞 조각에 내용을 두고 온 아래 조각인가.
-    var isContinuation: Bool {
-        dropped > LinePosition(paragraph: 0, line: 0)
-    }
+    /// 앞 조각에서 이어진 아래 조각인가 — 첫 줄부터 안 들어가 두고 온 것이 없는 조각도 그렇다.
+    private(set) var isContinuation = false
 
     /// 칸 안의 줄 하나 — 몇 번째 문단의 몇 번째 줄인가.
     struct LinePosition: Sendable, Hashable, Comparable {
@@ -48,6 +46,11 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
         )
     }
 
+    /// 앞 조각에 있는 줄의 개체인가 — 쪽보다 큰 그림을 잘라 이은 나머지가 그렇다.
+    func isLineRemainder(_ order: Int) -> Bool {
+        lineObjects[order].map { $0 < dropped } ?? false
+    }
+
     /// 이 조각의 줄이 나누기 전 칸에서 놓인 자리 (`linePosition(of:)`의 역).
     func undroppedPosition(_ position: LinePosition) -> LinePosition {
         LinePosition(
@@ -60,6 +63,7 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     func dropping(paragraphs: Int, lines: Int) -> HwpTableCellContentPlacement {
         var copy = self
         copy.dropped = undroppedPosition(LinePosition(paragraph: paragraphs, line: lines))
+        copy.isContinuation = true
         return copy
     }
 

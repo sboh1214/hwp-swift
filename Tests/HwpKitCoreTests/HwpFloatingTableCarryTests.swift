@@ -162,6 +162,21 @@ import XCTest
                 .to(equal([5]))
         }
 
+        /// 본문 바닥에 꼭 닿는 표도 들어가는 표다 — 소수 자리 반올림으로 넘친다고 보면 나눔 없는 표가 다음 쪽으로 간다.
+        func testTableEndingExactlyAtThePageBottomStaysOnThePage() async throws {
+            for (offset, pageBreakProperty) in (2900 ... 2914).flatMap({ offset in
+                [UInt32(0), 1, 2].map { (Int32(offset), $0) }
+            }) {
+                let pages = try await Support.pages(bodyParagraphs: [
+                    try Support.host(
+                        rowCount: 5, pageBreakProperty: pageBreakProperty, verticalOffset: offset
+                    ),
+                ] + Self.after())
+                expect(pages.map { Support.tables(on: $0).map(\.table.rows.count) })
+                    .to(equal([[5]]), description: "\(offset) \(pageBreakProperty)")
+            }
+        }
+
         /// 쪽 상한에 걸리면 남은 조각을 버리고 끝난다 — 조각을 내려고 도는 두 곳(문단 앞 확정, 문서
         /// 끝)이 모두 멈춘다.
         func testPageCapStopsTheRemainingFragments() async throws {

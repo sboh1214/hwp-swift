@@ -89,5 +89,33 @@ import XCTest
             )
             expect(fragments) == [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]]
         }
+
+        /// 행을 강제로 자를 때 절단선에서 먼 그림은 제 조각에만 실린다 (PR 리뷰 뒤 무작위 시험이 찾음) — 두 조각에 모두
+        /// 남으면 안 보이는 그림의 자리 때문에 다음 조각이 칸 높이 상한까지 늘어난다.
+        func testForcedCutKeepsDistantImagesInOneFragment() throws {
+            let fill = HwpTableSplitter.fillSegment(
+                rows: [try row(count: 12) { CGFloat($0) * 20 + 1 }][...], remaining: 40
+            )
+            let top = try XCTUnwrap(fill.segment.first?.cells.first)
+            let bottom = try XCTUnwrap(fill.replacements.first?.cells.first)
+            expect(top.images.map(\.controlInstanceId)) == [0, 1]
+            expect(bottom.images.map(\.controlInstanceId)) == Array(2 ..< 12)
+            expect(bottom.images.allSatisfy { $0.clipRect == nil }) == true
+        }
+
+        /// 칸을 키우지 않는 겹침 그림은 칸 바닥 아래로 나가도 강제 절단에서 사라지지 않는다.
+        func testForcedCutKeepsImagesBelowTheCell() throws {
+            var placement = HwpTableCellContentPlacement()
+            placement.freeOverlays[11] = 60
+            let fill = HwpTableSplitter.fillSegment(
+                rows: [try row(count: 12, placement: placement) { index in
+                    CGFloat(index) * 20 + (index == 11 ? 60 : 1)
+                }][...],
+                remaining: 50
+            )
+            let bottom = try XCTUnwrap(fill.replacements.first?.cells.first)
+            let image = try XCTUnwrap(bottom.images.first { $0.controlInstanceId == 11 })
+            expect(image.visibleRect) == CGRect(x: 0, y: 280, width: 5, height: 5)
+        }
     }
 #endif

@@ -36,12 +36,12 @@ struct HwpParagraphRemainder: @unchecked Sendable {
     }
 
     /// 앞에서부터 줄 상자 아래가 `limit`(첫 줄 상단 기준)을 넘지 않는 줄 수와 그 전진량 합 — 마지막 줄은 세지
-    /// 않는다.
-    func fitting(limit: CGFloat) -> (count: Int, height: CGFloat) {
+    /// 않는다. 안 들어가도 앞의 `minimum`줄은 센다.
+    func fitting(limit: CGFloat, minimum: Int = 0) -> (count: Int, height: CGFloat) {
         var count = 0
         var height: CGFloat = 0
         while first + count + 1 < whole.lines.count,
-              height + whole.lines[first + count].boxHeight <= limit
+              count < minimum || height + whole.lines[first + count].boxHeight <= limit
         {
             height += whole.advances[first + count]
             count += 1

@@ -374,7 +374,7 @@ import XCTest
             )])
         }
 
-        private static func index(shapes: [UInt32: CoreHwp.HwpParaShape]) throws -> HwpIndex {
+        static func index(shapes: [UInt32: CoreHwp.HwpParaShape]) throws -> HwpIndex {
             HwpIndex(
                 charShapes: [0: try HwpNumberingHeadingRenderTests.charShape(baseSize: 1000)],
                 paraShapes: shapes,

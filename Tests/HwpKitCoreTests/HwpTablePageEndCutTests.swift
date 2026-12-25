@@ -226,6 +226,42 @@ import XCTest
             }
         }
 
+        /// 저장본 줄 캐시와 음수 문단 간격으로 높이가 0이 된 여러 줄 문단도 가를 수 있다 (PR 리뷰: 줄마다의 자리를
+        /// 하나만 재어 배열 밖을 읽었다).
+        func testParagraphWithoutHeightIsCarried() throws {
+            // 저장값은 두 배다 — 캐시 한 줄 16pt에서 문단 아래 -16pt를 빼면 높이가 0이다.
+            let index = try HwpTablePageEndPieceTests.index(shapes: [0: CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, paragraphSpacingBottom: -3200, tabDefId: 0,
+                lineSpacing2: 160
+            )])
+            let flat = try HwpSynthetic.lineSegParagraph(
+                String(repeating: "가", count: 80), segments: [(location: 0, height: 1000)]
+            )
+            for paragraphs in [[flat], [flat, flat], try Self.paragraphs(4) + [flat]] {
+                var rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                    table: HwpSynthetic.table(
+                        cellWidth: 20000, rowHeights: [8000], cellParagraphs: [[paragraphs]]
+                    ), availableWidth: 400, index: index
+                ).get().rows[...]
+                let whole = rows.flatMap(\.cells).flatMap(\.paragraphs)
+                let last = try XCTUnwrap(whole.last)
+                expect(last.rect.height).to(beCloseTo(0, within: 0.01))
+                expect(last.frame.lines.count) >= 3
+                var text = ""
+                var fragmentCount = 0
+                while !rows.isEmpty, fragmentCount < 50 {
+                    let fill = HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 30)
+                        ?? HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: 30)
+                    text += fill.segment.flatMap(\.cells).flatMap(\.paragraphs)
+                        .map(\.attributedString.string).joined()
+                    fragmentCount += 1
+                    fill.advance(&rows)
+                }
+                expect(rows).to(beEmpty())
+                expect(text) == whole.map(\.attributedString.string).joined()
+            }
+        }
+
         /// 빈 쪽에도 한 줄이 안 들어가는 행은 강제로 잘라 진행한다 — 쪽이 끝없이 늘지 않는다.
         func testLineTallerThanThePageStillProgresses() async throws {
             var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")

@@ -108,13 +108,14 @@ extension HwpTableSplitter {
     }
 
     /// 문단의 라인별 실제 전진량(origin.y 델타). 마지막 라인은 잔여(간격 포함)를
-    /// 흡수한다. origin이 비단조(캐시 열화)면 등분으로 폴백한다. 절단선 정렬
+    /// 흡수한다. origin이 비단조(캐시 열화)면 등분으로 폴백한다. 문단 높이가 0이어도(음수 문단 간격) 줄마다
+    /// 하나씩 낸다. 절단선 정렬
     /// (lineAlignedCut)과 조각 슬라이스(slicedParagraph)가 공유해 절단선과 실제
     /// 조각 경계가 정의상 일치한다 (R53 #2).
     static func lineAdvances(of paragraph: HwpLaidOutParagraph) -> [CGFloat] {
         let lines = paragraph.remainder?.frames ?? paragraph.frame.lines[...]
         let height = paragraph.rect.height
-        guard lines.count > 1, height > 0, let base = lines.first?.origin.y else {
+        guard lines.count > 1, let base = lines.first?.origin.y else {
             return lines.isEmpty ? [] : [max(1, height)]
         }
         let strictlyIncreasing = zip(lines, lines.dropFirst())

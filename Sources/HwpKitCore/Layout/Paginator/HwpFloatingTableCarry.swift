@@ -226,7 +226,7 @@ struct HwpFloatingTableCarry {
         switch table.tableProperty.pageBreakMode {
         case .none:
             let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
-            return forced || height <= room
+            return forced || HwpTableSplitter.fits(height, in: room)
                 ? HwpTableSplitter.SegmentFill(segment: Array(rows), consumed: rows.count) : nil
         case .split:
             return HwpTableSplitter.fillToPageEnd(

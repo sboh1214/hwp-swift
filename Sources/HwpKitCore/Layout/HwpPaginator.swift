@@ -4301,7 +4301,7 @@ private extension HwpPaginator {
         let bottom = floatingTableBottom
         let height = HwpTableSplitter.emittedHeight(of: frame)
             + HwpFloatingTableCarry.margins(of: table).vertical
-        guard anchored.minY + height > bottom else { return false }
+        guard !HwpTableSplitter.fits(height, in: bottom - anchored.minY) else { return false }
         var carry = HwpFloatingTableCarry(
             table: table, frame: frame,
             originX: flowTableOriginX(property, width: frame.outerFrame.width),
@@ -4550,7 +4550,7 @@ private extension HwpPaginator {
         }
 
         func fitting(height: CGFloat, capacity: CGFloat) -> TableFlowMargins {
-            total + height <= capacity ? self : .none
+            HwpTableSplitter.fits(total + height, in: capacity) ? self : .none
         }
     }
 
@@ -5219,7 +5219,8 @@ private extension HwpPaginator {
         }
         guard let next = fill.replacement ?? rows.dropFirst(fill.consumed).first,
               let last = rows.last,
-              laterSegments <= capacities.count || last.rowFrame.maxY - next.rowFrame.minY <= room
+              laterSegments <= capacities.count
+              || HwpTableSplitter.fits(last.rowFrame.maxY - next.rowFrame.minY, in: room)
         else { return nil }
         var segmentsLeft = laterSegments
         var rest = rows

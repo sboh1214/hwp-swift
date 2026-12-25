@@ -36,7 +36,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
 
     struct Overlay: Sendable, Hashable {
         /// 앵커 문단 상단에서 표까지 (pt)
-        let offsetY: CGFloat
+        var offsetY: CGFloat
         /// 아래 바깥 여백 (pt)
         let bottomMargin: CGFloat
     }

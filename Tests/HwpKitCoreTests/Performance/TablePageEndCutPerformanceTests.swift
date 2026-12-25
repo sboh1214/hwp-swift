@@ -102,6 +102,62 @@ import XCTest
             }
         }
 
+        /// 긴 문단의 줄마다 그림이 있어도 같다 (PR 리뷰) — 가른 줄 뒤의 그림을 조각마다 베끼면 쪽 수 × 그림 수가 된다.
+        func testCarryingOneLongParagraphDoesNotCopyItsInlineObjects() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let paragraph = try HwpSynthetic.textParagraph(
+                String(repeating: "가나다라마바사아자차", count: full ? 20000 : 10000)
+            )
+            let table = HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: [1000], cellParagraphs: [[[paragraph]]]
+            )
+            let row = try XCTUnwrap(HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows.first)
+            let cell = try XCTUnwrap(row.cells.first)
+            let whole = try XCTUnwrap(cell.paragraphs.first)
+            let base = try XCTUnwrap(whole.frame.lines.first).origin.y
+            var placement = HwpTableCellContentPlacement()
+            let images = whole.frame.lines.enumerated().map { index, line in
+                placement.lineObjects[index] = .init(paragraph: 0, line: index)
+                return HwpCellImage(
+                    rect: CGRect(
+                        x: 0, y: whole.rect.minY + line.origin.y - base + 1, width: 5, height: 5
+                    ),
+                    binItemId: 1, style: nil, sourceOrder: index, controlInstanceId: 0,
+                    controlIndex: index, paragraphId: whole.paragraphId
+                )
+            }
+            var rows = [HwpTableRowFrame(rowFrame: row.rowFrame, cells: [HwpTableCellFrame(
+                cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                paragraphs: [whole], borders: cell.borders, fillColor: nil,
+                nestedTables: [], images: images, shapes: [], textboxes: []
+            ).withContentPlacement(placement)])][...]
+            let clock = ContinuousClock()
+            let start = clock.now
+            var orders: [Int] = []
+            var fragmentCount = 0
+            while !rows.isEmpty {
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 50))
+                for piece in fill.segment.flatMap(\.cells) {
+                    orders += piece.images.map(\.sourceOrder)
+                    expect(piece.images.count) == piece.paragraphs.first?.frame.lines.count
+                }
+                fragmentCount += 1
+                fill.advance(&rows)
+            }
+            let elapsed = clock.now - start
+            let seconds = Double(elapsed.components.seconds)
+                + Double(elapsed.components.attoseconds) / 1e18
+            print(
+                "HWP_PERF long table paragraph objects carried: images=\(images.count) "
+                    + "fragments=\(fragmentCount) time=\(String(format: "%.3f", seconds))s"
+            )
+            expect(orders == Array(images.indices)) == true
+            expect(fragmentCount) >= images.count / 4
+            expect(seconds) < (full ? 6.0 : 3.0)
+        }
+
         /// 칸 하나를 끝까지 이어 가르고, 내용이 모두 한 번씩 실렸는지와 걸린 시간을 본다.
         private static func carry(
             paragraphCount count: Int, content: CellContent, limit: Double
