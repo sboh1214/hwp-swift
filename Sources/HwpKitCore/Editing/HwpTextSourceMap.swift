@@ -4,7 +4,8 @@ import Foundation
 /// 문단 조판 문자열(UTF-16)과 모델 WCHAR 스트림의 자리 대응.
 ///
 /// 둘은 길이가 다르다 — 번호 라벨은 모델에 없고, 8 WCHAR짜리 제어 문자는 글자 하나(또는
-/// 번호 텍스트)로 나오며, 문단 끝(13)·하이픈(24)은 조판에 나오지 않는다. 대응표는
+/// 번호 텍스트)로 나오며, 문단 끝(13)·하이픈(24)은 조판 문자열에 없다. 줄 끝에서 보이는 하이픈의
+/// "-"도 그릴 때만 붙으므로 자리를 차지하지 않는다. 대응표는
 /// `HwpTextRunBuilder.build`가 쓰는 방출 함수를 같은 순서로 불러 만든다 — 규칙을 따로 적으면
 /// 조판이 바뀔 때 캐럿만 조용히 어긋난다. 길이가 `build`의 결과와 같다는 것은 픽스처 전 문단
 /// 대조(`HwpTextSourceMapFixtureTests`)가 지킨다.
@@ -21,7 +22,7 @@ package struct HwpTextSourceMap: Sendable {
             case tab
             /// U+FFFC 하나 또는 치환 텍스트로 나온 제어 문자. 서수는 extended만 있다
             case control(ordinal: Int?)
-            /// 조판에 나오지 않는 글자 (문단 끝 13, 하이픈 24)
+            /// 조판 문자열에 없는 글자 (문단 끝 13, 하이픈 24)
             case dropped
             /// 빈 줄·빈 문단을 세우려고 조판이 넣은 빈칸
             case anchor

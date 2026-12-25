@@ -242,6 +242,14 @@ public enum HwpAttributedStringKey {
     /// U+00A0으로 조판되지만 한글은 폭이 다르다(한글 슬롯 크기의 1/4, 묶음 빈칸은 1/2 —
     /// `HwpSpaceWidthMetrics`). 빈칸 폭 패스(`HwpTextRunBuilder.applySpaceWidths`)만 읽는다.
     static let fixedWidthSpace = NSAttributedString.Key("hwp.fixedWidthSpace")
+    /// **하이픈**(제어 문자 24) 바로 앞 글자의 표식 — 값은 줄이 그 글자 뒤에서 끝날 때 그릴 "-"
+    /// (NSAttributedString 한 글자, 하이픈 자신의 글자 모양). 하이픈은 줄 끝에서만 보이므로 조판
+    /// 문자열에는 글자로 넣지 않는다. 줄바꿈 코어(`HwpLineBreaker.softHyphenBreak`)와 렌더
+    /// (`HwpWordJustification.hyphenatedLine`)가 읽는다.
+    static let softHyphen = NSAttributedString.Key("hwp.softHyphen")
+    /// `softHyphen` 값("-")에 다는 표식 (Bool true) — 줄이 거기서 끝나도 "-"를 그리지 않는 하이픈.
+    /// 빈칸·줄 끝·문단 끝이나 줄 머리에 올 수 없는 글자 앞의 하이픈이다. 낱말의 폭에는 똑같이 든다.
+    static let hiddenSoftHyphen = NSAttributedString.Key("hwp.hiddenSoftHyphen")
     /// 자간 chunk 표식 — 값은 그 chunk의 자간 비율 (NSNumber, 0.2 = 20%, #260). 글자마다의 자간
     /// (그 글자 전진량 × 비율)은 `kCTKernAttributeName` 또는 `kCTTrackingAttributeName`에 실린다
     /// (`HwpLetterSpacing.Carrier`). 그 kern이 빈칸 폭·다른 컨트롤의 kern과 구별되지 않으므로 자간

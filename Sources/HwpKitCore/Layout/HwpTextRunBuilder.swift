@@ -111,6 +111,7 @@ public struct HwpTextRunBuilder {
         // 직전에 방출한 문자가 한 줄 끝(U+000A)인지 — 문단 끝 앵커 판정용 (아래).
         var pendingEmptyLastLine = false
         var emittedEmptyLastLineAnchor = false
+        var hyphens: [SoftHyphen] = []
 
         for hwpChar in units {
             let position = wcharPosition
@@ -121,12 +122,16 @@ public struct HwpTextRunBuilder {
                 followsLineBreak: &pendingEmptyLastLine,
                 emittedAnchor: &emittedEmptyLastLineAnchor
             )
-            guard !text.isEmpty else { continue }
-
             while shapeSweep < shapeStarts.count, shapeStarts[shapeSweep] <= position {
                 activeShape = value(at: shapeSweep, in: shapeIds, default: activeShape)
                 shapeSweep += 1
             }
+            if Self.isSoftHyphen(hwpChar) {
+                let end = output.length + (chunk.text + text).utf16.count
+                hyphens.append(SoftHyphen(location: end, shapeId: activeShape, position: position))
+            }
+            guard !text.isEmpty else { continue }
+
             let shapeId = activeShape
             let trackMark = trackMark(at: position, in: trackIntervals, cursor: &trackCursor)
             let memoAnchor = memoAnchor(at: position, in: memoAnchorRanges, cursor: &memoCursor)
@@ -196,6 +201,7 @@ public struct HwpTextRunBuilder {
             chunk.text += String(decoding: [lone], as: UTF16.self)
         }
         append(chunk, paragraph: paragraph, to: output)
+        attachSoftHyphens(hyphens, to: output, bodyStart: bodyStart, paragraph: paragraph)
         finishEmptyLastLineAnchor(in: output, emitted: emittedEmptyLastLineAnchor, paragraph: paragraph)
         return finishBuild(output, paragraph: paragraph, whole: isWhole, bodyStart: bodyStart)
     }

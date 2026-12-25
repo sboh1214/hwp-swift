@@ -133,24 +133,31 @@ public enum HwpWordJustification {
             ? extra / CGFloat(stretchRanges.count + 1)
             : extra / CGFloat(stretchRanges.count)
         let mutable = NSMutableAttributedString(attributedString: substring)
-        let kernKey = kCTKernAttributeName as NSAttributedString.Key
-        let trackingKey = kCTTrackingAttributeName as NSAttributedString.Key
-        for range in stretchRanges {
-            // 기존 kern (고정 공백 폭 보정)에 가산 — 교체하면 배분이 기존
-            // kern 합만큼 상쇄되어 양쪽 정렬이 무효가 된다 (CCL 실측). 자간을 tracking으로 실은
-            // 글자(#260)는 CoreText가 kern을 무시하므로 tracking에 더한다.
-            let key = mutable.attribute(trackingKey, at: range.location, effectiveRange: nil) != nil
-                ? trackingKey : kernKey
-            let existing = (mutable.attribute(key, at: range.location, effectiveRange: nil)
-                as? NSNumber)?.doubleValue ?? 0
-            mutable.addAttribute(
-                key, value: NSNumber(value: existing + Double(kernPerSpace)), range: range
-            )
-        }
+        addSpacing(kernPerSpace, to: stretchRanges, in: mutable)
         return (
             line: typesetLine(mutable, lineOriginX: lineOriginX),
             xOffset: distributes ? kernPerSpace / 2 : 0
         )
+    }
+
+    /// `ranges`의 글자마다 뒤 간격을 `spacing`만큼 더한다.
+    static func addSpacing(
+        _ spacing: CGFloat, to ranges: [NSRange], in string: NSMutableAttributedString
+    ) {
+        let kernKey = kCTKernAttributeName as NSAttributedString.Key
+        let trackingKey = kCTTrackingAttributeName as NSAttributedString.Key
+        for range in ranges {
+            // 기존 kern (고정 공백 폭 보정)에 가산 — 교체하면 배분이 기존
+            // kern 합만큼 상쇄되어 양쪽 정렬이 무효가 된다 (CCL 실측). 자간을 tracking으로 실은
+            // 글자(#260)는 CoreText가 kern을 무시하므로 tracking에 더한다.
+            let key = string.attribute(trackingKey, at: range.location, effectiveRange: nil) != nil
+                ? trackingKey : kernKey
+            let existing = (string.attribute(key, at: range.location, effectiveRange: nil)
+                as? NSNumber)?.doubleValue ?? 0
+            string.addAttribute(
+                key, value: NSNumber(value: existing + Double(spacing)), range: range
+            )
+        }
     }
 
     /// 늘릴 빈칸이 없는 줄 — CoreText가 프레임에서 글자 사이로 벌리는데, 마지막 글자의 음수 자간을 넣고
@@ -176,7 +183,7 @@ public enum HwpWordJustification {
     }
 
     /// 줄 하나를 프레임 안 자리 `lineOriginX`에서 조판한다 — 탭 자리가 프레임 줄과 같다.
-    private static func typesetLine(
+    static func typesetLine(
         _ string: NSAttributedString, lineOriginX: CGFloat
     ) -> CTLine {
         CTTypesetterCreateLineWithOffset(
@@ -188,7 +195,7 @@ public enum HwpWordJustification {
     /// 라벨 빈칸만 있는 줄의 글자 사이 벌림 자리 — 라벨 범위(`numberingLabel`)와
     /// 뒤쪽 공백을 뺀 본문의 글자(결합 문자 단위)마다 그 범위, 마지막 글자는 제외
     /// (마지막 글자 뒤 kern은 줄 폭 밖으로 나간다).
-    private static func interCharacterRanges(in substring: NSAttributedString) -> [NSRange] {
+    static func interCharacterRanges(in substring: NSAttributedString) -> [NSRange] {
         let string = substring.string as NSString
         var contentLength = substring.length
         while contentLength > 0, isStretchableSpace(string.character(at: contentLength - 1)) {
@@ -208,7 +215,7 @@ public enum HwpWordJustification {
     }
 
     /// 오른쪽 여백 (tailIndent ≤ 0 = 오른쪽 끝에서의 오프셋)만큼 줄 폭을 줄인다
-    private static func targetWidth(
+    static func targetWidth(
         style: CTParagraphStyle,
         availableWidth: CGFloat
     ) -> CGFloat {
@@ -245,7 +252,7 @@ public enum HwpWordJustification {
         return !continued
     }
 
-    private static func paragraphStyle(
+    static func paragraphStyle(
         of attributed: NSAttributedString,
         at location: Int
     ) -> CTParagraphStyle? {
@@ -257,7 +264,7 @@ public enum HwpWordJustification {
         return (value as! CTParagraphStyle) // swiftlint:disable:this force_cast
     }
 
-    private static func alignment(of style: CTParagraphStyle) -> CTTextAlignment {
+    static func alignment(of style: CTParagraphStyle) -> CTTextAlignment {
         var alignment = CTTextAlignment.natural
         CTParagraphStyleGetValueForSpecifier(
             style,
@@ -270,7 +277,7 @@ public enum HwpWordJustification {
 
     /// 뒤쪽 공백을 제외한 줄 본문에서 늘릴 공백의 줄-내 오프셋 목록과, 라벨 빈칸을
     /// 제외했는지.
-    private static func stretchableSpaceOffsets(
+    static func stretchableSpaceOffsets(
         in string: NSString,
         range: NSRange,
         attributedString: NSAttributedString

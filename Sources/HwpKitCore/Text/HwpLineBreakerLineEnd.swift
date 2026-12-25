@@ -31,7 +31,7 @@ extension HwpLineBreaker {
         frame: (Int, Int) -> (lines: [CTLine], origins: [CGPoint])?
     ) -> FrameChunk? {
         guard let firstViolation = firstLineEndOverflow(
-            in: chunk.lines, keepCount: keepCount, context: context
+            in: chunk.lines, keepCount: keepCount, after: nil, context: context
         ) else { return nil }
         var lines: [CTLine] = []
         var origins: [CGPoint] = []
@@ -42,8 +42,9 @@ extension HwpLineBreaker {
         var knownViolation: (index: Int, length: Int)? = firstViolation
         while lines.count < context.lineBudget {
             var cursor: Int
-            let found = knownViolation
-                ?? firstLineEndOverflow(in: current.lines, keepCount: currentKeep, context: context)
+            let found = knownViolation ?? firstLineEndOverflow(
+                in: current.lines, keepCount: currentKeep, after: lines.last, context: context
+            )
             knownViolation = nil
             if let violation = found {
                 lines += current.lines[0 ..< violation.index]
@@ -53,11 +54,12 @@ extension HwpLineBreaker {
                     nextStart = violating.location
                     break
                 }
-                if let single = frame(violating.location, violation.length),
-                   let line = single.lines.first
-                {
+                if let (line, origin) = refitLine(
+                    from: violating.location, length: violation.length, context: context,
+                    frame: frame
+                ) {
                     lines.append(line)
-                    origins.append(single.origins[0])
+                    origins.append(origin)
                     cursor = violating.location + CTLineGetStringRange(line).length
                 } else {
                     lines.append(current.lines[violation.index])
@@ -96,6 +98,32 @@ extension HwpLineBreaker {
         )
     }
 
+    /// 새 길이로 다시 나눈 줄과 그 origin.
+    ///
+    /// 하이픈 자리는 CoreText에게 낱말 한가운데라, 프레임을 그 앞까지만 잡아도 다음 낱말이 줄에 다 들지
+    /// 않으면 낱말 앞에서 끝낸다. 그때는 typesetter로 그 길이의 줄을 직접 만든다.
+    private static func refitLine(
+        from start: Int, length: Int, context: RefitContext,
+        frame: (Int, Int) -> (lines: [CTLine], origins: [CGPoint])?
+    ) -> (line: CTLine, origin: CGPoint)? {
+        let framed = frame(start, length).flatMap { single in
+            single.lines.first.map { (line: $0, origin: single.origins[0]) }
+        }
+        if let framed, !context.hasSoftHyphens || CTLineGetStringRange(framed.line).length == length {
+            return framed
+        }
+        guard context.hasSoftHyphens else { return nil }
+        let head = lineHeadIndent(at: start, in: context.attributedString)
+        let line = CTTypesetterCreateLineWithOffset(
+            context.typesetter, CFRange(location: start, length: length), Double(head)
+        )
+        let origins = lineEndHyphenAligned(
+            [CGPoint(x: head, y: 0)], lines: [line], typesetter: context.typesetter,
+            in: context.attributedString, containerWidth: context.lineWidth
+        )
+        return (line, origins[0])
+    }
+
     /// `cursor`에서 시작하는 다음 창의 조판과 커밋할 줄 수 — 청크 끝 전에 끝나는 창은 마지막 줄을
     /// 뺀다(창 끝에서 잘렸을 수 있다). 줄이 하나뿐이라 뺄 수 없으면 창을 넓혀 다시 잰다. 청크 끝에
     /// 닿는 창은 예산 절단 규칙(`cutBeforeEnd`)을 따르고, 커밋할 줄이 없으면 nil.
@@ -126,16 +154,26 @@ extension HwpLineBreaker {
         let chunkEnd: Int
         let cutBeforeEnd: Bool
         let lineBudget: Int
+        /// 이 청크에 하이픈(제어 문자 24) 표식이 있는지 (`softHyphenBreak`)
+        let hasSoftHyphens: Bool
     }
 
-    /// 커밋할 줄(`0 ..< keepCount`) 중 마지막 글자의 음수 자간을 빼면 가용 폭을 넘고, 더 짧게
-    /// 나눌 수 있는 첫 줄과 그 새 길이.
+    /// 커밋할 줄(`0 ..< keepCount`) 중 CoreText와 다르게 나눠야 하는 첫 줄과 그 새 길이 — 하이픈 규칙에
+    /// 걸리는 줄(`softHyphenBreak`, 길어질 수도 있다)이거나, 마지막 글자의 음수 자간을 빼면 가용 폭을
+    /// 넘고 더 짧게 나눌 수 있는 줄. `previous`는 `lines` 바로 앞에 이미 확정한 줄이다.
     private static func firstLineEndOverflow(
-        in lines: [CTLine], keepCount: Int, context: RefitContext
+        in lines: [CTLine], keepCount: Int, after previous: CTLine?, context: RefitContext
     ) -> (index: Int, length: Int)? {
         for index in 0 ..< min(keepCount, lines.count) {
             let line = lines[index]
             let range = CTLineGetStringRange(line)
+            if context.hasSoftHyphens,
+               let length = softHyphenBreak(
+                   of: range, after: index > 0 ? lines[index - 1] : previous, context: context
+               )
+            {
+                return (index, length)
+            }
             let excess = HwpLetterSpacing.lineEndExcess(
                 in: context.attributedString,
                 range: NSRange(location: range.location, length: range.length)
@@ -312,7 +350,7 @@ extension HwpLineBreaker {
 
     /// `location`에서 시작하는 줄의 가용 폭 — 줄 머리 들여쓰기(`lineHeadIndent`)에서 오른쪽
     /// 여백(`availableLineWidth`)까지.
-    private static func lineAvailableWidth(
+    static func lineAvailableWidth(
         at location: Int, containerWidth: CGFloat, in attributedString: NSAttributedString
     ) -> CGFloat {
         availableLineWidth(

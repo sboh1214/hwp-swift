@@ -24,11 +24,10 @@ import XCTest
             expect(result.string) == "가\u{A0}나\u{A0}다"
         }
 
-        func testHyphenControlRendersAsNothing() throws {
-            // 하이픈(24)을 그대로 디코드하면 U+0018이 표시·복사 문자열에
-            // 남는다. 실측(한글.app 12.30, `<hp:hyphen/>` 유무 대조 문서):
-            // 줄 중간 글리프 없음·줄바꿈 기회 없음·줄 끝 하이픈 없음 —
-            // 실물은 아무것도 그리지 않으므로 표시 문자열에서 떨군다.
+        func testHyphenControlLeavesNoCharacterInTheString() throws {
+            // 하이픈(24)을 그대로 디코드하면 U+0018이 표시·복사 문자열에 남는다.
+            // 줄 끝에서만 "-"로 보이는 글자라 문자열에는 넣지 않고 앞 글자의
+            // 표식으로 나른다 — 줄 나눔과 "-"는 `HwpSoftHyphenTests`가 본다.
             let paragraph = paragraph(text: "가\u{18}나", runs: [(0, 0)])
             let result = builder(shapes: [0: try charShape()]).build(paragraph: paragraph)
 
