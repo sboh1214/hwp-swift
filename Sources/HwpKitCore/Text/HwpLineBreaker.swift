@@ -49,6 +49,9 @@ enum HwpLineBreaker {
     ) -> FrameChunk? {
         let probeLength = min(fullLength - startLocation, remainingLineBudget)
         guard probeLength > 0 else { return nil }
+        let hasSoftHyphens = containsSoftHyphen(
+            in: attributedString, range: NSRange(location: startLocation, length: probeLength)
+        )
 
         func frame(from start: Int, length: Int) -> (lines: [CTLine], origins: [CGPoint])? {
             let range = CFRange(location: start, length: length)
@@ -65,9 +68,14 @@ enum HwpLineBreaker {
             else { return nil }
             var origins = [CGPoint](repeating: .zero, count: lines.count)
             CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &origins)
-            let aligned = overflowStartAligned(origins, lines: lines, in: attributedString)
-            return (lines, lineEndSpacingAligned(
-                aligned, lines: lines, in: attributedString, containerWidth: lineWidth
+            origins = overflowStartAligned(origins, lines: lines, in: attributedString)
+            origins = lineEndSpacingAligned(
+                origins, lines: lines, in: attributedString, containerWidth: lineWidth
+            )
+            guard hasSoftHyphens else { return (lines, origins) }
+            return (lines, lineEndHyphenAligned(
+                origins, lines: lines, typesetter: typesetter, in: attributedString,
+                containerWidth: lineWidth
             ))
         }
 
@@ -106,7 +114,7 @@ enum HwpLineBreaker {
             context: RefitContext(
                 typesetter: typesetter, attributedString: attributedString, lineWidth: lineWidth,
                 chunkEnd: startLocation + length, cutBeforeEnd: cutBeforeEnd,
-                lineBudget: remainingLineBudget
+                lineBudget: remainingLineBudget, hasSoftHyphens: hasSoftHyphens
             ),
             frame: frame(from:length:)
         ) {

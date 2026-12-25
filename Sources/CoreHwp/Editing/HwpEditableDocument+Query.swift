@@ -466,7 +466,9 @@ extension HwpParagraph {
             case .text: units.append(character.value)
             case .lineBreak: units.append(0x0A)
             case .tab: units.append(0x09)
-            case .symbol: units.append(character.value == 24 ? 0xAD : 0x20)
+            // 하이픈(24)은 줄 끝에서만 보이는 글자라 평문에 없다. U+00AD로 옮기면 다시 붙여넣을 때 한글이
+            // 언제나 "-"로 그리는 글자가 된다.
+            case .symbol: if character.value != 24 { units.append(0x20) }
             case .object: units += objectText(at: character.control).utf16
             case .definition, .hidden: break
             }

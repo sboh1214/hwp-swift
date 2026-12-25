@@ -7,7 +7,8 @@ import Foundation
 /// `line`은 양쪽 정렬 재조판 (`HwpWordJustification`)이 반영된 최종 CTLine이라
 /// 글리프 x 오프셋 질의 (`CTLineGetOffsetForStringIndex` 등)가 화면과 일치한다.
 public struct HwpDrawnLine {
-    /// 실제로 그려지는 CTLine (재조판본이면 단위 문자열의 부분 복사본)
+    /// 실제로 그려지는 CTLine (재조판본이면 단위 문자열의 부분 복사본). 하이픈(제어 문자 24)에서
+    /// 끝난 줄은 `stringRange`에 없는 "-" 한 글자가 끝에 더 있다.
     public let line: CTLine
     /// 단위 attributedString 기준 문자 범위 (재조판과 무관하게 원본 범위)
     public let stringRange: NSRange
@@ -98,6 +99,7 @@ public enum HwpDrawnTextLayout {
             for index in 0 ..< chunk.keepCount {
                 result.append(drawnLine(
                     frameLine: chunk.lines[index],
+                    typesetter: typesetter,
                     attributedString: attributedString,
                     placement: Placement(
                         geometry: geometries[index],
@@ -129,17 +131,26 @@ public enum HwpDrawnTextLayout {
 
     private static func drawnLine(
         frameLine: CTLine,
+        typesetter: CTTypesetter,
         attributedString: NSAttributedString,
         placement: Placement,
         lineWidth: CGFloat
     ) -> HwpDrawnLine {
-        let replacement = HwpWordJustification.justifiedLine(
-            frameLine: frameLine,
-            attributedString: attributedString,
-            availableWidth: lineWidth - placement.ctOriginX,
-            lineOriginX: placement.ctOriginX
-        )
         let range = CTLineGetStringRange(frameLine)
+        let replacement: (line: CTLine, xOffset: CGFloat)? = if let hyphen = HwpLineBreaker.lineEndHyphen(
+            of: range, typesetter: typesetter, in: attributedString, containerWidth: lineWidth
+        ) {
+            (line: HwpWordJustification.hyphenatedLine(
+                of: NSRange(location: range.location, length: range.length), hyphen: hyphen,
+                attributedString: attributedString,
+                availableWidth: lineWidth - placement.ctOriginX, lineOriginX: placement.ctOriginX
+            ), xOffset: CGFloat(0))
+        } else {
+            HwpWordJustification.justifiedLine(
+                frameLine: frameLine, attributedString: attributedString,
+                availableWidth: lineWidth - placement.ctOriginX, lineOriginX: placement.ctOriginX
+            )
+        }
         let finalLine = replacement?.line ?? frameLine
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -350,7 +361,12 @@ public enum HwpDrawnTextLayout {
             CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
         )
         let ratio = HwpRenderTuning.Text.slightOverflowWidthRatio
-        guard naturalWidth > lineWidth, naturalWidth <= lineWidth * ratio else { return nil }
+        // 하이픈(제어 문자 24)이 있는 문단은 접지 않는다 — 한글이 하이픈에서 나누는 줄이다.
+        guard naturalWidth > lineWidth, naturalWidth <= lineWidth * ratio,
+              !HwpLineBreaker.containsSoftHyphen(
+                  in: attributedString, range: NSRange(location: 0, length: attributedString.length)
+              )
+        else { return nil }
         let objects = objectWidth(in: line)
         if objects > 0 {
             let available = availableFirstLineWidth(

@@ -150,7 +150,8 @@ public final class HwpSelectionGeometry {
         guard index != kCFNotFound else { return start }
         // 재조판 라인은 substring (location 0) 기준일 수 있어 원 범위로 보정
         let ctRange = CTLineGetStringRange(line.line)
-        return line.stringRange.location + (index - ctRange.location)
+        // 하이픈에서 끝난 줄의 "-"는 문자열에 없는 글자라 그 오른쪽을 짚으면 줄 끝을 넘는다.
+        return min(end, start + (index - ctRange.location))
     }
 
     /// CTLine의 첫 글리프 run 방향이 RTL인지 (혼합 bidi 줄은 근사).
