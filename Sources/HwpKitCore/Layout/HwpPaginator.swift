@@ -68,8 +68,8 @@ public actor HwpPaginator {
     /// 표 하나가 만들 수 있는 세그먼트 상한 (기본 = 전역 상한) — 위와 같은 이유로
     /// 인스턴스 값이다.
     var maximumTableSegments = HwpTableLayout.maximumTableSegments
-    /// 문서의 글 앞·뒤로 표들이 앞으로 더 낼 수 있는 이어지는 조각 수 — 표마다 첫 조각은 세지 않는다.
-    private var floatingContinuationsLeft = HwpFloatingTableCarry.maximumDocumentContinuations
+    /// 문서의 글 앞·뒤로 표들이 이어지는 조각에 더 쓸 수 있는 몫 — 표마다 첫 조각은 세지 않는다.
+    private var floatingTableBudget = HwpFloatingTableCarry.Budget()
     private var isComputingPage = false
 
     func overrideMaximumPages(_ count: Int) {
@@ -86,9 +86,9 @@ public actor HwpPaginator {
         maximumTableSegments = count
     }
 
-    /// 글 앞·뒤로 표들의 이어지는 조각 상한 재정의 (테스트가 예산이 다하는 경로를 작은 표로 재현한다).
-    func overrideMaximumFloatingContinuations(_ count: Int) {
-        floatingContinuationsLeft = count
+    /// 글 앞·뒤로 표들의 이어지는 조각의 몫 재정의 (테스트가 몫이 다하는 경로를 작은 표로 재현한다).
+    func overrideFloatingTableBudget(_ budget: HwpFloatingTableCarry.Budget) {
+        floatingTableBudget = budget
     }
 
     /// 문단을 놓는 도중에 취소를 확인할 때마다 부른다 (`observeCancellationChecks`).
@@ -4302,18 +4302,20 @@ private extension HwpPaginator {
             currentBlocks.append(fragment)
             bandHasNonTextContent = true
         }
-        let hadContinuations = floatingContinuationsLeft > 0
-        place(nextFragment(
-            of: &carry, top: anchored.minY, in: currentColumnFrame, slot: slots[0]
+        let wasExhausted = floatingTableBudget.isExhausted
+        place(carry.nextFragment(
+            top: anchored.minY, in: currentColumnFrame, slot: slots[0], budget: &floatingTableBudget
         ))
         for (column, slot) in zip(laterColumns, slots.dropFirst()) {
-            place(nextFragment(of: &carry, top: column.minY, in: column, slot: slot))
+            place(carry.nextFragment(
+                top: column.minY, in: column, slot: slot, budget: &floatingTableBudget
+            ))
         }
         // 대기 목록은 이 표가 몫을 다 쓴 때만 훑는다 — 바로 끝나는 표마다 훑으면 기다리는 표 수를 곱한다.
-        if hadContinuations, floatingContinuationsLeft <= 0 {
+        if !wasExhausted, floatingTableBudget.isExhausted {
             retireFloatingCarries()
         }
-        if floatingContinuationsLeft <= 0, carry.hasStarted {
+        if floatingTableBudget.isExhausted, carry.hasStarted {
             carry.abandon()
         }
         if carry.isFinished {
@@ -4324,24 +4326,10 @@ private extension HwpPaginator {
         return true
     }
 
-    /// `carry`의 다음 조각. 첫 조각은 언제나 내고, 이어지는 조각은 문서의 몫(`floatingContinuationsLeft`)에서
-    /// 낼 때마다 뗀다 — 몫이 다하면 `retireFloatingCarries`가 그 표를 접는다.
-    private func nextFragment(
-        of carry: inout HwpFloatingTableCarry, top: CGFloat, in column: CGRect,
-        slot: HwpFloatingTableCarry.Slot
-    ) -> AnyHwpBlock? {
-        let continues = carry.hasStarted
-        guard !continues || floatingContinuationsLeft > 0,
-              let fragment = carry.nextFragment(top: top, in: column, slot: slot)
-        else { return nil }
-        floatingContinuationsLeft -= continues ? 1 : 0
-        return fragment
-    }
-
     /// 끝난 표를 대기 목록에서 뺀다. 이어지는 조각의 몫이 다했으면 조각을 낸 표들도 거기서 그만둔다 — 남겨 두면
     /// 문서 끝에서 그릴 것 없는 쪽이 하나 더 생긴다.
     private func retireFloatingCarries() {
-        if floatingContinuationsLeft <= 0 {
+        if floatingTableBudget.isExhausted {
             for index in floatingTableCarries.indices where floatingTableCarries[index].hasStarted {
                 floatingTableCarries[index].abandon()
             }
@@ -4382,13 +4370,12 @@ private extension HwpPaginator {
         {
             // 세로 기준이 쪽인 표는 쪽마다 한 조각이다.
             for column in floatingTableCarries[index].isPageAnchored ? columns.prefix(1) : columns[...] {
-                guard let fragment = nextFragment(
-                    of: &floatingTableCarries[index], top: column.minY, in: column,
-                    slot: HwpFloatingTableCarry.Slot(
-                        room: bottom - column.minY,
-                        isFresh: isFreshForTables(column, above: bottom),
-                        roomOverNotes: column.height
-                    )
+                let slot = HwpFloatingTableCarry.Slot(
+                    room: bottom - column.minY, isFresh: isFreshForTables(column, above: bottom),
+                    roomOverNotes: column.height
+                )
+                guard let fragment = floatingTableCarries[index].nextFragment(
+                    top: column.minY, in: column, slot: slot, budget: &floatingTableBudget
                 ) else { continue }
                 fragments.append(fragment)
             }
@@ -4635,9 +4622,9 @@ private extension HwpPaginator {
         // `segmentFrame`을 쓴다. `rowFrame.maxY` 최댓값은 셀 간격(표 76 `cellSpacing`)이
         // 있는 표에서 첫 행 앞 간격 한 칸을 더 담는데 방출은 그것을 0으로 정규화하므로,
         // 그대로 쓰면 들어가는 표를 거부해 글줄 뒤로 보내고 뒷 내용을 덮는다.
-        guard let emitted = HwpTableSplitter.segmentFrame(
-            rows: frame.rows, original: frame, repeatedHeaderRows: []
-        ) else { return nil }
+        guard let emitted = HwpTableSplitter.segmentFrame(rows: frame.rows, original: frame) else {
+            return nil
+        }
         let height = emitted.outerFrame.height
         // 띠는 **앞 문단의 아래 간격** 뒤에서 시작한다 — 그 여백은 앞 문단이 의도한 것이고
         // 캐시 줄 위치에 이미 들어 있다. 이 문단의 위 간격은 빼지 않는다 (한글은 자리 차지
@@ -4702,6 +4689,8 @@ private extension HwpPaginator {
         }
 
         let header = headerRows(of: frame, headerRowCount: headerRowCount, margins: margins)
+        // 조각마다 얹는 제목의 사본 — 처음 되풀이할 때 만든다.
+        var repeatedHeader: HwpTableSplitter.RepeatedHeader?
 
         // 셀 각주를 어느 조각에 실을지는 나눔 방식이 가른다 (`TableCellNotes`).
         var notes = TableCellNotes(cellsByRow: cellsByRow, numbering: cellNumbering)
@@ -4765,11 +4754,14 @@ private extension HwpPaginator {
             if isFirstSegment {
                 firstSegmentPage = cachedPages.count + 1
             }
+            if fit.repeatsHeader, repeatedHeader == nil {
+                repeatedHeader = .init(header.repeated)
+            }
             appendTableSegmentBlock(
                 rows: segmentRows,
                 original: frame,
                 instanceId: instanceId,
-                repeatedHeaderRows: fit.repeatsHeader ? header.repeated : [],
+                header: fit.repeatsHeader ? repeatedHeader : nil,
                 anchor: anchor
             )
             notes.recordFragment(
@@ -5538,13 +5530,12 @@ private extension HwpPaginator {
         if let height = settled(in: remaining) {
             return height
         }
-        // 다음 쪽에서도 여백을 버려야 들어가면 넘겨도 같다 — 빈 단에 들어가면 제자리에 둔다.
+        // 제목이나 여백만 빼면 빈 단에 들어가는 묶음은 각주가 없을 때처럼 제자리에 둔다.
         let groupWithNotes = group + anticipated(group, sharesPage: false, room: footnoteAreaLimit)
-        let gainsNothing = contentHeightUsed == 0
+        let fitsHere = contentHeightUsed == 0
             && HwpTableSplitter.fits(groupWithNotes, in: tableContentHeight)
-            && !HwpTableSplitter.fits(groupWithNotes + fit.offeredMargins.total, in: freshPage)
         let groupOnFreshPage = neededOnFreshPage(group)
-        let defersGroup = !isOnBlankPage && !gainsNothing
+        let defersGroup = !isOnBlankPage && !fitsHere
             && HwpTableSplitter.fits(groupOnFreshPage, in: freshPage)
         if !HwpTableSplitter.fits(anticipated(group, sharesPage: false), in: noteRoom) {
             advancePage()
@@ -5565,13 +5556,11 @@ private extension HwpPaginator {
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
         instanceId: UInt32,
-        repeatedHeaderRows: [HwpTableRowFrame] = [],
+        header: HwpTableSplitter.RepeatedHeader? = nil,
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil
     ) {
         guard let segmentFrame = HwpTableSplitter.segmentFrame(
-            rows: rows,
-            original: original,
-            repeatedHeaderRows: repeatedHeaderRows
+            rows: rows, original: original, header: header
         ) else { return }
         let segmentHeight = segmentFrame.outerFrame.height
         // 글줄 앞 표(#190)의 첫 조각이 문단의 첫 콘텐츠면 보류된 쪽 번호 리셋과 앞선 쪽 장식

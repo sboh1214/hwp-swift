@@ -324,7 +324,7 @@ final class HwpBorderChainingTests: XCTestCase {
             cells: (0 ..< 4).map { Cell($0, 0, 1, 1, Self.borders(left: .circle())) }
         )
         let segment = try XCTUnwrap(HwpTableSplitter.segmentFrame(
-            rows: Array(column.rows[1...]), original: column, repeatedHeaderRows: []
+            rows: Array(column.rows[1...]), original: column
         ))
         // 원래 표에서 둘째 행은 30부터 이어진 원(31.68·39.6·47.52·55.44)이었다
         expect(Self.circlesY(column, x: 0).filter { $0 >= 30 && $0 < 60 })

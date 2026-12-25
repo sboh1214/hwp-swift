@@ -84,7 +84,8 @@ struct HwpTableCellPieces {
             return max(0, max(text, divided.bottomExtent) - cut.start) + bottomLead
         } ?? 0
         startsAboveCut = !divided.straddles
-            && (!division.top.isEmpty || division.keepsLeadingTable || cell.paragraphList.isEmpty)
+            && (!division.top.isEmpty || division.keepsLeadingTable
+                || cell.paragraphList.isEmpty && division.cut == nil)
     }
 
     /// 아래 조각이 담을 높이 — 아래 내용이 없으면 0. 칸 높이 상한은 표를 놓을 때와 같다.
@@ -140,8 +141,9 @@ struct HwpTableCellPieces {
         // 중첩 표는 문단 순서로 들어 있어 문단과 나란히 위에서부터 한 번만 짚는다 — 문단마다 다시 훑으면 문단 많은
         // 칸이 쪽마다 이차가 된다.
         var nextNested = 0
-        // 앞 조각에 두고 온 문단의 표가 첫 문단보다 위에 쌓여 있으면 그 표들도 위에서부터 담는다.
-        let firstTop = paragraphs.first?.rect.minY ?? -.greatestFiniteMagnitude
+        // 앞 조각에 두고 온 문단의 표가 첫 문단보다 위에 쌓여 있으면 그 표들도 위에서부터 담는다. 남은 문단이 없으면
+        // 쌓인 표가 모두 그렇다.
+        let firstTop = paragraphs.first?.rect.minY ?? .greatestFiniteMagnitude
         var keepsLeadingTable = false
         while nextNested < nested.count, belongs(nested[nextNested], through: -1, before: firstTop) {
             let table = nested[nextNested]

@@ -224,11 +224,14 @@ import XCTest
                 table: table, frame: frame, originX: 0, startPageIndex: 0, fragmentLimit: 10
             )
             let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty).vertical
+            var budget = HwpFloatingTableCarry.Budget()
             let block = try XCTUnwrap(carry.nextFragment(
-                top: 0, in: column, slot: .init(room: 60 + margins)
+                top: 0, in: column, slot: .init(room: 60 + margins), budget: &budget
             ))
             expect(block.frame.height).to(beCloseTo(60, within: 0.01))
-            let rest = try XCTUnwrap(carry.nextFragment(top: 0, in: column, slot: .init(room: 200)))
+            let rest = try XCTUnwrap(carry.nextFragment(
+                top: 0, in: column, slot: .init(room: 200), budget: &budget
+            ))
             expect(rest.frame.height).to(beCloseTo(30, within: 0.01))
             expect(carry.isFinished) == true
         }

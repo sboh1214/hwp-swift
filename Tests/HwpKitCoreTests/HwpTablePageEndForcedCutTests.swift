@@ -20,6 +20,25 @@ import XCTest
             Self.expectTablesInside(pieces)
         }
 
+        /// 표를 단 문단이 칸의 마지막이라 이어진 조각에 문단이 없어도 같다 — 표를 하나씩 담지 않으면 둘째 표가 조각 밖에
+        /// 그려진다 (PR 리뷰).
+        func testStackedTablesWithoutAFollowingParagraphTakeOneFragmentEach() throws {
+            for (heights, tableCount) in [([8000, 42000], 2), ([8000, 20000, 42000], 3)] {
+                var anchor = try HwpSynthetic.textParagraph("앵커")
+                anchor.ctrlHeaderArray = (0 ..< tableCount).map { _ in
+                    .table(Self.nestedTable(height: 19000))
+                }
+                let pieces = try Self.pieces(of: Self.rows(
+                    rowHeights: heights.map(UInt32.init), span: [anchor]
+                ))
+                let label = "표 \(tableCount)개"
+                expect(pieces.flatMap(\.paragraphs).count).to(equal(1), description: label)
+                expect(pieces.map(\.nestedTables.count).filter { $0 > 0 })
+                    .to(equal(Array(repeating: 1, count: tableCount)), description: label)
+                Self.expectTablesInside(pieces)
+            }
+        }
+
         /// 앵커에서 멀리 내려 겹쳐 놓은 표는 앵커가 아니라 그려진 자리로 보고, 다음 조각의 맨 위로 온다.
         func testOverlayTableFarBelowItsAnchorStartsAtTheTop() throws {
             var overlay = HwpSynthetic.placed(

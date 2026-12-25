@@ -128,6 +128,11 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         return growth[lower].total
     }
 
+    /// 앞 조각에서 이어진 첫 행의 칸 수. 원래 행이면 0이다.
+    var continuedCellCount: Int {
+        head.map { $0.index == startIndex ? $0.row.cells.count : 0 } ?? 0
+    }
+
     /// 첫 행부터 바뀐 마지막 행까지
     var changed: HwpTableRows {
         prefix(Swift.max(head == nil ? 0 : 1, (growth.last?.row ?? startIndex - 1) + 1 - startIndex))

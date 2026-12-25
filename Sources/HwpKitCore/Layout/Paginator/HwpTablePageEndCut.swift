@@ -178,8 +178,12 @@ extension HwpTableSplitter {
         // 제목 행이 갈린다.
         let bottom = cut == nil
             ? rows.rowFrame(at: boundary - 1).maxY + edgeTolerance : pageEnd + roundingTolerance
-        guard headerRowCount == 0 || extent(of: rows.prefix(headerRowCount)) <= bottom else {
-            return nil
+        let header = rows.prefix(headerRowCount)
+        if let last = header.indices.last {
+            // 마지막 제목 행부터 본다 — 쪽보다 큰 묶음의 칸을 조각마다 모두 훑지 않는다.
+            guard rows.rowFrame(at: last).maxY <= bottom, extent(of: header) <= bottom else {
+                return nil
+            }
         }
         guard let cut else {
             return endingBefore(boundary, of: rows, spans: spans, pageEnd: pageEnd)

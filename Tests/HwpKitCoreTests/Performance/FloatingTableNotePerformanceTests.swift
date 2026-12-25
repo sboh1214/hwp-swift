@@ -62,7 +62,7 @@ import XCTest
             let paginator = FloatingTablePrecedesTextSupport.paginator(
                 columns: 2, pageHeight: 30000, bodyParagraphs: [host]
             )
-            await paginator.overrideMaximumFloatingContinuations(count * 10)
+            await paginator.overrideFloatingTableBudget(.init(fragments: count * 10))
             let clock = ContinuousClock()
             let start = clock.now
             let firstPage = try await paginator.page(at: 0)
@@ -76,6 +76,32 @@ import XCTest
             let page = try XCTUnwrap(firstPage)
             expect(page.blocks.filter { $0.kind == .table }.count) == count * 4
             expect(seconds) < (full ? 25.0 : 12.0)
+        }
+
+        /// 쪽보다 훨씬 큰 반복 제목 묶음도 조각마다 남은 제목 행을 모두 훑지 않는다 (PR 리뷰) — 훑으면 쪽 수 × 제목 행
+        /// 수가 든다.
+        func testOversizedHeaderGroupIsNotRescannedForEveryFragment() async throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 32768 : 8192
+            let line = try HwpSynthetic.textParagraph("행")
+            let host = try Support.host(
+                rowHeights: Array(repeating: 15000, count: count),
+                cells: Array(repeating: [line], count: count), headerRowCount: count,
+                textWrap: .inFrontOfText
+            )
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [host]
+            )
+            let clock = ContinuousClock()
+            let start = clock.now
+            let pageCount = await paginator.totalPages()
+            let seconds = (clock.now - start) / .seconds(1)
+            print(
+                "HWP_PERF oversized floating header: rows=\(count) pages=\(pageCount) "
+                    + "time=\(String(format: "%.3f", seconds))s"
+            )
+            expect(pageCount) > HwpTableLayout.maximumTableSegments - 10
+            expect(seconds) < (full ? 40.0 : 20.0)
         }
     }
 #endif

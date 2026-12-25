@@ -109,38 +109,38 @@ enum HwpTableSplitter {
 
     // MARK: 세그먼트 표 프레임
 
+    /// 이어지는 조각마다 맨 위에 얹는 제목 행들의 사본 (표 76 bit 2 제목 줄 반복). 조각마다 똑같으므로 표마다 한 번
+    /// 만들어 함께 쓴다 — 조각마다 만들면 제목 칸의 글과 중첩 표까지 쪽 수만큼 복제된다 (PR 리뷰).
+    struct RepeatedHeader {
+        fileprivate let rows: [HwpTableRowFrame]
+        /// 제목 셀이 비-제목 행까지 rowspan하면 그 바닥까지다 — 행 높이만 세면 본문 행이 클론 제목과
+        /// 겹친다 (#29).
+        fileprivate let height: CGFloat
+
+        init(_ header: [HwpTableRowFrame]) {
+            let top = header.first?.rowFrame.minY ?? 0
+            // 표식을 달아 복사 소스 텍스트에서 페이지마다 중복되지 않게 한다 (원본은 첫 세그먼트 — #21).
+            rows = header.map {
+                HwpTableSplitter.markedAsRepeatedHeaderClone(
+                    HwpTableSplitter.shifted(row: $0, deltaY: -top)
+                )
+            }
+            height = HwpTableSplitter.repeatedHeaderHeight(rows)
+        }
+    }
+
     /// 세그먼트 row들을 표-로컬 원점으로 올려 붙인 표 프레임을 만든다.
-    /// repeatedHeaderRows가 있으면 (표 76 bit 2 제목 줄 반복) 세그먼트 위에
-    /// 제목 행 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. rows가 비면 nil.
+    /// `header`가 있으면 그 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. rows가 비면 nil.
     static func segmentFrame(
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
-        repeatedHeaderRows: [HwpTableRowFrame],
+        header: RepeatedHeader? = nil,
         headerGap: CGFloat = 0
     ) -> HwpTableFrame? {
         guard let firstRow = rows.first else { return nil }
-        var shiftedRows: [HwpTableRowFrame] = []
-        var headerHeight: CGFloat = 0
-        if let headerFirst = repeatedHeaderRows.first {
-            let headerShift = headerFirst.rowFrame.minY
-            // 클론된 제목 행에 표식을 달아 복사 소스 텍스트에서 페이지마다
-            // 중복되지 않게 한다 (원본은 첫 세그먼트 — #21).
-            let shiftedHeader = repeatedHeaderRows.map {
-                markedAsRepeatedHeaderClone(shifted(row: $0, deltaY: -headerShift))
-            }
-            // 제목 셀이 비-제목 행까지 rowspan하면 rowFrame.maxY만으로는
-            // 높이가 과소평가돼 본문 행이 클론 제목과 겹친다 — 병합 셀의
-            // 실제 maxY를 반영한다 (#29).
-            headerHeight = shiftedHeader.reduce(CGFloat(0)) { partial, row in
-                let rowExtent = row.cells.reduce(row.rowFrame.maxY) { extent, cell in
-                    cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
-                }
-                return max(partial, rowExtent)
-            } + headerGap
-            shiftedRows.append(contentsOf: shiftedHeader)
-        }
+        let headerHeight = header.map { $0.height + headerGap } ?? 0
         let yShift = firstRow.rowFrame.minY - headerHeight
-        shiftedRows.append(contentsOf: rows.map { shifted(row: $0, deltaY: -yShift) })
+        let shiftedRows = (header?.rows ?? []) + rows.map { shifted(row: $0, deltaY: -yShift) }
         let segmentHeight = shiftedRows.reduce(CGFloat(0)) { max($0, $1.rowFrame.maxY) }
         return HwpTableFrame(
             outerFrame: CGRect(

@@ -17,10 +17,22 @@ import Foundation
 ///
 /// 어느 쪽·어느 단에 언제 놓을지는 `HwpPaginator`가 정하고, 여기는 남은 행과 조각 하나의 블록만 만든다.
 struct HwpFloatingTableCarry {
-    /// 문서 하나에서 글 앞·뒤로 표들이 나눠 쓰는, 이어지는 조각의 상한. 이 표들은 같은 쪽에 겹쳐 이어지므로
-    /// 표마다의 상한(`HwpTableLayout.maximumTableSegments`)과 쪽 상한만으로는 조각이 표 수 × 쪽 수까지
-    /// 는다. 쪽 상한과 같은 자릿수 — 쪽마다 한 조각꼴이다.
-    static let maximumDocumentContinuations = 10000
+    /// 문서 하나에서 글 앞·뒤로 표들이 나눠 쓰는, 이어지는 조각의 몫. 이 표들은 같은 쪽에 겹쳐 이어지므로 표마다의
+    /// 상한(`HwpTableLayout.maximumTableSegments`)과 쪽 상한만으로는 조각이 표 수 × 쪽 수까지 는다. 조각 수만
+    /// 세면 칸이 많은 행 하나가 조각마다 통째로 다시 만들어지므로, 앞 조각과 겹치는 칸도 센다 (PR 리뷰 — 칸 1,024개짜리
+    /// 제목과 큰 행 하나로 된 표가 3GB 가까이 썼다).
+    struct Budget {
+        /// 더 낼 수 있는 조각 수 — 쪽 상한과 같은 자릿수다: 쪽마다 한 조각꼴이다.
+        var fragments = 10000
+        /// 되풀이한 제목에 더 쓸 수 있는 칸 수. 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
+        var headerCells = 1 << 16
+        /// 앞 조각에서 이어진 행에 더 쓸 수 있는 칸 수. 다하면 조각 수가 다한 것처럼 표를 접는다.
+        var continuedCells = 1 << 16
+
+        var isExhausted: Bool {
+            fragments <= 0 || continuedCells <= 0
+        }
+    }
 
     let table: CoreHwp.HwpTable
     /// 첫 조각이 놓인(또는 놓일 자리가 없던) 쪽의 0-기반 인덱스 — 남은 조각은 이 뒤 쪽부터다.
@@ -28,6 +40,9 @@ struct HwpFloatingTableCarry {
     private let original: HwpTableFrame
     private let margins: HwpObjectAnchorGeometry.OuterMargins
     private let repeatedRows: [HwpTableRowFrame]
+    private let repeatedCellCount: Int
+    /// 조각마다 얹는 `repeatedRows`의 사본 — 처음 되풀이할 때 만든다.
+    private var repeatedHeader: HwpTableSplitter.RepeatedHeader?
     /// 되풀이한 제목과 첫 본문 행 사이의 셀 간격
     private let headerGap: CGFloat
     /// 되풀이한 제목이 차지하는 높이 (`headerGap`까지)
@@ -49,7 +64,7 @@ struct HwpFloatingTableCarry {
     private var remainingFragments: Int
     /// 지금까지 낸 조각들이 그린 앞쪽 행 수 (가른 행도 그린 행이다)
     private var drawnRowCount = 0
-    /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`maximumDocumentContinuations`)을 쓰는 이어지는 조각이다.
+    /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`Budget`)을 쓰는 이어지는 조각이다.
     private(set) var hasStarted = false
 
     init(
@@ -72,6 +87,7 @@ struct HwpFloatingTableCarry {
         repeatedRows = Array(
             frame.rows.prefix(HwpTableSplitter.repeatingHeaderRowCount(of: table))
         )
+        repeatedCellCount = repeatedRows.reduce(0) { $0 + $1.cells.count }
         headerGap = Self.cellSpacing(of: table)
         repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows) + headerGap
         unplacedHeaderRows = repeatedRows.count
@@ -131,15 +147,23 @@ struct HwpFloatingTableCarry {
     }
 
     /// `top`(위 바깥 여백 앞)부터 `slot`에 놓을 다음 조각. 이 자리에 하나도 못 놓거나 조각 상한에 걸렸으면
-    /// nil이다.
-    mutating func nextFragment(top: CGFloat, in column: CGRect, slot: Slot) -> AnyHwpBlock? {
-        guard !isFinished,
-              let taken = takeFill(slot),
+    /// nil이다. 첫 조각은 언제나 내고, 이어지는 조각은 낼 때마다 문서의 몫(`budget`)에서 뗀다.
+    mutating func nextFragment(
+        top: CGFloat, in column: CGRect, slot: Slot, budget: inout Budget
+    ) -> AnyHwpBlock? {
+        let continuedCells = rows.continuedCellCount
+        guard !isFinished, !hasStarted || !budget.isExhausted,
+              let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells),
               let segment = HwpTableSplitter.segmentFrame(
-                  rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header,
+                  rows: taken.fill.segment, original: original, header: taken.header,
                   headerGap: headerGap
               )
         else { return nil }
+        if hasStarted {
+            budget.fragments -= 1
+            budget.continuedCells -= continuedCells
+            budget.headerCells -= taken.header == nil ? 0 : repeatedCellCount
+        }
         remainingFragments -= 1
         hasStarted = true
         if let lastRow = HwpTableSplitter.lastRow(of: taken.fill) {
@@ -172,10 +196,11 @@ struct HwpFloatingTableCarry {
         )
     }
 
-    /// `slot`에 놓을 다음 조각의 행들을 꺼낸다.
-    private mutating func takeFill(
-        _ slot: Slot
-    ) -> (fill: HwpTableSplitter.SegmentFill, header: [HwpTableRowFrame], topMargin: CGFloat)? {
+    /// `slot`에 놓을 다음 조각의 행들과 그 위에 되풀이할 제목(없으면 nil)을 꺼낸다.
+    private mutating func takeFill(_ slot: Slot, repeatsHeader: Bool) -> (
+        fill: HwpTableSplitter.SegmentFill, header: HwpTableSplitter.RepeatedHeader?,
+        topMargin: CGFloat
+    )? {
         guard !rows.isEmpty else { return nil }
         var margins = margins
         // 여백이 단을 거의 다 차지하면 버린다 — 자투리마다 자른 조각만 내면 쪽이 폭주한다. 그 자투리에 통째로
@@ -186,10 +211,13 @@ struct HwpFloatingTableCarry {
             margins = .zero
         }
         let room = slot.room - margins.vertical
-        var header = unplacedHeaderRows > 0 ? [] : repeatedRows
-        var fill = header.isEmpty ? nil : nextFill(room: room - repeatedHeight, forced: false)
-        if fill.map({ !Self.advances($0, room: room - repeatedHeight) }) ?? true {
-            header = []
+        var fill = repeatsHeader && unplacedHeaderRows == 0 && !repeatedRows.isEmpty
+            ? nextFill(room: room - repeatedHeight, forced: false) : nil
+        var header: HwpTableSplitter.RepeatedHeader?
+        if fill.map({ Self.advances($0, room: room - repeatedHeight) }) ?? false {
+            header = repeatedHeader ?? .init(repeatedRows)
+            repeatedHeader = header
+        } else {
             fill = nextFill(room: room, forced: false)
         }
         // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같다.

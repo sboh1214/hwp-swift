@@ -314,6 +314,32 @@ import XCTest
             }
         }
 
+        /// 되풀이할 제목만 빼면 제 각주와 함께 빈 뒤 단에 들어가는 행도 다음 쪽으로 넘기지 않는다 (PR 리뷰) — 다음 쪽에
+        /// 자리가 더 있어 제목을 지킬 수 있어도, 각주 없는 행처럼 이 조각의 제목만 뺀다.
+        func testRowFittingWithoutTheHeaderStaysInTheEmptyColumn() async throws {
+            for (heights, reserved) in [
+                ([CoreHwp.HWPUNIT(6000), 6000, 13500], 0), ([6000, 3000, 9000], 2),
+            ] {
+                var rows = try ["제목", "앞", "행"].map { [try HwpSynthetic.textParagraph($0)] }
+                rows[2][0] = try Support.noted(rows[2][0], lineCount: 1)
+                var body = [try Support.host(
+                    rowHeights: heights, cells: rows, pageBreakProperty: 1, headerRowCount: 1
+                )]
+                if reserved > 0 {
+                    body.insert(try Support.noted(
+                        HwpSynthetic.textParagraph("본문"), "본문 각주", lineCount: reserved
+                    ), at: 0)
+                }
+                let pages = try await Support.pages(columns: 2, bodyParagraphs: body)
+                let label = "본문 각주 \(reserved)줄"
+                let tables = Support.tables(on: try XCTUnwrap(pages.first))
+                expect(tables.map {
+                    $0.table.rows.flatMap(\.cells).flatMap(\.paragraphs).map(\.attributedString.string)
+                }).to(equal([["제목", "앞"], ["행"]]), description: label)
+                Self.expectNotesBelowTables(on: pages[0], label)
+            }
+        }
+
         /// 여백만 버리면 제 각주와 함께 빈 뒤 단에 들어가는 행은 다음 쪽으로 넘기지 않는다.
         func testRowThatFitsWithoutMarginsStaysInTheFreshColumn() async throws {
             for height in stride(from: CoreHwp.HWPUNIT(15000), through: 18600, by: 300) {
