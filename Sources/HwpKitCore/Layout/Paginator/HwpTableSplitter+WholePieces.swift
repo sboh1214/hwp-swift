@@ -54,9 +54,29 @@ extension HwpTableSplitter {
             $0.minY > row.rowFrame.minY + 1
                 && ($0.height <= room || firstBottom <= $0.minY + 0.5)
         }
+        // 빈 단에도 안 들어가는 높은 줄은 쪽 끝을 넘기더라도 놓는다. 캡션 자리 때문이면 `keepsLines`가 알린다.
         let cut = alignedCut(for: row, proposed: cutY, around: pieces, keepsLineBoxes: true)
+            ?? alignedCut(for: row, proposed: cutY, around: pieces)
         guard let cut, cut < cutY, firstBottom > cut + 0.5 else { return cut }
+        if let boxed = alignedCut(for: row, proposed: cutY, around: [], keepsLineBoxes: true),
+           firstBottom <= boxed + 0.5
+        {
+            return boxed
+        }
         return alignedCut(for: row, proposed: cutY, around: [])
+    }
+
+    /// `cut`에서 자를 때 위 조각에 남는, 여러 줄인 문단의 줄 상자가 모두 `limit` 위에서 끝나는가.
+    static func keepsLineBoxes(of row: HwpTableRowFrame, cutAt cut: CGFloat, above limit: CGFloat) -> Bool {
+        row.cells.flatMap(\.paragraphs).filter { $0.frame.lines.count > 1 }.allSatisfy { paragraph in
+            var bottom = paragraph.rect.minY
+            for (line, advance) in zip(paragraph.frame.lines, lineAdvances(of: paragraph)) {
+                guard bottom + advance <= cut + 0.5 else { return true }
+                guard bottom + line.boxHeight <= limit + 0.5 else { return false }
+                bottom += advance
+            }
+            return true
+        }
     }
 
     /// 한 줄짜리 문단과 안쪽 표. 한글처럼 캡션과 표를 함께 아래 조각으로 보내고, 한 줄짜리 문단의 줄에 놓인 표는

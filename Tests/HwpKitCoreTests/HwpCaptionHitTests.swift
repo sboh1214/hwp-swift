@@ -234,8 +234,11 @@ import XCTest
                 let rect = try XCTUnwrap(outer.caption?.rect ?? inner, name)
                     .offsetBy(dx: block.frame.minX, dy: block.frame.minY)
                 expect(rect.minX).to(beGreaterThan(block.frame.maxX), description: name)
-                let point = CGPoint(x: rect.minX + 4, y: rect.minY + 5)
-                expect(laid.locator.caret(at: point, pageIndex: 0)).to(beNil(), description: name)
+                for x in [rect.minX + 4, rect.maxX - 4] {
+                    let point = CGPoint(x: x, y: rect.minY + 5)
+                    expect(laid.locator.caret(at: point, pageIndex: 0))
+                        .to(beNil(), description: "\(name) \(x - rect.minX)")
+                }
             }
         }
 

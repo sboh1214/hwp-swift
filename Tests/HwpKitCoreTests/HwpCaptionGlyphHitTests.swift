@@ -201,7 +201,8 @@ import XCTest
             }
             let (away, beside) = (time(at: 100), time(at: 199))
             print("caret away from a long cell: \(away), beside it: \(beside)")
-            expect(beside) < away * 3
+            // 칸의 글까지 조판하면 120배가 걸린다. 다른 일로 바쁜 컴퓨터에서 흔들리지 않게 넉넉히 견준다.
+            expect(beside) < away * 20
         }
 
         /// 캡션에 글자처럼 놓인 그림의 바깥 여백에는 아무것도 없어 아래의 글이 눌린다.

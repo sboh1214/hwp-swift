@@ -48,9 +48,10 @@ extension HwpTableSplitter {
     /// 남아 절단선 아래로 넘치고, 줄에 맞지 않게 자른 칸의 글은 다음 조각 위로 올라간다 (`slicedParagraph`).
     static func keepsLines(_ rows: ArraySlice<HwpTableRowFrame>, at height: CGFloat) -> Bool {
         guard let row = rows.first, row.rowFrame.height > height + fitTolerance else { return true }
-        guard let cut = alignedCut(
-            for: row, proposed: row.rowFrame.minY + height, keepsUnsplittable: true
-        ) else { return false }
+        let limit = row.rowFrame.minY + height
+        guard let cut = alignedCut(for: row, proposed: limit, keepsUnsplittable: true),
+              keepsLineBoxes(of: row, cutAt: cut, above: limit)
+        else { return false }
         let holdsAFirstLine = row.cells.contains { cell in
             guard let first = cell.paragraphs.first else { return false }
             return first.rect.minY + firstLineHeight(of: first) <= cut + 0.5

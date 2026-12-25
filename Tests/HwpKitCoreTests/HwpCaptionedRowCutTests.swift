@@ -37,30 +37,38 @@ import XCTest
             )
         }
 
-        /// 고정 줄 간격에서 가운데 줄이 마지막 줄보다 아래로 내려가도, 그 줄이 쪽 끝을 넘지 않게 자른다.
-        func testTallMiddleLineDoesNotCrossThePageEnd() async throws {
+        /// 고정 줄 간격에서 첫 줄이나 가운데 줄이 마지막 줄보다 아래로 내려가도, 그 줄이 쪽 끝을 넘지 않게 자른다.
+        func testTallLineDoesNotCrossThePageEnd() async throws {
             var shape = CoreHwp.HwpParaShape(
                 property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
             )
             shape.property3 = 1
-            for (room, isWhole) in [(CoreHwp.HWPUNIT16(3000), false), (4600, true)] {
-                let table = HwpSynthetic.table(
-                    cellWidth: 10000, rowHeights: [9500],
-                    cellParagraphs: [[[tall(prefix: "첫\n", suffix: "\n끝")]]]
-                )
-                let pages = try await pages(table, leaving: room, paraShapes: [0: shape])
-                var fragments: [Int] = []
-                for block in pages.flatMap(\.blocks) {
-                    guard case let .table(drawn) = block.payload else { continue }
-                    for paragraph in drawn.rows.flatMap(\.cells).flatMap(\.paragraphs) {
-                        let lines = paragraph.frame.lines
-                        fragments.append(lines.count)
-                        let bottom = lines.map { $0.origin.y - lines[0].origin.y + $0.boxHeight }.max() ?? 0
-                        expect(block.frame.minY + paragraph.rect.minY + bottom)
-                            .to(beLessThanOrEqualTo(top + 100.01), description: "\(room)")
+            for (prefix, suffix) in [("첫\n", "\n끝"), ("", "첫\n둘\n끝")] {
+                for padding in [CoreHwp.HWPUNIT16(0), 400] {
+                    for room in stride(from: CoreHwp.HWPUNIT16(1500), through: 6000, by: 300) {
+                        var table = HwpSynthetic.table(
+                            cellWidth: 10000, rowHeights: [9500],
+                            cellParagraphs: [[[tall(prefix: prefix, suffix: suffix)]]]
+                        )
+                        table.cellArray[0].header.cellProperty?.marginArray = [0, 0, padding, 0]
+                        table.cellArray[0].header.cellPropertyInfo.appliesInnerMargin = true
+                        let pages = try await pages(table, leaving: room, paraShapes: [0: shape])
+                        let name = "\(prefix.isEmpty) \(padding) \(room)"
+                        var count = 0
+                        for block in pages.flatMap(\.blocks) {
+                            guard case let .table(drawn) = block.payload else { continue }
+                            for paragraph in drawn.rows.flatMap(\.cells).flatMap(\.paragraphs) {
+                                let lines = paragraph.frame.lines
+                                count += lines.count
+                                let bottom = lines.map { $0.origin.y - lines[0].origin.y + $0.boxHeight }
+                                    .max() ?? 0
+                                expect(block.frame.minY + paragraph.rect.minY + bottom)
+                                    .to(beLessThanOrEqualTo(top + 100.01), description: name)
+                            }
+                        }
+                        expect(count).to(equal(3), description: name)
                     }
                 }
-                expect(fragments).to(equal(isWhole ? [3] : [1, 2]), description: "\(room)")
             }
         }
 
