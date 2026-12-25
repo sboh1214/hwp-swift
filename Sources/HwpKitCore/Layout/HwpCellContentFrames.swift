@@ -128,7 +128,7 @@ public struct HwpCellImage: Sendable, Hashable {
     /// 와 같은 값) — `%hlk`가 개체를 감쌌을 때 그 링크가 **이 개체의 것**인지
     /// 판별하는 열쇠다 (R50). 링크는 개체가 아니라 부모 문단의 U+FFFC run에
     /// 붙으므로, 지점 포함만으로 구제하면 옆의 다른 링크 텍스트까지 살아난다.
-    public let controlIndex: Int
+    public internal(set) var controlIndex: Int
     /// 이 개체를 낸 문단의 `paraId` — `controlIndex` 는 문단마다 0부터 다시
     /// 시작하므로 (`ctrlHeaderArray.enumerated()`) 여러 문단을 가진 셀·글상자에서는
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
@@ -269,7 +269,7 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// 와 같은 값) — `%hlk`가 개체를 감쌌을 때 그 링크가 **이 개체의 것**인지
     /// 판별하는 열쇠다 (R50). 링크는 개체가 아니라 부모 문단의 U+FFFC run에
     /// 붙으므로, 지점 포함만으로 구제하면 옆의 다른 링크 텍스트까지 살아난다.
-    public let controlIndex: Int
+    public internal(set) var controlIndex: Int
     /// 이 개체를 낸 문단의 `paraId` — `controlIndex` 는 문단마다 0부터 다시
     /// 시작하므로 (`ctrlHeaderArray.enumerated()`) 여러 문단을 가진 셀·글상자에서는
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).

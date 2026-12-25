@@ -23,10 +23,17 @@ struct HwpTableCaptionFrame: Hashable {
     /// 문단마다 줄의 자리. 어느 줄까지 보이는지를 이것으로 정한다. 저장된 줄이 있으면 그것이다 —
     /// 대체 글꼴이 줄을 다르게 나눠도 한글이 보인 글이 보인다 (높이를 저장본에서 읽는 것과 같다).
     let lines: [[Line]]
-    /// 글자처럼 놓인 개체의 `sourceOrder` → 그 문단의 서수.
-    let inlineObjects: [Int: Int]
+    /// 글자처럼 놓인 개체의 `sourceOrder` → 그 개체를 놓은 글자.
+    let inlineObjects: [Int: InlineMarker]
     /// 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
     var hiddenControls: Set<Int> = []
+
+    struct InlineMarker: Hashable {
+        /// 문단의 서수.
+        let paragraph: Int
+        /// 그 문단의 컨트롤 서수.
+        let controlIndex: Int
+    }
 
     struct Line: Hashable {
         /// 줄 상자의 위와 아래 (캡션 좌표).
@@ -76,10 +83,10 @@ struct HwpTableCaptionFrame: Hashable {
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
         let visibleControls = visible.map { Self.controls(in: $0) } ?? []
-        func isVisible(_ rect: CGRect, sourceOrder: Int, controlIndex: Int) -> Bool {
-            guard let paragraph = inlineObjects[sourceOrder] else { return rect.minY < hiddenTop }
-            return paragraph == hidden.paragraph
-                ? visibleControls.contains(controlIndex) : paragraph < hidden.paragraph
+        func isVisible(_ rect: CGRect, sourceOrder: Int) -> Bool {
+            guard let marker = inlineObjects[sourceOrder] else { return rect.minY < hiddenTop }
+            return marker.paragraph == hidden.paragraph
+                ? visibleControls.contains(marker.controlIndex) : marker.paragraph < hidden.paragraph
         }
         var clipped = HwpTextboxFrame(
             outerFrame: CGRect(
@@ -90,12 +97,8 @@ struct HwpTableCaptionFrame: Hashable {
             borderColor: textbox.borderColor,
             borderWidth: textbox.borderWidth,
             fillColor: textbox.fillColor,
-            images: textbox.images.filter {
-                isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
-            },
-            shapes: textbox.shapes.filter {
-                isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
-            }
+            images: textbox.images.filter { isVisible($0.rect, sourceOrder: $0.sourceOrder) },
+            shapes: textbox.shapes.filter { isVisible($0.rect, sourceOrder: $0.sourceOrder) }
         )
         clipped.hasBackground = textbox.hasBackground
         // 이미 잘린 문단을 더 자르면 앞서 가려진 컨트롤도 함께 남긴다.
@@ -429,7 +432,10 @@ extension HwpTableLayout {
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
-    ) -> (HwpTextboxFrame, lines: [[HwpTableCaptionFrame.Line]], inlineObjects: [Int: Int]) {
+    ) -> (
+        HwpTextboxFrame, lines: [[HwpTableCaptionFrame.Line]],
+        inlineObjects: [Int: HwpTableCaptionFrame.InlineMarker]
+    ) {
         let resolver = sizeResolver?.withParagraphWidth(width)
         let measurer = HwpParagraphMeasurer(
             index: index, fontResolver: fontResolver, sizeResolver: resolver,
@@ -444,7 +450,7 @@ extension HwpTableLayout {
         var objects = HwpParagraphObjectCollector.Objects()
         var cursorY: CGFloat = 0
         var lines: [[HwpTableCaptionFrame.Line]] = []
-        var inlineObjects: [Int: Int] = [:]
+        var inlineObjects: [Int: HwpTableCaptionFrame.InlineMarker] = [:]
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
             let scope = numbering?.paragraph(childIndex: firstChildIndex + offset)
             // 셀 문단과 같은 방식으로 잰다 — 저장된 줄 높이가 있으면 그것을 따른다.
@@ -472,27 +478,20 @@ extension HwpTableLayout {
             paragraphs.append(laidOut)
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
-                firstSourceOrder: objects.count, numbering: scope
+                firstSourceOrder: objects.nextSourceOrder, numbering: scope
             )
-            // 개체를 감싼 링크는 문단에 있다 — 문단이 가려져도 남게 개체로 옮긴다. 문단 번호는 겹칠 수 있어
-            // 문단마다 찾는다.
-            let links = collected.images.isEmpty && collected.shapes.isEmpty
-                ? [:] : HwpDrawnTextLayout.wrapperHyperlinkIndex(in: [laidOut])
-            func link(_ controlIndex: Int) -> String? {
-                links[HwpWrapperLinkKey(
-                    paragraphId: laidOut.paragraphId, controlIndex: controlIndex
-                )]
-            }
-            objects.images += collected.images.map { $0.withWrapperURL(link($0.controlIndex)) }
-            objects.shapes += collected.shapes.map { $0.withWrapperURL(link($0.controlIndex)) }
+            objects.nextSourceOrder = collected.nextSourceOrder
             let inlineControls = Set(measured.frame.lines.flatMap(\.inlineAnchors)
                 .filter { $0.ascent > 0 }.map(\.controlIndex))
             for (order, controlIndex) in collected.images.map({ ($0.sourceOrder, $0.controlIndex) })
                 + collected.shapes.map({ ($0.sourceOrder, $0.controlIndex) })
                 where inlineControls.contains(controlIndex)
             {
-                inlineObjects[order] = offset
+                inlineObjects[order] = .init(paragraph: offset, controlIndex: controlIndex)
             }
+            let resolved = Self.resolvingWrapperURLs(of: collected, in: laidOut)
+            objects.images += resolved.images
+            objects.shapes += resolved.shapes
             cursorY += measured.frame.totalHeight
             let bottom = cursorY - measured.trailingGap
             lines.append(
@@ -513,5 +512,31 @@ extension HwpTableLayout {
         )
         textbox.hasBackground = false
         return (textbox, lines, inlineObjects)
+    }
+
+    /// 개체를 감싼 링크를 문단에서 개체로 옮긴다 — 문단이 가려져도 링크가 남는다. 저장된 문단 번호는 흔히
+    /// 겹치므로 문단마다 찾고, 링크가 없는 개체가 다른 문단의 링크를 열지 않게 찾는 열쇠도 지운다.
+    private static func resolvingWrapperURLs(
+        of collected: HwpParagraphObjectCollector.Objects, in paragraph: HwpLaidOutParagraph
+    ) -> (images: [HwpCellImage], shapes: [HwpCellShape]) {
+        guard !collected.images.isEmpty || !collected.shapes.isEmpty else { return ([], []) }
+        let links = HwpDrawnTextLayout.wrapperHyperlinkIndex(in: [paragraph])
+        func link(_ controlIndex: Int) -> String? {
+            links[HwpWrapperLinkKey(
+                paragraphId: paragraph.paragraphId, controlIndex: controlIndex
+            )]
+        }
+        return (
+            collected.images.map {
+                var image = $0.withWrapperURL(link($0.controlIndex))
+                image.controlIndex = -1
+                return image
+            },
+            collected.shapes.map {
+                var shape = $0.withWrapperURL(link($0.controlIndex))
+                shape.controlIndex = -1
+                return shape
+            }
+        )
     }
 }

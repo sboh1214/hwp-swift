@@ -201,11 +201,12 @@ extension HwpTableLayout {
                 let stacked = content.stackedTables
                 let flowing = overlaysFloat ? stacked.filter(\.growsCell) : stacked
                 let height = flowing.reduce(0) { $0 + $1.boxHeight }
-                // 캡션이 있는 표는 줄 간격을 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다.
-                let textBottom = cursorY - (overlaysFloat ? max(0, content.trailingGap) : 0)
+                // 캡션이 있는 표는 줄 간격을 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다. 줄
+                // 간격이 글자보다 좁으면 줄 상자가 문단 아래로 나가므로 그만큼 더 내린다.
+                let textBottom = cursorY - (overlaysFloat ? content.trailingGap : 0)
                 var tablesTop = flowing.contains(where: isCaptioned) ? textBottom : cursorY
                 if !flowing.isEmpty {
-                    cursorY += height
+                    cursorY = max(cursorY, tablesTop) + height
                     // 한글이 다음 문단을 내려 비워 둔 자리가 있으면 거기에 놓는다.
                     let earliest = content.isBlank ? paragraphTop : tablesTop
                     if flowing.contains(where: isCaptioned), contents.indices.contains(index + 1),
@@ -547,12 +548,13 @@ extension HwpTableLayout {
             ))
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame,
-                paragraphRect: rect, firstSourceOrder: objects.count,
+                paragraphRect: rect, firstSourceOrder: objects.nextSourceOrder,
                 numbering: content.numbering
             )
             objects.images.append(contentsOf: collected.images)
             objects.shapes.append(contentsOf: collected.shapes)
             objects.textboxes.append(contentsOf: collected.textboxes)
+            objects.nextSourceOrder = collected.nextSourceOrder
             paragraphContentBottom = entry.top + content.frame.totalHeight - content.trailingGap
             var tableTops = entry.tableTops[...]
             for nested in content.nestedTables {
@@ -567,7 +569,7 @@ extension HwpTableLayout {
                     // 자리를 쓰지 않는 표는 뒤 글과 겹친다. 쌓은 표는 겹치지 않아 종전대로 맨 나중에 그린다.
                     paintsBehindText: stack.overlaysFloat && nested.isBehindText,
                     zOrder: nested.zOrder,
-                    sourceOrder: objects.count,
+                    sourceOrder: collected.tableSourceOrders[nested.controlIndex] ?? 0,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
                 ))

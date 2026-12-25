@@ -244,6 +244,7 @@ public struct HwpTextboxLayout {
         )
         var contents = LaidOutTextboxContents()
         var contentY = insets.top
+        var nextSourceOrder = 0
         // 글상자 문단의 번호 경로 서수 — 리스트를 지나며 이어 센다 (#158).
         var childIndex = firstChildIndex
         for list in component.textBoxListArray {
@@ -272,11 +273,12 @@ public struct HwpTextboxLayout {
                 ))
                 let collected = collector.objects(
                     in: paragraph, frame: measured.frame, paragraphRect: rect,
-                    firstSourceOrder: contents.images.count + contents.shapes.count,
+                    firstSourceOrder: nextSourceOrder,
                     numbering: scope
                 )
                 contents.images.append(contentsOf: collected.images)
                 contents.shapes.append(contentsOf: collected.shapes)
+                nextSourceOrder = collected.nextSourceOrder
                 contentY += measured.frame.totalHeight
                 contents.paragraphContentBottom = contentY - measured.trailingGap
             }

@@ -242,6 +242,39 @@ import XCTest
             expect(Support.linkRects(on: page)).to(beEmpty())
         }
 
+        /// 보이는 문단끼리 문단 번호가 겹쳐도 링크가 없는 개체는 다른 문단의 링크를 열지 않는다.
+        func testObjectWithoutALinkDoesNotOpenAnotherParagraphsLink() async throws {
+            let shape = CoreHwp.HwpCtrlId.genShapeObject(
+                HwpSynthetic.floatingShapeObject(width: 800, height: 800, verticalOffset: 0)
+            )
+            let plain = try Support.bookmarked("없음", shape)
+            var linked = try Support.linked("있음", link: "")
+            linked.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 3)
+            linked.ctrlHeaderArray?.append(shape)
+            for paragraphs in [[plain, linked], [linked, plain]] {
+                let caption = Support.caption(.top, paragraphs: paragraphs)
+                let pages = try await Support.pages([Support.host(HwpSynthetic.placed(
+                    try Support.table(caption: caption), treatAsChar: false
+                ))])
+                let page = try XCTUnwrap(pages.first)
+                let box = try captionBox(on: page)
+                let origin = try XCTUnwrap(page.blocks.first { $0.kind == .textbox }).frame.origin
+                let rects = box.shapes.map { $0.rect.offsetBy(dx: origin.x, dy: origin.y) }
+                let isLinked = paragraphs.map { $0.paraText == linked.paraText }
+                expect(rects.count) == 2
+                expect(Support.linkRects(on: page).filter { rects.contains($0) })
+                    == zip(rects, isLinked).filter(\.1).map(\.0)
+                let opens = rects.map { rect in
+                    let hit = HwpHitTester().hit(
+                        page: page, point: CGPoint(x: rect.midX, y: rect.midY)
+                    )
+                    guard case .hyperlink = hit else { return false }
+                    return true
+                }
+                expect(opens) == isLinked
+            }
+        }
+
         /// 글자처럼 놓인 개체는 그 글자가 남을 때 남는다 — 우리 글꼴이 줄을 다르게 나눠도 그렇다.
         func testInlineObjectFollowsItsSavedLine() async throws {
             let digits = String(repeating: "0123456789", count: 3)
