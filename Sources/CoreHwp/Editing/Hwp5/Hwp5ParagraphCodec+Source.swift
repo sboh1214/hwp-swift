@@ -48,7 +48,7 @@ extension Hwp5ParagraphCodec {
         of content: HwpParagraphContent, body: Hwp5ParagraphBody
     ) throws -> Data {
         typealias Layout = Hwp5ParaHeaderLayout
-        guard content.header.count == Layout.size(for: version) else {
+        guard Layout.sizes.contains(content.header.count) else {
             throw HwpEditError.unsupportedContent("PARA_HEADER has \(content.header.count) bytes")
         }
         let lineCache = content.lineCache ?? Data()

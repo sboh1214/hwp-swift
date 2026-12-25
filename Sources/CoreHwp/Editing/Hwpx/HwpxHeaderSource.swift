@@ -36,6 +36,8 @@ struct HwpxHeaderSource: Sendable {
     let charShapes: Family
     let paraShapes: Family
     let hasTrackedChanges: Bool
+    /// 스타일과 문단 번호가 가리키는 모양
+    let referencedShapes: HwpxReferencedShapeIds
 
     init(_ data: Data) throws {
         bytes = [UInt8](data)
@@ -63,6 +65,18 @@ struct HwpxHeaderSource: Sendable {
             families.first { $0.isHead("paraProperties") }, of: "paraPr", in: markup
         )
         hasTrackedChanges = Self.containsTrackedChange(root)
+        var referenced = HwpxReferencedShapeIds()
+        try Self.collectReferences(root, in: markup, into: &referenced)
+        referencedShapes = referenced
+    }
+
+    private static func collectReferences(
+        _ node: HwpxMarkupNode, in markup: HwpxMarkup, into referenced: inout HwpxReferencedShapeIds
+    ) throws {
+        try referenced.collect { try markup.attribute($0, of: node) }
+        for child in node.children {
+            try collectReferences(child, in: markup, into: &referenced)
+        }
     }
 
     private static func declaredBindings(

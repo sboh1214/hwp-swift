@@ -126,10 +126,12 @@ struct Hwp5DocumentSource: HwpDocumentSource {
             lengths[index] = report.paragraphLengths
             plain[sectionPaths[index]] = content
         }
-        if !HwpDocumentIntegrity.caretViolations(
-            docInfo: info, paragraphLengths: lengths.flatMap { $0 }
-        ).isEmpty {
-            info = try Hwp5DocInfoEditor.resettingCaret(in: info)
+        // 처음부터 문서 밖을 가리키던 캐럿은 그대로 둔다. 그런 문서도 한글이 열고, 고치면 편집하지
+        // 않은 저장이 원본과 달라진다.
+        if caretIsInside(info, lengths: paragraphLengths), !caretIsInside(info, lengths: lengths) {
+            info = try Hwp5DocInfoEditor.resettingCaret(
+                in: info, firstParagraphLength: lengths.first?.first ?? 0
+            )
         }
         if info != docInfo.source {
             added += HwpDocumentIntegrity.added(
@@ -156,6 +158,12 @@ struct Hwp5DocumentSource: HwpDocumentSource {
         return HwpDocumentIntegrity.check(
             section: section, at: index, version: version, counts: counts
         )
+    }
+
+    private func caretIsInside(_ docInfo: Data, lengths: [[Int]]) -> Bool {
+        HwpDocumentIntegrity.caretViolations(
+            docInfo: docInfo, paragraphLengths: lengths.flatMap { $0 }
+        ).isEmpty
     }
 
     private func violations(inDocInfo data: Data) -> [HwpDocumentIntegrity.Violation] {

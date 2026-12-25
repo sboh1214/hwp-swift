@@ -466,7 +466,7 @@ extension HwpParagraph {
             case .text: units.append(character.value)
             case .lineBreak: units.append(0x0A)
             case .tab: units.append(0x09)
-            case .symbol: units.append(character.value == 24 ? 0x2D : 0x20)
+            case .symbol: units.append(character.value == 24 ? 0xAD : 0x20)
             case .object: units += objectText(at: character.control).utf16
             case .definition, .hidden: break
             }

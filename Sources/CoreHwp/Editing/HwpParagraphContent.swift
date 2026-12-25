@@ -22,6 +22,9 @@ struct HwpParagraphContent: Sendable {
         var openTag: Data?
         /// 원본에 있던 구간인가. 편집으로 생긴 구간만 이웃과 합친다.
         var isOriginal = true
+        /// 구간이 하나도 없는 HWPX 빈 문단에 읽기 경로가 가정하는 구간인가. 글자가 들어오거나 모양이
+        /// 바뀌기 전에는 쓰지 않는다.
+        var isImplied = false
     }
 
     /// 문단 텍스트의 최소 편집 단위. 쪼갤 수 없다.

@@ -210,6 +210,18 @@ final class HwpParagraphContentTests: XCTestCase {
         ]
     }
 
+    /// 구역 정의를 글자 뒤에 둔 저장본에서, 정의가 둘째 문단으로 밀리게 나눌 수는 없다.
+    func testSplitKeepsTheSectionDefinitionInTheFirstParagraph() throws {
+        var paragraph = content([(1, "가나")])
+        paragraph.atoms.insert(control(.sectionDefinition), at: 1)
+        for offset in 0 ... 1 {
+            expect { try paragraph.split(at: offset, tailHeader: Data()) }.to(throwError())
+        }
+        let parts = try paragraph.split(at: 9, tailHeader: Data())
+        expect(parts.head.atoms.map(\.kind)) == [.text, .sectionDefinition]
+        expect(self.text(parts.tail)) == "나"
+    }
+
     func testEnterAtTheEndContinuesTheSameShape() throws {
         let parts = try content([(1, "가"), (2, "나")], endShape: 5)
             .split(at: 2, tailHeader: Data())

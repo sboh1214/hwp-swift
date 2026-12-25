@@ -70,8 +70,7 @@ enum Hwp5ParaHeaderLayout {
     /// 목록의 마지막 문단 표시. 글자 수와 한 WORD를 나눠 쓴다.
     static let lastParagraphBit: UInt32 = 0x8000_0000
 
-    /// 5.0.3.2부터 변경 추적 병합 여부 2바이트가 뒤에 붙는다.
-    static func size(for version: HwpVersion) -> Int {
-        version >= HwpVersion(5, 0, 3, 2) ? 24 : 22
-    }
+    /// 되쓸 수 있는 길이. 뒤쪽 필드(변경 추적 병합 여부, 5.0.0.5의 뜻을 모르는 4바이트)는 버전과
+    /// 어긋나게 있거나 없는 저장본이 있다. 위 자리는 모두 앞 22바이트 안이라 뒤는 그대로 옮긴다.
+    static let sizes: Set<Int> = [22, 24, 26]
 }

@@ -87,9 +87,16 @@ final class HwpEditableDocumentRuleTests: XCTestCase {
         }
     }
 
-    /// 단 정의로 시작하는 문단을 앞과 합친 뒤에도 같은 자리에서 다시 나눌 수 있다.
+    /// 단 정의로 시작하는 문단을 앞과 합친 뒤에도 같은 자리에서 다시 나눌 수 있다. 합친 문단의 단
+    /// 정의는 언제나 하나다.
     func testParagraphsStartingWithAColumnDefinitionCanBeSplitAgain() throws {
+        func definitions(_ document: HwpEditableDocument, _ path: HwpEditPath) -> Int {
+            document.paragraph(at: path)?.ctrlHeaderArray?.filter { control in
+                if case .column = control { true } else { false }
+            }.count ?? 0
+        }
         var count = 0
+        var kept = 0
         for (name, original) in try documents("Column") + documents("dash-patterns") {
             for index in original.file.sectionArray[0].paragraph.indices.dropFirst() {
                 let start = at(index, 0)
@@ -102,10 +109,15 @@ final class HwpEditableDocumentRuleTests: XCTestCase {
                 var document = original
                 let joint = at(index - 1, document.length(of: at(index - 1, 0).path))
                 _ = try document.replace(HwpEditRange(start: joint, end: start), with: "")
+                // 앞 문단에 단 정의가 있으면 그것만 남는다. 둘이면 한글이 열지 못하는 일이 있다.
+                let keepsDefinition = definitions(original, joint.path) == 0
+                expect(definitions(document, joint.path)).to(equal(1), description: name)
+                try Support.checkSaved(document, name)
+                kept += keepsDefinition ? 1 : 0
                 let outcome = try document.replace(HwpEditRange(caret: joint), with: "\n")
                 expect(outcome?.selection.start.path).to(equal(start.path), description: name)
                 expect(document.paragraph(at: start.path)?.paraHeader.columnType)
-                    .to(equal(flag), description: name)
+                    .to(equal(keepsDefinition ? flag : 0), description: name)
                 for path in [joint.path, start.path] {
                     expect(document.paragraph(at: path)?.plainText(in: 0 ..< .max)).to(equal(
                         original.paragraph(at: path)?.plainText(in: 0 ..< .max)
@@ -115,6 +127,8 @@ final class HwpEditableDocumentRuleTests: XCTestCase {
             }
         }
         expect(count) >= 4
+        expect(kept) > 0
+        expect(kept) < count
     }
 
     /// 캐럿에 넣을 수 있는 글자가 하나도 없으면 편집이 아니다. 고른 글이 있으면 지운다.

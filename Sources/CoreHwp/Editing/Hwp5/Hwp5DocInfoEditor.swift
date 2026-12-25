@@ -126,7 +126,7 @@ struct Hwp5DocInfoEditor: Sendable {
     private static let alignmentMask: UInt32 = 0b111
 
     /// 저장한 파일을 앱이 여는 옵션(`.viewer`)과 같은 모델이 나오게 한다.
-    private static let modelOptions = HwpLoadOptions(preserveRawPayload: false)
+    private static let modelOptions = HwpLoadOptions.viewer
 
     private static func payload(
         _ id: Int, in originals: [Data], appended: [Data]
@@ -208,7 +208,10 @@ extension Hwp5DocInfoEditor {
     /// 캐럿은 전체 본문 문단 순번과 WCHAR 위치라 문단을 지우면 문서 밖을 가리킬 수 있다. 그런
     /// 값을 한글이 어떻게 다루는지 확인하지 못했으므로, 빈 문서가 쓰는 값 — 첫 문단의 구역·단
     /// 정의(16 WCHAR) 바로 뒤 — 으로 바꾼다.
-    static func resettingCaret(in docInfo: Data) throws -> Data {
+    ///
+    /// - Parameter firstParagraphLength: 문단 끝까지 센 첫 문단의 글자 수. 단 정의가 없는 문서는
+    ///   첫 문단이 그보다 짧을 수 있어, 그때는 문단 끝 바로 앞을 가리킨다.
+    static func resettingCaret(in docInfo: Data, firstParagraphLength: Int) throws -> Data {
         let frames = try HwpRecordScanner.scan(docInfo)
         guard let properties = frames.first(where: {
             $0.level == 0 && $0.tag == HwpDocInfoTag.documentProperties.rawValue
@@ -217,7 +220,8 @@ extension Hwp5DocInfoEditor {
         }
         var output = Data(docInfo)
         let caret = properties.payloadRange.lowerBound + 14
-        for (index, value) in [UInt32(0), 0, 16].enumerated() {
+        let character = UInt32(max(0, min(16, firstParagraphLength - 1)))
+        for (index, value) in [UInt32(0), 0, character].enumerated() {
             try Hwp5Bytes.patch(value, at: caret + index * 4, in: &output)
         }
         return output

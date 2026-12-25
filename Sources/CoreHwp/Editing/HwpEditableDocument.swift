@@ -27,6 +27,8 @@ package struct HwpEditableDocument: Sendable {
     /// 읽기 전용인 이유. 편집할 수 있으면 nil.
     package let readOnlyReason: HwpDocumentReadOnlyReason?
     package let format: HwpDocumentFormat
+    /// 부분 복구 없이도 열리는 문서인가. 저장한 결과도 그래야 한다.
+    let opensStrictly: Bool
     /// 지금 내용의 번호. 실행 취소로 같은 내용에 돌아오면 번호도 돌아온다.
     package internal(set) var state = 0
 
@@ -42,9 +44,10 @@ package struct HwpEditableDocument: Sendable {
 
     init(
         file: HwpFile, format: HwpDocumentFormat, source: (any HwpDocumentSource)?,
-        readOnlyReason: HwpDocumentReadOnlyReason?
+        readOnlyReason: HwpDocumentReadOnlyReason?, opensStrictly: Bool = true
     ) {
         self.file = file
+        self.opensStrictly = opensStrictly
         self.format = format
         self.source = source
         self.readOnlyReason = readOnlyReason

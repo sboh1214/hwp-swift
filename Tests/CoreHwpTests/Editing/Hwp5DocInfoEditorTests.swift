@@ -210,10 +210,15 @@ final class Hwp5DocInfoEditorTests: XCTestCase {
 
     func testResettingTheCaret() throws {
         let streams = try Hwp5FixtureStreams.load("noori")
-        let data = try Hwp5DocInfoEditor.resettingCaret(in: streams.docInfo)
-        let caret = try HwpDocInfo.load(data, streams.version).documentProperties.caratLocation
-        expect([caret.listId, caret.paragraphId, caret.charIndex]) == [0, 0, 16]
-        expect(data.count) == streams.docInfo.count
+        // 단 정의가 없는 문서는 첫 문단이 9글자(구역 정의 8 + 문단 끝)일 수 있다.
+        for (length, expected) in [(40, UInt32(16)), (17, 16), (9, 8), (1, 0), (0, 0)] {
+            let data = try Hwp5DocInfoEditor.resettingCaret(
+                in: streams.docInfo, firstParagraphLength: length
+            )
+            let caret = try HwpDocInfo.load(data, streams.version).documentProperties.caratLocation
+            expect([caret.listId, caret.paragraphId, caret.charIndex]) == [0, 0, expected]
+            expect(data.count) == streams.docInfo.count
+        }
     }
 
     // MARK: 밑줄·취소선

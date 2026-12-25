@@ -108,7 +108,7 @@ final class Hwp5RecordRefusalTests: XCTestCase {
             }
         }
         // 파생 값이 틀린 머리는 되쓴 결과가 원본과 달라 걸린다.
-        for offset in [0, 4, 12, 14, 16] {
+        for offset in [0, 12, 14, 16] {
             try refusal { $0[0].payload[offset] ^= 4 }
         }
         try refusal { $0[0].payload.append(0) }
@@ -133,6 +133,20 @@ final class Hwp5RecordRefusalTests: XCTestCase {
         try refusal { records in
             let control = try self.index(of: .ctrlHeader, in: records)
             records[control].payload[0] ^= 1
+        }
+    }
+
+    /// 글자와 맞지 않는 컨트롤 마스크는 거절하지 않고 바로잡는다. 다른 바이트는 그대로다.
+    func testWrongControlMaskIsRepaired() throws {
+        let streams = try Hwp5FixtureStreams.load("plain-text-minimal")
+        let codec = Hwp5ParagraphCodec(version: streams.version)
+        let source = try XCTUnwrap(
+            HwpRecordScanner.section(of: streams.sections[0]).paragraphs.first
+        )
+        for (offset, bit) in [(8, UInt8(4)), (9, 1), (10, 0x80), (11, 0xFF)] {
+            var damaged = source
+            damaged[damaged.startIndex + offset] ^= bit
+            expect(try codec.source(of: codec.content(of: damaged))) == source
         }
     }
 
@@ -311,6 +325,11 @@ final class Hwp5RecordRefusalTests: XCTestCase {
 
     // MARK: 임의 손상
 
+    /// 레코드 머리 4바이트와 글자 수 4바이트 뒤가 컨트롤 마스크다.
+    private static func withoutMask(_ paragraph: Data) -> Data {
+        paragraph.prefix(8) + paragraph.dropFirst(12)
+    }
+
     /// 바이트를 아무렇게나 바꿔도 죽지 않아야 한다. 코덱이 받아들인 문단은 되써도 같다.
     func testRandomDamageNeverTraps() throws {
         var generator = SplitMix(state: 5)
@@ -334,8 +353,15 @@ final class Hwp5RecordRefusalTests: XCTestCase {
                 for paragraph in source.paragraphs {
                     do {
                         let content = try codec.content(of: paragraph)
-                        let isSame = try codec.source(of: content) == paragraph
-                        expect(isSame).to(beTrue())
+                        // 컨트롤 마스크만은 글자에서 다시 센다. 검사기는 코덱과 따로 센다.
+                        let rewritten = try codec.source(of: content)
+                        expect(Self.withoutMask(rewritten) == Self.withoutMask(paragraph)).to(beTrue())
+                        let wrongMasks = HwpDocumentIntegrity.check(
+                            section: rewritten, at: 0, version: streams.version, counts: counts
+                        ).violations.filter {
+                            $0.rule == .controlMask && $0.location == "section 0 > paragraph 0"
+                        }
+                        expect(wrongMasks).to(beEmpty())
                     } catch {
                         expect(error).to(beAKindOf(HwpEditError.self))
                     }

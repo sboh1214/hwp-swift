@@ -15,10 +15,22 @@ extension Hwp5ParagraphCodec {
             throw HwpEditError.unsupportedContent(String(describing: error))
         }
         // 해석하며 놓친 것이 하나라도 있으면 여기서 걸린다. 손상된 채 저장하느니 편집을 막는다.
-        guard try self.source(of: content) == source else {
+        guard try Self.isSameSource(self.source(of: content), as: source) else {
             throw HwpEditError.unsupportedContent("paragraph records cannot be written back as is")
         }
         return content
+    }
+
+    /// 컨트롤 마스크 말고는 같은 바이트인가.
+    ///
+    /// 문단에 없는 컨트롤까지 마스크에 켜 둔 저장본이 있고, 한글은 연다. 마스크는 글자에서 다시
+    /// 세는 값이라 고친 문단에서는 바로잡힌다.
+    private static func isSameSource(_ rewritten: Data, as source: Data) -> Bool {
+        let mask = 4 + Hwp5ParaHeaderLayout.controlMask
+        let rest = mask + MemoryLayout<UInt32>.size
+        return rewritten.count == source.count
+            && rewritten.prefix(mask) == source.prefix(mask)
+            && rewritten.dropFirst(rest) == source.dropFirst(rest)
     }
 
     private func makeContent(
@@ -26,7 +38,7 @@ extension Hwp5ParagraphCodec {
     ) throws -> HwpParagraphContent {
         typealias Layout = Hwp5ParaHeaderLayout
         let header = records.payload(of: 0)
-        guard header.count == Layout.size(for: version) else {
+        guard Layout.sizes.contains(header.count) else {
             throw HwpEditError.unsupportedContent("PARA_HEADER has \(header.count) bytes")
         }
         let units = try children.text.map { child in

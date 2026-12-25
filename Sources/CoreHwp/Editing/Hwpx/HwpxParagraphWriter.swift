@@ -42,6 +42,9 @@ struct HwpxParagraphWriter {
             try writeRun(run, atoms: atoms[index ..< end])
             index = end
         }
+        guard !atoms.isEmpty || !content.runs[content.endRun].isImplied else {
+            return
+        }
         // 마지막 구간의 모양이 문단 끝 문자의 모양이다. 다르면 빈 구간으로 남긴다.
         if atoms.last?.run != content.endRun {
             try writeRun(content.endRun, atoms: [])
@@ -140,7 +143,8 @@ struct HwpxParagraphWriter {
         case (.lineBreak, _):
             element = "lineBreak"
         case (.symbol, 24):
-            element = "hyphen"
+            // 한글이 쓰고 읽는 철자다.
+            element = "hypen"
         case (.symbol, 30):
             element = "nbSpace"
         case (.symbol, 31):

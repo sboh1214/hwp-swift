@@ -7,6 +7,7 @@ struct HwpxSectionOutline {
     /// 루트가 연 접두사 선언
     private(set) var bindings: [String: String] = [:]
     private(set) var hasTrackedChanges = false
+    private(set) var referencedShapes = HwpxReferencedShapeIds()
 
     /// 훑지 못한 구역의 자리 채움.
     init() {}
@@ -36,6 +37,9 @@ struct HwpxSectionOutline {
                     paragraphStart = element.token.range.lowerBound
                 }
                 try checkTrackedChange(element, walker: walker)
+                if element.isParagraph("p") || element.isParagraph("run") {
+                    try referencedShapes.collect { try walker.attribute($0, of: element) }
+                }
             case let .end(range):
                 if walker.depth == 1, let start = paragraphStart {
                     paragraphs.append(start ..< range.upperBound)

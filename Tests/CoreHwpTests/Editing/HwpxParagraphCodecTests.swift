@@ -40,6 +40,18 @@ final class HwpxParagraphCodecTests: XCTestCase {
         expect(content.length) == 16
     }
 
+    /// 한글은 하이픈을 `hypen`으로 쓰고 그 철자만 읽는다. 바른 철자로 적힌 것은 원본대로 둔다.
+    func testHyphenKeepsItsSpelling() throws {
+        let source = Support.text("가<hp:hypen/>나<hp:hyphen/>다")
+        let content = try content(source)
+        expect(content.atoms.map(\.value)) == [0xAC00, 24, 0xB098, 24, 0xB2E4]
+        let edited = try edited(source) { content in
+            content.atoms[3].source = .none
+            try content.insert("라", at: 5)
+        }
+        expect(edited) == Support.text("가<hp:hypen/>나<hp:hypen/>다라")
+    }
+
     func testRawLineEndingsAndTabsAreSingleCharacters() throws {
         let content = try content(Support.text("a\r\nb\nc\rd\te&#10;f&#9;g"))
         expect(content.atoms.map(\.value)) == [
@@ -86,6 +98,7 @@ final class HwpxParagraphCodecTests: XCTestCase {
     /// 되쓴 바이트가 원본과 같은지는 `content(of:)`가 스스로 확인한다.
     func testUnusualSpellingsSurvive() {
         let paragraphs = [
+            Support.paragraph(""), Support.paragraph("<hp:linesegarray/>"),
             Support.paragraph("<hp:run charPrIDRef=\"0\"></hp:run>"),
             Support.paragraph("<hp:run charPrIDRef=\"0\"><hp:t></hp:t></hp:run>"),
             Support.paragraph("<hp:run  charPrIDRef = '0' ><hp:t >x</hp:t></hp:run>"),
@@ -105,7 +118,7 @@ final class HwpxParagraphCodecTests: XCTestCase {
         let object = "<hp:pic id=\"1\"/>"
         let run = { (inner: String) in Support.paragraph("<hp:run charPrIDRef=\"0\">\(inner)</hp:run>") }
         let paragraphs = [
-            "", "<hp:p/>", Support.paragraph(""), run("글"), run("<hp:unknown/>"),
+            "", "<hp:p/>", run("글"), run("<hp:unknown/>"),
             Support.text("a") + Support.text("b"),
             Support.text("a<!-- c -->b"), Support.text("<![CDATA[x]]>"), Support.text("&#13;"),
             Support.text("가\u{FEFF}나"), Support.text("a&#xFEFF;b"),

@@ -47,8 +47,9 @@ struct HwpxParagraphReader {
                 throw Self.unsupported(node, in: "hp:p")
             }
         }
-        guard !runs.isEmpty else {
-            throw HwpEditError.unsupportedContent("paragraph without hp:run")
+        // 빈 표 칸을 구간 없이 저장하는 문서가 많다. 읽기 경로는 그런 문단을 0번 모양으로 읽는다.
+        if runs.isEmpty {
+            runs.append(HwpParagraphContent.Run(charShapeId: 0, openTag: nil, isImplied: true))
         }
         return try HwpParagraphContent(
             header: markup.data(paragraph.openTag),
@@ -218,7 +219,7 @@ private extension HwpxParagraphReader {
             (kind, value, width) = (.tab, 9, 8)
         case "lineBreak":
             (kind, value) = (.lineBreak, 10)
-        case "hyphen":
+        case "hypen", "hyphen":
             (kind, value) = (.symbol, 24)
         case "nbSpace":
             (kind, value) = (.symbol, 30)

@@ -309,8 +309,13 @@ extension HwpEditableDocument {
             }
         }
         var tail = try codec.content(of: paragraphSource(at: range.end.path, codec: codec))
-        let rest = tail.length - range.end.offset
+        var rest = tail.length - range.end.offset
         try tail.remove(0 ..< range.end.offset, protection: .none)
+        // 단 정의가 둘 든 문단이 있으면 한글이 `.hwpx`를 열지 못하는 일이 있다. 합친 문단은 앞
+        // 문단의 단을 따르므로 앞의 것만 남긴다.
+        if content.atoms.contains(where: { $0.kind == .columnDefinition }) {
+            rest -= try tail.removeColumnDefinitions()
+        }
         // 앞이 빈 문단이면 뒤 문단의 모양을 따른다 — 빈 줄을 지웠다고 다음 문단의 정렬이
         // 바뀌면 안 된다.
         if isEmptyHead, !keepsStyle, rest > 0 {

@@ -184,6 +184,16 @@ extension HwpParagraphContent {
         mergeEditedRuns()
     }
 
+    /// 단 정의를 모두 지우고 지운 폭을 돌려준다.
+    mutating func removeColumnDefinitions() throws -> Int {
+        let length = length
+        while let index = atoms.firstIndex(where: { $0.kind == .columnDefinition }) {
+            let start = atoms[..<index].reduce(0) { $0 + $1.width }
+            try remove(start ..< start + atoms[index].width, protection: .none)
+        }
+        return length - self.length
+    }
+
     /// 짝이 확실하지 않은 묶음은 모두 남기거나 모두 버리는 편집만 받는다.
     private func requireWholeGroups(kept count: Int) throws {
         guard hasReliableGroupOrder || count == 0 || count == trailingGroups.count else {
@@ -236,6 +246,11 @@ extension HwpParagraphContent {
 
         head.atoms = Array(atoms[..<index])
         tail.atoms = Array(atoms[index...])
+        // 한글은 구역 정의를 맨 앞에 두지만 글자 뒤에 둔 저장본도 있다. 그 앞에서 나누면 정의가
+        // 둘째 문단으로 밀려 구역의 첫 문단이 정의를 잃는다.
+        guard !tail.atoms.contains(where: { $0.kind == .sectionDefinition }) else {
+            throw HwpEditError.invalidPosition("offset \(offset) is before the section definition")
+        }
         guard !Self.isInsideField(head: head.atoms, tail: tail.atoms) else {
             throw HwpEditError.unsupportedContent("필드 안에서는 문단을 나눌 수 없습니다")
         }

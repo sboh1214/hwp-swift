@@ -20,6 +20,8 @@ struct HwpxDocumentSource: HwpDocumentSource {
     private let issue: HwpDocumentReadOnlyReason?
     private let envelope: HwpxFragmentEnvelope
     private let context: HwpxMappingContext
+    /// 새 모양에 붙이면 안 되는 번호
+    private let referencedShapes: HwpxReferencedShapeIds
 
     var sectionCount: Int {
         sectionNames.count
@@ -68,10 +70,18 @@ struct HwpxDocumentSource: HwpDocumentSource {
         outlines = parts.outlines(from: &container)
         envelope = try parts.envelope(for: outlines)
         issue = parts.issue
+        var referenced = header?.referencedShapes ?? HwpxReferencedShapeIds()
+        for outline in outlines {
+            referenced.formUnion(outline.referencedShapes)
+        }
+        referencedShapes = referenced
+        // 문서를 부분 복구로 열었어도 편집한 문단은 온전히 읽혀야 한다.
+        var bodyOptions = options
+        bodyOptions.recoverPartialContent = false
         context = HwpxMappingContext(
             idTables: idTables,
             binItemIdByManifestId: catalog.binItemIdByManifestId,
-            options: options,
+            options: bodyOptions,
             entry: names[0]
         )
     }
@@ -206,7 +216,8 @@ extension HwpxDocumentSource {
             return (id, model)
         }
         return try Self.register(
-            edited, among: definitions, in: header, appended: &shapes.charShapes
+            edited, among: definitions, avoiding: referencedShapes.charShapes, in: header,
+            appended: &shapes.charShapes
         ) { definition in
             let nodes = try header.envelope.parse(Data(definition), entry: headerName)
             guard let node = nodes.first(where: { $0.isNamed("charPr", in: HwpxNamespace.head) })
@@ -243,7 +254,8 @@ extension HwpxDocumentSource {
             return (id, model)
         }
         return try Self.register(
-            edited, among: definitions, in: header, appended: &shapes.paraShapes
+            edited, among: definitions, avoiding: referencedShapes.paraShapes, in: header,
+            appended: &shapes.paraShapes
         ) { definition in
             let nodes = try header.envelope.parse(Data(definition), entry: headerName)
             guard let node = nodes.first(where: { $0.isNamed("paraPr", in: HwpxNamespace.head) })
@@ -273,7 +285,7 @@ extension HwpxDocumentSource {
     /// 같은 정의가 있으면 그 번호를, 없으면 새 id를 붙여 `appended`에 더한 번호를 준다.
     private static func register<Model>(
         _ edited: [UInt8], among definitions: [HwpxHeaderSource.Definition],
-        in header: HwpxHeaderSource, appended: inout [Data],
+        avoiding referenced: Set<UInt32>, in header: HwpxHeaderSource, appended: inout [Data],
         model: (ArraySlice<UInt8>) throws -> Model
     ) throws -> (id: Int, model: Model) {
         var candidate = try HwpxHeaderSource.Definition(
@@ -289,7 +301,9 @@ extension HwpxDocumentSource {
         guard definitions.count < maximumShapeCount else {
             throw HwpEditError.outputLimitExceeded("\(definitions.count) shape definitions")
         }
-        let identifier = try unusedIdentifier(among: definitions)
+        let identifier = try unusedIdentifier(
+            among: definitions, avoiding: referenced
+        )
         guard let range = candidate.idRange else {
             throw HwpEditError.unsupportedContent("shape definition without id")
         }
@@ -301,16 +315,20 @@ extension HwpxDocumentSource {
         return (definitions.count, result)
     }
 
-    /// 가장 큰 숫자 id의 다음 수. `0xFFFFFFFF`는 "참조 없음"으로 쓰이므로 닿기 전에 멈춘다.
+    /// 가장 큰 숫자 id 다음의, 아무도 가리키지 않는 수. `0xFFFFFFFF`는 "참조 없음"으로
+    /// 쓰이므로 닿기 전에 멈춘다.
     private static func unusedIdentifier(
-        among definitions: [HwpxHeaderSource.Definition]
+        among definitions: [HwpxHeaderSource.Definition], avoiding referenced: Set<UInt32>
     ) throws -> String {
-        let used = definitions.compactMap { UInt32($0.id) }
-        let maximum = used.max() ?? 0
-        guard maximum >= UInt32.max - 1 else {
-            return String(maximum + 1)
+        let defined = definitions.compactMap { UInt32($0.id) }
+        var next = defined.max().map { $0 == .max ? $0 : $0 + 1 } ?? 1
+        while next < UInt32.max, referenced.contains(next) {
+            next += 1
         }
-        let taken = Set(used)
+        guard next == UInt32.max else {
+            return String(next)
+        }
+        let taken = referenced.union(defined)
         guard let free = (0 ... UInt32(maximumShapeCount)).first(where: { !taken.contains($0) })
         else {
             throw HwpEditError.outputLimitExceeded("no free shape id")

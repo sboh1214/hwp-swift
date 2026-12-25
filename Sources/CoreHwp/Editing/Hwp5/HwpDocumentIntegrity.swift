@@ -125,21 +125,21 @@ enum HwpDocumentIntegrity {
     /// 편집하면 문단 번호가 밀려 위치로는 짝을 찾을 수 없으므로 규칙마다 개수로 뺀다 — 편집이
     /// 같은 규칙을 새로 어겼다면 개수가 늘어 남는다. 남는 것은 뒤쪽 항목이라 위치는 어림이다.
     ///
-    /// 없는 모양을 가리키는 참조만은 개수가 아니라 번호로 뺀다. 그런 문단을 나누면 같은 참조가
-    /// 둘이 될 뿐인데 개수로 세면 저장이 막힌다.
+    /// 없는 모양을 가리키는 참조와 레코드 길이는 개수가 아니라 내용으로 뺀다. 그런 문단을 나누거나
+    /// 그런 모양을 고치면 같은 것이 둘이 될 뿐인데 개수로 세면 저장이 막힌다.
     static func added(in current: [Violation], since baseline: [Violation]) -> [Violation] {
         var allowance: [Rule: Int] = [:]
-        var danglingReferences: Set<String> = []
+        var inherited: Set<Inherited> = []
         for violation in baseline {
-            if violation.rule == .shapeReference {
-                danglingReferences.insert(violation.detail)
+            if violation.isInheritedByCopies {
+                inherited.insert(Inherited(violation))
             } else {
                 allowance[violation.rule, default: 0] += 1
             }
         }
         return current.filter { violation in
-            if violation.rule == .shapeReference {
-                return !danglingReferences.contains(violation.detail)
+            if violation.isInheritedByCopies {
+                return !inherited.contains(Inherited(violation))
             }
             guard let remaining = allowance[violation.rule], remaining > 0 else {
                 return true
@@ -147,6 +147,24 @@ enum HwpDocumentIntegrity {
             allowance[violation.rule] = remaining - 1
             return false
         }
+    }
+}
+
+/// 자리와 상관없이 같은 위반인지 가리는 열쇠
+private struct Inherited: Hashable {
+    var rule: HwpDocumentIntegrity.Rule
+    var detail: String
+
+    init(_ violation: HwpDocumentIntegrity.Violation) {
+        rule = violation.rule
+        detail = violation.detail
+    }
+}
+
+private extension HwpDocumentIntegrity.Violation {
+    /// 원본을 베껴 만든 문단과 모양이 물려받는 위반인가.
+    var isInheritedByCopies: Bool {
+        rule == .shapeReference || rule == .headerLength || rule == .docInfoLength
     }
 }
 
