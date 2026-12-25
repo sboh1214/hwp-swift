@@ -23,6 +23,15 @@ struct DataReader {
         offset
     }
 
+    /// 이름과 미리보기처럼 보여 주기만 하는 글자를 푼다.
+    ///
+    /// 실제 저장본에는 이런 글자가 짝 잃은 대리 코드에서 잘려 있기도 하고, 한글은 연다. 부분 복구
+    /// 모드에서는 그 자리만 U+FFFD로 바꾸고, 기본 모드에서는 오류를 던진다.
+    func displayText(_ characters: [WCHAR]) throws -> String {
+        options.recoverPartialContent
+            ? String(decoding: characters, as: UTF16.self) : try characters.string
+    }
+
     /// 보존용 원본 슬라이스. `preserveRawPayload == false`면 경계 검증만 하고
     /// 빈 Data를 반환해 스트림 버퍼 참조가 남지 않게 한다.
     func consumedData(from startOffset: Int) throws -> Data {
@@ -103,11 +112,11 @@ struct DataReader {
     private func byteLength(for type: Any.Type) throws -> Int {
         switch type {
         case is UInt8.Type, is Int8.Type:
-            return 1
+            1
         case is UInt16.Type, is Int16.Type:
-            return 2
+            2
         case is UInt32.Type, is Int32.Type:
-            return 4
+            4
         default:
             throw HwpError.unsupportedDataReadType(type: String(describing: type))
         }

@@ -58,12 +58,12 @@ extension HwpStyle: HwpFromData {
         let localNameStartOffset = reader.byteOffset
         let localNameCharacters = try reader.read(WCHAR.self, Int(length1))
         styleLocalNameRawPayload = try reader.consumedData(from: localNameStartOffset)
-        styleLocalName = try localNameCharacters.string
+        styleLocalName = try reader.displayText(localNameCharacters)
         length2 = try reader.read(WORD.self)
         let englishNameStartOffset = reader.byteOffset
         let englishNameCharacters = try reader.read(WCHAR.self, Int(length2))
         styleEnglishNameRawPayload = try reader.consumedData(from: englishNameStartOffset)
-        styelEnglishName = try englishNameCharacters.string
+        styelEnglishName = try reader.displayText(englishNameCharacters)
         property = try reader.read(BYTE.self)
         nextId = try reader.read(BYTE.self)
         languageId = try reader.read(Int16.self)

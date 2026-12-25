@@ -191,7 +191,8 @@ enum HwpTableSplitter {
             rect: paragraph.rect,
             paragraphId: paragraph.paragraphId,
             hyperlinkURL: paragraph.hyperlinkURL,
-            heightIsMeasured: paragraph.heightIsMeasured
+            heightIsMeasured: paragraph.heightIsMeasured,
+            path: paragraph.path
         )
     }
 
@@ -522,7 +523,8 @@ enum HwpTableSplitter {
             rect: rect,
             paragraphId: paragraph.paragraphId,
             hyperlinkURL: paragraph.hyperlinkURL,
-            heightIsMeasured: heightIsMeasured
+            heightIsMeasured: heightIsMeasured,
+            path: paragraph.path
         )
     }
 }

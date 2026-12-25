@@ -31,7 +31,10 @@ extension HwpParagraphLayout {
     static func continuationFragment(
         of attributedString: NSAttributedString, range: NSRange
     ) -> NSAttributedString {
-        let fragment = attributedString.attributedSubstring(from: range)
+        let fragment = markingSourceStart(
+            attributedString.attributedSubstring(from: range),
+            start: sourceFragmentStart(of: attributedString) + range.location
+        )
         let string = attributedString.string as NSString
         guard range.location > 0, fragment.length > 0,
               !isParagraphSeparator(string.character(at: range.location - 1)),
@@ -55,6 +58,28 @@ extension HwpParagraphLayout {
             range: NSRange(location: 0, length: firstParagraphLength)
         )
         return mutable
+    }
+
+    /// 문단 조판 문자열에서 조각이 시작하는 자리 (`HwpAttributedStringKey.sourceFragmentStart`).
+    /// 표식은 조각 전체에 같은 값이라 첫 글자만 본다.
+    static func sourceFragmentStart(of fragment: NSAttributedString) -> Int {
+        guard fragment.length > 0 else { return 0 }
+        let value = fragment.attribute(
+            HwpAttributedStringKey.sourceFragmentStart, at: 0, effectiveRange: nil
+        )
+        return (value as? NSNumber)?.intValue ?? 0
+    }
+
+    private static func markingSourceStart(
+        _ fragment: NSAttributedString, start: Int
+    ) -> NSAttributedString {
+        guard start > 0, fragment.length > 0 else { return fragment }
+        let marked = NSMutableAttributedString(attributedString: fragment)
+        marked.addAttribute(
+            HwpAttributedStringKey.sourceFragmentStart, value: NSNumber(value: start),
+            range: NSRange(location: 0, length: marked.length)
+        )
+        return marked
     }
 
     /// `ctParagraphStyle(from:property:)`가 싣는 설정을 그대로 옮기되 첫 줄

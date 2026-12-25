@@ -11,6 +11,9 @@ HwpKitCore는 CoreHwp가 파싱한 `HwpFile`을 CoreText·CoreGraphics 기반으
 AppKit·UIKit·SwiftUI에 의존하지 않아 화면·PDF·비트맵 렌더러가 같은
 조판 결과를 공유하며, 검색·선택도 같은 페이지 모델을 사용합니다.
 
+``HwpDocumentEditor``는 문서를 고쳐 같은 포맷으로 저장하는 편집기입니다. 화면 없이도 쓸
+수 있고, 화면은 HwpKit의 `HwpDocumentEditorView`가 맡습니다.
+
 SwiftUI 앱에서는 보통 HwpKit의 `HwpDocumentLoader`가 이 모듈의
 ``HwpDocument``를 생성합니다. 검색 세션(``HwpSearchController``)·선택
 (``HwpSelectionController``)·폰트 해석(``HwpFontResolver``)을 직접
@@ -31,6 +34,20 @@ SwiftUI 앱에서는 보통 HwpKit의 `HwpDocumentLoader`가 이 모듈의
 - ``HwpImageStore``
 - ``HwpZoomFit``
 - ``HwpPDFExportProgress``
+
+### 문서 편집
+
+- ``HwpDocumentEditor``
+- ``HwpEditorSelection``
+- ``HwpEditorPosition``
+- ``HwpEditorMovement``
+- ``HwpEditorCharacterFormat``
+- ``HwpEditorColor``
+- ``HwpEditorAlignment``
+- ``HwpEditorFile``
+- ``HwpEditorFileFormat``
+- ``HwpEditorReadOnlyReason``
+- ``HwpEditorError``
 
 ### 문서 내 검색
 

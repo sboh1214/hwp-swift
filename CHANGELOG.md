@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Added
+
+- **`.hwp`와 `.hwpx` 문서를 편집하고 같은 포맷으로 저장합니다** (#278). 호스트가 소유하는
+  `HwpDocumentEditor`(HwpKitCore)와 화면 `HwpDocumentEditorView`, 서식 막대 `HwpEditorToolbar`(HwpKit)를
+  더했습니다. 본문과 표 셀의 글자 입력·삭제, 문단 나누기·합치기, 여러 문단 선택 삭제·교체, 한글 조합
+  입력, 복사·잘라내기·평문 붙여넣기, 굵게·기울임·밑줄·취소선·글자 크기·글자 색, 문단 정렬, 실행
+  취소·다시 실행, 새 빈 문서를 지원합니다. `HwpDocumentLoader.loadEditor(from:)`로 열고
+  `HwpDocumentEditor.save(to:)`로 저장하며, 저장 패널로 고른 자리에 앱이 직접 쓸 때는
+  `fileForSaving()`과 `markSaved(_:)`를 씁니다. 저장은 원본 파일에서 고친 문단만 바꿔 쓰므로
+  라이브러리가 해석하지 못하는 내용도 남고, 표시용 본문(ViewText)이 있거나 일부가 손상된 문서는 이유
+  (`readOnlyReason`)를 알리고 읽기 전용으로 엽니다. 표 구조 변경, 그림 삽입, 글상자·각주·머리말
+  편집, 변경 추적, 포맷 변환 저장은 지원하지 않습니다.
+
+### Changed
+
+- `HwpDocumentNSView`와 `HwpDocumentUIView`가 `final`이 아닙니다. 편집 화면이 이 뷰들을 물려받기
+  위한 것이며, 모듈 밖에서 상속할 수 없는 것은 그대로입니다.
+- 화면의 글자에서 원본 문단을 찾을 수 있도록 `HwpLaidOutParagraph.path`와 `HwpTextUnit.paragraphPath`
+  (`HwpParagraphPath?`), 문단 조각이 문단 안 어디서 시작하는지 알리는
+  `HwpAttributedStringKey.sourceFragmentStart`가 추가됐습니다. 두 타입의 `init`에는 기본값이 있는
+  인자가 하나씩 늘었고, `HwpLaidOutParagraph`의 `==`와 해시는 `path`도 봅니다 — 내용이 같아도 다른
+  문단에서 왔으면 다른 값입니다.
+
+### Fixed
+
+- **한글은 여는데 열지 못하던 문서를 엽니다** (#278). 공개된 예시 문서 5,665개를 한글 엔진과 견주어
+  찾은 것들입니다.
+  - `.hwp`: 적힌 버전과 레코드 길이가 어긋난 문서(글자·문단 모양, 문단 번호, 글머리표, 문단 머리, 개수
+    표), 0바이트 미리 보기 스트림, 압축했다고 적고 그대로 넣은 PNG·JPEG·GIF 그림. 개체 머리의 쪽 나눔
+    방지 값이나 표의 영역 정보를 빼고 저장한 표는 미지원 자리 표시 대신 표로 그립니다.
+  - `.hwpx`: spine에 스크립트나 참고 문헌이 적힌 문서를 손상된 문서로 보던 문제. 한글이 쓰는 하이픈
+    `hp:hypen`을 읽지 못해 하이픈과 줄 위치를 함께 잃던 문제도 고쳤습니다.
+  - 암호를 걸거나 배포용으로 저장한 `.hwpx`는 인코딩 오류가 아니라 암호 문서
+    (`HwpUnsupportedFeature.encryptedDocument`)로 보고합니다.
+- `HwpLoadOptions.recoverPartialContent`(`.viewer` 포함)가 본문을 잃지 않는 손상도 받아들입니다. 미리
+  보기와 글꼴·스타일 이름의 깨진 글자는 U+FFFD로 읽고, 모르는 강조점 번호, 경로가 없는 연결 그림,
+  256개를 넘는 HWPX 스타일은 그 항목만 비웁니다. 문서 정보 스트림 끝에 남은 옛 데이터 조각은
+  건너뜁니다. 기본 옵션은 종전대로 오류를 던집니다.
+
 ## 0.19.0 (2026-10-12)
 
 ### Breaking Changes

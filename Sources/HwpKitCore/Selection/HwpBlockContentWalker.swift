@@ -12,8 +12,8 @@ public enum HwpBlockContentWalker {
         block: AnyHwpBlock,
         visit: (NSAttributedString, CGRect, UInt32?) -> Void
     ) {
-        walkListedText(block: block) { attributed, rect, paragraphId, _ in
-            visit(attributed, rect, paragraphId)
+        walkListedText(block: block) { attributed, rect, origin, _ in
+            visit(attributed, rect, origin.paragraphId)
         }
     }
 
@@ -24,8 +24,8 @@ public enum HwpBlockContentWalker {
         offset: CGPoint,
         visit: (NSAttributedString, CGRect, UInt32?) -> Void
     ) {
-        walkListedParagraphs(paragraphs, offset: offset) { attributed, rect, paragraphId, _ in
-            visit(attributed, rect, paragraphId)
+        walkListedParagraphs(paragraphs, offset: offset) { attributed, rect, origin, _ in
+            visit(attributed, rect, origin.paragraphId)
         }
     }
 
@@ -51,8 +51,8 @@ public enum HwpBlockContentWalker {
             table,
             origin: origin,
             onCellStart: onCellStart,
-            onParagraphText: { attributed, rect, paragraphId, _ in
-                onParagraphText(attributed, rect, paragraphId)
+            onParagraphText: { attributed, rect, origin, _ in
+                onParagraphText(attributed, rect, origin.paragraphId)
             },
             onCellImage: onCellImage,
             onCellShape: onCellShape,
@@ -81,8 +81,8 @@ public enum HwpBlockContentWalker {
         walkListedFootnote(
             footnote,
             origin: origin,
-            onParagraphText: { attributed, rect, paragraphId, _ in
-                onParagraphText(attributed, rect, paragraphId)
+            onParagraphText: { attributed, rect, origin, _ in
+                onParagraphText(attributed, rect, origin.paragraphId)
             },
             onCellStart: onCellStart,
             onCellImage: onCellImage,

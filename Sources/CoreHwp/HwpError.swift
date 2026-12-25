@@ -1,6 +1,6 @@
 import Foundation
 
-/// 읽기 전용 reader가 지원하지 않는 HWP 보안/배포 기능입니다.
+/// 파서가 지원하지 않는 HWP 보안/배포 기능입니다.
 public enum HwpUnsupportedFeature: String, HwpPrimitive {
     /// 암호로 보호된 문서입니다.
     case encryptedDocument

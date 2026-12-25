@@ -63,11 +63,46 @@ final class HwpAccessibilityLabelTests: XCTestCase {
         expect(bar.dismissAccessibilityLabel) == "검색 닫기"
     }
 
-    /// 12개 컨트롤 라벨(버튼 11 + 쪽 번호 입력 필드)은 상호 구별되어야 한다 —
+    @MainActor
+    func testEditorToolbarExposesAccessibilityLabels() throws {
+        let editor = try HwpDocumentEditor(newDocument: .hwp)
+        let toolbar = HwpEditorToolbar(editor: editor)
+
+        expect(String(describing: toolbar.body)).toNot(beEmpty())
+        expect(toolbar.undoAccessibilityLabel) == "실행 취소"
+        expect(toolbar.redoAccessibilityLabel) == "다시 실행"
+        expect(toolbar.boldAccessibilityLabel) == "굵게"
+        expect(toolbar.italicAccessibilityLabel) == "기울임"
+        expect(toolbar.underlineAccessibilityLabel) == "밑줄"
+        expect(toolbar.strikethroughAccessibilityLabel) == "취소선"
+        expect(toolbar.sizeAccessibilityLabel) == "글자 크기 10pt"
+        expect(toolbar.colorAccessibilityLabel) == "글자 색"
+        expect(toolbar.alignmentAccessibilityLabel) == "문단 정렬 양쪽 정렬"
+        expect(HwpEditorNotice(systemImage: "lock", text: "").closeAccessibilityLabel) == "알림 닫기"
+    }
+
+    /// 크기와 정렬은 지금 값까지 읽는다. 섞여 있으면 섞였다고 읽는다.
+    @MainActor
+    func testEditorToolbarReadsMixedValues() throws {
+        let editor = try HwpDocumentEditor(newDocument: .hwpx)
+        let toolbar = HwpEditorToolbar(editor: editor)
+        editor.insertText("가\n나")
+        editor.setAlignment(.center)
+        editor.applyCharacterFormat(HwpEditorCharacterFormat(fontSize: 10.5))
+        editor.insertText("다")
+        expect(toolbar.sizeAccessibilityLabel) == "글자 크기 10.5pt"
+        expect(toolbar.alignmentAccessibilityLabel) == "문단 정렬 가운데 정렬"
+        editor.selectAll()
+        expect(toolbar.sizeAccessibilityLabel) == "글자 크기 여러 가지"
+        expect(toolbar.sizeText) == "—"
+        expect(toolbar.alignmentAccessibilityLabel) == "문단 정렬 여러 가지"
+    }
+
+    /// 22개 컨트롤 라벨(버튼·메뉴 21 + 쪽 번호 입력 필드)은 상호 구별되어야 한다 —
     /// 두 컴포넌트의 `-`/`+` 처럼 같은 표시 문구가 다른 뜻으로 쓰이는 자리가
     /// 라벨에서 겹치면 VoiceOver 사용자는 어느 컨트롤인지 구분할 수 없다.
     @MainActor
-    func testAccessibilityLabelsAreMutuallyDistinct() {
+    func testAccessibilityLabelsAreMutuallyDistinct() throws {
         var zoomScale = CGFloat(1.0)
         var fitZoom: HwpZoomFit?
         var page = 1
@@ -82,6 +117,7 @@ final class HwpAccessibilityLabelTests: XCTestCase {
         let controller = HwpSearchController()
         let searchNavigator = HwpSearchNavigator(controller: controller)
         let searchBar = HwpSearchBar(controller: controller, onDismiss: {})
+        let toolbar = try HwpEditorToolbar(editor: HwpDocumentEditor(newDocument: .hwp))
 
         let labels = [
             zoom.zoomOutAccessibilityLabel,
@@ -96,6 +132,16 @@ final class HwpAccessibilityLabelTests: XCTestCase {
             searchNavigator.nextMatchAccessibilityLabel,
             searchBar.clearAccessibilityLabel,
             searchBar.dismissAccessibilityLabel,
+            toolbar.undoAccessibilityLabel,
+            toolbar.redoAccessibilityLabel,
+            toolbar.boldAccessibilityLabel,
+            toolbar.italicAccessibilityLabel,
+            toolbar.underlineAccessibilityLabel,
+            toolbar.strikethroughAccessibilityLabel,
+            toolbar.sizeAccessibilityLabel,
+            toolbar.colorAccessibilityLabel,
+            toolbar.alignmentAccessibilityLabel,
+            HwpEditorNotice(systemImage: "lock", text: "").closeAccessibilityLabel,
         ]
 
         expect(labels.allSatisfy { !$0.isEmpty }) == true

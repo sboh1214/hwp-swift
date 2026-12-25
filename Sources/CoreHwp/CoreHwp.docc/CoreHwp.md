@@ -6,11 +6,14 @@ HWP 5.0 바이너리 문서(.hwp)와 HWPX 문서(.hwpx)를 읽는 Swift 파서�
 
 CoreHwp는 OLE 컨테이너의 FileHeader·DocInfo·BodyText 등 주요 스트림을
 해석해, 한컴이 공개한 ‘한글 문서 파일 형식 5.0’의 레코드 구조를 바탕으로
-모델 트리를 구성하는 읽기 전용 파서입니다. HWPX(OWPML, ZIP+XML) 문서는 같은
+모델 트리를 구성하는 파서입니다. HWPX(OWPML, ZIP+XML) 문서는 같은
 진입점이 선두 바이트로 자동 감지해 동일한 모델로 변환 파싱하므로, 호출 측은
 두 포맷을 구분할 필요가 없습니다. Apple 플랫폼뿐 아니라 Linux에서도
-동작하므로 CLI·서버에서도 쓸 수 있습니다. HWP 파일을 새로 만들거나 수정해
-저장하는 기능은 지원하지 않습니다.
+동작하므로 CLI·서버에서도 쓸 수 있습니다.
+
+이 모듈의 공개 API는 읽기만 합니다. 문서를 고쳐 저장하려면 HwpKitCore의
+`HwpDocumentEditor`나 HwpKit의 `HwpDocumentEditorView`를 사용하십시오. 모델 값을 바꿔
+파일로 내보내는 기능은 없습니다 — 모델이 담지 못하는 내용을 잃기 때문입니다.
 
 모든 읽기는 ``HwpFile``에서 시작합니다. 파싱 오류가 발생하면
 ``HwpError``를 던지고, 아직 완전히 해석하지 못한 레코드는 원본

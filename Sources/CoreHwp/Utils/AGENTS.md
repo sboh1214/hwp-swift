@@ -183,8 +183,8 @@ dispatch.
 
 - extension에서 `Foundation` 전용 API에 의존 — `Sources/`는 Linux 빌드 가능해야
   한다 (`NSString`, `CoreFoundation` 금지).
-- `import CHwpZlib`를 `HwpInflate` 밖으로 퍼뜨리기 — zlib 호출은 그 파일의
-  `#else` 분기에 가둔다. 퍼지면 Linux 빌드의 C 의존이 파서 전역으로 번지고
+- `import CHwpZlib`를 `HwpInflate`와 `Editing/Container/HwpDeflate` 밖으로 퍼뜨리기 — zlib
+  호출은 푸는 쪽과 저장할 때 묶는 쪽, 두 파일의 `#else` 분기에 가둔다. 퍼지면 Linux 빌드의 C 의존이 파서 전역으로 번지고
   Apple 빌드와의 대칭이 깨진다.
 - reader/record tree 경계 검증에 `precondition`, force unwrap, `fatalError`를
   사용 — malformed HWP 입력은 모두 typed `HwpError`로 반환해야 한다.

@@ -48,6 +48,14 @@ struct HwpxIdTables {
     var paraShape = HwpxIdTable()
     var style = HwpxIdTable()
 
+    /// 모델의 스타일 참조(`paraStyleId`·`nextId`)가 가리킬 수 있는 정의 수
+    static let styleReferenceSpace = 256
+
+    /// 스타일 참조. 모델에 담지 못한 정의를 가리키면 댕글링 참조처럼 0(바탕글)이다.
+    func styleReference(of ref: String?) -> UInt8 {
+        UInt8(exactly: style.resolvedOffset(of: ref)) ?? 0
+    }
+
     /// borderFill·번호·글머리표 참조가 1-based다 — 렌더 스택이 "0 = 없음,
     /// N = 배열 오프셋 N-1" 관례로 해석한다 (`HwpTableLayout.resolvedBorderFill`,
     /// `HwpTextRunBuilder.appendBulletHeading`, 실물 HWPX도 id를 1부터 매긴다).

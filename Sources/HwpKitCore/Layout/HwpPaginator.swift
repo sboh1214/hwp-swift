@@ -12,7 +12,7 @@ public actor HwpPaginator {
     /// 글자 모양별 텍스트 속성 캐시 — 문서(파이프라인) 단위 소유. 본문·표 셀·
     /// 글상자·각주·머리말/꼬리말이 전부 이 하나를 공유한다. 전역이면 안 되는
     /// 이유는 `HwpTextAttributeCache` 참조.
-    private let attributeCache = HwpTextAttributeCache()
+    private let attributeCache: HwpTextAttributeCache
     private let imageStore: HwpImageStore
     private let paintListBuilder: HwpPaintListBuilder
     private let unsupportedDetector = HwpUnsupportedDetector()
@@ -352,6 +352,10 @@ public actor HwpPaginator {
     }
 
     var cachedPages: [Int: HwpPage] = [:]
+    /// 커서의 문단을 이미 한 번 처리해 쪽이 넘어갔는가 — 이어 조판(`advancePage`)만 쓴다.
+    private var retriesCursorParagraph = false
+    /// 이어 조판할 때 앞 쪽들이 이미 낸 미지원 요소 수 — 그 목록은 편집 세션이 갖고 있다.
+    private var precedingUnsupportedCount = 0
 
     public init(
         sections: [CoreHwp.HwpSection],
@@ -359,6 +363,21 @@ public actor HwpPaginator {
         fontResolver: HwpFontResolver = HwpFontResolver(),
         imageStore: HwpImageStore = HwpImageStore()
     ) {
+        self.init(
+            sections: sections, index: index, fontResolver: fontResolver, imageStore: imageStore,
+            shared: HwpPaginatorSharedInput()
+        )
+    }
+
+    init(
+        sections: [CoreHwp.HwpSection],
+        index: HwpIndex,
+        fontResolver: HwpFontResolver,
+        imageStore: HwpImageStore,
+        shared: HwpPaginatorSharedInput
+    ) {
+        let attributeCache = shared.attributeCache ?? HwpTextAttributeCache()
+        self.attributeCache = attributeCache
         self.sections = sections
         self.index = index
         self.fontResolver = fontResolver
@@ -376,9 +395,12 @@ public actor HwpPaginator {
         pageChrome = HwpPageChromeBuilder(
             index: index, fontResolver: fontResolver, attributeCache: attributeCache
         )
-        absoluteCachePlacer = HwpAbsoluteCachePlacer(sections: sections)
+        absoluteCachePlacer = shared.absoluteCacheMode.map {
+            HwpAbsoluteCachePlacer(absoluteCacheMode: $0)
+        } ?? HwpAbsoluteCachePlacer(sections: sections)
         outlineCollector = HwpOutlineCollector(index: index)
-        paragraphNumbering = HwpParagraphNumbering.generate(sections: sections, index: index)
+        paragraphNumbering = shared.paragraphNumbering
+            ?? HwpParagraphNumbering.generate(sections: sections, index: index)
         currentPageGeometry = Self.initialGeometry(for: sections)
         currentSectionDef = Self.firstSectionDef(for: sections)
         // init에서는 계산 프로퍼티 (actor-isolated) 대신 저장소에 직접 쓴다.
@@ -1609,17 +1631,15 @@ private extension HwpPaginator {
               !HwpParagraphLayout.lineCacheIsStale(
                   paragraph,
                   inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs)
-              )
-        else { return false }
-
-        guard let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
-            runs: runs,
-            rawTotal: rawTotal,
-            attributedLength: attributedString.length,
-            lines: paragraphFrame.lines,
-            // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
-            prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
-        ) else { return false }
+              ),
+              let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
+                  runs: runs,
+                  rawTotal: rawTotal,
+                  attributedLength: attributedString.length,
+                  lines: paragraphFrame.lines,
+                  // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
+                  prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
+              ) else { return false }
 
         // 문단은 첫 단 폭으로 재어졌다 (`columnIndex == 0` 가드) — 뒤 단이 그보다
         // 넓거나 좁으면 조각을 그 단 기하로 다시 푼다.
@@ -2176,10 +2196,11 @@ private extension HwpPaginator {
         // 조판 문자열이 빈 문단 앵커(#145)라 `layout`이 실물 높이를 내고, 줄
         // 프레임만 비운다. 라인 캐시가 유효하면 `height(for:fallback:)`이 캐시
         // 높이를 쓰므로 이 값은 캐시가 없거나 무효일 때만 쓰인다.
-        let frame = HwpParagraphLayout().layout(
-            attributedString: attributedString,
+        let frame = HwpTextAttributeCache.paragraphFrame(
+            of: attributedString,
             paraShape: index.paraShapeOrDefault(for: paragraph),
-            columnWidth: currentColumnFrame.width
+            columnWidth: currentColumnFrame.width,
+            cache: attributeCache
         )
         guard HwpTextRunBuilder.isEmptyParagraphAnchor(attributedString) else { return frame }
         return HwpParagraphFrame(totalHeight: frame.totalHeight, lines: [])
@@ -4298,16 +4319,14 @@ private extension HwpPaginator {
             if let maxRow = rowIndexes.max() {
                 highestEmittedRow = max(highestEmittedRow, maxRow)
             }
-            if table != nil {
-                if let maxRow = rowIndexes.max() {
-                    let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
-                    if startRow <= maxRow {
-                        collectTableCellFootnotes(
-                            cellsByRow: cellsByRow, rows: startRow ... maxRow,
-                            numbering: cellNumbering
-                        )
-                        highestCollectedRow = maxRow
-                    }
+            if table != nil, let maxRow = rowIndexes.max() {
+                let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
+                if startRow <= maxRow {
+                    collectTableCellFootnotes(
+                        cellsByRow: cellsByRow, rows: startRow ... maxRow,
+                        numbering: cellNumbering
+                    )
+                    highestCollectedRow = maxRow
                 }
             }
             contentHeightUsed += margins.top
@@ -5691,4 +5710,169 @@ private extension HwpPaginator {
         }
         return true
     }
+}
+
+// MARK: - 이어 조판 (편집)
+
+/// 상태를 뜨고 되돌리는 코드는 `private` 저장 프로퍼티를 읽으므로 이 파일에 있어야 한다. 새 저장
+/// 프로퍼티를 더하면 여기 싣거나 `HwpPaginatorCheckpointTests`의 제외 목록에 이유와 함께 적는다.
+extension HwpPaginator {
+    /// 구역·문단 커서.
+    var layoutCursor: HwpLayoutCursor {
+        HwpLayoutCursor(section: nextSectionIndex, paragraph: nextParagraphIndex)
+    }
+
+    /// 지금 상태를 문단 경계의 체크포인트로 뜬다.
+    ///
+    /// 문단 처리가 읽기 전에 스스로 비우는 값(`paragraphEntryFlow`·
+    /// `inlineControlsPlacedPerFragment` 등)과 순수 캐시는 싣지 않는다. 한 문단에만 속하는 값은
+    /// 그 문단을 다시 처리할 때만 뜻이 있으므로 그 밖에는 비워 둔다 — 남겨 두면 출력에는
+    /// 영향이 없는데도 두 상태가 다르다고 판정된다.
+    func makeCheckpoint() -> HwpPaginatorCheckpoint {
+        let retriesWithTables = isRetryingParagraphWithPlacedTables
+        let ownsTableRecords = tablesPlacedBeforeTextParagraph == currentParagraphScope.path
+        return HwpPaginatorCheckpoint(
+            cursor: layoutCursor,
+            isRetry: retriesCursorParagraph,
+            pageCount: cachedPages.count,
+            outlineCount: outlineCollector.totalItemCount,
+            unsupportedCount: precedingUnsupportedCount + collectedUnsupported.count,
+            state: HwpPaginatorState(
+                pageGeometry: currentPageGeometry,
+                sectionDef: currentSectionDef,
+                blocks: currentBlocks,
+                trackChangeParagraphIds: trackChangeParagraphIds,
+                contentHeightUsed: contentHeightUsed,
+                firstPlacedPage: retriesWithTables ? currentParagraphFirstPlacedPage : nil,
+                truncatedTableRowLimits: truncatedTableRowLimits,
+                memoBalloons: pendingMemoBalloons,
+                paragraphAnchorTop: paragraphAnchorTop,
+                lastPlacedSpacingBottom: lastPlacedSpacingBottom,
+                paragraphMargins: currentParagraphMargins,
+                trailingSpacesBelowLineBox: trailingSpacesBelowLineBox,
+                tablesPlacedBeforeText: ownsTableRecords ? tablesPlacedBeforeText : nil,
+                chromeRegisteredBeforeText: ownsTableRecords ? chromeRegisteredBeforeText : [],
+                chromeScannedBefore: ownsTableRecords ? chromeScannedBefore : 0,
+                nextLogicalPageNumber: nextLogicalPageNumber,
+                pendingPageNumber: pendingPageNumber,
+                chrome: pageChrome.resumableState,
+                band: band,
+                paragraphContext: currentParagraphContext,
+                cachePlacer: absoluteCachePlacer,
+                notes: footnoteCoordinator.resumableState,
+                outlineReachedLimit: outlineCollector.didReachItemLimit
+            )
+        )
+    }
+
+    /// 체크포인트부터 이어 조판할 준비를 한다. 막 만든 조판기에서만 부른다.
+    ///
+    /// - Parameter pages: 체크포인트 앞에서 끝난 쪽들. `cachedPages.count`가 곧 다음 쪽
+    ///   번호라 개수가 맞아야 한다.
+    func resume(from checkpoint: HwpPaginatorCheckpoint, pages: [HwpPage]) {
+        let state = checkpoint.state
+        cachedPages = Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($0, $1) })
+        nextSectionIndex = checkpoint.cursor.section
+        nextParagraphIndex = checkpoint.cursor.paragraph
+        retriesCursorParagraph = checkpoint.isRetry
+        precedingUnsupportedCount = checkpoint.unsupportedCount
+        outlineCollector.resume(
+            precedingItemCount: checkpoint.outlineCount,
+            didReachItemLimit: state.outlineReachedLimit
+        )
+        currentPageGeometry = state.pageGeometry
+        currentSectionDef = state.sectionDef
+        currentBlocks = state.blocks
+        trackChangeParagraphIds = state.trackChangeParagraphIds
+        contentHeightUsed = state.contentHeightUsed
+        currentParagraphFirstPlacedPage = state.firstPlacedPage
+        truncatedTableRowLimits = state.truncatedTableRowLimits
+        pendingMemoBalloons = state.memoBalloons
+        paragraphAnchorTop = state.paragraphAnchorTop
+        lastPlacedSpacingBottom = state.lastPlacedSpacingBottom
+        currentParagraphMargins = state.paragraphMargins
+        trailingSpacesBelowLineBox = state.trailingSpacesBelowLineBox
+        if let tables = state.tablesPlacedBeforeText {
+            tablesPlacedBeforeText = tables
+            tablesPlacedBeforeTextParagraph = currentParagraphScope.path
+            chromeRegisteredBeforeText = state.chromeRegisteredBeforeText
+            chromeScannedBefore = state.chromeScannedBefore
+        }
+        nextLogicalPageNumber = state.nextLogicalPageNumber
+        pendingPageNumber = state.pendingPageNumber
+        pageChrome.resumableState = state.chrome
+        band = state.band
+        currentParagraphContext = state.paragraphContext
+        absoluteCachePlacer = state.cachePlacer
+        footnoteCoordinator.resumableState = state.notes
+    }
+
+    /// 쪽이 하나 이상 확정되거나 문서가 끝날 때까지 문단을 처리한다.
+    ///
+    /// `computeNextPage`와 같은 순서로 같은 함수를 부르며, 문단 사이에서 상태를 뜨고
+    /// `stop`을 본다. 표 배치는 Task 취소를 보면 남은 표를 건너뛰므로 취소된 뒤의 상태는
+    /// 버려야 한다 — 그래서 문단마다 취소를 확인하고 던진다. 새 편집으로 갈아탈 때는
+    /// 취소 대신 `stop`을 쓴다.
+    ///
+    /// - Parameter edited: 놓인 쪽을 알아낼 문단. 그 문단 앞의 체크포인트도 함께 돌려준다.
+    func advancePage(
+        stop: HwpLayoutStopToken,
+        edited: HwpLayoutCursor? = nil
+    ) async throws -> HwpPaginatorAdvance {
+        let firstPage = cachedPages.count
+        let outlineStart = outlineCollector.items.count
+        let unsupportedStart = collectedUnsupported.count
+        var advance = HwpPaginatorAdvance()
+        func finish(_ end: HwpPaginatorAdvance.End) -> HwpPaginatorAdvance {
+            advance.end = end
+            advance.pages = (firstPage ..< max(firstPage, cachedPages.count))
+                .compactMap { cachedPages[$0] }
+            advance.outline = Array(outlineCollector.items[outlineStart...])
+            advance.unsupported = Array(collectedUnsupported[unsupportedStart...])
+            advance.outlineReachedLimit = outlineCollector.didReachItemLimit
+            return advance
+        }
+
+        while !didFinishPagination, let paragraph = nextParagraph() {
+            guard !stop.isStopped else { return finish(.stopped) }
+            let cursor = layoutCursor
+            if let edited, cursor > edited, advance.editedPages == nil {
+                // 그 자리에 문단이 없다 (구역 끝 문단을 지웠다) — 지금 채우는 쪽으로 본다.
+                advance.editedPages = cachedPages.count ... cachedPages.count
+            }
+            // 블록이 아주 많은 쪽에서는 문단마다 뜨지 않는다 — 배열 사본이 문단 수 × 블록 수다.
+            let before = currentBlocks.count <= Self.maximumCheckpointBlocks
+                && !retriesCursorParagraph ? makeCheckpoint() : nil
+            _ = try await processParagraph(paragraph, pageCountBefore: firstPage)
+            try Task.checkCancellation()
+            retriesCursorParagraph = layoutCursor == cursor
+            if cursor == edited, !retriesCursorParagraph {
+                let lastPage = cachedPages.count - (currentBlocks.isEmpty ? 1 : 0)
+                let placed = (currentParagraphFirstPlacedPage ?? lastPage + 1) - 1
+                advance.editedPages = min(placed, max(0, lastPage)) ... max(0, lastPage)
+            }
+            let didCachePage = cachedPages.count > firstPage
+            if didCachePage || cursor == edited, var before {
+                before.isEditPoint = !didCachePage
+                advance.checkpoints.append(before)
+            }
+            if didCachePage, !didFinishPagination {
+                advance.checkpoints.append(makeCheckpoint())
+                return finish(.page)
+            }
+        }
+        if !didFinishPagination {
+            if sections.isEmpty {
+                cacheCurrentPage()
+                didFinishPagination = true
+            } else {
+                try finishPagination()
+            }
+            try Task.checkCancellation()
+        }
+        return finish(.finished)
+    }
+
+    /// 문단 앞 체크포인트를 뜨는 쪽 블록 수의 상한.
+    static let maximumCheckpointBlocks = 512
 }

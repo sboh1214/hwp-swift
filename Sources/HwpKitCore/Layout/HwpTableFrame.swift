@@ -129,7 +129,8 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
                     rect: paragraph.rect.offsetBy(dx: 0, dy: deltaY),
                     paragraphId: paragraph.paragraphId,
                     hyperlinkURL: paragraph.hyperlinkURL,
-                    heightIsMeasured: paragraph.heightIsMeasured
+                    heightIsMeasured: paragraph.heightIsMeasured,
+                    path: paragraph.path
                 )
             },
             borders: borders,

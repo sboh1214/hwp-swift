@@ -147,10 +147,7 @@ enum HwpxSectionMarkMapper {
     ) throws -> HwpOtherControl? {
         guard let kind = HwpxFootnoteMapper.autoNumberKinds[
             node.attribute("numType") ?? "PAGE"
-        ] else {
-            return nil
-        }
-        guard let number = numberValue(node) else {
+        ], let number = numberValue(node) else {
             return nil
         }
 

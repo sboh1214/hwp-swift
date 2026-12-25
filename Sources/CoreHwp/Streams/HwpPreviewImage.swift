@@ -36,7 +36,7 @@ public enum HwpPreviewImageFormat: String, HwpPrimitive {
     case unknown
 }
 
-private extension HwpPreviewImageFormat {
+extension HwpPreviewImageFormat {
     init(data: Data) {
         if data.isEmpty {
             self = .none

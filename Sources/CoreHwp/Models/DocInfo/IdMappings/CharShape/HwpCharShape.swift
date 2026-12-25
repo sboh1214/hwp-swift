@@ -51,17 +51,22 @@ extension HwpCharShape: HwpFromDataWithVersion {
         faceRelativeSize = try reader.readBytes(7).bytes
         faceLocation = try reader.read(Int8.self, 7)
         baseSize = try reader.read(Int32.self)
-        property = try HwpCharShapeProperty.load(try reader.read(UInt32.self))
+        property = try HwpCharShapeProperty.load(
+            try reader.read(UInt32.self), recovering: reader.options.recoverPartialContent
+        )
         shadowIntervalX = try reader.read(Int8.self)
         shadowIntervalY = try reader.read(Int8.self)
         faceColor = HwpColor(try reader.read(UInt32.self))
         underlineColor = HwpColor(try reader.read(UInt32.self))
         shadeColor = HwpColor(try reader.read(UInt32.self))
         shadowColor = HwpColor(try reader.read(UInt32.self))
-        if version >= HwpVersion(5, 0, 2, 1) {
+        // 옛 버전을 적은 채 뒤쪽 필드를 모두 담은 저장본이 있고, 한글은 연다.
+        let hasEveryField = reader.remainBytes
+            == MemoryLayout<UInt16>.size + MemoryLayout<UInt32>.size
+        if hasEveryField || version >= HwpVersion(5, 0, 2, 1) {
             borderFillId = try reader.read(UInt16.self)
         }
-        if version >= HwpVersion(5, 0, 3, 0) {
+        if hasEveryField || version >= HwpVersion(5, 0, 3, 0) {
             strikethroughColor = HwpColor(try reader.read(UInt32.self))
         }
         rawPayload = try reader.consumedData(from: startOffset)

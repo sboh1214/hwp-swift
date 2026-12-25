@@ -133,7 +133,8 @@ extension HwpTableProperty: HwpFromDataWithVersion {
         let rowSizeByteCount = Int(rowCount) * MemoryLayout<UInt16>.size
         rowSize = try reader.readBytes(rowSizeByteCount).bytes
         borderFillId = try reader.read(UInt16.self)
-        if version >= HwpVersion(5, 0, 1, 0) {
+        // 새 버전을 적고도 영역 정보를 통째로 뺀 저장본이 있다. 한글은 영역이 없는 표로 그린다.
+        if version >= HwpVersion(5, 0, 1, 0), reader.remainBytes > 0 {
             let zonePropertySize = try reader.read(UInt16.self)
             let requiredZoneByteCount = Int(zonePropertySize) * hwpZonePropertyByteCount
             guard requiredZoneByteCount <= reader.remainBytes else {

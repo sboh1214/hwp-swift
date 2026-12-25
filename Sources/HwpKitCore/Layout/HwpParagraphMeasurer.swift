@@ -96,10 +96,8 @@ struct HwpParagraphMeasurer {
         // 탭 스톱은 인자로 넘기지 않는다 — `build`의 `attachParagraphStyle`이
         // 같은 paraShape·같은 탭으로 만든 스타일을 이미 문자열에 실었고,
         // `layout`은 그 부착본을 그대로 framesetting한다 (#80 조각 3).
-        var frame = HwpParagraphLayout().layout(
-            attributedString: attributed,
-            paraShape: paraShape,
-            columnWidth: width
+        var frame = HwpTextAttributeCache.paragraphFrame(
+            of: attributed, paraShape: paraShape, columnWidth: width, cache: attributeCache
         )
         // 줄 프레임을 비우기(빈 문단 앵커) 전에 잰다 — 빈 문단도 한 줄 상자를 차지한다.
         var trailingGap = HwpContainerContentExtent.trailingGap(of: frame, paraShape: paraShape)

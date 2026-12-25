@@ -154,7 +154,8 @@ private extension HwpxParagraphMapper {
             builder.appendInline(code: 9, fourCC: 0)
         case "lineBreak":
             builder.appendCharCode(10)
-        case "hyphen":
+        // 한글은 `hypen`으로 쓰고, 읽을 때도 그 철자만 알아본다. 바른 철자는 다른 프로그램의 것이다.
+        case "hypen", "hyphen":
             builder.appendCharCode(24)
         case "nbSpace":
             builder.appendCharCode(30)
@@ -235,9 +236,7 @@ private extension HwpxParagraphMapper {
             paraShapeId: UInt16(clamping: context.idTables.paraShape.resolvedOffset(
                 of: node.attribute("paraPrIDRef")
             )),
-            paraStyleId: UInt8(clamping: context.idTables.style.resolvedOffset(
-                of: node.attribute("styleIDRef")
-            )),
+            paraStyleId: context.idTables.styleReference(of: node.attribute("styleIDRef")),
             columnType: columnType(of: node),
             charShapeInfoCount: UInt16(clamping: startingIndex.count),
             alignInfoCount: UInt16(clamping: lineSegs.count),

@@ -1,5 +1,5 @@
 // system zlib 을 Swift 로 들여오는 shim. 비-Apple 플랫폼의 raw DEFLATE 해제
-// (`HwpInflate`)만 사용한다. Apple 플랫폼은 `Compression` 을 쓰므로 이 타깃에
+// (`HwpInflate`)와 압축(`HwpDeflate`)만 사용한다. Apple 플랫폼은 `Compression` 과 SDK 의 `zlib` 모듈을 쓰므로 이 타깃에
 // 의존하지 않고, 따라서 이 헤더도 읽히지 않는다 — 의존 간선은 `Package.swift`
 // 에서 `.when(platforms:)` 로 타깃 기준으로 걸린다.
 //

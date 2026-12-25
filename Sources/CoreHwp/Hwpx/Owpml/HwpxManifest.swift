@@ -11,10 +11,15 @@ struct HwpxManifest {
         let id: String
         let href: String
         let mediaType: String
+
+        /// spine에 적힌 이 항목이 본문 구역일 수 있는가. 형식을 적지 않은 생산자는 거부하지 않는다.
+        var canBeSection: Bool {
+            (mediaType.isEmpty || mediaType.contains("xml")) && !href.hasPrefix("Custom/")
+        }
     }
 
     let items: [Item]
-    /// spine 순서로 나열한 구역 엔트리 이름 (`Contents/section{N}.xml`만).
+    /// spine 순서로 나열한 구역 엔트리 이름.
     let sectionHrefs: [String]
     /// 이 패키지 문서가 실제로 읽힌 엔트리 이름 — container.xml이 관례
     /// 경로가 아닌 rootfile을 지목할 수 있으므로 진단은 이것을 가리켜야 한다.
@@ -68,11 +73,9 @@ struct HwpxManifest {
             }
         }
 
-        var hrefById: [String: String] = [:]
-        for item in items where !item.id.isEmpty {
-            if hrefById[item.id] == nil {
-                hrefById[item.id] = item.href
-            }
+        var itemById: [String: Item] = [:]
+        for item in items where !item.id.isEmpty && itemById[item.id] == nil {
+            itemById[item.id] = item
         }
 
         // spine이 본문 순서의 정본이다 — 이름 관례로 거르면 관례 밖 경로에
@@ -83,17 +86,19 @@ struct HwpxManifest {
         // `resolvedHeaderHref`와 같은 식이다 — 선언 없이 관례 href만 맞춘
         // 생산자(id≠"header")도 헤더는 폴백으로 읽히므로, 선언만 보면 그
         // 헤더 itemref가 구역으로 새어 들어간다.
-        let headerHref = hrefById["header"] ?? HwpxContainer.EntryName.header
+        //
+        // 한글은 spine에 스크립트와 참고 문헌도 적으므로 그것도 뺀다. 구역으로 받으면 멀쩡한
+        // 문서가 손상된 문서로 보인다 (실파일 3,569개 가운데 203개).
+        let headerHref = itemById["header"]?.href ?? HwpxContainer.EntryName.header
         var sectionHrefs: [String] = []
         if let spine = Self.opfChild(root, "spine") {
             for itemref in Self.opfChildren(spine, "itemref") {
-                guard let idref = itemref.attribute("idref"),
-                      let href = hrefById[idref],
-                      href != headerHref
+                guard let idref = itemref.attribute("idref"), let item = itemById[idref],
+                      item.href != headerHref, item.canBeSection
                 else {
                     continue
                 }
-                sectionHrefs.append(href)
+                sectionHrefs.append(item.href)
             }
         }
 

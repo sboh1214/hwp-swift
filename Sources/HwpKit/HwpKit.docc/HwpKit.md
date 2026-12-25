@@ -1,6 +1,6 @@
 # ``HwpKit``
 
-HWP 문서(.hwp)와 HWPX 문서(.hwpx)를 표시하는 SwiftUI 뷰어 컴포넌트 모음입니다.
+HWP 문서(.hwp)와 HWPX 문서(.hwpx)를 표시하고 편집하는 SwiftUI 컴포넌트 모음입니다.
 
 ## Overview
 
@@ -40,6 +40,22 @@ struct ViewerView: View {
 첫 페이지부터 표시할 수 있습니다. 각 컴포넌트의 사용 예는 저장소의
 `Sample/HwpSwiftSample`을 참고하십시오.
 
+### 문서 편집하기
+
+문서를 고치려면 ``HwpDocumentLoader/loadEditor(from:)-(URL)``로 편집기를 만들어
+``HwpDocumentEditorView``와 ``HwpEditorToolbar``에 함께 넘깁니다. 편집기
+(`HwpDocumentEditor`)는 호스트가 소유하고, 실행 취소 기록과 저장 여부도 거기에 있습니다.
+
+```swift
+VStack(spacing: 0) {
+    HwpEditorToolbar(editor: editor)
+    HwpDocumentEditorView(editor: editor)
+}
+```
+
+저장은 `editor.save(to:)`로 원래 포맷 그대로 하고, 저장 패널로 새 위치를 고를 때는
+`editor.fileForSaving()`이 만든 바이트를 앱이 씁니다.
+
 ## Topics
 
 ### 시작하기
@@ -48,6 +64,11 @@ struct ViewerView: View {
 - ``HwpDocumentView``
 - ``HwpDocumentLoadError``
 - ``HwpUnsupportedDocumentKind``
+
+### 문서 편집
+
+- ``HwpDocumentEditorView``
+- ``HwpEditorToolbar``
 
 ### 툴바·탐색 컴포넌트
 

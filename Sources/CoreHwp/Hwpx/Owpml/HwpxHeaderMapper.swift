@@ -33,6 +33,8 @@ struct HwpxHeaderMapping {
     var unknownRecords: [HwpUnknownRecord] = []
     /// 미지 서브트리 합성의 깊이 한도 — 호출자의 `maxNestingDepth`다.
     var unknownDepthLimit = HwpReadLimits.default.maxNestingDepth
+    /// 참조할 수 없는 뒤쪽 스타일 정의를 버리고 여는가 (`mapStyles`). 아니면 문서를 거부한다.
+    var dropsExcessStyles = false
     /// 이 헤더가 실제로 읽힌 엔트리 이름 — manifest가 관례 아닌 href를
     /// 선언할 수 있으므로 진단은 이것을 가리켜야 한다 (패키지 문서와 같다).
     var entry = HwpxContainer.EntryName.header
@@ -102,6 +104,7 @@ enum HwpxHeaderMapper {
         var mapping = HwpxHeaderMapping()
         mapping.unknownDepthLimit = options.readLimits.maxNestingDepth
         mapping.entry = entry
+        mapping.dropsExcessStyles = options.recoverPartialContent
         // 실재 구역 수(조립기가 셈)가 secCnt 선언보다 정확하다 — 선언이
         // 어긋난 문서에서 모델 내부 일관성을 지킨다.
         let sections = sectionCount ?? root.intAttribute("secCnt", default: 1)
@@ -312,12 +315,23 @@ private extension HwpxHeaderMapper {
     /// 스타일 참조(문단 paraStyleId·스타일 nextId)는 UInt8이다 — 257번째부터
     /// 등장 순서 오프셋이 255로 별칭화되어 리맵 단사성이 깨지므로 정의 수를
     /// 참조 공간(256)으로 제한한다.
+    ///
+    /// 한글은 스타일이 더 많은 HWPX도 열므로, 부분 복구 모드에서는 뒤쪽 정의만 미해석으로 남기고
+    /// 연다. 문단이 글자·문단 모양을 직접 가리키므로 그려지는 모습은 같고, 뒤쪽 스타일을 쓴 문단의
+    /// 스타일 이름만 바탕글이 된다 (`HwpxIdTables.styleReference(of:)`).
     static func mapStyles(
         _ family: HwpxXMLNode,
         into mapping: inout HwpxHeaderMapping
     ) throws {
-        let styles = family.headChildren(named: "style")
-        guard styles.count <= 256 else {
+        var styles = family.headChildren(named: "style")
+        let referenceSpace = HwpxIdTables.styleReferenceSpace
+        if mapping.dropsExcessStyles, styles.count > referenceSpace {
+            for style in styles[referenceSpace...] {
+                mapping.demote(style)
+            }
+            styles.removeSubrange(referenceSpace...)
+        }
+        guard styles.count <= referenceSpace else {
             throw HwpError.invalidXML(
                 entry: mapping.entry,
                 reason: "style definitions exceed the 256-entry reference space"

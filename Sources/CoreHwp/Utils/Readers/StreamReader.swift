@@ -78,8 +78,8 @@ struct StreamReader {
 
         let data: Data
         do {
-            let reader = try ole.stream(stream)
-            data = reader.readDataToEnd()
+            // 빈 스트림에는 시작 섹터가 없어 OLEKit이 오류로 본다. 한글은 빈 미리보기를 이렇게 쓴다.
+            data = stream.streamSize == 0 ? Data() : try ole.stream(stream).readDataToEnd()
         } catch {
             throw HwpError.invalidOLEFile(reason: String(describing: error))
         }
@@ -400,6 +400,10 @@ private extension StreamReader {
         do {
             return try HwpInflate.decompress(data, limit: limit)
         } catch HwpInflate.Failure.corrupted {
+            // 압축했다고 적고 그림 파일을 그대로 넣은 저장본이 있고, 한글은 그 그림을 그린다.
+            if streamName == .binData, Self.isImageFile(data), data.count <= limit {
+                return data
+            }
             throw HwpError.streamDecompressFailed(name: streamName)
         } catch let HwpInflate.Failure.limitExceeded(produced) {
             guard limit == streamLimit else {
@@ -415,6 +419,11 @@ private extension StreamReader {
                 name: streamName, limit: streamLimit, actual: produced
             )
         }
+    }
+
+    /// 압축하지 않은 그림 파일인가. BMP는 앞 두 바이트뿐이라 압축된 것과 헷갈릴 수 있어 뺀다.
+    static func isImageFile(_ data: Data) -> Bool {
+        [HwpPreviewImageFormat.gif, .png, .jpeg].contains(HwpPreviewImageFormat(data: data))
     }
 
     static func validateStreamByteCount(

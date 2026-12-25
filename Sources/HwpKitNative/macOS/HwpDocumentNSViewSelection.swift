@@ -116,7 +116,8 @@
 
         // 조상 flip 기하를 상속한다 (top-down rect 직접 대입, 자체 flip 금지)
 
-        internal func updateSelectionOverlays() {
+        /// 편집 뷰가 재정의하도록 `@objc`다 (Swift 전용 확장 메서드는 재정의할 수 없다).
+        @objc internal func updateSelectionOverlays() {
             HwpDocumentViewSupport.updateSelectionOverlays(
                 pageLayers: pageLayers,
                 selectionLayers: &selectionLayers,

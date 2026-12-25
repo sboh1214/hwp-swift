@@ -257,6 +257,7 @@ enum HwpxNamespace {
     static let opf = "http://www.idpf.org/2007/opf/"
     static let dublinCore = "http://purl.org/dc/elements/1.1/"
     static let ocfContainer = "urn:oasis:names:tc:opendocument:xmlns:container"
+    static let odfManifest = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
 
     /// namespace를 선언한 파트 안의 **무접두사** 요소에 파서가 붙이는 표식.
     ///

@@ -25,6 +25,9 @@ SwiftUI 공개 API target. HwpKitNative 위에 `NSViewRepresentable` / `UIViewRe
   - **키보드 페이지 이동은 첫 응답자 한정이다** (#120). PageUp/Down·Home/End를 네이티브 뷰가 쪽 단위로 해석하되, 뷰가 first responder일 때만 이벤트가 온다 (macOS는 클릭, iOS는 탭·롱프레스로 잡는다 — 문서 대입·창 부착에서 스스로 잡는 경로는 없다). 전역 단축키를 소유하지 않는 규약(`HwpSearchBar` 참조)은 코드 가드가 없어 문서와 리뷰로만 지켜진다 — 새 키 처리를 더할 때 이 경계를 넘지 말 것. 호스트가 이 키들을 직접 쓰면 `isKeyboardPageNavigationEnabled: false`로 끈다 (네이티브 뷰의 같은 이름 프로퍼티에 배선되는 값 타입이라 동일성 가드 없이 매 업데이트 대입한다). 구현과 가드 테스트는 `Sources/HwpKitNative/AGENTS.md`의 "키보드 페이지 이동"
   - **`fitZoom` 은 원샷 명령이다** (#78). 값을 넣으면 뷰가 한 번 맞추고 바인딩을 `nil` 로 되돌린다 (되돌리기는 `normalizeOutOfRange*Binding` 과 같은 계약 — 업데이트 **밖**에서, 문서 세대·값 불변 가드를 지나). 지속 모드가 아닌 이유는 창 리사이즈마다 다시 맞추면 그 사이 사용자가 핀치로 바꾼 배율을 조용히 덮기 때문이다. 결과 배율은 `zoomScale` 바인딩으로 돌아오므로 툴바 라벨이 저절로 맞는다
   - **뷰포트 크기는 공개하지 않는다.** 그것이 이 API 가 명령 바인딩인 이유다 — 산식을 호스트에 내주려면 뷰포트를 넘길 통로를 새로 뚫어야 하는데, 지오메트리 계층은 가상화 세부가 공개 표면이 되지 않도록 **의도적으로** internal 이다. 산식(`HwpDocumentViewSupport.fitZoomScale`)은 HwpKitNative 에 internal 로 남고 뷰가 자기 캔버스·뷰포트를 넣어 부른다
+- `HwpDocumentLoader.loadEditor(from:)` — URL / Data로 편집기를 만든다 (`@MainActor`). 오류는 `load(from:)`와 같은 `HwpDocumentLoadError`다. 읽기 전용으로 열리는 것은 오류가 아니라 `HwpDocumentEditor.readOnlyReason`이다
+- `HwpDocumentEditorView(editor:zoomScale:fitZoom:currentPage:)` — 편집 화면. 바인딩의 뜻은 `HwpDocumentView`와 같다. 읽기 전용인 까닭과 거절된 명령(`editor.lastError`)을 문서 위에 띠로 알린다. 편집기를 바꿔 끼우면 `.id(ObjectIdentifier(editor))`로 네이티브 뷰를 새로 만든다 — 뷰 하나는 편집기 하나에 묶인다. 검색 하이라이트와 하이퍼링크 열기는 배선하지 않는다 (링크를 누르면 캐럿이 놓인다)
+- `HwpEditorToolbar(editor:)` — 실행 취소와 글자·문단 서식 버튼. 폭이 모자라면 옆으로 넘겨 본다. 저장 버튼은 없다 — 어디에 저장할지는 앱이 정한다
 - `HwpDocumentToolbar<Content>` — trailing content 를 받는 컨테이너 (툴바 chrome)
 - `HwpPageNavigator(currentPage: Binding<Int>, totalPages: Int)` — "Page [N] of Y" (번호 입력 필드) + ± 버튼. 필드는 Enter로만 커밋하고 (`1...totalPages` 클램프, 숫자 아님·오버플로는 무시) 포커스를 잃으면 되돌린다 — 커밋 전 중간 값("1"을 거쳐 "12")이 바인딩에 새면 타이핑마다 문서가 스크롤되므로 초안은 `@State`다 (#120). 파사드에서 유일한 `@State` 예외이고, 판정 로직은 초안을 인자로 받는 `commitPageEntry(_:)`라 `HwpToolsTests` 관례로 검증된다
 - `HwpZoomControls(zoomScale: Binding<CGFloat>, fitZoom: Binding<HwpZoomFit?>?, range: ClosedRange<CGFloat>)` — 기본 range `0.25...5.0`. `fitZoom` 을 넘기면 폭 맞춤·쪽 맞춤 버튼이 함께 나온다 (안 넘기면 안 그린다 — 뷰에 연결되지 않은 버튼을 내지 않기 위해서다). 이 컴포넌트는 **명령만 세운다**: 배율 산식은 뷰포트를 아는 문서 뷰가 쥐고 있다
@@ -52,11 +55,11 @@ SwiftUI 공개 API target. HwpKitNative 위에 `NSViewRepresentable` / `UIViewRe
   순서·수명 규약은 `Sources/HwpKitNative/AGENTS.md`의 "문서 접근성 요소 합성"
 - **툴바 VoiceOver 라벨 정책** (#79) — `HwpZoomControls`·`HwpPageNavigator`·
   `HwpSearchNavigator`·`HwpSearchBar`의 컨트롤 12개(버튼 11 + 쪽 번호 입력
-  필드)가 한국어 String 라벨을
-  단다 (`-`·`+`·`‹`·`›`는 문장부호라 VoiceOver가 문맥 없이 읽는다). 라벨이
+  필드)와 편집기의 컨트롤 10개(`HwpEditorToolbar` 9 + 알림 띠 닫기 1)가 한국어
+  String 라벨을 단다 (`-`·`+`·`‹`·`›`는 문장부호라 VoiceOver가 문맥 없이 읽는다). 라벨이
   `LocalizedStringKey`가 아니라 **`String` 계산 프로퍼티**인 이유: 키 문자열을
   꺼낼 공개 경로가 없어 문구를 테스트로 고정할 수 없다
-  (`HwpAccessibilityLabelTests`가 문구와 12개 상호 구별을 단언한다). 한국어
+  (`HwpAccessibilityLabelTests`가 문구와 22개 상호 구별을 단언한다). 한국어
   하드코딩은 #78 1번(에러 한국어화)과 같은 정책이다 — 로컬라이제이션 인프라가
   없어 유일한 경로. 새 버튼을 더하면 라벨도 함께 달고 구별 단언에 넣을 것
 - `HwpPageThumbnails` — 쪽 축소판 (#76). `update(document:)`로 대상을 걸고 `image(forPageAt:pixelWidth:) async throws -> CGImage`로 **0-기반** 쪽을 받는다 (`HwpPageNavigator`·`HwpOutlineItem.pageNumber`가 1-기반이므로 그쪽 값은 `- 1`을 하거나 `HwpOutlineItem.pageIndex`를 쓴다). 화면·PDF와 **같은 paint list·같은 조판**이다 — 구현은 HwpKitNative의 `HwpPageThumbnailRenderer`이고 `HwpPDFExporter` ↔ `HwpPDFRenderer`와 같은 관계다. 종횡비는 `HwpPageThumbnails.pixelHeight(for:pixelWidth:)`가 준다 (셀 자리를 미리 잡을 때 쓴다). 에러는 `HwpThumbnailError`
@@ -112,7 +115,8 @@ SwiftUI 공개 API target. HwpKitNative 위에 `NSViewRepresentable` / `UIViewRe
   `Sample/HwpSwiftSample/ThumbnailSidebar.swift`
 - 검색 **결과 목록 UI** (`HwpSearchResultsList`) — v1 OUT. 엔진·검색 바·탐색기는 제공한다 (#75). 목록은 `List` 행 레이아웃·선택 강조·스니펫 truncation·접근성·플랫폼 chrome 분기가 붙어 현행 Tools (21~53줄 순수 `HStack`) 관례를 넘고 검증 형판도 없다. `HwpSearchMatch: Identifiable` + `HwpSearchSnippet.matchRange` + `pageNumber` 를 공개했으므로 호스트가 10줄로 만든다
 - 정규식 검색 / 바꾸기 (replace) / 필드 한정 검색 — v1 OUT
-- 편집 API (v2)
+- 표 구조 변경·그림 삽입·포맷 변환 저장 — 편집기(`HwpDocumentEditor`)는 본문과 표 셀의 글자와
+  서식만 고친다 (루트 `AGENTS.md`의 "문서 편집")
 - 하이퍼링크 URL 라우팅 — 콜백만 제공, 실제 오픈은 앱 책임. 콜백 값은 `URL`이
   아니라 **`String`**이고 웹 URL 외에 문서 내부 앵커·로컬 경로도 오므로, 호스트가
   scheme 화이트리스트로 거른 뒤 연다 — `file:`을 허용하면 문서가 임의 로컬 파일을

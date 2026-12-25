@@ -35,6 +35,13 @@ HwpKitNative/
 ├── iOS/HwpDocumentUIViewSelection.swift    # 롱프레스 선택 + 엣지 오토스크롤 + 편집 메뉴 + collapsed 정리
 ├── iOS/HwpDocumentUIViewSelectionHandles.swift # 선택 끝점 핸들 뷰·배치·드래그 (#84)
 ├── iOS/HwpDocumentUIViewSearch.swift       # 위와 대칭 (#75)
+├── HwpDocumentViewSupport+Editing.swift    # 편집 갱신 공통 헬퍼 — 바뀐 쪽만 다시 그리기, 조합 밑줄 레이어
+├── macOS/HwpDocumentNSViewEditing.swift    # 스크롤·레이어를 둔 채 편집된 문서로 갈아 끼우기
+├── macOS/HwpDocumentEditorNSView*.swift    # 편집 뷰 — 본체·명령·NSTextInputClient
+├── iOS/HwpDocumentUIViewEditing.swift      # 위와 대칭
+├── iOS/HwpDocumentEditorUIView*.swift      # 편집 뷰 — 본체·명령·UITextInput
+├── iOS/HwpEditorUndoManager.swift          # 시스템 실행 취소 제스처 → 편집기 기록
+├── HwpEditorCaretReveal.swift              # 다시 조판된 뒤 캐럿을 따라갈지 정하는 규칙
 ├── macOS/HwpCenteringClipView.swift # 문서가 뷰포트보다 작을 때 중앙 정렬 클립 뷰
 ├── iOS/HwpDocumentUIView.swift     # UIView + UIScrollView (pinch zoom 내장)
 ├── Cache/HwpImageCache.swift       # LRU actor (256MB cap) — 뷰가 provider에 주입
@@ -363,6 +370,50 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
 - 상태는 값 타입 하나(`HwpSelectionInteractionState`)로 묶는다 — `HwpDocumentUIView` 타입 본문이 SwiftLint `type_body_length` **error** 임계(400)에 닿아 있어 저장 프로퍼티를 한 줄만 늘려도 Lint 잡이 종료 코드 2로 끝난다. 신규 상태만 묶는 게 아니라 기존 오토스크롤·편집 메뉴 상태까지 접어 본문을 **순감**시켰다 (400 → 399).
 - **가시 판정에 `CGRect.intersects` 를 쓰면 안 된다** (`isCaretVisible`). 캐럿은 폭 0이라 `CGRect.isEmpty` 가 참이고 CG 의 교차 판정은 빈 사각형에 **항상 false** 를 준다 — 그대로 쓰면 뷰포트 한가운데 있는 캐럿의 핸들까지 전부 숨는다. 그래서 축별 비교를 손으로 쓰고, 가로는 경계에 정확히 걸친 캐럿을 살리려 `>=`/`<=` 다 (실측: 폭 0 캐럿이 뷰포트 오른쪽 끝에 있을 때 `intersects` 는 false, 이 술어는 true). 위 "뷰포트 밖은 숨긴다" 규칙이 실제로 작동하려면 이 한 줄이 필요하다.
 - 가드: `HwpSelectionHandleGeometryTests`(14종 — 프레임·부품 배치, `handleFrame` ↔ `caretCenter` 왕복, 그랩 오프셋·여유, 빈 사각형 함정을 잠그는 `testCaretVisibilityDoesNotRideOnEmptyRectSemantics`, 겹침 판정 3종[그립 중심·**반대칭**·가까운 그립 승리]) + `HwpDocumentUIViewSelectionTests`(14종 — 뷰 배선, 그중 `testOverlappingHandlesRouteEachTouchToItsOwnKnob` 이 실제 히트 테스트로 위 규약을 잠근다). 겹침 테스트는 **겹침이 실제로 일어나는지 먼저 단언한다** — 안 그러면 두 그랩 영역이 떨어진 배치에서 순서 문제를 재지 못하고 공허하게 통과한다.
+
+## 편집 뷰
+
+`HwpDocumentEditorNSView`와 `HwpDocumentEditorUIView`는 뷰어 뷰를 물려받아 입력만 더한다. 공개 API가
+아니라 `package`이고, HwpKit의 `HwpDocumentEditorView`가 감싼다. 뷰어 뷰가 `final`이 아닌 것은 이
+상속 때문이다.
+
+- **선택의 원본은 편집기다.** 화면의 선택(`HwpSelectionController`)은 편집기의 선택을 그리는
+  거울이다. 드래그·롱프레스·핸들처럼 화면이 먼저 바뀌는 경로는 `onSelectionChanged`에서 편집기로
+  되옮기고, 그 밖에는 언제나 편집기에서 화면으로 간다.
+- **편집된 문서는 `document` 대입이 아니라 `replaceEdited(with:geometry:changedPages:)`로
+  넣는다.** 대입은 다른 문서로 보고 스크롤과 레이어를 버린다. 바뀐 쪽의 레이어·접근성 요소만
+  새로 만들고 나머지는 둔다.
+- **조합 중인 글자도 문서에 들어 있다.** 편집기는 조합을 시작하기 전 문서를 들고 있다가
+  조합이 바뀔 때마다 그 위에 다시 넣는다. 그래서 줄바꿈까지 확정된 뒤와 같은 모습으로 보이고,
+  확정한 조합은 실행 취소 한 번에 되돌아간다. 밑줄은 `HwpOverlayZ.markedText` 레이어가 긋는다.
+- **iOS 한글 자판은 조합 표시(`setMarkedText`)를 쓰지 않는다.** 자모마다 조합 중인 글자를 **이미
+  있던 앞 글자까지** 함께 고르고(`selectedTextRange`), `deleteBackward()`로 지우고, 앞 글자와 새
+  글자를 `insertText(_:)`로 하나씩 다시 넣는다 ("0ㄱ" → 지움 → "0" → "가", iOS 27 실측). 사용자에게는
+  글자 하나를 친 것이므로 `selectForInput(_:)`이 실행 취소 단계를 끊지 않고, 지운 글자의 모양을
+  편집기가 기억했다가 되돌려준다 (`HwpDocumentEditor+Retyping.swift`). 그 사이에 `inputDelegate`로 변화를 알리면 자판이 조합을 끊으므로, 자판이 부른
+  변화는 알리지 않고 다른 데서 바뀐 것만 알린다. `UITextInteraction`을 쓰지 않는 것도 같은 까닭이다.
+- **클릭은 `inputContext.handleEvent`에 먼저 주지 않는다.** 조합 중인 글자를 눌렀을 때만 준다.
+  언제나 주면 입력기가 클릭을 삼켜 캐럿이 놓이지 않는다.
+- **macOS 두벌식은 조합 표시 없이 앞 글자를 바꿔 넣기도 한다** (`insertText(_:replacementRange:)`:
+  "ㅎ" → "하" → "한"). iOS와 마찬가지로 글자 하나를 친 것이라 실행 취소 단계를 끊지 않는다.
+- **단축키는 `event.characters`로 가린다.** 한글 자판에서는 `charactersIgnoringModifiers`가 자모라
+  Cmd+B가 듣지 않는다.
+- 캐럿은 그 쪽이 아직 옛 모습이어도 놓인다. 화면 밖에 있던 캐럿은 다시 조판된 뒤 따라간다. 어림잡은
+  쪽에서는 멈추지 않고 자리가 확정될 때까지 따라가되, 그 사이 사용자가 화면을 옮겼으면 둔다
+  (`HwpEditorCaretReveal`).
+- **지울 수는 있어도 옮길 수 없는 것이 있다.** 그림만 골랐으면 클립보드에 넣을 글이 없으므로
+  잘라내기·복사가 꺼지고 클립보드도 그대로다 (`hasTextToCopy`).
+- **macOS의 보조 기술에는 편집 뷰가 글 상자(`.textArea`)다.** 값은 캐럿이 놓인 문단 하나이고 오프셋은
+  편집기의 것과 같다 — 글이 아닌 문자(U+FFFC)는 폭 없는 공백으로 바꿔 자리만 지킨다. 문서 전체를
+  값으로 내면 긴 문서에서 글자마다 전부를 다시 만든다. iOS는 뷰어의 쪽 단위 낭독만 한다.
+- **iOS의 실행 취소 제스처는 `undoManager`로 온다.** `HwpEditorUndoManager`가 편집기의 기록을 그대로
+  비춘다 — 시스템 관리자에 따로 쌓으면 기록이 둘이 된다. 읽기 전용이면 시스템 것을 돌려준다.
+- 읽기 전용 문서는 캐럿과 자판을 내지 않고 선택·복사만 받는다. 전역 단축키는 여전히 앱
+  몫이다 — Cmd+Z·Cmd+B 등은 이 뷰가 first responder일 때만 듣는다.
+
+자동화 밖: 실제 입력기(두벌식·일본어)의 조합, VoiceOver 낭독, iPad의 세 손가락 실행 취소는 사람이
+확인한다. 테스트는
+입력기가 부르는 순서를 흉내 낸다 (`Tests/HwpKitNativeTests/Editor/`).
 
 ## 키보드 페이지 이동 (#120)
 

@@ -449,8 +449,7 @@ extension HwpTableLayout {
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
-            guard case let .table(nested) = ctrl else { return nil }
-            guard case let .success(frame) = layout(
+            guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
                 depth: context.depth + 1,
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),

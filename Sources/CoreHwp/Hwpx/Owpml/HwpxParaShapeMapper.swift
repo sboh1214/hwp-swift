@@ -132,9 +132,7 @@ enum HwpxParaShapeMapper {
             name,
             englishName,
             property: node.attribute("type") == "CHAR" ? 1 : 0,
-            nextId: BYTE(
-                clamping: tables.style.resolvedOffset(of: node.attribute("nextStyleIDRef"))
-            ),
+            nextId: tables.styleReference(of: node.attribute("nextStyleIDRef")),
             paraShapeId: UInt16(
                 clamping: tables.paraShape.resolvedOffset(of: node.attribute("paraPrIDRef"))
             ),
@@ -173,7 +171,7 @@ enum HwpxParaShapeMapper {
         var fillInfo: [BYTE] = []
         if let brush = node.coreFirstChild(named: "fillBrush")?
             .coreFirstChild(named: "winBrush"),
-            let faceColor = brush.colorAttribute("faceColor")
+           let faceColor = brush.colorAttribute("faceColor")
         {
             // 표 28 단색 채우기: type(4B LE=1) + 배경색 COLORREF + 무늬색
             // COLORREF + 무늬 종류 Int32(-1 = 무늬 없음).

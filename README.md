@@ -2,14 +2,14 @@
 
 > [hwp-swift.sboh.dev](https://hwp-swift.sboh.dev) · 문서:
 > [CoreHwp (파서)](https://hwp-swift.sboh.dev/documentation/corehwp/) ·
-> [HwpKit (뷰어)](https://hwp-swift.sboh.dev/documentation/hwpkit/)
+> [HwpKit (뷰어·편집기)](https://hwp-swift.sboh.dev/documentation/hwpkit/)
 
 > 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 
 [![CI](https://github.com/sboh1214/hwp-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/sboh1214/hwp-swift/actions/workflows/ci.yml)
 [![CD](https://github.com/sboh1214/hwp-swift/actions/workflows/cd.yml/badge.svg)](https://github.com/sboh1214/hwp-swift/actions/workflows/cd.yml)
 
-한글 문서 파일(.hwp·.hwpx)을 파싱하고 렌더링하는 Swift 패키지
+한글 문서 파일(.hwp·.hwpx)을 읽고 화면에 그리고 편집하는 Swift 패키지
 
 ## 설치
 
@@ -44,9 +44,8 @@ dependencies: [
 
 ## 지원 범위와 테스트 자료
 
-CoreHwp는 현재 읽기 전용 binary HWP reader에 초점을 둡니다. 파싱 실패는
-`HwpError`로 반환하고, 아직 완전히 해석하지 못한 record/control은 raw payload를
-보존합니다. 쓰기/저장은 아직 지원하지 않습니다.
+CoreHwp는 binary HWP를 해석합니다. 파싱 실패는 `HwpError`로 반환하고, 아직 완전히
+해석하지 못한 record/control은 raw payload를 보존합니다.
 
 HWPX(OWPML, `.hwpx`)도 읽습니다 — 같은 `HwpFile` 진입점이 파일 선두 바이트로
 HWP(OLE)/HWPX(ZIP)를 자동 감지해 동일한 문서 모델로 변환하므로, 뷰어 타깃은
@@ -67,6 +66,70 @@ fixture 기준과 확보 현황은
 (`HwpDocumentMetadata.outline`), PDF 내보내기(`HwpPDFExporter`), 쪽 축소판
 (`HwpPageThumbnails`)을 제공합니다. PDF·축소판·검색 하이라이트 모두 화면 렌더와
 같은 조판을 씁니다.
+
+### 편집
+
+`HwpKit`의 `HwpDocumentEditorView`는 `.hwp`와 `.hwpx`를 화면에서 고치고 같은 포맷으로
+저장합니다. 편집기(`HwpDocumentEditor`)는 앱이 소유하고, 화면과 서식 막대에 같은 것을
+넘깁니다.
+
+```swift
+import HwpKit
+import HwpKitCore
+import SwiftUI
+
+struct EditorScreen: View {
+    let url: URL
+    @State private var editor: HwpDocumentEditor?
+    @State private var saveError: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let editor {
+                HwpEditorToolbar(editor: editor)
+                HwpDocumentEditorView(editor: editor)
+                Button("저장") {
+                    Task {
+                        do {
+                            try await editor.save(to: url)
+                            saveError = nil
+                        } catch {
+                            saveError = error.localizedDescription
+                        }
+                    }
+                }
+                .disabled(!editor.hasUnsavedChanges)
+                if let saveError {
+                    Text(saveError)
+                }
+            }
+        }
+        .task {
+            editor = try? await HwpDocumentLoader().loadEditor(from: url)
+        }
+    }
+}
+```
+
+| 됩니다 | 아직 안 됩니다 (원본대로 보존) |
+|---|---|
+| 본문과 표 셀의 글자 입력·삭제, 한글 조합 입력 | 표 만들기·행과 열 바꾸기 |
+| 문단 나누기·합치기, 여러 문단 선택 삭제·교체 | 그림 넣기 |
+| 복사·잘라내기·평문 붙여넣기 | 글상자·각주·머리말 안의 글자 |
+| 굵게·기울임·밑줄·취소선·크기·색, 문단 정렬 | 변경 추적 |
+| 실행 취소·다시 실행, 새 빈 문서 | `.hwp` ↔ `.hwpx` 변환 저장 |
+
+한 셀 안에서는 글자를 골라 고칩니다. 선택이 셀을 넘으면 표를 통째로 고른 것이 되어, 서식은 모든
+셀에 적용되고 지우면 표가 지워집니다. 실행 취소로 되돌릴 수 있습니다.
+
+저장은 원본 파일에서 고친 문단만 바꿔 씁니다. 라이브러리가 해석하지 못하는 내용도 그대로
+남고, 편집하지 않고 저장하면 내용이 원본과 같습니다. 표시용 본문(ViewText)이 따로 있거나
+손상돼 일부 문단을 읽지 못한 문서는 저장하면 내용을 잃을 수 있어 이유를 알리고 읽기 전용으로 엽니다.
+
+파일 안의 미리 보기 글과 그림은 새로 만들지 않습니다. 한글에서 다시 저장하기 전까지 파일
+탐색기의 미리 보기에는 편집 전 모습이 보일 수 있습니다.
+
+### 라이브러리와 앱의 경계
 
 경계는 **바이트와 컴포넌트는 라이브러리, 호스트 chrome과 정책은 앱**입니다 —
 검색 바처럼 호스트가 놓은 자리만 차지하는 컴포넌트는 제공하지만, 저장 패널·

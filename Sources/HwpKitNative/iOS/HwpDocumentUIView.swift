@@ -4,13 +4,19 @@
     import HwpKitCore
     import UIKit
 
-    public final class HwpDocumentUIView: UIView, UIScrollViewDelegate {
+    /// 편집 뷰(`HwpDocumentEditorNSView`·`HwpDocumentEditorUIView`)만 상속한다. `open`이 아니라
+    /// 모듈 밖에서는 상속할 수 없다.
+    public class HwpDocumentUIView: UIView, UIScrollViewDelegate {
         /// 문서 대입 세대 — 지연 통지가 예약 시점 문서가 아직 현재인지 대조한다.
         /// loadToken은 직접 구성 문서에서 nil이라 교체·clear를 구분하지 못한다 (#3).
         /// 동일 문서 재대입은 세대 불변 — 정당한 pending 통지를 폐기하지 않는다.
         private var documentGeneration: UInt64 = 0
+        /// 편집 결과를 넣는 동안 `document`의 전체 교체 절차를 건너뛴다.
+        var isReplacingEditedDocument = false
         public var document: HwpDocument? {
             didSet {
+                // 편집기는 바뀐 쪽을 알고 있어 스스로 갈아 끼운다 (`replaceEdited`).
+                guard !isReplacingEditedDocument else { return }
                 if oldValue != document {
                     documentGeneration &+= 1
                 }
@@ -445,7 +451,8 @@
             configureSelectionInteractions()
         }
 
-        @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        /// 편집 뷰는 재정의해 캐럿을 놓는다.
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             grabKeyboardFocusOnUserTap()
             if selectionController.hasSelection {
                 selectionController.clear()
@@ -496,7 +503,7 @@
             imageProvider = built.provider
         }
 
-        private func rebuildPageOrigins() {
+        func rebuildPageOrigins() {
             var origins: [CGFloat] = []
             var originY: CGFloat = 0
             for index in 0 ..< (document?.pages.count ?? 0) {
@@ -514,7 +521,7 @@
             return max(pageHeight, panel.contentHeight)
         }
 
-        private func updateContentSize() {
+        func updateContentSize() {
             let pageCount = document?.pages.count ?? 0
             let largestWidth = (0 ..< pageCount)
                 .map { rowWidth(at: $0) }

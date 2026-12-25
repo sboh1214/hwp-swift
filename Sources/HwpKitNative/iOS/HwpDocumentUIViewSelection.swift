@@ -160,7 +160,7 @@
         }
 
         /// 콘텐츠 좌표를 가장 가까운 페이지로 클램프 (페이지 gap에서도 결과 보장)
-        private func pagePositionNearest(
+        func pagePositionNearest(
             _ contentPoint: CGPoint
         ) -> (pageIndex: Int, point: CGPoint)? {
             guard let document, !document.pages.isEmpty else { return nil }
@@ -239,7 +239,8 @@
 
         // MARK: 하이라이트 오버레이 — 페이지 레이어의 sublayer (페이지 로컬 rect)
 
-        func updateSelectionOverlays() {
+        /// 편집 뷰가 재정의하도록 `@objc`다 (Swift 전용 확장 메서드는 재정의할 수 없다).
+        @objc func updateSelectionOverlays() {
             HwpDocumentViewSupport.updateSelectionOverlays(
                 pageLayers: pageLayers,
                 selectionLayers: &selectionLayers,

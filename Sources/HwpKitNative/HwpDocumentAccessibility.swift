@@ -44,6 +44,13 @@ final class HwpDocumentAccessibilityStore<Element: AnyObject> {
         }
     }
 
+    /// 편집으로 내용이 바뀐 쪽만 버린다.
+    func remove(forPages pages: IndexSet) {
+        for pageIndex in entries.keys where pages.contains(pageIndex) {
+            entries[pageIndex] = nil
+        }
+    }
+
     /// 문서 스냅샷 교체·전체 교체 — stale 라벨이 남지 않게 전량 버린다.
     func removeAll() {
         entries.removeAll()

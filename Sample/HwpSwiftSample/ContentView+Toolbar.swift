@@ -25,6 +25,15 @@ extension ContentView {
             }
             .buttonStyle(.bordered)
 
+            Button {
+                startEditing()
+            } label: {
+                toolbarLabel("편집", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(.bordered)
+            .keyboardShortcut("e", modifiers: [.command])
+            .disabled(isOpeningEditor)
+
             // 목록이 비어 있으면 누를 것이 없으므로 버튼 자체를 내지 않는다.
             // 축소판 버튼에는 그런 조건이 없다 — 쪽은 언제나 있다.
             if !document.metadata.outline.isEmpty {
@@ -120,7 +129,6 @@ extension ContentView {
     /// 좁은 화면(iPhone)에서는 아이콘만 쓴다 — 툴바는 그냥 `HStack`이라 한 줄에
     /// 안 들어가면 SwiftUI가 **글자 단위로** 줄바꿈해 버튼이 세로로 늘어난다
     /// (시뮬레이터 실측). macOS는 폭이 남으므로 글자를 그대로 보인다.
-    @ViewBuilder
     private func toolbarLabel(_ title: String, systemImage: String) -> some View {
         #if os(macOS)
             Text(title)

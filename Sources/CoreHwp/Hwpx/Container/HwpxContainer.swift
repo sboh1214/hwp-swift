@@ -7,8 +7,9 @@ import Foundation
 ///    임의 ZIP이 하류에서 알 수 없는 XML 오류로 표류하는 대신 컨테이너
 ///    단계에서 명확한 typed error로 거부되게 하는 포맷 게이트다. OCF의
 ///    "첫 엔트리·비압축" 권고는 검사하지 않는다 (내용 일치가 본질이다).
-/// 2. `META-INF/encryption.xml`이 있으면 암호화 문서다 — HWP5의
-///    `unsupportedFeature(.encryptedDocument)`와 같은 분류로 거부한다.
+/// 2. `META-INF/encryption.xml`이 있거나 `META-INF/manifest.xml`에 암호화된 항목이 있으면
+///    암호화 문서다 — HWP5의 `unsupportedFeature(.encryptedDocument)`와 같은 분류로
+///    거부한다. 한글이 암호를 걸거나 배포용으로 저장한 문서는 뒤쪽이다.
 ///
 /// 집계 바이트 예산(`HwpxByteBudget`)을 들고 다니므로 mutating 접근자다.
 struct HwpxContainer {
@@ -23,6 +24,7 @@ struct HwpxContainer {
         static let previewText = "Preview/PrvText.txt"
         static let previewImage = "Preview/PrvImage.png"
         static let encryption = "META-INF/encryption.xml"
+        static let encryptionManifest = "META-INF/manifest.xml"
         static let container = "META-INF/container.xml"
         static let packageMediaType = "application/hwpml-package+xml"
     }
@@ -56,8 +58,34 @@ struct HwpxContainer {
         // encryption.xml을 가진 비-HWP ZIP(.docx 등)이 암호화 HWP 문서로
         // 오분류돼 자동 감지·HwpKit로 새어 나가지 않게 한다 (P2).
         try Self.validateMimetype(archive, limits: limits, budget: &budget)
-        guard archive.entriesByName[EntryName.encryption] == nil else {
+        guard archive.entriesByName[EntryName.encryption] == nil,
+              try !Self.declaresEncryptedEntry(archive, limits: limits, budget: &budget)
+        else {
             throw HwpError.unsupportedFeature(.encryptedDocument)
+        }
+    }
+
+    /// 매니페스트가 암호화된 항목을 적었는가. 그대로 두면 암호문을 XML로 읽으려다 "인코딩 오류"로
+    /// 보고한다. 이 판정에만 쓰는 파일이라 읽히지 않으면 암호화되지 않은 것으로 본다.
+    private static func declaresEncryptedEntry(
+        _ archive: HwpxArchive, limits: HwpReadLimits, budget: inout HwpxByteBudget
+    ) throws -> Bool {
+        let name = EntryName.encryptionManifest
+        do {
+            guard let data = try archive.optionalEntryData(
+                named: name, limits: limits, budget: &budget
+            ) else {
+                return false
+            }
+            let root = try HwpxXMLTreeParser.parse(data, entry: name)
+            return root.childElements.contains { file in
+                file.isNamed("file-entry", in: HwpxNamespace.odfManifest)
+                    && file.childElements.contains {
+                        $0.isNamed("encryption-data", in: HwpxNamespace.odfManifest)
+                    }
+            }
+        } catch let error as HwpError where !error.isRecoveryExempt {
+            return false
         }
     }
 

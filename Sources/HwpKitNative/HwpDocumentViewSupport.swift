@@ -347,6 +347,8 @@ enum HwpOverlayZ {
     static let searchMatch: CGFloat = 10
     static let currentSearchMatch: CGFloat = 20
     static let selection: CGFloat = 30
+    /// 조합 중인 글자의 밑줄 (편집 뷰)
+    static let markedText: CGFloat = 40
 }
 
 /// 인덱스가 범위 밖이면 nil — iOS 뷰의 로컬 재정의를 모듈 공용으로 승격.
