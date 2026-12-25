@@ -47,6 +47,10 @@ struct HwpTableCellObjects: Sendable, Hashable {
         return copy
     }
 
+    var isEmpty: Bool {
+        nestedTables.isEmpty && images.isEmpty && shapes.isEmpty && textboxes.isEmpty
+    }
+
     /// 개체들의 가장 낮은 바닥 — 칸이 담지 않는 겹침 개체까지 센다.
     func bottom(by reader: inout HwpTableCellObjectReader) -> CGFloat {
         max(

@@ -39,6 +39,32 @@ import XCTest
             }
         }
 
+        /// 글 없이 개체만 남은 이어진 칸도 저작 정렬로 놓는다 — 가운데·아래 정렬이면 남는 높이의 가운데·아래다 (12.30 실측
+        /// 2026-12-26, PR 리뷰).
+        func testPiecesHoldingOnlyObjectsKeepTheirAlignment() throws {
+            for (alignment, share) in [
+                (CoreHwp.HwpListHeaderVerticalAlignment.top, CGFloat(0)), (.center, 0.5), (.bottom, 1),
+            ] {
+                var anchor = try HwpSynthetic.textParagraph("앵커")
+                anchor.ctrlHeaderArray = (0 ..< 2).map { _ in
+                    .table(Self.nestedTable(height: 12000))
+                }
+                let pieces = try Self.pieces(of: Self.rows(
+                    rowHeights: [8000, 32000], span: [anchor], alignment: alignment
+                ))
+                let label = "\(alignment)"
+                let piece = try XCTUnwrap(pieces.first {
+                    $0.paragraphs.isEmpty && !$0.nestedTables.isEmpty
+                }, label)
+                let table = try XCTUnwrap(piece.nestedTables.first).rect
+                let slack = piece.cellFrame.height - table.height
+                expect(slack).to(beGreaterThan(40), description: label)
+                expect(table.minY - piece.cellFrame.minY)
+                    .to(beCloseTo(slack * share, within: 3), description: label)
+                Self.expectTablesInside(pieces)
+            }
+        }
+
         /// 앵커에서 멀리 내려 겹쳐 놓은 표는 앵커가 아니라 그려진 자리로 보고, 다음 조각의 맨 위로 온다. 병합 칸이 쪽
         /// 끝에 걸린 바로 그 행에서 시작해도 같다 (12.30 실측 2026-12-26).
         func testOverlayTableFarBelowItsAnchorStartsAtTheTop() throws {
@@ -174,7 +200,8 @@ import XCTest
 
         /// 첫 열이 모든 행을 병합한 표의 행들 — 그 칸이 `span`이고 첫 행의 둘째 칸이 `own`이다.
         private static func rows(
-            rowHeights: [UInt32], span: [CoreHwp.HwpParagraph], own: [CoreHwp.HwpParagraph]? = nil
+            rowHeights: [UInt32], span: [CoreHwp.HwpParagraph], own: [CoreHwp.HwpParagraph]? = nil,
+            alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
         ) throws -> [HwpTableRowFrame] {
             let line = [try HwpSynthetic.textParagraph("줄")]
             var table = HwpSynthetic.table(
@@ -186,6 +213,7 @@ import XCTest
                 columnAddress: 0, rowAddress: 0, rowSpan: UInt16(rowHeights.count),
                 width: 20000, height: rowHeights.reduce(0, +)
             )
+            table.cellArray[0].header.propertyInfo.verticalAlignment = alignment
             for row in rowHeights.indices.dropFirst().reversed() {
                 table.cellArray.remove(at: row * 2)
             }

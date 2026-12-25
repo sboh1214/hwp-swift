@@ -98,6 +98,27 @@ import XCTest
             }
         }
 
+        /// 표를 가르다가 취소되면 미뤄 둔 칸 각주를 재지 않는다 (PR 리뷰) — 그 쪽은 버려지는데, 행이 많으면 취소한 뒤에
+        /// 각주 수천 개를 조판한다.
+        func testCancelInsideATableDropsItsDeferredNotes() async throws {
+            typealias Support = TablePageBreakSupport
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [try Support.host(
+                    rowHeights: Array(repeating: 3000, count: 60),
+                    cells: Support.lines("행", 60).map { [try Support.noted($0)] }
+                )]
+            )
+            let probe = CancellationProbe()
+            await paginator.observeCancellationChecks { probe.check() }
+            await Self.cancelLayout(of: paginator, atCheck: 9, of: probe)
+            let isCut = await paginator.isCutShort
+            expect(isCut) == true
+            let drawn = await paginator.cachedPages.count
+            expect(drawn) >= 1
+            let reserved = await paginator.footnoteReservedHeight
+            expect(reserved) == 0
+        }
+
         /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
         /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
         func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {

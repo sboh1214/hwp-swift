@@ -153,7 +153,7 @@ public actor HwpPaginator {
     }
 
     /// 각주 영역이 차지할 높이 (본문 overflow 검사에 반영) — 저장은 footnoteCoordinator
-    private var footnoteReservedHeight: CGFloat {
+    private(set) var footnoteReservedHeight: CGFloat {
         get { footnoteCoordinator.footnoteReservedHeight }
         set { footnoteCoordinator.footnoteReservedHeight = newValue }
     }
@@ -5066,7 +5066,9 @@ private extension HwpPaginator {
             lastRowOnThisPage(
                 rows, after: fill, fit: fit, headerRowCount: headerRowCount, notes: height,
                 limits: limits
-            ).flatMap { limits.segments > 1 && lastRow == .max && $0 != .max ? nil : $0 }
+            ).flatMap {
+                limits.segments > 1 && !isOnFinalPage && lastRow == .max && $0 != .max ? nil : $0
+            }
         }
         while true {
             let height = notes.uncollectedRows(through: lastRow).map {
@@ -5108,15 +5110,19 @@ private extension HwpPaginator {
                 }
             }
             // 남긴 끝을 한도 때문에 다음 쪽에 못 놓으면 남기지 않는다.
-            if !movesWhole(rows, fit: fit, reserved: reserved), let held = heldFill(
+            if !isOnFinalPage, !movesWhole(rows, fit: fit, reserved: reserved), let held = heldFill(
                 rows, filled: filled, fit: fit, headerRowCount: headerRowCount, reserved: reserved
             ), !limits.stops(rows, after: held) {
                 notes.heldPage = cachedPages.count
                 return (held, nil)
             }
-            guard !isOnBlankPage else {
+            // 마지막 쪽에서는 앞 쪽들에 그린 행의 각주도 여기 싣는다 — 이어진 각주가 있는 단의 머리에서도 넘기지 않는다.
+            guard !isOnBlankPage, !isOnFinalPage || contentHeightUsed > 0 else {
                 refitContinuation(&fit, rows: rows, reserved: reserved)
                 let forced = forcedFill(rows, fit: &fit, reserved: reserved)
+                if isOnFinalPage {
+                    return (forced, closes(after: forced, fit: fit, notes: height))
+                }
                 return (
                     forced,
                     limits.stops(rows, after: forced) ? HwpTableSplitter.lastRow(of: forced) : nil
@@ -5177,14 +5183,19 @@ private extension HwpPaginator {
             && currentColumnFrame.minY <= currentPageGeometry.contentFrame.minY + 0.5
     }
 
+    /// 문서가 낼 수 있는 마지막 쪽인가 (`maximumPages`) — 다음 쪽으로 넘긴 것은 버려진다.
+    private var isOnFinalPage: Bool {
+        cachedPages.count + 1 >= maximumPages
+    }
+
     /// 이 쪽에 뒤 단이 없는가 — 넘긴 행은 다음 쪽에 놓인다.
     private var isInLastColumn: Bool {
         columnIndex >= columnFrames.count - 1
     }
 
     /// `fill`을 놓고 나면 표가 이 쪽에서 끝날 때 그리는 마지막 행 — 여기서 다 나갔거나 나머지가 이 쪽의
-    /// 남은 단에 다 들어가면 `.max`, 조각의 한도에 이 쪽에서 걸리면 거기까지의 행이다. 뒤 쪽으로 이어지면
-    /// nil이다. 각주는 쪽 하단에 전체 폭으로 놓이므로, 뒤 단에서 끝날 표는 앞 단 조각부터 각주 자리를
+    /// 남은 단에 다 들어가면 `.max`, 조각의 한도에 이 쪽에서 걸리거나 문서의 마지막 쪽이면(`isOnFinalPage`)
+    /// 거기까지의 행이다. 뒤 쪽으로 이어지면 nil이다. 각주는 쪽 하단에 전체 폭으로 놓이므로, 뒤 단에서 끝날 표는 앞 단 조각부터 각주 자리를
     /// 비워야 겹치지 않는다. `notes`는 이 조각과 함께 실어 뒤 단의 자리를 줄일 각주이고, `limits`는
     /// 이 조각을 내기 전의 한도다.
     ///
@@ -5215,7 +5226,7 @@ private extension HwpPaginator {
         }
         guard let next = fill.replacement ?? rows.dropFirst(fill.consumed).first,
               let last = rows.last,
-              limits.mayStop(within: capacities.count)
+              isOnFinalPage || limits.mayStop(within: capacities.count)
               || HwpTableSplitter.fits(last.rowFrame.maxY - next.rowFrame.minY, in: room)
         else { return nil }
         var rest = rows
@@ -5239,7 +5250,7 @@ private extension HwpPaginator {
             next.advance(&rest)
             headerRowCount = max(0, headerRowCount - next.consumed)
         }
-        return rest.isEmpty ? .max : limits.allows(rest) ? nil : lastRow
+        return rest.isEmpty ? .max : limits.allows(rest) && !isOnFinalPage ? nil : lastRow
     }
 
     /// 쪽 경계 나눔이 없는 표(표 76 bits 0-1 == 0)를 통째로 놓는다 — 남은 공간에 여백까지
@@ -6378,12 +6389,15 @@ private extension HwpPaginator {
     }
 
     /// 표 셀 각주를 수집한다. rows가 nil이면 전체 (HwpFootnoteCoordinator 참조)
-    /// cellsByRow는 HwpTableLayout.cellRowIndex — 세그먼트마다 전수 스캔 방지 (#15)
+    /// cellsByRow는 HwpTableLayout.cellRowIndex — 세그먼트마다 전수 스캔 방지 (#15).
+    /// 취소로 끊긴 조판은 쪽을 더 내지 않으므로 싣지 않는다 — 표의 끝까지 미뤄 둔 각주 수천 개를 취소한 뒤에 재게
+    /// 된다 (PR 리뷰).
     func collectTableCellFootnotes(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>?,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
+        guard !isCutShort else { return }
         footnoteCoordinator.collectTableCellFootnotes(
             cellsByRow: cellsByRow,
             rows: rows,

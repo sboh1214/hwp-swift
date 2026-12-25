@@ -115,6 +115,34 @@ import XCTest
             }
         }
 
+        /// 문서의 마지막 쪽에 걸린 표는 거기까지 그린 행의 각주를 그 쪽에 싣는다 (PR 리뷰) — 이어질 쪽이 없는데 끝나는 쪽을
+        /// 기다리면 각주가 문서에서 사라진다.
+        func testNotesOfTheDrawnRowsArePlacedOnTheLastPermittedPage() async throws {
+            for (columns, pageCap) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
+                let host = try Support.host(
+                    rowHeights: Array(repeating: 3000, count: 60),
+                    cells: (0 ..< 60).map { row in
+                        [try Support.noted(HwpSynthetic.textParagraph("행 \(row)"), "주 \(row)행")]
+                    }
+                )
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    columns: columns, pageHeight: 30000, bodyParagraphs: [host]
+                )
+                await paginator.overrideMaximumPages(pageCap)
+                var pages: [HwpPage] = []
+                while pages.count < 50, let page = try await paginator.page(at: pages.count) {
+                    pages.append(page)
+                }
+                let label = "\(columns)단, 쪽 상한 \(pageCap)"
+                expect(pages.count).to(equal(pageCap), description: label)
+                let notes = Support.notes(on: try XCTUnwrap(pages.last))
+                expect(notes.compactMap { $0.attributedString?.string }.joined())
+                    .to(contain("주 0행"), description: label)
+                expect(Support.tables(on: try XCTUnwrap(pages.last)).map(\.frame.maxY).max() ?? 0)
+                    .to(beLessThanOrEqualTo((notes.map(\.frame.minY).min() ?? 0) + 0.5), description: label)
+            }
+        }
+
         /// 같은 쪽들에 이어지는 글 앞으로 표가 자리 차지 표의 몫을 축내지 않는다 — 쪽을 넘기는 사이에 몫이 줄어 허락한 것보다
         /// 많이 그렸다 (PR 리뷰).
         func testFloatingTablesDoNotSpendTheFlowTablesBudget() async throws {

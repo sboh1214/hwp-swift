@@ -313,14 +313,16 @@ extension HwpTableCellFrame {
 
 private extension HwpTableCellFrame {
     /// 위 정렬로 놓인 내용을 이 상자에서 저작 정렬로 다시 놓는다 (`HwpTableLayout.verticallyAligned`와
-    /// 같은 규칙).
+    /// 같은 규칙). 문단이 앞 조각에 남아 개체뿐인 조각도 정렬한다 (12.30 실측, PR 리뷰).
     func realigned(_ placement: HwpTableCellContentPlacement) -> HwpTableCellFrame {
         var placement = placement
         placement.alignmentOffset = 0
-        if placement.alignment != .top, let last = paragraphList.last {
+        if placement.alignment != .top, !paragraphList.isEmpty || !objects.isEmpty {
             var reader = HwpTableCellObjectReader(self)
             // 문단은 표를 놓을 때처럼 마지막 줄 상자 아래까지다 (#193).
-            let bottom = max(last.lastLineBottom, objects.bottom(by: &reader))
+            let bottom = max(
+                paragraphList.last?.lastLineBottom ?? cellFrame.minY, objects.bottom(by: &reader)
+            )
             let slack = cellFrame.maxY - placement.bottomMargin - bottom
             if slack > 0.5 {
                 placement.alignmentOffset = placement.alignment == .center ? slack / 2 : slack
