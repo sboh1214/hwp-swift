@@ -330,6 +330,66 @@ import XCTest
             }
         }
 
+        /// 줄에 다 못 담는 바깥 여백은 뒤 글줄도 밀지 않는다.
+        func testTrimmedMarginsDoNotPushTheNextLine() async throws {
+            for margin in [CoreHwp.HWPUNIT16(0), 300, 1000, 5000] {
+                // 표와 캡션은 38pt고 줄은 줄 간격까지 44pt다.
+                var paragraph = try HwpSynthetic.columnCacheParagraph("\n뒤", segments: [
+                    .init(textIndex: 0, location: 0, height: 3800, width: 40000),
+                    .init(textIndex: 9, location: 4400, height: 1000, width: 40000),
+                ])
+                paragraph.paraText?.charArray.insert(
+                    CoreHwp.HwpChar(type: .extended, value: 11), at: 0
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom)), margins: [0, 0, margin, margin]
+                ))]
+                let cell = try await cell([paragraph], storedHeight: 1000)
+                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                let text = try XCTUnwrap(cell.paragraphs.first)
+                let last = try XCTUnwrap(HwpDrawnTextLayout.lines(
+                    attributedString: text.attributedString,
+                    origin: text.rect.origin, lineWidth: text.rect.width
+                ).last)
+                // 10pt 글자의 베이스라인은 줄 위에서 8.5pt다.
+                expect(last.baselineOrigin.y - 8.5)
+                    .to(beGreaterThanOrEqualTo(box.maxY - 0.01), description: "\(margin)")
+                expect(last.baselineOrigin.y + 1.5)
+                    .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(margin)")
+            }
+        }
+
+        /// 저장된 줄에 나란히 있던 표도 칸이 좁아 줄이 갈리면 서로 덮지 않는다.
+        func testTablesThatNoLongerShareALineDoNotOverlap() async throws {
+            for count in [2, 3] {
+                var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 3800, width: 40000),
+                ])
+                paragraph.paraText?.charArray = Array(
+                    repeating: CoreHwp.HwpChar(type: .extended, value: 11), count: count
+                )
+                paragraph.ctrlHeaderArray = try (0 ..< count).map { _ in
+                    .table(HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom))))
+                }
+                let cell = try await cell(
+                    [paragraph, HwpSynthetic.columnCacheParagraph("뒤", segments: [
+                        .init(textIndex: 0, location: 4400, height: 1000, width: 40000),
+                    ])],
+                    storedHeight: 1000
+                )
+                let boxes = cell.nestedTables.map(\.boxRect).sorted { $0.minY < $1.minY }
+                expect(boxes.count) == count
+                for (upper, lower) in zip(boxes, boxes.dropFirst()) {
+                    expect(lower.minY).to(
+                        beGreaterThanOrEqualTo(upper.maxY - 0.01), description: "\(count)"
+                    )
+                }
+                expect(cell.paragraphs.last?.rect.minY).to(
+                    beGreaterThanOrEqualTo((boxes.last?.maxY ?? .infinity) - 0.01), description: "\(count)"
+                )
+            }
+        }
+
         /// 같은 문단에서 표 앞뒤에 놓인 글줄은 표와 캡션을 피한다.
         func testTextAroundANestedTableAvoidsTheCaption() async throws {
             for direction in [Support.Direction.top, .bottom] {

@@ -179,6 +179,25 @@ import XCTest
             }
         }
 
+        /// 캡션을 이미 놓은 뒤에도, 나누지 못하는 줄은 각주가 줄인 단을 건너뛴다.
+        func testUnbreakableLineSkipsANarrowedColumn() async throws {
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "높음", suffix: "")
+            tall.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.inlineShapeObject(
+                width: 800, height: UInt32((content.height - 45) * 100)
+            ))]
+            for direction in [Support.Direction.top, .bottom] {
+                var table = HwpSynthetic.placed(
+                    try Support.table(rows: 2, caption: Support.caption(direction)), treatAsChar: false
+                )
+                table.cellArray[1].paragraphArray = [tall]
+                let pages = try await Support.pages(in: [twoColumns(table)])
+                let index = try XCTUnwrap(pages.firstIndex { page in
+                    Support.placed(on: page).contains { $0.text.contains("높음") }
+                })
+                expect(index).to(equal(1), description: "\(direction)")
+            }
+        }
+
         /// 따로 놓는 캡션도 각주가 줄인 단에 안 들어가면 다음 쪽에 놓는다.
         func testDetachedCaptionSkipsANarrowedColumn() async throws {
             let lines = try (0 ..< Int(content.height / 16) - 1).map {

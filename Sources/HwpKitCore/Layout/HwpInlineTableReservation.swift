@@ -122,6 +122,8 @@ extension HwpParagraphLayout {
     struct SavedLine {
         /// 문단 첫 줄의 위에서 이 줄의 위까지 (pt).
         let top: CGFloat
+        /// 줄 간격을 뺀 줄 높이 (pt).
+        let height: CGFloat
         /// 줄 높이 + 줄 간격 (HWPUNIT).
         let advance: Int
 
@@ -146,6 +148,7 @@ extension HwpParagraphLayout {
                     top: HwpUnits.points(fromHwpUnit: Int32(
                         clamping: Int(segments[$0].lineLocation) - Int(first.lineLocation)
                     )),
+                    height: HwpUnits.points(fromHwpUnit: segments[$0].lineHeight),
                     advance: Int(segments[$0].lineHeight) + max(0, Int(segments[$0].lineSpacing))
                 )
             }

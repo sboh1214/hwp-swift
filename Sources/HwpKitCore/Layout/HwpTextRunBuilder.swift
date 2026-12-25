@@ -32,6 +32,8 @@ public struct HwpTextRunBuilder {
     /// 글자처럼 취급 표가 그려지는 높이 (controlIndex → pt) — 줄 예약이 저작 높이 대신 쓴다
     /// (#214, `inlineObjectReservation`). 표를 조판한 호출부만 채운다.
     var inlineTableHeights: [Int: CGFloat] = [:]
+    /// 셀 안에서 저장된 줄에 놓는 표가 그 줄에서 쓸 높이 (controlIndex → pt) — 바깥 여백까지 든 값이다.
+    var inlineTableLineHeights: [Int: CGFloat] = [:]
 
     public init(
         index: HwpIndex,

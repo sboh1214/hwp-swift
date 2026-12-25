@@ -74,9 +74,11 @@ extension HwpTextRunBuilder {
                 height = HwpUnits.points(fromHwpUnitU: detail.currentHeight)
             }
         }
-        guard width > 0, height > 0 else { return nil }
+        let lineHeight = inlineTableLineHeights[controlIndex]
+            ?? (height > 0 ? height + margins.vertical : 0)
+        guard width > 0, lineHeight > 0 else { return nil }
         return InlineObjectReservation(
-            size: CGSize(width: width + margins.horizontal, height: height + margins.vertical),
+            size: CGSize(width: width + margins.horizontal, height: lineHeight),
             widthKeyAttributes: widthKeyAttributes
         )
     }

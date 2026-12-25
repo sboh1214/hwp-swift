@@ -80,11 +80,41 @@ extension HwpTableLayout {
                 + HwpUnits.points(fromHwpUnit: Int32(clamping: nextExtent.top - extent.top))
         }
 
-        /// 저장된 줄이 담은 표가 조판하는 줄에서 비울 높이 — 캡션 자리를 비워야 뒤 글줄이 캡션을 덮지 않는다.
+        /// 저장된 줄이 담은 표가 조판하는 줄에서 비울 높이 — 캡션과 바깥 여백의 자리까지 비워야 뒤 글줄이
+        /// 캡션을 덮지 않는다. 줄 간격까지 쓰는 표는 저장된 줄의 높이만 비운다 — 줄 간격은 조판할 때 따로
+        /// 붙으므로 더 비우면 뒤 글줄이 저장된 자리보다 내려가 칸 밖으로 나간다.
         static func lineHeights(holding tables: [PlacedNestedTable]) -> [Int: CGFloat] {
             Dictionary(uniqueKeysWithValues: tables.filter(\.isHeldByLine).map {
-                ($0.controlIndex, $0.boxHeight)
+                ($0.controlIndex, min($0.lineBoxHeight, $0.savedLineHeight))
             })
+        }
+
+        /// 저장된 줄 하나에 나란히 있던 표가 칸이 좁아 여러 줄로 갈리면, 첫 줄에 남은 표만 그 줄에 놓고
+        /// 나머지는 문단 아래에 쌓게 한다 — 저장된 줄에는 한 줄의 높이뿐이라 서로 덮는다. 바꾼 표가 있으면
+        /// 참이다.
+        static func stackReflowed(
+            _ tables: inout [PlacedNestedTable], lines: [HwpLineFrame]
+        ) -> Bool {
+            guard tables.filter(\.isHeldByLine).count > 1 else { return false }
+            var lineIndexes: [Int: Int] = [:]
+            for (index, line) in lines.enumerated() {
+                for anchor in line.inlineAnchors {
+                    lineIndexes[anchor.controlIndex] = index
+                }
+            }
+            var firstLines: [CGFloat: Int] = [:]
+            var changed = false
+            for index in tables.indices {
+                guard let top = tables[index].heldLineTop,
+                      let line = lineIndexes[tables[index].controlIndex]
+                else { continue }
+                if line > firstLines[top, default: line] {
+                    tables[index].heldLineTop = nil
+                    changed = true
+                }
+                firstLines[top] = min(line, firstLines[top] ?? line)
+            }
+            return changed
         }
 
         /// 줄에 놓는 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준). 우리 줄이 저장된 줄보다 길어도 칸
@@ -496,7 +526,7 @@ extension HwpTableLayout {
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
-            textBuilder.inlineTableHeights = PlacedCellContent
+            textBuilder.inlineTableLineHeights = PlacedCellContent
                 .lineHeights(holding: content.nestedTables)
             paragraphs.append(HwpLaidOutParagraph(
                 attributedString: textBuilder.build(

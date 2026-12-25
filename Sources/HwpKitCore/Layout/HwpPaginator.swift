@@ -4663,8 +4663,8 @@ private extension HwpPaginator {
 
     /// 단이나 쪽을 넘기고 `fit`을 목적지 용량으로 다시 잰다. `notes`는 그 조각의 셀 각주 예약이다.
     ///
-    /// 캡션이 있는 표는 앞 글의 각주나 앞 단 띠 때문에 좁은 단에서 캡션 자리를 거두거나 합친 칸을 잘라야
-    /// 하면, 온전한 단까지 더 넘긴다.
+    /// 캡션이 있는 표는 앞 글의 각주나 앞 단 띠 때문에 좁은 단에서 캡션 자리를 거두거나 합친 칸이나 나누지
+    /// 못하는 줄을 잘라야 하면, 온전한 단까지 더 넘긴다.
     private func advanceForSegment(
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>,
         notes: (ContinuationFit) -> CGFloat = { _ in 0 }
@@ -4683,7 +4683,12 @@ private extension HwpPaginator {
             let merged = HwpTableSplitter.mergedGroupHeight(
                 rows, capacity: freshColumnHeight - reserved
             ) ?? 0
-            guard fit.captionRoom < wanted.captionRoom || merged > available else { return }
+            let cutsLine = !HwpTableSplitter.keepsLines(rows, at: available)
+                && HwpTableSplitter.keepsLines(
+                    rows, at: available + freshColumnHeight - effectiveContentHeight
+                )
+            guard fit.captionRoom < wanted.captionRoom || merged > available || cutsLine
+            else { return }
             advanceColumn()
         }
     }
@@ -5043,10 +5048,10 @@ private extension HwpPaginator {
         }
         guard notes > 0 else { return remaining }
         guard isCaptioned else { return max(1, remaining - notes) }
-        let first = needed(besides: decisive(remaining))
-        return max(1, remaining - notes < first ? heightHoldingNotes(
-            of: rows, first: first, remaining: remaining, notes: anticipated
-        ) : remaining - notes)
+        return max(1, heightHoldingNotes(
+            of: rows, first: needed(besides: decisive(remaining)), remaining: remaining,
+            notes: anticipated
+        ))
     }
 
     /// 실은 행의 각주까지 `remaining`에 들어가는 가장 긴 조각의 높이. 높이 `first`인 첫 덩어리와 그 각주도
@@ -5061,7 +5066,8 @@ private extension HwpPaginator {
         guard fits(first) else { return remaining - notes(min(remaining, first)) }
         let top = rows.first?.rowFrame.minY ?? 0
         let heights = Array(
-            rows.lazy.map { $0.rowFrame.maxY - top }.drop { $0 <= first }.prefix { $0 <= remaining }
+            rows.lazy.map { $0.rowFrame.maxY - top }.drop { $0 <= first }
+                .prefix { $0 <= remaining + HwpTableSplitter.fitTolerance }
         )
         // 조각이 길수록 각주도 늘므로 반씩 줄여 찾는다.
         var (lower, upper) = (0, heights.count)

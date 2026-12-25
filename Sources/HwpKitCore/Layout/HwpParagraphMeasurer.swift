@@ -60,6 +60,8 @@ struct HwpParagraphMeasurer {
         /// 대신 쓴다 (`HwpTextRunBuilder.inlineTableHeights`). 표를 그 자리에 그리는 호출부
         /// (각주·미주)만 넘긴다.
         var inlineTableHeights: [Int: CGFloat] = [:]
+        /// 저장된 줄에 놓는 표가 그 줄에서 쓸 높이 (`HwpTextRunBuilder.inlineTableLineHeights`).
+        var inlineTableLineHeights: [Int: CGFloat] = [:]
     }
 
     struct Result {
@@ -87,6 +89,7 @@ struct HwpParagraphMeasurer {
             attributeCache: attributeCache
         )
         builder.inlineTableHeights = options.inlineTableHeights
+        builder.inlineTableLineHeights = options.inlineTableLineHeights
         let attributed = builder.build(
             paragraph: paragraph,
             controlReplacements: options.controlReplacements,

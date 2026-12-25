@@ -131,6 +131,21 @@ import XCTest
             }
         }
 
+        /// 뒤 행의 각주는 그 행과 함께 다음 조각으로 가므로 앞 행들의 자리를 줄이지 않는다.
+        func testNoteOfALaterRowDoesNotShortenTheFragment() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                // 앞 글줄은 16pt, 캡션은 18pt다. 각주를 빼면 세 행이 들어간다.
+                let height = (content.height - 34 - 20) / 3
+                var table = try table(
+                    heights: Array(repeating: height, count: 3), merges: false, notes: [2: 20]
+                )
+                table.caption = Support.caption(direction)
+                let rows = try await Support.pages([Support.host(table)]).flatMap(Support.placed)
+                    .filter { $0.kind == .table }.map(\.rowCount)
+                expect(rows).to(equal([2, 1]), description: "\(direction)")
+            }
+        }
+
         /// 각주 때문에 캡션을 따로 놓게 되면, 캡션과 함께 놓으려고 버린 바깥 여백을 되살린다.
         func testDetachingForANoteRestoresTheMargins() async throws {
             let lines = try (0 ..< 5).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
