@@ -67,8 +67,15 @@ struct HwpFloatingTableCarry {
         rows.isEmpty || remainingFragments <= 0
     }
 
-    /// 조각 하나를 놓을 자리 — 바깥 여백까지의 높이와, 못 놓는 일이 없는 빈 단인지.
-    typealias Slot = (room: CGFloat, isFresh: Bool)
+    /// 조각 하나를 놓을 자리.
+    struct Slot {
+        /// 바깥 여백까지의 높이
+        let room: CGFloat
+        /// 자를 자리가 없는 행도 잘라서 놓는 빈 단인가 (진행 보장)
+        var isFresh = true
+        /// 다음 쪽 단의 높이 — 있으면 거기에 통째로 들어갈 행은 빈 단에서도 자르지 않고 넘긴다.
+        var nextPageHeight: CGFloat?
+    }
 
     /// 상한 안에 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil). `slots`는 앵커가 놓인
     /// 쪽의 자리들이고, `laterSlots`는 문서 쪽 상한까지 뒤 쪽들에 남은 자리 수(높이 `freshHeight`)다.
@@ -77,19 +84,14 @@ struct HwpFloatingTableCarry {
     /// 세어야 그리지 않을 행의 책갈피가 목록에 남지 않는다. 뒤 쪽의 각주·단 구성은 아직 모르니 이 쪽의
     /// 단으로 모의한 어림이다 — 조각 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`).
     mutating func limitRows(slots: [Slot], laterSlots: Int, freshHeight: CGFloat) -> Int? {
-        // 조각마다 행 하나나 단의 4분의 1은 나간다 — 상한이 한참 먼 표는 모의하지 않는다. 반복 제목이 단의
-        // 절반을 넘으면 조각이 얼마나 나갈지 모른다.
-        let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)
-        guard repeatedHeight + margins.vertical > freshHeight / 2
-            || CGFloat(rows.count) + 4 * height / max(1, freshHeight)
-            >= CGFloat(min(remainingFragments, laterSlots))
-        else { return nil }
+        // 높이로 조각 수를 어림하지 않는다 — 반복 제목과 칸 여백이 조각마다 다시 들어, 한 조각에 한 줄씩만
+        // 나가는 표도 있다.
         var trial = self
         var lastRow = -1
         var count = 0
         func take(_ slot: Slot) -> Bool {
             guard count < remainingFragments,
-                  let taken = trial.takeFill(room: slot.room, isFreshColumn: slot.isFresh)
+                  let taken = trial.takeFill(slot)
             else { return false }
             count += 1
             lastRow = HwpTableSplitter.lastRow(of: taken.fill).map { max(lastRow, $0) } ?? lastRow
@@ -99,7 +101,7 @@ struct HwpFloatingTableCarry {
             _ = take(slot)
         }
         var laterSlots = laterSlots
-        while laterSlots > 0, take((freshHeight, true)) {
+        while laterSlots > 0, take(Slot(room: freshHeight)) {
             laterSlots -= 1
         }
         guard !trial.rows.isEmpty else { return nil }
@@ -107,14 +109,11 @@ struct HwpFloatingTableCarry {
         return lastRow + 1
     }
 
-    /// `top`(위 바깥 여백 앞)부터 `bottom`(각주 영역 상단·본문 하단)까지에 놓을 다음 조각. 이 자리에
-    /// 하나도 못 놓으면 nil이다. `isFreshColumn`이면 못 놓는 일이 없다 — 빈 단에도 안 들어가는 행은
-    /// 잘라서라도 싣는다 (진행 보장). 조각 상한에 걸린 뒤로는 언제나 nil이다.
-    mutating func nextFragment(
-        top: CGFloat, bottom: CGFloat, column: CGRect, isFreshColumn: Bool
-    ) -> AnyHwpBlock? {
+    /// `top`(위 바깥 여백 앞)부터 `slot`에 놓을 다음 조각. 이 자리에 하나도 못 놓거나 조각 상한에 걸렸으면
+    /// nil이다.
+    mutating func nextFragment(top: CGFloat, in column: CGRect, slot: Slot) -> AnyHwpBlock? {
         guard !isFinished,
-              let taken = takeFill(room: bottom - top, isFreshColumn: isFreshColumn),
+              let taken = takeFill(slot),
               let segment = HwpTableSplitter.segmentFrame(
                   rows: taken.fill.segment, original: original, repeatedHeaderRows: taken.header
               )
@@ -136,21 +135,26 @@ struct HwpFloatingTableCarry {
         )
     }
 
-    /// 바깥 여백까지 `room` 높이에 놓을 다음 조각의 행들을 꺼낸다.
+    /// `slot`에 놓을 다음 조각의 행들을 꺼낸다.
     private mutating func takeFill(
-        room: CGFloat, isFreshColumn: Bool
+        _ slot: Slot
     ) -> (fill: HwpTableSplitter.SegmentFill, header: [HwpTableRowFrame], topMargin: CGFloat)? {
         guard !rows.isEmpty else { return nil }
         var margins = margins
-        if isFreshColumn, room - margins.vertical < HwpTableSplitter.droppedRowRemainder {
+        if slot.isFresh, slot.room - margins.vertical < HwpTableSplitter.droppedRowRemainder {
             margins = .zero
         }
-        let room = room - margins.vertical
+        let room = slot.room - margins.vertical
         var header = unplacedHeaderRows > 0 ? [] : repeatedRows
         var fill = header.isEmpty ? nil : nextFill(room: room - repeatedHeight, forced: false)
         if fill.map({ !Self.advances($0, room: room - repeatedHeight) }) ?? true {
             header = []
-            fill = nextFill(room: room, forced: isFreshColumn)
+            fill = nextFill(room: room, forced: false)
+        }
+        if fill == nil, slot.isFresh, slot.nextPageHeight.map({
+            nextFill(room: $0 - margins.vertical, forced: false) == nil
+        }) ?? true {
+            fill = nextFill(room: room, forced: true)
         }
         guard let fill else { return nil }
         fill.advance(&rows)

@@ -132,5 +132,35 @@ import XCTest
             table.tableProperty.columnCount = 2
             return table
         }
+
+        /// 쪽 중간에서 시작한 단 묶음이 제목보다 낮아도 제목은 갈리지 않고, 뒤 쪽 조각마다 되풀이된다.
+        func testHeaderTallerThanAShortBandStaysWholeAndRepeats() async throws {
+            for (mode, columns) in [(UInt32(1), 1), (2, 1), (1, 2), (2, 2)] {
+                var band = try HwpSynthetic.textParagraph("새 단")
+                band.ctrlHeaderArray = [
+                    .column(HwpSynthetic.column(count: columns, spacing: 1134)),
+                ]
+                let count = 12
+                let host = try Support.host(
+                    rowHeights: [10000] + Array(repeating: 3000, count: count),
+                    cells: [try Support.lines("제목", 6)] + Support.lines("행", count).map { [$0] },
+                    pageBreakProperty: mode, headerRowCount: 1
+                )
+                let pages = try await Support.pages(
+                    bodyParagraphs: try Support.lines("앞", 7) + [band, host]
+                )
+                let label = "나눔 \(mode), \(columns)단"
+                let tables = pages.flatMap { Support.tables(on: $0) }
+                expect(tables.count).to(beGreaterThan(1), description: label)
+                for table in tables {
+                    expect(table.table.rows.first?.rowFrame.height)
+                        .to(beCloseTo(100, within: 0.01), description: label)
+                    expect(table.table.rows.first?.cells.first?.paragraphs.count)
+                        .to(equal(6), description: label)
+                }
+                expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { $0.hasPrefix("행") })
+                    .to(equal((0 ..< count).map { "행 \($0)" }), description: label)
+            }
+        }
     }
 #endif

@@ -43,17 +43,26 @@ extension HwpLineBreaker {
                       lines[index - 1], followedBy: lines[index], in: attributedString
                   )
             else { continue }
-            let next = CTLineGetStringRange(lines[index])
-            guard next.location + next.length == start + length else { continue }
+            // 매달린 공백은 개체 줄 뒤에 제 줄로 나뉘기도 한다 (빈칸 뒤 탭) — 합칠 범위를 함께 덮는 줄까지 본다.
+            var last = index
+            while lineEnd(lines[last]) < start + length, last + 1 < lines.count {
+                last += 1
+            }
+            guard lineEnd(lines[last]) == start + length else { continue }
             joinedLines[joinedLines.count - 1] = CTTypesetterCreateLine(
                 typesetter, CFRange(location: start, length: length)
             )
             joinedOrigins[joinedOrigins.count - 1].x = lineHeadIndent(
                 at: start, in: attributedString
             )
-            index += 1
+            index = last + 1
         }
         return (joinedLines, joinedOrigins)
+    }
+
+    private static func lineEnd(_ line: CTLine) -> Int {
+        let range = CTLineGetStringRange(line)
+        return range.location + range.length
     }
 
     /// `line`이 폭 0 컨트롤 표식뿐이고 다음 줄이 글자처럼 취급 개체로 시작하면, 둘을 합친 줄이 담을 길이.

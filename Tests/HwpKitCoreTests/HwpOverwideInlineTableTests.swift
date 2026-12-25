@@ -16,7 +16,7 @@ import XCTest
         /// 구역 첫 문단이 구역·단 정의, `text`, 글자처럼 취급 표를 차례로 싣는 문서. 본문은 폭 425.2pt,
         /// 높이 200.8pt다.
         private static func pages(
-            text: String = "", tableWidth: UInt32, tableHeight: UInt32
+            text: String = "", trailing: String = "", tableWidth: UInt32, tableHeight: UInt32
         ) async throws -> [HwpPage] {
             var section = HwpSynthetic.section(
                 firstParagraphControls: [
@@ -35,6 +35,7 @@ import XCTest
                 CoreHwp.HwpChar(type: .extended, value: 2),
             ] + text.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) } + [
                 CoreHwp.HwpChar(type: .extended, value: 11),
+            ] + trailing.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) } + [
                 CoreHwp.HwpChar(type: .char, value: 13),
             ]
             section.paragraph[0].paraText = paraText
@@ -70,6 +71,21 @@ import XCTest
                 let pages = try await Self.pages(tableWidth: 43000, tableHeight: height)
                 expect(pages.count).to(equal(1), description: "\(height)")
                 expect(Support.tables(on: try XCTUnwrap(pages.first)).count) == 1
+            }
+        }
+
+        /// 표 뒤의 공백이 여러 줄로 나뉘어도(빈칸 뒤 탭) 표식 줄을 합친다.
+        func testTrailingWhitespaceLinesDoNotKeepTheMarkerLine() async throws {
+            for trailing in [" ", "\t", " \t", "\t \t"] {
+                let pages = try await Self.pages(
+                    trailing: trailing, tableWidth: 43000, tableHeight: 19500
+                )
+                let label = trailing.debugDescription
+                let table = try XCTUnwrap(
+                    pages.first.flatMap { Support.tables(on: $0).first }, label
+                )
+                expect(table.frame.minY)
+                    .to(beCloseTo(Support.bodyTop(of: pages[0]), within: 0.5), description: label)
             }
         }
 

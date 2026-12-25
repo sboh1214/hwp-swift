@@ -262,5 +262,31 @@ import XCTest
                 }
             }
         }
+
+        /// 이어지는 행을 내용만큼 늘릴 때도 칸 높이 상한을 지킨다 — 겹친 표의 세로 오프셋이 조작된 작은 문서가
+        /// 빈 쪽 수천 장이 된다.
+        func testContinuationKeepsTheCellHeightLimit() throws {
+            var nested = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [2000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                ),
+                treatAsChar: false, verticalOffset: 200_000_000, textWrap: .inFrontOfText
+            )
+            nested.commonCtrlProperty.propertyInfo.restrictInPage = true
+            var anchor = try HwpSynthetic.textParagraph("앵커")
+            anchor.ctrlHeaderArray = [.table(nested)]
+            let table = HwpSynthetic.table(
+                cellWidth: 30000, rowHeights: [20000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("앞"), anchor]]]
+            )
+            let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows
+            expect(rows[0].rowFrame.height) <= HwpTableLayout.maximumCellHeight
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 20))
+            expect(fill.segment.first?.cells.first?.paragraphs.count) == 1
+            expect(fill.replacement?.rowFrame.height) <= HwpTableLayout.maximumCellHeight
+        }
     }
 #endif

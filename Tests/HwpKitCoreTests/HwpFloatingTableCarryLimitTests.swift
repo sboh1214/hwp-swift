@@ -118,6 +118,52 @@ import XCTest
             }
         }
 
+        /// 칸 여백은 이어지는 조각마다 다시 드니, 여백이 크면 조각마다 한 줄씩만 나간다 — 40줄이면 40조각이라
+        /// 표 높이(단의 다섯 배쯤)로 어림한 수보다 훨씬 많다.
+        func testSegmentCapCountsTheCellMarginsOfEveryPiece() async throws {
+            let cells = try (0 ..< 2).map { row in
+                var lines = try Support.lines("행 \(row) 줄", row == 0 ? 40 : 1)
+                lines[0].ctrlHeaderArray = [HwpSynthetic.bookmarkControl("BM\(row)")]
+                return lines
+            }
+            var host = try Support.host(
+                rowHeights: [1000, 3000], cells: cells, textWrap: .inFrontOfText
+            )
+            guard case var .table(table)? = host.ctrlHeaderArray?.first else {
+                return fail("표 컨트롤이 없다")
+            }
+            table.tableProperty.topInnerMargin = 9000
+            table.tableProperty.bottomInnerMargin = 9000
+            host.ctrlHeaderArray = [.table(table)]
+            let result = try await Self.drawnAndListed(host, segments: 30)
+            expect(result.drawn).to(equal(["BM0"]))
+            expect(result.listed).to(equal(result.drawn))
+        }
+
+        // MARK: 먼저 온 각주
+
+        /// 앞 문단의 각주 때문에 뒤 단에 안 들어가는 행·제목 묶음은, 다음 쪽에 통째로 들어가면 자르지 않는다.
+        func testRowsTooTallForTheShortenedColumnWaitForTheNextPage() async throws {
+            let noted = try Support.noted(HwpSynthetic.textParagraph("참조"), lineCount: 2)
+            for (mode, headers, heights) in [
+                (UInt32(1), 0, [CoreHwp.HWPUNIT(18000)]), (1, 2, [9000, 9000, 1000]),
+                (2, 2, [9000, 9000, 1000]),
+            ] {
+                let host = try Support.host(
+                    rowHeights: heights, cells: heights.indices.map { _ in try Support.lines("줄", 1) },
+                    pageBreakProperty: mode, headerRowCount: headers, textWrap: .inFrontOfText
+                )
+                let pages = try await Support.pages(columns: 2, bodyParagraphs: [noted, host])
+                let label = "나눔 \(mode), 제목 \(headers)행"
+                expect(pages.map { Support.tables(on: $0).isEmpty }.prefix(2))
+                    .to(equal([true, false]), description: label)
+                let first = try XCTUnwrap(pages.flatMap { Support.tables(on: $0) }.first)
+                expect(first.table.rows.first?.rowFrame.height)
+                    .to(beCloseTo(CGFloat(heights[0]) / 100, within: 0.01), description: label)
+                expect(first.table.rows.count).to(beGreaterThanOrEqualTo(max(1, headers)))
+            }
+        }
+
         // MARK: 큰 각주
 
         /// 각주 영역은 본문의 절반까지라, 앵커 문단의 각주가 쪽보다 커도 표는 앵커 옆에서 시작해 각주 위까지

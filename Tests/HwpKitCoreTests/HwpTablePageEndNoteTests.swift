@@ -220,6 +220,42 @@ import XCTest
             }
         }
 
+        /// 표는 뒤 단에 오는 각주와 무관하게 앞 단을 바닥까지 채운다 — 한글은 각주를 참조가 있는 단에만 놓는다.
+        /// 우리는 쪽 전체 폭에 놓아 앞 단과 겹치는데, 글만 있는 단도 그렇다(별건).
+        func testLaterFootnoteDoesNotMoveTheCutInAnEarlierColumn() async throws {
+            let host = try Support.host(rowHeights: [10000], cells: [try Support.lines("줄", 6)])
+            var frames: [[CGRect]] = []
+            for reference in [
+                try HwpSynthetic.textParagraph("참조"),
+                try Support.noted(HwpSynthetic.textParagraph("참조"), lineCount: 2),
+            ] {
+                let pages = try await Support.pages(
+                    columns: 2, bodyParagraphs: try Support.lines("앞", 6) + [host, reference]
+                )
+                expect(pages.count) == 1
+                frames.append(Support.tables(on: try XCTUnwrap(pages.first)).map(\.frame))
+            }
+            expect(frames[0].count) == 2
+            expect(frames[1]) == frames[0]
+        }
+
+        /// 조각 상한이 뒤 단에서 걸리면 표가 이 쪽에서 끝난다고 보지 않는다 — 안 그린 행의 각주가 실린다.
+        func testLookaheadStopsAtTheSegmentCap() async throws {
+            var rows = try Support.lines("행", 14).map { [$0] }
+            rows[13][0] = try Support.noted(rows[13][0])
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                columns: 3, pageHeight: 30000, bodyParagraphs: [try Support.host(
+                    rowHeights: Array(repeating: 3000, count: 14), cells: rows
+                )]
+            )
+            await paginator.overrideMaximumTableSegments(2)
+            let page = try await paginator.page(at: 0)
+            let first = try XCTUnwrap(page)
+            expect(Support.tables(on: first).count) == 2
+            expect(Support.cellTexts(on: first)).toNot(contain("행 13"))
+            expect(Support.notes(on: first)).to(beEmpty())
+        }
+
         /// 먼저 온 각주 때문에 이 쪽에 다 못 들어가는 제목 묶음은, 각주 없는 다음 쪽에 들어가면 갈리지 않고
         /// 넘어간다. 뒤 단도 같은 각주에 걸리므로 다음 쪽이다.
         func testHeaderRowsMoveToAPageWithoutTheEarlierNotes() async throws {

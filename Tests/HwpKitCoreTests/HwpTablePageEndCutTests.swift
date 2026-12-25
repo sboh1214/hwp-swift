@@ -51,6 +51,47 @@ import XCTest
             expect(top.attributedString.string + bottom.attributedString.string) == text
         }
 
+        /// 첫 줄에만 링크가 있는 문단을 가르면, 링크 없는 뒤 조각이 문단째 링크가 되지 않는다. 문단 전체가
+        /// 링크인(스팬 없는) 문단은 두 조각 다 링크다.
+        func testPlainContinuationOfALinkedParagraphIsNotALink() throws {
+            let url = "https://example.com/first"
+            let rows = try Self.rows(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [1000],
+                cellParagraphs: [[[
+                    try HwpSynthetic.textParagraph(String(repeating: "가", count: 60)),
+                ]]]
+            ))
+            let cell = rows[0].cells[0]
+            let plain = cell.paragraphs[0]
+            for hasSpan in [true, false] {
+                let text = NSMutableAttributedString(attributedString: plain.attributedString)
+                if hasSpan {
+                    text.addAttribute(
+                        HwpAttributedStringKey.hyperlink, value: url,
+                        range: NSRange(location: 0, length: 3)
+                    )
+                }
+                let linked = HwpLaidOutParagraph(
+                    attributedString: text, frame: plain.frame, rect: plain.rect,
+                    paragraphId: plain.paragraphId, hyperlinkURL: url, heightIsMeasured: true
+                )
+                let row = HwpTableRowFrame(rowFrame: rows[0].rowFrame, cells: [HwpTableCellFrame(
+                    cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                    paragraphs: [linked], borders: cell.borders, fillColor: nil
+                )])
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: [row][...], remaining: 28)
+                )
+                let bottom = try XCTUnwrap(fill.replacement?.cells.first?.paragraphs.first)
+                let regions = HwpDrawnTextLayout.hyperlinkRegions(
+                    attributedString: bottom.attributedString, origin: .zero,
+                    lineWidth: bottom.rect.width
+                )
+                expect(regions.isEmpty) == true
+                expect(bottom.hyperlinkURL).to(hasSpan ? beNil() : equal(url))
+            }
+        }
+
         /// 한 칸이라도 첫 줄이 안 들어가면 행 전체가 다음 쪽으로 간다 — 앞 행까지만 담는다.
         func testRowMovesWholeWhenOneCellCannotStart() throws {
             var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")

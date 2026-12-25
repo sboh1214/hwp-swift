@@ -56,11 +56,14 @@ struct HwpTableCellPieces {
         startsAboveCut = !straddles && (!division.top.isEmpty || cell.paragraphs.isEmpty)
     }
 
-    /// 아래 조각이 담을 높이 — 아래 내용이 없으면 0.
+    /// 아래 조각이 담을 높이 — 아래 내용이 없으면 0. 칸 높이 상한은 표를 놓을 때와 같다.
     var bottomHeight: CGFloat {
         guard hasBottomContent else { return 0 }
-        return source.contentPlacement.topMargin + bottomContentHeight
-            + source.contentPlacement.bottomMargin
+        return min(
+            HwpTableLayout.maximumCellHeight,
+            source.contentPlacement.topMargin + bottomContentHeight
+                + source.contentPlacement.bottomMargin
+        )
     }
 
     /// `minY`(조각이 실릴 행의 상단)부터 `maxY`까지의 아래 조각.

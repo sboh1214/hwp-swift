@@ -513,13 +513,21 @@ enum HwpTableSplitter {
             measuredWidth: rect.width,
             columnWidth: rect.width
         )
+        // 링크 스팬이 있던 문단은 조각마다 제 스팬만 링크다 — 문단 링크를 물려주면 스팬이 없는 조각이 통째로
+        // 링크가 된다 (스팬이 있으면 문단 링크를 쓰지 않는 규칙 — `HwpHitTester.spanAwareHyperlinkURL`).
+        let hyperlinkURL = paragraph.hyperlinkURL.flatMap { url in
+            HwpDrawnTextLayout.hyperlinkRegions(
+                attributedString: paragraph.attributedString, origin: .zero,
+                lineWidth: paragraph.rect.width
+            ).isEmpty ? url : nil
+        }
         let continued = range.location + range.length < paragraph.attributedString.length
         return HwpLaidOutParagraph(
             attributedString: continued ? markedAsContinuedFragment(sub) : sub,
             frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
             rect: rect,
             paragraphId: paragraph.paragraphId,
-            hyperlinkURL: paragraph.hyperlinkURL,
+            hyperlinkURL: hyperlinkURL,
             heightIsMeasured: heightIsMeasured
         )
     }
