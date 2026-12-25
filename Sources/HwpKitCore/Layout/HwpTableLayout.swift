@@ -178,7 +178,7 @@ extension HwpTableLayout {
         let paragraphId: UInt32
         let frame: HwpTableFrame
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
-        /// 아래에 쌓는다.
+        /// 아래에 쌓는다. 저장된 줄이 없는 문단에서는 0이고 우리가 조판하는 줄에 놓는다.
         let heldLineTop: CGFloat?
         /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
         private(set) var lineMargins: HwpObjectAnchorGeometry.OuterMargins
@@ -504,8 +504,8 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
-            let line = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
-                ? lines?[controlIndex] : nil
+            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
+            let line = isInline ? lines?[controlIndex] : nil
             let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
             let holdingLine = line.flatMap { $0.holds(height: boxHeight) ? $0 : nil }
             var margins = HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty)
@@ -515,12 +515,12 @@ extension HwpTableLayout {
                 margins.bottom = min(margins.bottom, spare - margins.top)
             }
             let info = nested.commonCtrlProperty.propertyInfo
-            return PlacedNestedTable(
+            var placed = PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
-                heldLineTop: holdingLine?.top,
+                heldLineTop: holdingLine?.top ?? (isInline && lines == nil ? 0 : nil),
                 lineMargins: margins,
                 outerMargins: HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty),
                 savedLineHeight: holdingLine?.height ?? 0,
@@ -529,6 +529,12 @@ extension HwpTableLayout {
                 isBehindText: !info.treatAsChar && info.textWrap == .behindText,
                 zOrder: nested.commonCtrlProperty.zOrder
             )
+            // 저장된 줄이 없는 문단(편집하면 지운다)도 우리가 조판하는 줄에 놓는다 — 아래에 쌓으면 줄에 비운
+            // 자리는 비고 표만 내려간다.
+            if isInline, lines == nil {
+                placed.leaveSavedLine()
+            }
+            return placed
         }
     }
 

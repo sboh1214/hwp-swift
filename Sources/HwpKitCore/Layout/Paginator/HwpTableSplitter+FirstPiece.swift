@@ -33,14 +33,14 @@ extension HwpTableSplitter {
         return rect
     }
 
-    /// 첫 행을 높이 `height`에서 자를 때 글이 제자리에 실리는가 — 어느 칸이든 첫 줄이 실리고, 줄에 맞춘
-    /// 절단선이 한 줄짜리 문단이나 안쪽 표를 지나지 않는다. 그런 것은 통째로 위 조각에 남아 절단선 아래로
-    /// 넘친다 (`slicedParagraph`).
+    /// 첫 행을 높이 `height`에서 자를 때 글이 제자리에 실리는가 — 어느 칸이든 첫 줄이 실리고, 모든 칸의 줄에
+    /// 맞는 절단선이 있으며 그 선이 한 줄짜리 문단이나 안쪽 표를 지나지 않는다. 그런 것은 통째로 위 조각에
+    /// 남아 절단선 아래로 넘치고, 줄에 맞지 않게 자른 칸의 글은 다음 조각 위로 올라간다 (`slicedParagraph`).
     static func keepsLines(_ rows: ArraySlice<HwpTableRowFrame>, at height: CGFloat) -> Bool {
         guard let row = rows.first, row.rowFrame.height > height else { return true }
-        let cut = lineAlignedCut(
+        guard let cut = alignedCut(
             for: row, proposed: row.rowFrame.minY + height, keepsUnsplittable: true
-        )
+        ) else { return false }
         let holdsAFirstLine = row.cells.contains { cell in
             guard let first = cell.paragraphs.first else { return false }
             return first.rect.minY + firstLineHeight(of: first) <= cut + 0.5

@@ -580,6 +580,15 @@ extension HwpTableSplitter {
         proposed cutY: CGFloat,
         keepsUnsplittable: Bool = false
     ) -> CGFloat {
+        alignedCut(for: row, proposed: cutY, keepsUnsplittable: keepsUnsplittable) ?? cutY
+    }
+
+    /// 어느 칸의 줄도 가르지 않는 절단선. 그런 자리가 없으면 nil이다.
+    static func alignedCut(
+        for row: HwpTableRowFrame,
+        proposed cutY: CGFloat,
+        keepsUnsplittable: Bool
+    ) -> CGFloat? {
         var aligned = cutY
         var changed = true
         // 전진량은 pass 불변이라 1회만 계산한다 — pass마다 재구축하면 상한 안에서도
@@ -602,10 +611,10 @@ extension HwpTableSplitter {
             .filter { $0.minY > row.rowFrame.minY + 1 }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
-        // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
+        // 있다 (R55 #3). pass 상한 초과는 미정렬(nil)로 폴백해 도중 값 반환과
         // 조작 문서의 준-무한 반복을 모두 막는다 (R56 #1).
         while changed {
-            guard passes < Self.maxAlignmentPasses else { return cutY }
+            guard passes < Self.maxAlignmentPasses else { return nil }
             passes += 1
             changed = false
             for box in boxes where box.minY < aligned && box.maxY > aligned + 0.5 {
@@ -633,8 +642,8 @@ extension HwpTableSplitter {
                 }
             }
         }
-        // 첫 라인조차 안 들어가면 정렬을 포기하고 원래 절단선으로 진행을 보장한다.
-        return aligned > row.rowFrame.minY + 1 ? aligned : cutY
+        // 첫 라인조차 안 들어가면 정렬을 포기한다 (`lineAlignedCut`은 원래 절단선으로 진행을 보장한다).
+        return aligned > row.rowFrame.minY + 1 ? aligned : nil
     }
 
     /// 문단의 라인별 실제 전진량(origin.y 델타). 마지막 라인은 잔여(간격 포함)를

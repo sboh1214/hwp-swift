@@ -3090,6 +3090,13 @@ private extension HwpPaginator {
             let page = pages.page(of: ctrl, ordinal: controlIndex)
             if let element = unsupportedDetector.classify(ctrl: ctrl, page: page) {
                 collectedUnsupported.append(element)
+            } else if pages.parentContainer == .textbox, containerDepth > Self.maximumContainerDepth,
+                      Self.flowPlaces(ctrl, inside: .textbox)
+            {
+                // 이 깊이의 글상자는 아래에서 보고하고 멈추므로 여기 오는 것은 표의 캡션뿐이다. 캡션이 직접
+                // 그리지 않는 개체는 흐름이 놓는데, 흐름은 이보다 앞에서 멈춘다.
+                collectedUnsupported.append(Self.containerDepthElement(page: page))
+                continue
             }
             let isTable = if case .table = ctrl {
                 true
@@ -3115,11 +3122,7 @@ private extension HwpPaginator {
                containerDepth >= Self.maximumContainerDepth,
                children.contains(where: { !($0.ctrlHeaderArray ?? []).isEmpty })
             {
-                collectedUnsupported.append(HwpUnsupportedElement(
-                    kind: .placeholder,
-                    page: page,
-                    hint: "중첩 컨테이너 (깊이 \(Self.maximumContainerDepth) 초과)"
-                ))
+                collectedUnsupported.append(Self.containerDepthElement(page: page))
                 continue
             }
             let container = numbering?.container(controlIndex: controlIndex)
@@ -3139,6 +3142,14 @@ private extension HwpPaginator {
                 )
             }
         }
+    }
+
+    private static func containerDepthElement(page: Int) -> HwpUnsupportedElement {
+        HwpUnsupportedElement(
+            kind: .placeholder,
+            page: page,
+            hint: "중첩 컨테이너 (깊이 \(maximumContainerDepth) 초과)"
+        )
     }
 
     /// 이 표가 세그먼트 상한에 걸려 **일부 행만 방출**됐다면 그 행 수.
@@ -3731,6 +3742,19 @@ private extension HwpPaginator {
             return container == .tableCell
         }
         return rendersInsideContainer(ctrl, container: container)
+    }
+
+    /// 컨테이너가 그리지 않아 흐름이 따로 놓는 개체인가 (`appendControlBlock`).
+    static func flowPlaces(
+        _ ctrl: CoreHwp.HwpCtrlId, inside container: ContainerContext
+    ) -> Bool {
+        switch ctrl {
+        case .table, .equation, .equationLegacy, .ole:
+            !rendersInsideParent(ctrl, container: container)
+        default:
+            HwpParagraphObjectCollector.handledControl(ctrl) != nil
+                && !rendersInsideParent(ctrl, container: container)
+        }
     }
 
     /// 컨테이너 레이아웃 (HwpTableLayout/HwpTextboxLayout)이 컨테이너
@@ -4519,8 +4543,9 @@ private extension HwpPaginator {
 
         let (repeatedRows, repeatedHeight) = repeatedHeaderRows(
             of: frame, count: headerRowCount,
-            // 캡션이 있는 표는 여백을 버리면 들어가는 제목도 반복한다 — 조각마다 `refitContinuation`이 정한다.
-            reserved: caption.isPresent ? caption.continuedRoom : margins.total,
+            // 캡션이 있는 표는 여백이나 캡션 자리를 버리면 들어가는 제목도 반복한다 — 조각마다
+            // `refitContinuation`이 정한다.
+            reserved: caption.isPresent ? 0 : margins.total,
             capacity: columnHeight
         )
 
@@ -5013,9 +5038,9 @@ private extension HwpPaginator {
     }
 
     /// 이어지는 세그먼트마다 반복할 제목 행과 그 높이 (표 76 bit 2). 표 전체가 제목이면
-    /// 반복하지 않는다. 반복 제목이 **빈 단**(높이 `capacity`에서 바깥 여백과 캡션 자리 `reserved`를 뺀)보다 크거나
-    /// 같으면 continuation에 본문 행 공간이 남지 않아 splitter가 0-높이 조각을 유지하며 제목만
-    /// 반복해 페이지가 폭주한다 — 반복을 끈다 (#13). 실제 제목(몇 줄)은 페이지보다 훨씬 작아 불변. 용량은
+    /// 반복하지 않는다. 반복 제목이 **빈 단**(높이 `capacity`에서 바깥 여백 `reserved`를 뺀)보다 크거나
+    /// 같으면 continuation에 본문 행 공간이 남지 않아 splitter가 0-높이 조각을 유지하며 제목만 반복해
+    /// 페이지가 폭주한다 — 반복을 끈다 (#13). 실제 제목(몇 줄)은 페이지보다 훨씬 작아 불변. 용량은
     /// 이 쪽의 각주 예약을 뺀 `effectiveContentHeight`가 **아니다** — 앞 문단의 큰 각주가
     /// 남은 쪽에서 표가 시작하면 첫 조각이 바로 넘어가는데도 표 전체의 반복이 꺼져 뒤 쪽의
     /// 제목이 사라진다 (PR 리뷰). 이월한 쪽의 예약은 조각 루프가 조각마다 다시 잰다.

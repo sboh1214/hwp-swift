@@ -97,5 +97,72 @@ import XCTest
             expect(tables.count) == 3
             expect(tables.dropFirst().first) == ["일이"]
         }
+
+        /// 캡션 자리를 비우느라 줄 높이가 다른 칸들을 줄에 맞춰 자를 수 없으면, 캡션을 떼고 행을 통째로 싣는다.
+        func testRowWithUnevenLinesIsNotCutAcrossThem() async throws {
+            // 한 단은 100pt, 캡션은 50pt다. 첫 칸의 줄은 16pt, 둘째 칸의 줄은 20pt씩 내려간다.
+            let shape = CoreHwp.HwpParaShape(
+                property1: 0, marginLeft: 0, lineSpacing: 200, tabDefId: 0, lineSpacing2: 200
+            )
+            let index = try HwpNumberingHeadingRenderTests.index(paraShape: shape)
+            func lines(_ count: Int, paraShapeId: UInt16) throws -> CoreHwp.HwpParagraph {
+                var paragraph = try HwpSynthetic.columnCacheParagraph(
+                    "", segments: [], paraShapeId: paraShapeId
+                )
+                paragraph.paraText?.charArray = Array((0 ..< count).map { line in
+                    "줄\(line)".utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                }.joined(separator: [CoreHwp.HwpChar(type: .char, value: 10)]))
+                return paragraph
+            }
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: [10000],
+                cellParagraphs: [[[try lines(6, paraShapeId: 0)], [try lines(4, paraShapeId: 1)]]]
+            ), treatAsChar: false)
+            table.caption = Support.caption(.top, paragraphs: try (0 ..< 3).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            })
+            let pages = try await Support.pages(in: [Support.section(
+                [Support.host(table)], sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+            )], index: index)
+            let frames = pages.flatMap(\.blocks).compactMap { block -> HwpTableFrame? in
+                guard case let .table(frame) = block.payload else { return nil }
+                return frame
+            }
+            let tops = frames.flatMap(\.rows).flatMap(\.cells).flatMap(\.paragraphs).map(\.rect.minY)
+            expect(tops.min()).to(beGreaterThanOrEqualTo(-0.01))
+            expect(frames.count) == 1
+        }
+
+        /// 캡션과 한 단에 못 들어가는 제목도, 캡션 자리를 거둔 조각에서는 반복한다.
+        func testHeaderRepeatsWhereTheCaptionRoomIsReleased() async throws {
+            // 한 단은 100pt, 제목은 두 행 40pt, 아래 캡션은 65pt, 합친 칸 묶음은 50pt다.
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: [2000, 2000] + Array(repeating: 2500, count: 6),
+                property: 2 | 1 << 2, headerRowCount: 2,
+                cellParagraphs: try (0 ..< 8).map { row in
+                    try ["왼", "오"].map {
+                        [try HwpSynthetic.textParagraph(row < 2 ? "\($0)제목\(row)" : "\($0)\(row)")]
+                    }
+                }
+            ), treatAsChar: false)
+            for row in [6, 4, 2] {
+                table.cellArray[row * 2].header.cellProperty?.rowSpan = 2
+                table.cellArray[row * 2].header.cellProperty?.height = 5000
+                table.cellArray.remove(at: row * 2 + 2)
+            }
+            table.caption = Support.caption(.bottom, paragraphs: try (0 ..< 4).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }, gap: 700)
+            let tables = try await Support.pages(
+                [Support.host(table)], sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+            ).map { page in Support.placed(on: page).filter { $0.kind == .table }.map(\.text) }
+                .filter { !$0.isEmpty }
+            let header = "왼제목0오제목0왼제목1오제목1"
+            // 캡션 자리를 비운 첫 조각에는 제목 한 행만 들어간다. 나머지 제목을 마저 실은 뒤부터 반복한다.
+            expect(tables) == [
+                ["왼제목0오제목0"], ["왼제목1오제목1왼2오2오3"],
+                ["\(header)왼4오4오5"], ["\(header)왼6오6오7"],
+            ]
+        }
     }
 #endif

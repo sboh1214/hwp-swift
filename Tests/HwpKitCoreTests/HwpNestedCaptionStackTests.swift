@@ -191,6 +191,34 @@ import XCTest
             }
         }
 
+        /// 저장된 줄이 없는 문단(편집한 문단이 그렇다)에서도 글자처럼 취급 표는 캡션과 함께 제 줄에 놓인다.
+        func testTableStaysOnItsLineWithoutSavedLines() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                for prefix in ["", "앞글"] {
+                    var host = HwpSynthetic.paragraphWithInlineControl(prefix: prefix, suffix: "뒤")
+                    var table = HwpSynthetic.table(
+                        cellWidth: 5000, rowHeights: [2000],
+                        cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                    )
+                    table.caption = Support.caption(direction)
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(table))]
+                    let cell = try await cell([host, HwpSynthetic.textParagraph("다음")])
+                    let name = "\(direction) \(prefix)"
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let paragraph = cell.paragraphs[0].rect
+                    expect(box.minY).to(beCloseTo(paragraph.minY, within: 0.01), description: name)
+                    expect(box.maxY)
+                        .to(beLessThanOrEqualTo(paragraph.maxY + 0.01), description: name)
+                    expect(box.minX > paragraph.minX + 10)
+                        .to(equal(!prefix.isEmpty), description: name)
+                    expect(paragraph.height)
+                        .to(beLessThanOrEqualTo(box.height + 6.01), description: name)
+                    expect(cell.paragraphs[1].rect.minY)
+                        .to(beCloseTo(paragraph.maxY, within: 0.01), description: name)
+                }
+            }
+        }
+
         /// 글 뒤에서 겹치는 표와 그림은 저장된 차례로 그린다.
         func testOverlaidTablesKeepTheOrderOfTheirControls() async throws {
             let captioned = CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(
