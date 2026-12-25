@@ -287,11 +287,16 @@ enum HwpTableSplitter {
                 }
             }
         }
-        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY }
-        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY }
+        // 문단과 같은 0.5pt 허용 — 줄 경계에서 자르면 줄 안의 표(바깥 여백 0)가 경계에 맞닿아, 반올림
+        // 오차로 제 줄과 다른 조각에 가지 않게 한다.
+        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY - 0.5 }
+        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY - 0.5 }
         let objects = partitionedObjects(
             of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
         )
+        // 절단선이 내용 사이를 지나므로 두 조각 모두 원래 정렬 몫이 남지 않는다.
+        var placement = cell.contentPlacement
+        placement.alignmentOffset = 0
         func fragment(
             _ frame: CGRect,
             _ paragraphs: [HwpLaidOutParagraph],
@@ -312,6 +317,7 @@ enum HwpTableSplitter {
                 shapes: objects.shapes,
                 textboxes: objects.textboxes
             )
+            .withContentPlacement(placement)
         }
         return (
             fragment(frames.top, topParagraphs, topNested, objects.top),
@@ -396,27 +402,10 @@ enum HwpTableSplitter {
             return (paragraph, nil)
         }
 
-        let topHeight = accumulated
-        // 위 조각의 높이는 측정 줄 전진량 합이고, 아래 조각은 잔여를 흡수한 마지막 줄을
-        // 담으므로 문단 높이의 출처(`heightIsMeasured`)를 물려받는다 (#166).
-        let top = paragraphFragment(
-            of: paragraph,
-            lines: lines[..<topCount],
-            rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: topHeight),
-            heightIsMeasured: true
+        let pieces = fragments(
+            of: paragraph, topLineCount: topCount, cutY: rect.minY + accumulated
         )
-        let bottom = paragraphFragment(
-            of: paragraph,
-            lines: lines[topCount...],
-            rect: CGRect(
-                x: rect.minX,
-                y: rect.minY + topHeight,
-                width: rect.width,
-                height: rect.height - topHeight
-            ),
-            heightIsMeasured: paragraph.heightIsMeasured
-        )
-        return (top, bottom)
+        return (pieces.top, pieces.bottom)
     }
 
     /// 문단이 다음 단/쪽으로 이어지는 조각에 마커를 단다 — 렌더러의 양쪽 정렬이 조각
@@ -481,7 +470,7 @@ enum HwpTableSplitter {
     /// 재기준화해 (다중 페이지 row에서) 이후 분할에서도 라인 정보를 쓸 수 있게 한다.
     /// `heightIsMeasured`는 `rect.height`가 측정 줄 전진량에서 왔는지 — 그럴 때만 측정
     /// 줄 조각 표식을 달고(#166), 하위 문단에도 그 출처를 실어 다시 나뉠 때 같은 판정을 한다.
-    private static func paragraphFragment(
+    static func paragraphFragment(
         of paragraph: HwpLaidOutParagraph,
         lines: ArraySlice<HwpLineFrame>,
         rect: CGRect,
@@ -607,5 +596,35 @@ extension HwpTableSplitter {
             }
             return max(1, rect.height - (lines[index].origin.y - base))
         }
+    }
+
+    /// 문단을 위 `topLineCount`줄과 나머지로 나눈다 — `cutY`는 그 줄 경계다. 줄 수를 고르는 쪽
+    /// (`slicedParagraph`·쪽 끝 자르기 `fillToPageEnd`)이 0줄·전부인 경우를 걸러 부른다.
+    static func fragments(
+        of paragraph: HwpLaidOutParagraph, topLineCount topCount: Int, cutY: CGFloat
+    ) -> (top: HwpLaidOutParagraph, bottom: HwpLaidOutParagraph) {
+        let lines = paragraph.frame.lines
+        let rect = paragraph.rect
+        let topHeight = cutY - rect.minY
+        // 위 조각의 높이는 측정 줄 전진량 합이고, 아래 조각은 잔여를 흡수한 마지막 줄을
+        // 담으므로 문단 높이의 출처(`heightIsMeasured`)를 물려받는다 (#166).
+        let top = paragraphFragment(
+            of: paragraph,
+            lines: lines[..<topCount],
+            rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: topHeight),
+            heightIsMeasured: true
+        )
+        let bottom = paragraphFragment(
+            of: paragraph,
+            lines: lines[topCount...],
+            rect: CGRect(
+                x: rect.minX,
+                y: rect.minY + topHeight,
+                width: rect.width,
+                height: rect.height - topHeight
+            ),
+            heightIsMeasured: paragraph.heightIsMeasured
+        )
+        return (top, bottom)
     }
 }

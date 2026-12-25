@@ -266,11 +266,11 @@ private func expectedFeature(from expectedError: FixtureExpectedError) throws
 {
     switch expectedError.code {
     case "unsupportedFeature.encryptedDocument":
-        return .encryptedDocument
+        .encryptedDocument
     case "unsupportedFeature.deploymentDocument":
-        return .deploymentDocument
+        .deploymentDocument
     case "unsupportedFeature.drmDocument":
-        return .drmDocument
+        .drmDocument
     default:
         throw HwpError.invalidDataForString(
             data: Data(expectedError.code.utf8),

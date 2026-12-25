@@ -110,8 +110,8 @@ struct HwpParagraphObjectCollector {
         var state = CollectState(cursorX: paragraphRect.minX, sourceOrder: firstSourceOrder)
         for (controlIndex, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
             let placement = Placement(
-                anchor: lineAnchor(
-                    for: controlIndex, frame: frame, paragraphRect: paragraphRect
+                anchor: Self.lineAnchor(
+                    for: controlIndex, frame: frame, paragraphOrigin: paragraphRect.origin
                 ),
                 paragraphRect: paragraphRect,
                 controlIndex: controlIndex,
@@ -397,17 +397,18 @@ struct HwpParagraphObjectCollector {
     /// 좌표 산식은 HwpPaginator.inlineAnchorMap과 같다 (`HwpObjectAnchorGeometry`).
     ///
     /// 예약 치수를 **버리지 않는다**: 크기 0인 앵커와 실제로 자리를 잡은 앵커는
-    /// 컨테이너 높이 하한에서 갈린다 (`escapesLineBox`, R53).
-    private func lineAnchor(
+    /// 컨테이너 높이 하한에서 갈린다 (`escapesLineBox`, R53). 칸 안의 글자처럼 취급 표
+    /// (`HwpTableLayout.PlacedNestedTable.anchored`)도 이 앵커에 놓인다.
+    static func lineAnchor(
         for controlIndex: Int,
         frame: HwpParagraphFrame,
-        paragraphRect: CGRect
+        paragraphOrigin: CGPoint
     ) -> LineAnchor? {
         for line in frame.lines {
             for anchor in line.inlineAnchors where anchor.controlIndex == controlIndex {
                 return LineAnchor(
                     origin: HwpObjectAnchorGeometry.inlineAnchorOrigin(
-                        paragraphOrigin: paragraphRect.origin, line: line, anchor: anchor
+                        paragraphOrigin: paragraphOrigin, line: line, anchor: anchor
                     ),
                     reserved: CGSize(width: anchor.width, height: anchor.ascent)
                 )

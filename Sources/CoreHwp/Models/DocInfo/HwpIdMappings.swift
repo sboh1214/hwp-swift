@@ -320,8 +320,7 @@ private func popTagged(
     }
     guard expectedCount <= children.count else {
         throw HwpError.invalidRecordTree(
-            reason:
-            "record count \(expectedCount) exceeds available child records \(children.count)"
+            reason: "record count \(expectedCount) exceeds available child records \(children.count)"
         )
     }
 

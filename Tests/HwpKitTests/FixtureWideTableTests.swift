@@ -202,7 +202,15 @@ final class FixtureWideTableTests: XCTestCase {
                 continue
             }
             expect(outer.frame.width).to(beCloseTo(300, within: 0.01), description: format)
-            let nested = try XCTUnwrap(frame.rows.first?.cells.first?.nestedTables.first, format)
+            let cell = try XCTUnwrap(frame.rows.first?.cells.first, format)
+            let nested = try XCTUnwrap(cell.nestedTables.first, format)
+            // 글자처럼 취급 표는 줄 안이다 — 칸 상단에 붙고 뒤 문단 "셀 끝"이 칸 안에 남는다 (한글 12.30
+            // 대조: 표 0..15pt, 칸 바닥 26.2pt). 문단 아래에 쌓으면 글이 칸 바닥 밖으로 나갔다.
+            expect(nested.rect.minY).to(beCloseTo(cell.cellFrame.minY, within: 0.01))
+            let last = try XCTUnwrap(cell.paragraphs.last, format)
+            expect(last.rect.minY).to(beGreaterThanOrEqualTo(nested.rect.maxY), description: format)
+            expect(last.rect.minY + (last.frame.lines.first?.boxHeight ?? 0))
+                .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: format)
             // 셀 안폭 300pt를 넘는 350pt — 셀 폭으로 줄이지 않는다
             expect(nested.rect.width)
                 .to(beCloseTo(Self.nested.width, within: 0.01), description: format)

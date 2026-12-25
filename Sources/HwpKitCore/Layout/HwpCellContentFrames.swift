@@ -30,6 +30,10 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 칸 문단의 줄이 이 표의 자리를 예약해 품고 있는가 (글자처럼 취급,
+    /// `HwpTableLayout.PlacedNestedTable.anchored`) — 높이를 줄 상자가 담으므로 칸 내용의 끝을 재는
+    /// 자리(세로 정렬·쪽 끝 자르기)가 따로 세지 않고, 쪽 끝에서는 제 줄과 함께 간다.
+    var sitsInLine = false
 
     public init(
         rect: CGRect,
@@ -57,7 +61,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 손으로 재구성하면 감싼 링크 열쇠와 평면·정렬 키가 기본값으로 떨어진다 (R52).
     /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
     public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
+        var copy = HwpNestedTableFrame(
             rect: rect,
             table: table,
             controlInstanceId: controlInstanceId,
@@ -68,10 +72,12 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.sitsInLine = sitsInLine
+        return copy
     }
 
     public func withRect(_ rect: CGRect) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
+        var copy = HwpNestedTableFrame(
             rect: rect,
             table: table,
             controlInstanceId: controlInstanceId,
@@ -82,11 +88,13 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.sitsInLine = sitsInLine
+        return copy
     }
 
     /// 안쪽 레이아웃만 바꾼 사본 (반복 제목 클론 표식)
     public func withTable(_ table: HwpTableFrame) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
+        var copy = HwpNestedTableFrame(
             rect: rect,
             table: table,
             controlInstanceId: controlInstanceId,
@@ -97,6 +105,8 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.sitsInLine = sitsInLine
+        return copy
     }
 }
 

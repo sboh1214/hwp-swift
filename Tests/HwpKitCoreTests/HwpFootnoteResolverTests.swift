@@ -102,8 +102,8 @@ import XCTest
             note.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.columnRelativeInlineObject(
                 widthPercent: 5000, heightPercent: 1000
             ))]
-            /// 블록 높이는 개체 **높이**만 따르는데 표 70에 '단' 기준 높이가 없어
-            /// columnWidth에 무관하다 — 민감한 값은 개체 **폭**이라 그것을 잰다.
+            // 블록 높이는 개체 **높이**만 따르는데 표 70에 '단' 기준 높이가 없어
+            // columnWidth에 무관하다 — 민감한 값은 개체 **폭**이라 그것을 잰다.
             func shapeWidth(columnWidth: CGFloat) throws -> CGFloat {
                 let blocks = layout.layout(
                     footnotes: [.init(paragraph: note, number: 1)],

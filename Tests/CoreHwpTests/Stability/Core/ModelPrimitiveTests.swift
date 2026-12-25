@@ -1,13 +1,13 @@
 @testable import CoreHwp
+import Foundation
+import Nimble
+import XCTest
 #if canImport(AppKit)
     import AppKit
 #endif
 #if canImport(SwiftUI)
     import SwiftUI
 #endif
-import Foundation
-import Nimble
-import XCTest
 
 final class ModelPrimitiveTests: XCTestCase {
     func testDefaultPrimitiveValues() {

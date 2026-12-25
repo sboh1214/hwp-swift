@@ -62,11 +62,11 @@ struct HwpxArchive {
         // 변환한다 — sentinel 아닌 0x80000000...0xFFFFFFFE가 여기 도달한다 (P1,
         // `parseDirectoryEntry`와 같은 이유).
         guard let directorySize = Int(
-            exactly: try data.readLittleEndianUInt32(at: eocdOffset + 12)
-        ),
-            let directoryOffset = Int(
-                exactly: try data.readLittleEndianUInt32(at: eocdOffset + 16)
-            )
+                  exactly: try data.readLittleEndianUInt32(at: eocdOffset + 12)
+              ),
+              let directoryOffset = Int(
+                  exactly: try data.readLittleEndianUInt32(at: eocdOffset + 16)
+              )
         else {
             throw HwpError.invalidArchive(
                 reason: "central directory size or offset beyond Int range"

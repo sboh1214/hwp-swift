@@ -212,10 +212,7 @@ private func readerSupportURL() -> URL {
 private func actualReadableFeatureSet(from fixtures: [LoadedFixture]) throws -> Set<String> {
     var features = Set<String>()
     for fixture in fixtures {
-        guard fixture.manifest.expectedError == nil else {
-            continue
-        }
-        guard try !fixtureHasDerivedProvenance(fixture) else {
+        guard fixture.manifest.expectedError == nil, try !fixtureHasDerivedProvenance(fixture) else {
             continue
         }
         features.formUnion(fixture.manifest.features)

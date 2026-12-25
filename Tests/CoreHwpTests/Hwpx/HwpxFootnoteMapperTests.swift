@@ -101,7 +101,7 @@ final class HwpxFootnoteMapperTests: XCTestCase {
         ))
         guard case let .footnote(footnote) = ctrls[0],
               case let .autoNumber(auto)? = footnote.listArray.first?
-              .paragraphArray.first?.ctrlHeaderArray?.first
+                  .paragraphArray.first?.ctrlHeaderArray?.first
         else {
             return fail("Expected .autoNumber inside the footnote, got \(ctrls)")
         }
@@ -116,7 +116,7 @@ final class HwpxFootnoteMapperTests: XCTestCase {
 
         guard case let .endnote(endnote) = ctrls[1],
               case let .autoNumber(endAuto)? = endnote.listArray.first?
-              .paragraphArray.first?.ctrlHeaderArray?.first
+                  .paragraphArray.first?.ctrlHeaderArray?.first
         else {
             return fail("Expected .autoNumber inside the endnote, got \(ctrls)")
         }
@@ -130,7 +130,7 @@ final class HwpxFootnoteMapperTests: XCTestCase {
         let ctrls = try controls(of: try mapSection(noteBody(), options: .viewer))
         guard case let .footnote(footnote) = ctrls[0],
               case let .autoNumber(auto)? = footnote.listArray.first?
-              .paragraphArray.first?.ctrlHeaderArray?.first
+                  .paragraphArray.first?.ctrlHeaderArray?.first
         else {
             return fail("Expected .footnote + .autoNumber, got \(ctrls)")
         }
@@ -151,7 +151,7 @@ final class HwpxFootnoteMapperTests: XCTestCase {
         let ctrls = try controls(of: try mapSection(noteBody()))
         guard case let .footnote(footnote) = ctrls[0],
               case let .autoNumber(auto)? = footnote.listArray.first?
-              .paragraphArray.first?.ctrlHeaderArray?.first
+                  .paragraphArray.first?.ctrlHeaderArray?.first
         else {
             return fail("Expected .footnote + .autoNumber, got \(ctrls)")
         }
@@ -206,7 +206,7 @@ final class HwpxFootnoteMapperTests: XCTestCase {
         let ctrls = try controls(of: try mapSection(body))
         guard case let .footnote(footnote) = ctrls[0],
               case let .autoNumber(auto)? = footnote.listArray.first?
-              .paragraphArray.first?.ctrlHeaderArray?.first
+                  .paragraphArray.first?.ctrlHeaderArray?.first
         else {
             return fail("Expected .footnote + .autoNumber, got \(ctrls)")
         }

@@ -270,7 +270,8 @@ import XCTest
         // MARK: 표 행 분할
 
         /// 표 행이 쪽에 걸쳐 나뉘면(`HwpTableSplitter.paragraphFragment`) 셀 문단의 뒤 조각
-        /// (30자 + 1자)은 측정한 두 줄 높이로 놓이고 렌더러도 두 줄을 그린다.
+        /// (30자 + 1자)은 측정한 두 줄 높이로 놓이고 렌더러도 두 줄을 그린다. 셀 단위 나눔 표라
+        /// 빈 쪽에도 안 들어가는 행만 잘린다.
         func testTableRowSplitFragmentDrawsAsManyLinesAsItWasMeasured() async throws {
             let index = HwpIndex(from: CoreHwp.HwpFile())
             // 일곱 줄(30자 × 6 + 1자) — 행 높이 112pt.
@@ -281,7 +282,7 @@ import XCTest
             let columnWidth = Support.columnWidth(charactersPerLine: 30, in: built)
             var host = try HwpSynthetic.textParagraph("")
             host.ctrlHeaderArray = [.table(HwpSynthetic.table(
-                cellWidth: Support.hwpUnits(columnWidth), rowHeights: [1000],
+                cellWidth: Support.hwpUnits(columnWidth), rowHeights: [1000], property: 1,
                 cellParagraphs: [[[cell]]]
             ))]
             // 본문 높이 88pt: 빈 쪽에도 안 들어가는 행이라 새 쪽(둘째 쪽)에서 줄 다섯(80pt)을
