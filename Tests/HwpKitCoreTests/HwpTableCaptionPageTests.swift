@@ -80,6 +80,56 @@ import XCTest
             }
         }
 
+        /// 나누지 않는 표도 캡션과 함께 한 쪽에 안 들어가면 캡션을 따로 놓는다.
+        func testUnsplittableTableLeavesACaptionThatDoesNotFit() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let rows = Int(content.height / 20)
+            let long = try (0 ..< 10).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                for leading in [0, 5] {
+                    let pages = try await pages(
+                        rows: rows, caption: Support.caption(direction, paragraphs: long),
+                        property: 0, leading: leading
+                    )
+                    let placed = pages.flatMap { $0 }
+                    let name = "\(direction) \(leading)"
+                    expect(placed.map(\.kind)).to(equal(
+                        direction == .top ? [.textbox, .table] : [.table, .textbox]
+                    ), description: name)
+                    expect(placed.first { $0.kind == .table }?.rowCount).to(equal(rows))
+                    for block in placed {
+                        expect(block.frame.maxY)
+                            .to(beLessThanOrEqualTo(content.maxY + 0.01), description: name)
+                    }
+                }
+            }
+        }
+
+        /// 캡션 속 각주는 그리지도 세지도 않는다 — 캡션에 든 표의 칸도 마찬가지다.
+        func testFootnotesInATableInsideACaptionAreDropped() async throws {
+            func noted(_ text: String) throws -> CoreHwp.HwpParagraph {
+                var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: text, suffix: "")
+                paragraph.ctrlHeaderArray = [try XCTUnwrap(HwpSynthetic.noteControl(
+                    .footnote, paragraphs: [HwpSynthetic.textParagraph("\(text) 각주")]
+                ))]
+                return paragraph
+            }
+            for treatAsChar in [false, true] {
+                let inner = HwpSynthetic.placed(
+                    try Support.table(caption: nil, cell: [noted("칸")]), treatAsChar: treatAsChar
+                )
+                let table = HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.bottom, paragraphs: [Support.host(inner)])
+                ), treatAsChar: false)
+                let pages = try await Support.pages([Support.host(table), noted("본문")])
+                let notes = pages.flatMap(\.blocks).compactMap { block -> Int? in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return note.number
+                }
+                expect(notes).to(equal([1]), description: "\(treatAsChar)")
+            }
+        }
+
         /// 첫 행이 캡션과 함께 한 쪽에 안 들어가면, 캡션 자리를 비우고 그 행을 나눈다.
         func testRowTooTallForTheCaptionIsSplit() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

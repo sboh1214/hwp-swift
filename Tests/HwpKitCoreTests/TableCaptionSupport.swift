@@ -53,6 +53,7 @@ import XCTest
             property: UInt32 = 2,
             instanceId: UInt32 = 0,
             category: CoreHwp.HwpCommonCtrlNumberingCategory = .table,
+            cellSpacing: CoreHwp.HWPUNIT16 = 0,
             caption: CoreHwp.HwpCaption?,
             cell: [CoreHwp.HwpParagraph]? = nil
         ) throws -> CoreHwp.HwpTable {
@@ -60,6 +61,7 @@ import XCTest
                 cellWidth: 20000,
                 rowHeights: Array(repeating: 2000, count: rows),
                 property: property,
+                cellSpacing: cellSpacing,
                 cellParagraphs: try (0 ..< rows).map {
                     [try cell ?? [HwpSynthetic.textParagraph("\(text) \($0)")]]
                 }
@@ -84,6 +86,35 @@ import XCTest
             )
             host.ctrlHeaderArray = tables.map { .table($0) }
             return host
+        }
+
+        /// `text` 뒤에 링크 글이 오는 문단.
+        static func linked(
+            _ text: String = "", link: String, url: String = "https://example.com/link"
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = try HwpSynthetic.textParagraph(text)
+            func chars(_ text: String) -> [CoreHwp.HwpChar] {
+                text.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+            }
+            paragraph.paraText?.charArray = chars(text)
+                + [CoreHwp.HwpChar(type: .extended, value: 3)] + chars(link)
+                + [CoreHwp.HwpChar(type: .inline, value: 4)]
+            var control = CoreHwp.HwpHyperlink()
+            control.url = url
+            paragraph.ctrlHeaderArray = [.hyperLink(control)]
+            return paragraph
+        }
+
+        /// 그려지는 링크의 자리.
+        static func linkRects(
+            on page: HwpPage, url: String = "https://example.com/link"
+        ) -> [CGRect] {
+            HwpPaintListBuilder(fontResolver: .testDeterministic).build(for: page).commands
+                .compactMap { command in
+                    guard case let .hyperlink(rect, drawn) = command, drawn == url
+                    else { return nil }
+                    return rect
+                }
         }
 
         /// 표를 품은 문단들의 표를 한 문단에 모은다.

@@ -100,6 +100,11 @@ public struct HwpHitTester {
         if let url = hyperlinkURL(for: block, at: point) {
             return .final(.hyperlink(url: url, blockIndex: index))
         }
+        // 바탕이 없는 글상자(표 캡션)는 글과 개체가 있는 자리만 갖는다 — 빈 자리는 비치는 아래
+        // 블록 몫이다.
+        if case let .textbox(textbox) = block.payload, !textbox.paintsBackground {
+            guard case .occluded = containerLayerHit(block: block, point: point) else { return nil }
+        }
         return .final(ownHit(for: block, index: index, at: point))
     }
 

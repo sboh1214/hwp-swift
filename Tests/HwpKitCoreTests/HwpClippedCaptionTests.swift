@@ -69,6 +69,28 @@ import XCTest
             }
         }
 
+        /// 셀 간격이 있는 표는 그려지는 높이가 조판한 높이보다 낮다. 캡션은 그려지는 높이를 따른다.
+        func testCaptionIsCutToTheDrawnTable() async throws {
+            for (treatAsChar, wrap) in [
+                (true, CoreHwp.HwpCommonCtrlTextWrap.topAndBottom), (false, .topAndBottom),
+                (false, .inFrontOfText),
+            ] {
+                let table = HwpSynthetic.placed(try Support.table(
+                    cellSpacing: 400,
+                    caption: Support.caption(
+                        .left, paragraphs: [bookmarked("보임"), bookmarked("숨음")]
+                    )
+                ), treatAsChar: treatAsChar, textWrap: wrap)
+                let name = "\(treatAsChar) \(wrap)"
+                let placed = try await Support.single([Support.host(table)])
+                expect(placed.caption.frame.maxY)
+                    .to(beLessThanOrEqualTo(placed.table.frame.maxY + 0.01), description: name)
+                expect(placed.caption.text).to(equal("보임"), description: name)
+                let listed = try await bookmarks([Support.host(table)])
+                expect(listed).to(equal(["보임"]), description: name)
+            }
+        }
+
         /// 셀 각주까지 한 쪽에 안 들어가는 표는 나눈다 — 통째로 놓으면 각주와 겹친다.
         func testCellFootnotesCountTowardTheWholeTable() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
@@ -166,6 +188,26 @@ import XCTest
                 )
             ))
             expect(copied).to(endWith("\n칸 0"))
+        }
+
+        /// 가려진 줄의 링크가 보이는 글 전체로 번지지 않는다.
+        func testHiddenLinkDoesNotSpreadToTheVisibleText() async throws {
+            let caption = try Support.linked(String(repeating: "가 ", count: 40), link: "링크")
+            let pages = try await Support.pages([host([caption])])
+            let page = try XCTUnwrap(pages.first)
+            let block = try XCTUnwrap(page.blocks.first { $0.kind == .textbox })
+            expect(Support.linkRects(on: page)).to(beEmpty())
+            let hit = HwpHitTester().hit(
+                page: page, point: CGPoint(x: block.frame.minX + 5, y: block.frame.minY + 5)
+            )
+            if case .hyperlink = hit {
+                fail("\(String(describing: hit))")
+            }
+            // 보이는 줄의 링크는 그대로 눌린다.
+            let visible = try await Support.pages([
+                host([Support.linked(link: "링크"), HwpSynthetic.textParagraph("숨음")]),
+            ])
+            expect(Support.linkRects(on: try XCTUnwrap(visible.first)).count) == 1
         }
 
         // MARK: 탐색 목록

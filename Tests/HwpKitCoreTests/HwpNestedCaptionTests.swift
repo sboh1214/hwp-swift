@@ -148,6 +148,67 @@ import XCTest
             }
         }
 
+        /// 글 앞에 놓인 표의 캡션도 글이 없는 곳에서는 밑의 본문 링크를 가리지 않는다.
+        func testBodyLinkUnderAPageCaptionIsHit() async throws {
+            var host = try Support.linked(link: String(repeating: "링크 ", count: 8))
+            host.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+            host.ctrlHeaderArray?.append(.table(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(
+                    .top, paragraphs: [HwpSynthetic.textParagraph("위")]
+                )),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )))
+            let page = try await firstPage(host)
+            let link = try XCTUnwrap(Support.linkRects(on: page).first)
+            let caption = try XCTUnwrap(page.blocks.first { $0.kind == .textbox }).frame
+            let shared = link.intersection(caption)
+            expect(shared.width) > 100
+            func url(atX x: CGFloat) -> String? {
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: x, y: shared.midY))
+                guard case let .hyperlink(url, _) = hit else { return nil }
+                return url
+            }
+            expect(url(atX: shared.minX + 60)) == "https://example.com/link"
+            expect(url(atX: shared.minX + 5)).to(beNil())
+        }
+
+        /// 저장된 줄과 칸 높이가 있어도 칸은 안쪽 표의 캡션까지 담는다. 줄이 이미 그 자리를 담은
+        /// 글자처럼 취급 표는 두 번 세지 않는다.
+        func testCellWithStoredHeightHoldsTheNestedCaption() async throws {
+            func row(
+                _ caption: CoreHwp.HwpCaption?, treatAsChar: Bool = false, lineHeight: Int32 = 1000
+            ) async throws -> HwpTableCellFrame {
+                var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                    segments: [(location: 0, height: lineHeight)]
+                )
+                paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                    try Support.table(caption: caption), treatAsChar: treatAsChar
+                ))]
+                var table = HwpSynthetic.placed(
+                    try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
+                )
+                table.cellArray[0].header.cellProperty?.height = 4000
+                let page = try await firstPage(Support.host(table))
+                return try XCTUnwrap(page.blocks.lazy.compactMap { block -> HwpTableCellFrame? in
+                    guard case let .table(frame) = block.payload else { return nil }
+                    return frame.rows.first?.cells.first
+                }.first)
+            }
+            let plain = try await row(nil)
+            expect(plain.cellFrame.height).to(beCloseTo(40, within: 0.01))
+            for direction in [Support.Direction.top, .bottom] {
+                let cell = try await row(Support.caption(direction))
+                let nested = try XCTUnwrap(cell.nestedTables.first)
+                expect(nested.boxRect.maxY)
+                    .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(direction)")
+                let reserved = try await row(
+                    Support.caption(direction), treatAsChar: true, lineHeight: 4600
+                )
+                expect(reserved.cellFrame.height)
+                    .to(beCloseTo(46, within: 0.01), description: "\(direction)")
+            }
+        }
+
         /// 캡션 자리를 눌러도 바깥 셀에 캐럿이 서지 않는다.
         func testCaretDoesNotEnterANestedCaption() async throws {
             for direction in [Support.Direction.top, .bottom, .left, .right] {
@@ -186,7 +247,7 @@ import XCTest
             }
         }
 
-        /// 셀이 쪽에서 나뉘어도 캡션은 표와 같은 쪽에 있다.
+        /// 셀이 쪽에서 나뉘어도 캡션은 표와 같은 쪽에 있고, 둘 다 쪽 안에 있다.
         func testCaptionStaysWithItsTableWhenTheCellIsSplit() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
             for direction in [Support.Direction.top, .bottom] {
@@ -199,6 +260,13 @@ import XCTest
                     )
                     for (index, page) in pages.enumerated() {
                         for block in page.blocks where block.kind == .table {
+                            guard case let .table(frame) = block.payload else { continue }
+                            for nested in frame.rows.flatMap(\.cells).flatMap(\.nestedTables) {
+                                expect(nested.boxRect.maxY + block.frame.minY).to(
+                                    beLessThanOrEqualTo(content.maxY + 0.01),
+                                    description: "\(direction) \(leading) \(index)"
+                                )
+                            }
                             let read = texts(in: block)
                             let hasTable = read.contains("안 0")
                             expect(read.contains { $0.hasPrefix("안 캡션") })

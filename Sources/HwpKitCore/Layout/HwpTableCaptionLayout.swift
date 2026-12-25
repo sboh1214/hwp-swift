@@ -146,7 +146,7 @@ struct HwpTableCaptionFrame: Hashable {
     }
 }
 
-/// 쪽을 넘겨 나뉘는 표의 캡션 — 조각마다 비울 자리와 붙을 조각을 정한다.
+/// 흐름에 놓는 표의 캡션 — 조각마다 비울 자리와 붙을 조각을 정한다. 나누지 않는 표는 조각이 하나다.
 struct HwpTableSegmentCaption {
     enum Placement {
         /// 이 조각에 붙는다.
@@ -159,18 +159,25 @@ struct HwpTableSegmentCaption {
     let direction: CoreHwp.HwpCaptionDirection?
     let rooms: HwpObjectAnchorGeometry.OuterMargins
     /// 조각에서 캡션 자리를 비우는가. 한글은 자리를 비우고 남은 높이에서 첫 행을 나눈다. 빈 단에
-    /// 캡션과 한 줄이 함께 안 들어가면 비우지 않고 캡션을 따로 놓는다 — 비우면 행이 1pt씩 잘려
-    /// 쪽이 끝없이 늘고, 표에 붙이면 행이 쪽 밖에 그려진다.
+    /// 캡션과 한 줄(나누지 않는 표는 표 전체)이 함께 안 들어가면 비우지 않고 캡션을 따로 놓는다 —
+    /// 비우면 행이 1pt씩 잘려 쪽이 끝없이 늘고, 표에 붙이면 행이나 캡션이 쪽 밖에 그려진다.
     let reservesRoom: Bool
     /// 표 위에 자리를 쓰는 캡션이 아직 안 놓였는가.
     var awaitsTop: Bool
 
-    init(of frame: HwpTableFrame, columnHeight: CGFloat) {
+    /// `minimumTableHeight`는 한 단에 캡션과 함께 놓을 표의 가장 낮은 높이다.
+    init(of frame: HwpTableFrame, minimumTableHeight: CGFloat, columnHeight: CGFloat) {
         direction = frame.caption?.direction
         rooms = frame.captionRooms
-        reservesRoom = rooms.vertical + HwpTableSplitter.minimumSliceHeight(frame.rows[...])
-            <= columnHeight
+        reservesRoom = rooms.vertical + minimumTableHeight <= columnHeight
         awaitsTop = rooms.top > 0
+    }
+
+    init(splitting frame: HwpTableFrame, columnHeight: CGFloat) {
+        self.init(
+            of: frame, minimumTableHeight: HwpTableSplitter.minimumSliceHeight(frame.rows[...]),
+            columnHeight: columnHeight
+        )
     }
 
     /// 다음 조각에서 비워 둘 높이. 어느 조각이 마지막일지는 행을 채운 뒤에야 알 수 있어 아래 캡션

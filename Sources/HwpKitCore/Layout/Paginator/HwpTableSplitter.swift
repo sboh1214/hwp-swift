@@ -525,7 +525,7 @@ enum HwpTableSplitter {
             frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
             rect: rect,
             paragraphId: paragraph.paragraphId,
-            hyperlinkURL: paragraph.hyperlinkURL,
+            hyperlinkURL: hyperlinkURL(of: paragraph, inFragment: sub),
             heightIsMeasured: heightIsMeasured,
             path: paragraph.path
         )
@@ -568,10 +568,12 @@ extension HwpTableSplitter {
                 return (paragraph.rect, lineAdvances(of: paragraph))
             }
         }
-        // 위 캡션과 그 표 사이는 끊지 않는다 — 캡션부터 아래 조각으로 보낸다.
-        let topCaptions = row.cells.flatMap(\.nestedTables)
-            .filter { $0.boxRect.minY < $0.rect.minY }
-            .map { (top: $0.boxRect.minY, tableTop: $0.rect.minY) }
+        // 위·아래 캡션이 있는 안쪽 표는 끊지 않는다 — 한글처럼 캡션과 표를 함께 아래 조각으로
+        // 보낸다. 조각 맨 위에 있으면 더 보낼 곳이 없다.
+        let captionedBoxes = row.cells.flatMap(\.nestedTables)
+            .filter { $0.table.captionRooms.vertical > 0 }
+            .map(\.boxRect)
+            .filter { $0.minY > row.rowFrame.minY + 1 }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
         // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
@@ -580,8 +582,8 @@ extension HwpTableSplitter {
             guard passes < Self.maxAlignmentPasses else { return cutY }
             passes += 1
             changed = false
-            for caption in topCaptions where caption.top < aligned && aligned <= caption.tableTop {
-                aligned = caption.top
+            for box in captionedBoxes where box.minY < aligned && box.maxY > aligned + 0.5 {
+                aligned = box.minY
                 changed = true
             }
             for candidates in cellCandidates {
@@ -630,5 +632,28 @@ extension HwpTableSplitter {
             }
             return max(1, rect.height - (lines[index].origin.y - base))
         }
+    }
+
+    /// 조각이 물려받을 문단-레벨 링크. 링크 글(필드 스팬)이 다른 조각에만 있으면 없다 — 스팬 없는
+    /// 문단의 링크는 문단 전체로 번지므로 평문이 링크가 된다.
+    private static func hyperlinkURL(
+        of paragraph: HwpLaidOutParagraph, inFragment fragment: NSAttributedString
+    ) -> String? {
+        func hasLinkSpan(_ attributed: NSAttributedString) -> Bool {
+            var found = false
+            attributed.enumerateAttribute(
+                HwpAttributedStringKey.hyperlink,
+                in: NSRange(location: 0, length: attributed.length)
+            ) { value, _, stop in
+                guard value != nil else { return }
+                found = true
+                stop.pointee = true
+            }
+            return found
+        }
+        guard let url = paragraph.hyperlinkURL,
+              hasLinkSpan(fragment) || !hasLinkSpan(paragraph.attributedString)
+        else { return nil }
+        return url
     }
 }

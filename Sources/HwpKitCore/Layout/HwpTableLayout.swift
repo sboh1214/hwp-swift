@@ -176,6 +176,7 @@ extension HwpTableLayout {
         let instanceId: UInt32
         let controlIndex: Int
         let paragraphId: UInt32
+        let treatAsChar: Bool
         let frame: HwpTableFrame
 
         /// 표와 위·아래 캡션 자리의 높이.
@@ -340,7 +341,7 @@ extension HwpTableLayout {
                 context: context
             ),
             cachedCellHeight: Self.cachedLineBoxHeight(of: contents).map {
-                $0 + margins.top + margins.bottom
+                max($0, Self.captionedTableBottom(of: contents)) + margins.top + margins.bottom
             },
             cell: cell,
             contents: contents
@@ -468,6 +469,7 @@ extension HwpTableLayout {
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
+                treatAsChar: nested.commonCtrlProperty.propertyInfo.treatAsChar,
                 frame: frame
             )
         }
