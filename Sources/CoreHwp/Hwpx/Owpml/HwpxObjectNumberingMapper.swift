@@ -21,7 +21,7 @@ enum HwpxObjectNumberingMapper {
         for child in object.childElements where !isCaption(child) {
             if isObject(child) {
                 collectObject(child, isGrouped: true, into: &steps)
-            } else {
+            } else if isContainer(child) {
                 collect(in: child, into: &steps)
             }
         }
@@ -33,8 +33,7 @@ enum HwpxObjectNumberingMapper {
     private static func collect(
         in node: HwpxXMLNode, into steps: inout [HwpObjectNumberingStep]
     ) {
-        // 필드 안의 글(메모)은 본문이 아니다.
-        for child in node.childElements where !child.isNamed("fieldBegin") {
+        for child in node.childElements {
             if isObject(child) {
                 collectObject(child, isGrouped: false, into: &steps)
             } else if child.isNamed("newNum", in: HwpxNamespace.paragraph) {
@@ -43,11 +42,23 @@ enum HwpxObjectNumberingMapper {
                 {
                     steps.append(.newNumber(kind, number))
                 }
-            } else {
+            } else if isContainer(child) {
                 collect(in: child, into: &steps)
             }
         }
     }
+
+    /// 본문의 글로 이어지는 요소인가. 낯선 요소와 그 안에 든 것은 본문 매퍼도 읽지 않는다. 필드 안의 글(메모)은
+    /// 본문이 아니다.
+    private static func isContainer(_ node: HwpxXMLNode) -> Bool {
+        containers.contains(node.localName)
+            && node.isNamed(node.localName, in: HwpxNamespace.paragraph)
+    }
+
+    private static let containers: Set<String> = [
+        "drawText", "subList", "p", "run", "ctrl", "tr", "tc",
+        "header", "footer", "footNote", "endNote",
+    ]
 
     private static func isCaption(_ node: HwpxXMLNode) -> Bool {
         node.isNamed("caption", in: HwpxNamespace.paragraph)

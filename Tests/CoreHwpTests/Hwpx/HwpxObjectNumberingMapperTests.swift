@@ -58,6 +58,28 @@ final class HwpxObjectNumberingMapperTests: XCTestCase {
         """)) == [.object(.figure), .object(.table)]
     }
 
+    /// 표의 칸 안에 있는 개체도 센다.
+    func testObjectsInTableCellsAreCounted() throws {
+        let nested = """
+        <hp:tbl numberingType="TABLE"><hp:tr><hp:tc><hp:subList><hp:p><hp:run>\(Self.table)\
+        \(Self.newNumber)</hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl>
+        """
+        expect(try self.steps("<hp:rect numberingType=\"NONE\">\(Self.text(nested))</hp:rect>"))
+            == [.object(.table), .object(.table), .newNumber(.picture, 7)]
+    }
+
+    /// 본문이 읽지 않는 요소에 싸인 것은 번호를 바꾸지 않는다.
+    func testContentOfUnknownElementsIsNotCounted() throws {
+        let content = Self.table + #"<hp:newNum num="7" numType="PICTURE"/>"#
+        for wrapped in [
+            "<x:ctrl xmlns:x=\"urn:other\">\(content)</x:ctrl>", "<hp:unheard>\(content)</hp:unheard>",
+        ] {
+            expect(try self.steps(
+                "<hp:rect numberingType=\"NONE\">\(wrapped)\(Self.text(wrapped))</hp:rect>"
+            )).to(beEmpty(), description: wrapped)
+        }
+    }
+
     /// 메모의 글과 낯선 이름공간의 요소는 개체가 아니다.
     func testMemoTextAndForeignElementsAreNotCounted() throws {
         let memo = "<hp:ctrl><hp:fieldBegin type=\"MEMO\"><hp:subList><hp:p><hp:run>\(Self.table)</hp:run>"

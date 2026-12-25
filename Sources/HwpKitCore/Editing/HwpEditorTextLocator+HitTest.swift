@@ -93,6 +93,8 @@ extension HwpEditorTextLocator {
             }
         }
         let blocks = AnyHwpBlock.paintOrdered(geometry.document.pages[page].blocks)
+        // 넘친 캡션 위에 그려진 본문 글자는 그대로 누른다.
+        var isUnderText = false
         for (_, block) in blocks.reversed() where block.role == .body {
             guard !(isOnBodyText && block.paintPlane == .behind) else { break }
             switch block.payload {
@@ -100,15 +102,39 @@ extension HwpEditorTextLocator {
                 if let cell = Self.cell(at: point, in: table, origin: block.frame.origin) {
                     return cell
                 }
-            case .textbox, .footnote:
+            case let .textbox(textbox):
+                if block.frame.contains(point) || !isUnderText && Self.captionPaints(
+                    textbox, origin: block.frame.origin, at: point
+                ) {
+                    return .notEditable
+                }
+            case .footnote:
                 if block.frame.contains(point) {
                     return .notEditable
                 }
             case .shape, .image, .chart, nil:
-                continue
+                isUnderText = isUnderText || block.frame.contains(point)
+                    && HwpBlockContentWalker.plainText(of: block) != nil
             }
         }
         return .body
+    }
+
+    /// 캡션의 글과 개체가 점을 칠했는가 — 캡션보다 넓은 그림은 캡션 밖의 셀도 덮는다. 보통 글상자는 제 상자만
+    /// 가린다.
+    private static func captionPaints(
+        _ caption: HwpTextboxFrame, origin: CGPoint, at point: CGPoint
+    ) -> Bool {
+        guard !caption.paintsBackground else { return false }
+        let hit = HwpHitTester().containerHit(
+            paragraphs: caption.paragraphs, images: caption.images, shapes: caption.shapes,
+            textboxes: [], nestedTables: [],
+            at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        )
+        if case .miss = hit {
+            return false
+        }
+        return true
     }
 
     /// 점을 담은 가장 안쪽 셀. 중첩 표의 깊이는 조판이 제한한다 (`HwpTableLayout.maximumNestingDepth`).
@@ -136,6 +162,9 @@ extension HwpEditorTextLocator {
                     // 캡션은 셀 밖으로 나간 자리도 가린다. 글상자는 제 셀 안에서만 가린다.
                     contains(textbox.rect)
                         && (!textbox.textbox.hasBackground || contains(cell.cellFrame))
+                        || captionPaints(textbox.textbox, origin: CGPoint(
+                            x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY
+                        ), at: point)
                         ? .notEditable : nil
                 case .image, .shape:
                     nil

@@ -31,12 +31,13 @@ extension HwpTableSplitter {
             return alignedCut(for: row, proposed: cutY, around: [])
         }
         let room = cutY - row.rowFrame.minY
+        let firstBottom = firstContentBottom(of: row)
         let pieces = wholePieces(in: row).filter {
             $0.minY > row.rowFrame.minY + 1
-                && ($0.height <= room || holdsContent(row, above: $0.minY))
+                && ($0.height <= room || firstBottom <= $0.minY + 0.5)
         }
         let cut = alignedCut(for: row, proposed: cutY, around: pieces)
-        guard let cut, cut < cutY, !holdsContent(row, above: cut) else { return cut }
+        guard let cut, cut < cutY, firstBottom > cut + 0.5 else { return cut }
         return alignedCut(for: row, proposed: cutY, around: [])
     }
 
@@ -50,15 +51,20 @@ extension HwpTableSplitter {
         }
     }
 
-    /// 높이 `cut` 위에 온전히 놓이는 줄이나 개체가 있는가.
-    private static func holdsContent(_ row: HwpTableRowFrame, above cut: CGFloat) -> Bool {
-        row.cells.contains { cell in
-            cell.paragraphs.contains { $0.rect.minY + firstLineHeight(of: $0) <= cut + 0.5 }
-                || cell.nestedTables.contains { $0.boxRect.maxY <= cut + 0.5 }
-                || cell.images.contains { $0.rect.maxY <= cut + 0.5 }
-                || cell.shapes.contains { $0.rect.maxY <= cut + 0.5 }
-                || cell.textboxes.contains { $0.rect.maxY <= cut + 0.5 }
+    /// 행에서 가장 먼저 끝나는 줄이나 개체의 아래. 이보다 높은 절단선 위에는 온전히 놓이는 것이 없다.
+    private static func firstContentBottom(of row: HwpTableRowFrame) -> CGFloat {
+        var lowest = CGFloat.greatestFiniteMagnitude
+        for cell in row.cells {
+            for paragraph in cell.paragraphs {
+                lowest = min(lowest, paragraph.rect.minY + firstLineHeight(of: paragraph))
+            }
+            for nested in cell.nestedTables {
+                lowest = min(lowest, nested.boxRect.maxY)
+            }
+            let objects = cell.images.map(\.rect) + cell.shapes.map(\.rect) + cell.textboxes.map(\.rect)
+            lowest = objects.map(\.maxY).reduce(lowest, min)
         }
+        return lowest
     }
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서
