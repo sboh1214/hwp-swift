@@ -15,9 +15,14 @@ extension HwpLineBreaker {
     /// (빈 쪽보다 높아도 1쪽), 앞에 글자가 있으면 글자 줄 다음 줄에 놓인다. 공개 문서
     /// `licbyl-18269889.hwpx`(표 폭 486.0pt, 본문 481.9pt)가 그 꼴이다.
     ///
-    /// 표식 줄이 줄 나눔·문단 구분자로 끝나면 저작된 줄이라 합치지 않는다. 합친 줄의 origin은 앞 줄의
-    /// 것이다 — 그 줄이 문단의 첫 줄이면 첫 줄 들여쓰기를 받는다. 측정과 렌더가 이 코어를 함께 쓰므로
-    /// 줄 수·앵커가 한 자리를 본다.
+    /// 표식 줄이 줄 나눔·문단 구분자로 끝나면 저작된 줄이라 합치지 않는다. 합친 줄이 담는 것은 표식과 개체,
+    /// 거기 매달리는 공백·줄 나눔까지다 (`joinedObjectLength`) — 개체 줄에 글이 이어지면(첫 줄 들여쓰기 때문에만
+    /// 넘친 개체) 여기서 합치지 않고 재조판(`firstLineEndOverflow`)에 넘겨 뒤 글을 다음 줄부터 새로 나눈다.
+    ///
+    /// 합친 줄의 origin은 앞 줄의 것이 아니다 — 폭 0인 표식 줄은 가운데·오른쪽 정렬에서 줄 한가운데·끝에 선다.
+    /// 한글은 줄보다 넓은 개체를 정렬과 무관하게 줄머리(문단의 첫 줄이면 첫 줄 들여쓰기)에 두고 오른쪽으로
+    /// 넘긴다 (같은 날 실측 — `overflowStartAligned`와 같은 규칙). 측정과 렌더가 이 코어를 함께 쓰므로 줄 수·
+    /// 앵커가 한 자리를 본다.
     static func joiningControlOnlyLines(
         _ lines: [CTLine],
         origins: [CGPoint],
@@ -29,69 +34,91 @@ extension HwpLineBreaker {
         var joinedOrigins: [CGPoint] = []
         var index = 0
         while index < lines.count {
-            let range = CTLineGetStringRange(lines[index])
-            if index + 1 < lines.count,
-               holdsOnlyControlMarkers(range, in: attributedString),
-               startsWithInlineObject(lines[index + 1], in: attributedString)
-            {
-                let next = CTLineGetStringRange(lines[index + 1])
-                joinedLines.append(CTTypesetterCreateLine(
-                    typesetter,
-                    CFRange(location: range.location, length: range.length + next.length)
-                ))
-                joinedOrigins.append(origins[index])
-                index += 2
-            } else {
-                joinedLines.append(lines[index])
-                joinedOrigins.append(origins[index])
-                index += 1
-            }
+            let start = CTLineGetStringRange(lines[index]).location
+            joinedLines.append(lines[index])
+            joinedOrigins.append(origins[index])
+            index += 1
+            guard index < lines.count,
+                  let length = separatedObjectLength(
+                      lines[index - 1], followedBy: lines[index], in: attributedString
+                  )
+            else { continue }
+            let next = CTLineGetStringRange(lines[index])
+            guard next.location + next.length == start + length else { continue }
+            joinedLines[joinedLines.count - 1] = CTTypesetterCreateLine(
+                typesetter, CFRange(location: start, length: length)
+            )
+            joinedOrigins[joinedOrigins.count - 1].x = lineHeadIndent(
+                at: start, in: attributedString
+            )
+            index += 1
         }
         return (joinedLines, joinedOrigins)
     }
 
-    /// `range`가 폭 0 컨트롤 표식 뒤에 글자처럼 취급 개체를 이은 줄인가 — `joiningControlOnlyLines`가
-    /// 합친 줄이다. 줄 끝 자간 재조판(`firstLineEndOverflow`)이 이 줄을 표식 앞에서 다시 나누지 않게 한다.
+    /// `line`이 폭 0 컨트롤 표식뿐이고 다음 줄이 글자처럼 취급 개체로 시작하면, 둘을 합친 줄이 담을 길이.
+    static func separatedObjectLength(
+        _ line: CTLine, followedBy next: CTLine, in attributedString: NSAttributedString
+    ) -> Int? {
+        let range = CTLineGetStringRange(line)
+        guard let length = joinedObjectLength(from: range.location, in: attributedString),
+              markerCount(from: range.location, in: attributedString) == range.length,
+              CTLineGetStringRange(next).location == range.location + range.length
+        else { return nil }
+        return length
+    }
+
+    /// `range`가 `joiningControlOnlyLines`가 합친 줄인가 — 표식·개체와 매달린 공백뿐이다. 줄 끝 자간
+    /// 재조판(`firstLineEndOverflow`)이 이 줄을 표식 앞에서 다시 나누지 않게 한다. 개체 뒤에 글이 이어진 줄은
+    /// 보통 줄이라 그 규칙(#260)을 받는다.
     static func isJoinedObjectLine(
         _ range: CFRange, in attributedString: NSAttributedString
     ) -> Bool {
+        joinedObjectLength(from: range.location, in: attributedString) == range.length
+    }
+
+    /// `start`부터 표식(하나 이상)·글자처럼 취급 개체 하나·매달리는 공백·줄 나눔 하나가 이어지면 그 길이.
+    private static func joinedObjectLength(
+        from start: Int, in attributedString: NSAttributedString
+    ) -> Int? {
         let text = attributedString.string as NSString
-        let end = min(range.location + range.length, text.length)
-        var index = range.location
-        while index < end, HwpLetterSpacing.isZeroWidthControlMarker(
-            text.character(at: index), in: attributedString, at: index
+        let object = start + markerCount(from: start, in: attributedString)
+        guard object > start, object < text.length,
+              attributedString.attribute(
+                  HwpAttributedStringKey.inlineObjectHeight, at: object, effectiveRange: nil
+              ) != nil
+        else { return nil }
+        var end = object + 1
+        while end < text.length, isHangingSpace(text.character(at: end)) {
+            end += 1
+        }
+        if end < text.length, isLineTerminator(text.character(at: end)) {
+            end = NSMaxRange(text.rangeOfComposedCharacterSequence(at: end))
+        }
+        return end - start
+    }
+
+    /// `start`부터 이어지는 폭 0 컨트롤 표식의 수.
+    private static func markerCount(
+        from start: Int, in attributedString: NSAttributedString
+    ) -> Int {
+        let text = attributedString.string as NSString
+        var end = start
+        while end < text.length, HwpLetterSpacing.isZeroWidthControlMarker(
+            text.character(at: end), in: attributedString, at: end
         ) {
-            index += 1
+            end += 1
         }
-        return index > range.location && index < end
-            && isInlineObject(at: index, in: attributedString)
+        return end - start
     }
 
-    private static func holdsOnlyControlMarkers(
-        _ range: CFRange, in attributedString: NSAttributedString
-    ) -> Bool {
-        let text = attributedString.string as NSString
-        guard range.length > 0, range.location + range.length <= text.length else { return false }
-        return (range.location ..< range.location + range.length).allSatisfy {
-            HwpLetterSpacing.isZeroWidthControlMarker(
-                text.character(at: $0), in: attributedString, at: $0
-            )
-        }
+    /// 줄 끝에 매달려 다음 줄로 넘어가지 않는 공백 (빈칸·탭·전각 빈칸).
+    private static func isHangingSpace(_ unit: UniChar) -> Bool {
+        [0x20, 0x09, 0x3000].contains(unit)
     }
 
-    private static func startsWithInlineObject(
-        _ line: CTLine, in attributedString: NSAttributedString
-    ) -> Bool {
-        let range = CTLineGetStringRange(line)
-        guard range.length > 0, range.location < attributedString.length else { return false }
-        return isInlineObject(at: range.location, in: attributedString)
-    }
-
-    private static func isInlineObject(
-        at index: Int, in attributedString: NSAttributedString
-    ) -> Bool {
-        attributedString.attribute(
-            HwpAttributedStringKey.inlineObjectHeight, at: index, effectiveRange: nil
-        ) != nil
+    /// 줄을 끝내는 글자 — 문단 구분자와 한 줄 끝(U+2028).
+    private static func isLineTerminator(_ unit: UniChar) -> Bool {
+        HwpLineAdvance.isParagraphSeparator(unit) || unit == 0x2028
     }
 }

@@ -1,0 +1,146 @@
+import CoreGraphics
+@testable import CoreHwp
+import CoreText
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 폭 0 컨트롤 표식 줄과 단보다 넓은 개체 줄을 합친 줄(`HwpLineBreaker.joiningControlOnlyLines`)의 자리와
+    /// 담는 것. 한글 12.30 미리보기 실측(2026-12-25): 줄보다 넓은 개체는 정렬과 무관하게 줄머리(첫 줄
+    /// 들여쓰기) 자리에서 시작해 오른쪽으로 넘치고, 뒤 글은 다음 줄에서 새로 조판된다.
+    extension HwpTextRunBuilderTests {
+        private enum ObjectLineAlignment: UInt32, CaseIterable {
+            case both = 0, left, right, center
+        }
+
+        /// 표식 `markers`개, 폭 `objectWidth` HWPUNIT의 글자처럼 취급 개체, `suffix`를 이은 문단. 글꼴은
+        /// Menlo 12pt다.
+        private func objectParagraph(
+            objectWidth: UInt32, suffix: String = "", markers: Int = 2,
+            alignment: ObjectLineAlignment = .both, indent: Int32 = 0, spacing: Int8 = 0
+        ) throws -> NSAttributedString {
+            var paragraph = CoreHwp.HwpParagraph()
+            var text = CoreHwp.HwpParaText()
+            text.charArray = Array(
+                repeating: CoreHwp.HwpChar(type: .extended, value: 2), count: markers
+            ) + [CoreHwp.HwpChar(type: .extended, value: 11)]
+                + suffix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                + [CoreHwp.HwpChar(type: .char, value: 13)]
+            paragraph.paraText = text
+            paragraph.ctrlHeaderArray = Array(
+                repeating: .column(HwpSynthetic.column(count: 1, spacing: 0)), count: markers
+            ) + [.genShapeObject(HwpSynthetic.inlineShapeObject(width: objectWidth, height: 3000))]
+            let index = HwpIndex(
+                charShapes: [0: try charShape(
+                    faceSpacing: Array(repeating: spacing, count: 7)
+                )],
+                paraShapes: [0: CoreHwp.HwpParaShape(
+                    property1: alignment.rawValue << 2, marginLeft: 0, indent: indent, tabDefId: 0
+                )],
+                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
+                binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
+                faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+            return HwpTextRunBuilder(index: index, fontResolver: .testDeterministic)
+                .build(paragraph: paragraph)
+        }
+
+        /// 줄마다 (글자 범위, 왼쪽 자리) — 측정과 렌더가 같은 줄을 내는지도 함께 본다.
+        private func drawnLines(
+            _ attributed: NSAttributedString, width: CGFloat = 400
+        ) -> [(range: NSRange, originX: CGFloat)] {
+            let drawn = HwpDrawnTextLayout.lines(
+                attributedString: attributed, origin: .zero, lineWidth: width
+            )
+            let measured = HwpParagraphLayout().layout(
+                attributedString: attributed,
+                paraShape: CoreHwp.HwpParaShape(property1: 0, marginLeft: 0, tabDefId: 0),
+                columnWidth: width
+            )
+            expect(measured.lines.count) == drawn.count
+            // 개체를 놓는 자리는 측정 줄의 것이다.
+            for (line, drawn) in zip(measured.lines, drawn) {
+                expect(line.origin.x).to(beCloseTo(drawn.baselineOrigin.x, within: 0.01))
+            }
+            return drawn.map {
+                let range = $0.stringRange
+                return (NSRange(location: range.location, length: range.length), $0.baselineOrigin.x)
+            }
+        }
+
+        func testJoinedLineOverwideObjectStartsAtTheLineHeadForEveryAlignment() throws {
+            // 41000은 한 줄 허용(6%) 안쪽, 43000은 바깥이다.
+            for alignment in ObjectLineAlignment.allCases {
+                for (width, indent, head) in [
+                    (UInt32(41000), Int32(0), CGFloat(0)), (43000, 0, 0), (43000, 4000, 20),
+                ] {
+                    let lines = drawnLines(try objectParagraph(
+                        objectWidth: width, alignment: alignment, indent: indent
+                    ))
+                    expect(lines.count) == 1
+                    expect(lines.first?.originX).to(
+                        beCloseTo(head, within: 0.01),
+                        description: "\(alignment) \(width) \(indent)"
+                    )
+                }
+            }
+        }
+
+        /// 첫 줄 들여쓰기 때문에만 넘치는 개체 뒤의 글은 다음 줄로 간다 — 합친 줄에 딸려 단 밖에
+        /// 그려지지 않는다.
+        func testJoinedLineTextAfterTheObjectIsBrokenAgain() throws {
+            // 첫 줄 폭 350pt, 이어지는 줄 400pt, 개체 370pt
+            let attributed = try objectParagraph(
+                objectWidth: 37000, suffix: "abcd " + String(repeating: "efgh ", count: 30),
+                alignment: .left, indent: 10000
+            )
+            let lines = drawnLines(attributed)
+            expect(lines.first?.range) == NSRange(location: 0, length: 3)
+            expect(lines.first?.originX).to(beCloseTo(50, within: 0.01))
+            // 나머지는 개체 없이 새로 조판한 것과 같다 — 한 줄에 55자(글자 7.22pt)까지 든다.
+            let next = try XCTUnwrap(lines.dropFirst().first)
+            expect(next.range.location) == 3
+            expect(next.range.length) > 40
+            expect(next.originX).to(beCloseTo(0, within: 0.01))
+            // 빠지거나 겹치는 글자가 없다.
+            expect(lines.last.map { $0.range.location + $0.range.length }) == attributed.length
+            for (line, following) in zip(lines, lines.dropFirst()) {
+                expect(following.range.location) == line.range.location + line.range.length
+            }
+        }
+
+        /// 개체 뒤 공백과 줄 나눔은 그 줄에 매달린다 — 빈 줄을 더 만들지 않는다.
+        func testJoinedLineTrailingSpacesAndLineBreaksStayOnTheObjectLine() throws {
+            for (objectWidth, indent) in [(UInt32(43000), Int32(0)), (37000, 10000)] {
+                let spaced = drawnLines(try objectParagraph(
+                    objectWidth: objectWidth, suffix: "  ", alignment: .left, indent: indent
+                ))
+                expect(spaced.map(\.range)) == [NSRange(location: 0, length: 5)]
+                let broken = drawnLines(try objectParagraph(
+                    objectWidth: objectWidth, suffix: "\u{0A}abcd", alignment: .left,
+                    indent: indent
+                ))
+                expect(broken.map(\.range.location)).to(equal([0, 4]))
+            }
+        }
+
+        /// 줄에 드는 개체 뒤로 글이 이어진 보통 줄은 표식이 앞서도 줄 끝 자간 규칙(#260)을 받는다 — 표식이
+        /// 없는 같은 문단과 같은 자리에서 나뉜다.
+        func testJoinedLineOrdinaryLineKeepsTheLineEndSpacingRule() throws {
+            let suffix = String(repeating: "aaaaa ", count: 30)
+            for width in stride(from: UInt32(3000), through: 4500, by: 50) {
+                let marked = drawnLines(try objectParagraph(
+                    objectWidth: width, suffix: suffix, alignment: .left, spacing: -20
+                ))
+                let plain = drawnLines(try objectParagraph(
+                    objectWidth: width, suffix: suffix, markers: 0, alignment: .left, spacing: -20
+                ))
+                expect(marked.first?.range.length).to(
+                    equal((plain.first?.range.length ?? 0) + 2), description: "\(width)"
+                )
+            }
+        }
+    }
+#endif

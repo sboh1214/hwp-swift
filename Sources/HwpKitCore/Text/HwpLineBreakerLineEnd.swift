@@ -129,13 +129,20 @@ extension HwpLineBreaker {
     }
 
     /// 커밋할 줄(`0 ..< keepCount`) 중 마지막 글자의 음수 자간을 빼면 가용 폭을 넘고, 더 짧게
-    /// 나눌 수 있는 첫 줄과 그 새 길이.
+    /// 나눌 수 있는 첫 줄과 그 새 길이. 컨트롤 표식만 담은 줄 뒤에 넘치는 개체가 오면 둘을 합친 길이다
+    /// (`joiningControlOnlyLines`).
     private static func firstLineEndOverflow(
         in lines: [CTLine], keepCount: Int, context: RefitContext
     ) -> (index: Int, length: Int)? {
         for index in 0 ..< min(keepCount, lines.count) {
             let line = lines[index]
             let range = CTLineGetStringRange(line)
+            // 넘치는 개체가 표식 줄과 갈렸고 그 뒤로 글이 이어진다 — 개체까지만 한 줄로 다시 잡는다.
+            if index + 1 < lines.count, let length = separatedObjectLength(
+                line, followedBy: lines[index + 1], in: context.attributedString
+            ) {
+                return (index, length)
+            }
             let excess = HwpLetterSpacing.lineEndExcess(
                 in: context.attributedString,
                 range: NSRange(location: range.location, length: range.length)
