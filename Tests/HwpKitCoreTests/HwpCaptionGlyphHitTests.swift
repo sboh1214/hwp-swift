@@ -303,11 +303,51 @@ import XCTest
                         let rect = try caption(on: page).rect
                         let point = CGPoint(x: rect.midX, y: rect.minY + offset)
                         expect(rect.contains(point)) == true
-                        expect(laid.locator.caret(at: point, pageIndex: 0) != nil)
-                            .to(equal(isText), description: "\(wrap) \(name) \(raise)")
+                        // 캐럿은 자리가 거기 있는 앞 문단이 아니라 글자를 그린 문단에 선다.
+                        let clicked = try Self.clickedText(at: point, in: laid)
+                        expect(clicked.map { $0.hasPrefix("본문") } == (isText ? true : nil))
+                            .to(beTrue(), description: "\(wrap) \(name) \(raise)")
                     }
                 }
             }
+        }
+
+        /// 글자 위치를 올린 줄의 글자가 윗줄 자리에 그려져도 캐럿은 그 줄에 선다.
+        func testCaretEntersTheLineThatPaintedTheRaisedGlyph() async throws {
+            let blank = try (0 ..< 5).map { _ in try HwpSynthetic.textParagraph("") }
+            let table = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: blank)),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )
+            for (raise, line) in [(Int8(-100), 1), (0, 0)] {
+                let (laid, page) = try await lay(
+                    [Support.host(table, suffix: ""), HwpSynthetic.textParagraph(text)],
+                    index: Self.index(position: raise)
+                )
+                let rect = try caption(on: page).rect
+                let geometry = laid.locator.geometry
+                let units = geometry.units(forPage: 0)
+                let ordinal = try XCTUnwrap(units.firstIndex { $0.attributedString.string.hasPrefix("본문") })
+                let lines = geometry.drawnLines(pageIndex: 0, unitOrdinal: ordinal)
+                // 올린 글자는 제 줄의 위 끝에서 10pt 위까지 그려진다.
+                let point = CGPoint(x: rect.midX, y: lines[line].boxTop + (raise == 0 ? 5 : -5))
+                expect(rect.contains(point)) == true
+                let caret = try XCTUnwrap(laid.locator.caret(at: point, pageIndex: 0))
+                let range = lines[line].stringRange
+                expect(caret.position.characterOffset - range.location)
+                    .to(beGreaterThan(0), description: "\(raise)")
+                expect(caret.position.characterOffset).to(
+                    beLessThan(range.location + range.length), description: "\(raise)"
+                )
+            }
+        }
+
+        /// 누른 자리에 캐럿이 선 문단의 글.
+        private static func clickedText(at point: CGPoint, in laid: EditorFixture.Laid) throws -> String? {
+            guard let caret = laid.locator.caret(at: point, pageIndex: 0) else { return nil }
+            let geometry = laid.locator.geometry
+            let ordinal = try XCTUnwrap(geometry.unitOrdinal(of: caret.position))
+            return geometry.units(forPage: 0)[ordinal].attributedString.string
         }
 
         /// 장평과 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.

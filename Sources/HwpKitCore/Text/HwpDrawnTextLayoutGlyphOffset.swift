@@ -74,6 +74,13 @@ extension HwpDrawnTextLayout {
     static func textRegions(
         of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
     ) -> [CGRect] {
+        lineTextRegions(of: drawnLines, in: attributedString).flatMap { $0 }
+    }
+
+    /// `textRegions(of:in:)`를 줄마다 나눈 것.
+    static func lineTextRegions(
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
+    ) -> [[CGRect]] {
         var holdsObjects = false
         attributedString.enumerateAttribute(
             HwpAttributedStringKey.inlineObjectHeight,
@@ -84,7 +91,7 @@ extension HwpDrawnTextLayout {
             stop.pointee = ObjCBool(holdsObjects)
         }
         return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
-            .flatMap { line, bands in
+            .map { line, bands in
                 let painted = line.paintedRects(bands: bands)
                 return holdsObjects ? line.textBoxes + painted.dropFirst() : painted
             }

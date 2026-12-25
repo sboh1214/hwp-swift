@@ -4589,6 +4589,7 @@ private extension HwpPaginator {
         var firstSegmentPage: Int?
         // 다음 덩어리가 캡션을 떼어 내므로 이 조각을 캡션 자리 없이 다시 채우는가.
         var releasesCaptionRoom = false
+        var placed = ContinuationFit.Placed()
 
         // 취소된 로드가 병적 표를 분할 중이면 최대 4,096 세그먼트를 만들기 전에
         // 빠져 옛·새 로드가 동시에 CPU/메모리를 소비하지 않게 조기 탈출한다 (#6).
@@ -4604,7 +4605,8 @@ private extension HwpPaginator {
                 repeatedHeight: repeatedHeight,
                 isCaptioned: caption.isPresent,
                 captionRoom: releasesCaptionRoom ? 0 : caption.segmentRoom,
-                startsColumn: contentHeightUsed == 0
+                startsColumn: contentHeightUsed == 0,
+                placed: placed
             )
             // 캡션이 있는 표는 이 단에 이어 놓을지 정하기 전에 온전한 단에서 무엇을 버릴지 본다.
             if fit.isCaptioned {
@@ -4614,21 +4616,19 @@ private extension HwpPaginator {
                 )
             }
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, placed: &placed)
                 continue
             }
             var remaining = remainingForSegment(rows: rows[cursor...], fit: &fit)
 
             // 후보 행의 셀 각주 예약 높이를 미리 반영해 세그먼트를 맞춘다 (#6).
-            if table != nil {
-                remaining = remainingAfterCellNotes(
-                    remaining, rows: rows[cursor...], fit: &fit,
-                    cellsByRow: cellsByRow, highestCollectedRow: highestCollectedRow,
-                    numbering: cellNumbering
-                )
-            }
+            remaining = remainingAfterCellNotes(
+                remaining, rows: rows[cursor...], fit: &fit,
+                cellsByRow: cellsByRow, highestCollectedRow: highestCollectedRow,
+                numbering: cellNumbering
+            )
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, placed: &placed)
                 continue
             }
             let segment = takeSegment(
@@ -4650,9 +4650,7 @@ private extension HwpPaginator {
                 cellsByRow: cellsByRow, numbering: cellNumbering
             )
             contentHeightUsed += margins.top
-            if isFirstSegment {
-                firstSegmentPage = cachedPages.count + 1
-            }
+            firstSegmentPage = firstSegmentPage ?? cachedPages.count + 1
             let placement = caption.placement(
                 isFirst: isFirstSegment, isLast: cursor >= rows.count, reservedRoom: fit.captionRoom
             )
@@ -4664,6 +4662,7 @@ private extension HwpPaginator {
             if placement == .detached {
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
             }
+            record(&placed)
             consumeTableBottomMargin(margins)
             isFirstSegment = false
             caption.awaitsTop = false
@@ -4781,6 +4780,7 @@ private extension HwpPaginator {
             let cutsLine = !HwpTableSplitter.keepsLines(rows, at: available)
                 && HwpTableSplitter.keepsLines(rows, at: freshCapacity - allowance)
             guard fit.captionRoom < wanted.captionRoom || merged > available || cutsLine
+                || reserved.here > noteRoom(besides: fit)
             else { return }
             advanceColumn()
         }
@@ -4960,10 +4960,18 @@ private extension HwpPaginator {
         /// 단의 맨 위에서 시작하는 조각인가. 앞 조각과 같은 단에 이어지는 조각에는 제목 행을 반복하지
         /// 않는다. 그런 조각은 캡션이 있는 표에서만 따진다.
         var startsColumn: Bool
+        let placed: Placed
+
+        /// 이 표의 조각과 따로 놓은 캡션이 마지막으로 놓인 쪽(캐시한 쪽의 수)과 단, 그 쪽에서의 아래 끝.
+        struct Placed {
+            var page = -1
+            var column = 0
+            var bottom: CGFloat = 0
+        }
 
         init(
             margins: TableFlowMargins, repeatsHeader: Bool, repeatedHeight: CGFloat,
-            isCaptioned: Bool, captionRoom: CGFloat, startsColumn: Bool
+            isCaptioned: Bool, captionRoom: CGFloat, startsColumn: Bool, placed: Placed
         ) {
             self.margins = margins
             self.repeatsHeader = repeatsHeader
@@ -4972,6 +4980,7 @@ private extension HwpPaginator {
             self.isCaptioned = isCaptioned
             self.captionRoom = captionRoom
             self.startsColumn = startsColumn || !isCaptioned
+            self.placed = placed
         }
 
         /// 꼭 맞는 조각을 안 들어간다고 보지 않게 하는 소수점 오차. 캡션이 없는 표는 종전대로 두지 않는다.
@@ -5125,6 +5134,9 @@ private extension HwpPaginator {
     /// 잰다 (`refitContinuation`, PR 리뷰) — 낡은 여백을 든 채 남은 높이를 재면 여백만 버리면
     /// 통째로 들어갈 행을 잘라 조각과 쪽이 는다 (행 100 + 셀 각주 예약 78 + 여백 30: 여백을
     /// 버리면 178 ≤ 200.8인데 92.6 + 7.4로 갈렸다).
+    ///
+    /// 각주는 쪽의 폭으로 놓이므로, 캡션이 있는 표는 이 쪽의 뒤 단에 실을 행의 각주 자리까지 비우고
+    /// (`heightHoldingNotes`), 앞 단에 놓은 조각을 덮을 각주는 다음 쪽으로 넘긴다(`noteRoom`).
     private func remainingAfterCellNotes(
         _ remaining: CGFloat,
         rows: ArraySlice<HwpTableRowFrame>,
@@ -5133,6 +5145,7 @@ private extension HwpPaginator {
         highestCollectedRow: Int,
         numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
+        guard !cellsByRow.isEmpty else { return remaining }
         let isCaptioned = fit.isCaptioned
         let columnHeight = isCaptioned ? freshColumnHeight : nil
         func anticipated(_ remaining: CGFloat) -> HwpFootnoteCoordinator.TableNoteRoom {
@@ -5155,36 +5168,89 @@ private extension HwpPaginator {
         func decisive(_ remaining: CGFloat) -> HwpFootnoteCoordinator.TableNoteRoom {
             anticipated(isCaptioned ? min(remaining, needed(besides: 0)) : remaining)
         }
+        // 이 조각과, 캡션이 있는 표는 이 쪽의 뒤 단까지 실릴 행의 각주.
+        func pageNotes(_ remaining: CGFloat) -> CGFloat {
+            let later = isCaptioned ? CGFloat(laterColumnCount) * currentColumnFrame.height : 0
+            return anticipated(remaining + later).here
+        }
         var remaining = remaining
-        var notes = anticipated(remaining).here
+        var notes = pageNotes(remaining)
         guard notes > 0 else { return remaining }
         let reserved = isCaptioned ? decisive(remaining) : .init(here: notes)
+        func height(noteRoom: CGFloat, laterColumns: Int) -> CGFloat? {
+            heightHoldingNotes(
+                of: rows, first: needed(besides: decisive(remaining).fresh), remaining: remaining,
+                noteRoom: noteRoom, laterColumns: laterColumns
+            ) { anticipated($0).here }
+        }
+        // 뒤 단의 각주 자리를 비우느라 끝낸 조각 아래에 다음 행을 이으면 그 자리가 없어진다.
+        let continuesColumn = laterColumnCount > 0 && fit.placed.page == cachedPages.count
+            && fit.placed.column == columnIndex
         if remaining + fit.tolerance - fit.omittedHeaderHeight - reserved.here
-            < needed(besides: reserved.fresh)
+            < needed(besides: reserved.fresh) || reserved.here > noteRoom(besides: fit)
+            || isCaptioned && continuesColumn
+            && height(noteRoom: noteRoom(besides: fit), laterColumns: laterColumnCount) == nil
         {
             advanceForSegment(&fit, rows: rows) { fit in
                 decisive(effectiveContentHeight - contentHeightUsed - fit.headerAllowance)
             }
             remaining = effectiveContentHeight - contentHeightUsed - fit.headerAllowance
-            notes = anticipated(remaining).here
+            notes = pageNotes(remaining)
         }
         guard notes > 0 else { return remaining }
         guard isCaptioned else { return max(1, remaining - notes) }
-        return max(1, heightHoldingNotes(
-            of: rows, first: needed(besides: decisive(remaining).fresh), remaining: remaining
-        ) { anticipated($0).here })
+        let noteRoom = noteRoom(besides: fit)
+        guard let alone = height(noteRoom: noteRoom, laterColumns: 0) else {
+            let first = needed(besides: decisive(remaining).fresh)
+            return max(1, remaining - anticipated(min(remaining, first)).here)
+        }
+        // 뒤 단의 각주 자리까지 비우면 이 쪽에 더 실릴 때만 비운다.
+        if laterColumnCount > 0,
+           let height = height(noteRoom: noteRoom, laterColumns: laterColumnCount),
+           height + laterRoom(besides: remaining - height, columns: laterColumnCount) >= alone
+        {
+            return max(1, height)
+        }
+        return max(1, alone)
     }
 
-    /// 실은 행의 각주까지 `remaining`에 들어가는 가장 긴 조각의 높이. 높이 `first`인 첫 덩어리와 그 각주도
-    /// 안 들어가면 각주를 뺀 나머지다. `notes`는 조각 높이를 받아 실은 행의 각주 예약을 돌려준다.
+    private var laterColumnCount: Int {
+        max(0, columnFrames.count - 1 - columnIndex)
+    }
+
+    /// 각주에 `noteRoom`을 내줘도 이 쪽의 뒤 단 `columns`개에 실릴 높이.
+    private func laterRoom(besides noteRoom: CGFloat, columns: Int) -> CGFloat {
+        CGFloat(columns) * max(0, effectiveContentHeight - noteRoom)
+    }
+
+    /// 앞 단에 놓은 이 표의 조각을 덮지 않고 각주를 더 놓을 수 있는 높이.
+    private func noteRoom(besides fit: ContinuationFit) -> CGFloat {
+        guard fit.isCaptioned, fit.placed.page == cachedPages.count else { return .infinity }
+        let bottom = currentColumnFrame.minY + effectiveContentHeight
+        return max(0, bottom - fit.placed.bottom) + HwpTableSplitter.fitTolerance
+    }
+
+    /// 방금 놓은 것의 단과 아래 끝을 적는다.
+    private func record(_ placed: inout ContinuationFit.Placed) {
+        let bottom = currentColumnFrame.minY + contentHeightUsed
+        placed = .init(
+            page: cachedPages.count, column: columnIndex,
+            bottom: placed.page == cachedPages.count ? max(placed.bottom, bottom) : bottom
+        )
+    }
+
+    /// 실은 행의 각주까지 `remaining`에 들어가는 가장 긴 조각의 높이. 높이 `first`인 첫 덩어리와 그 각주도 안
+    /// 들어가면 nil이다. 이 쪽의 뒤 단 `laterColumns`개에 실릴 행의 각주까지 본다. `notes`는 조각 높이를 받아
+    /// 실은 행의 각주 예약을 돌려준다.
     private func heightHoldingNotes(
         of rows: ArraySlice<HwpTableRowFrame>, first: CGFloat, remaining: CGFloat,
-        notes: (CGFloat) -> CGFloat
-    ) -> CGFloat {
+        noteRoom: CGFloat, laterColumns: Int, notes: (CGFloat) -> CGFloat
+    ) -> CGFloat? {
         func fits(_ height: CGFloat) -> Bool {
-            height + notes(height) <= remaining + HwpTableSplitter.fitTolerance
+            let room = min(remaining + HwpTableSplitter.fitTolerance - height, noteRoom)
+            return notes(height + laterRoom(besides: room, columns: laterColumns)) <= room
         }
-        guard fits(first) else { return remaining - notes(min(remaining, first)) }
+        guard fits(first) else { return nil }
         let top = rows.first?.rowFrame.minY ?? 0
         var bottom = top
         let heights = Array(
@@ -5210,6 +5276,14 @@ private extension HwpPaginator {
     /// 위·아래 캡션을 표 조각에 붙이지 않고 흐름에 따로 놓는다 — 캡션과 표의 한 줄이 한 단에 함께
     /// 안 들어갈 때다. 남은 자리에 안 들어가면 단을 넘긴다. 빈 단보다 긴 캡션은 나누지 않으므로
     /// 넘친 줄이 단 아래로 나간다.
+    private func appendDetachedCaption(
+        of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?,
+        placed: inout ContinuationFit.Placed
+    ) {
+        appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+        record(&placed)
+    }
+
     private func appendDetachedCaption(
         of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?
     ) {

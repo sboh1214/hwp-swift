@@ -146,6 +146,46 @@ import XCTest
             }
         }
 
+        /// 각주는 쪽의 폭으로 놓이므로 뒤 단에 실은 행의 각주도 앞 단의 표를 덮지 않는다.
+        func testNoteOfALaterColumnDoesNotCoverTheTable() async throws {
+            var singlePageCount = 0
+            for direction in [Support.Direction.top, .bottom, .left] {
+                for columns in [2, 3] {
+                    for first in stride(from: CGFloat(0.2), through: 0.95, by: 0.15) {
+                        for second in [CGFloat(0.1), 0.4, 0.7] {
+                            for notes in [[2: 3], [1: 2, 2: 3], [0: 1, 3: 6]] {
+                                var table = try table(
+                                    heights: [first, second, 0.07, 0.07].map { $0 * content.height },
+                                    merges: false, notes: notes
+                                )
+                                table.caption = Support.caption(direction)
+                                let pages = try await Support.pages(in: [HwpSynthetic.section(
+                                    firstParagraphControls: [
+                                        .section(HwpSynthetic.sectionDef()),
+                                        .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                                    ],
+                                    bodyParagraphs: [Support.host(table, suffix: "")]
+                                )])
+                                singlePageCount += pages.count == 1 ? 1 : 0
+                                let name = "\(direction) \(columns) \(first) \(second) \(notes)"
+                                expectSound(
+                                    pages, cells: (0 ..< 4).flatMap { ["왼\($0)", "오\($0)"] }, name: name
+                                )
+                                // 뒤 단의 각주 자리를 비우느라 끝낸 조각 아래에 다음 행을 잇지 않는다.
+                                for page in pages {
+                                    let lefts = Support.placed(on: page).filter { $0.kind == .table }
+                                        .map(\.frame.minX)
+                                    expect(Set(lefts).count).to(equal(lefts.count), description: name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // 각주 자리까지 비우면 한 쪽에 다 들어가는 표를 다음 쪽으로 밀지 않는다.
+            expect(singlePageCount) >= 200
+        }
+
         /// 제 각주와 한 단에 못 들어가는 합친 칸은 캡션이 없는 표처럼 행마다 나눈다.
         func testMergedCellTallerThanTheRoomBesideItsNoteSplitsAsWithoutACaption() async throws {
             for direction in [Support.Direction.top, .bottom, .left, .right] {

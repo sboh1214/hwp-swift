@@ -23,14 +23,24 @@ extension HwpEditorTextLocator {
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
         }
-        guard let ordinal = nearestUnit(to: point, among: candidates, page: page) else {
+        // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
+        // 문단과 줄이다.
+        let units = geometry.units(forPage: page)
+        let painted = candidates.last {
+            HwpHitTester().textPaints(units[$0].attributedString, in: units[$0].rect, at: point)
+        }
+        guard let ordinal = painted ?? nearestUnit(to: point, among: candidates, page: page) else {
             return nil
         }
         let lines = geometry.drawnLines(pageIndex: page, unitOrdinal: ordinal)
+        let paintedLine = painted.flatMap { _ in
+            HwpDrawnTextLayout.lineTextRegions(of: lines, in: units[ordinal].attributedString)
+                .lastIndex { $0.contains { $0.contains(point) } }
+        }
         return caret(
             LineLocation(
-                pageIndex: page, unitOrdinal: ordinal,
-                lineIndex: HwpSelectionGeometry.editorLineIndex(in: lines, atY: point.y)
+                pageIndex: page, unitOrdinal: ordinal, lineIndex: paintedLine
+                    ?? HwpSelectionGeometry.editorLineIndex(in: lines, atY: point.y)
             ),
             atX: point.x
         )
