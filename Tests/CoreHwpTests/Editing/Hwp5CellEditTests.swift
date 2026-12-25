@@ -98,15 +98,13 @@ final class Hwp5CellEditTests: XCTestCase {
         }
     }
 
-    /// 셀 머리가 적은 문단 수와 실제가 다르거나 TABLE보다 앞에 있으면, 어느 문단이 셀의 것인지
-    /// 모르므로 고치지 않는다.
+    /// 셀 머리가 적은 문단 수와 실제가 다르면 어느 문단이 셀의 것인지 모르므로 고치지 않는다.
     func testMalformedCellListsAreRefused() throws {
         let bench = try Hwp5SectionBench("inline-table-actual-height")
         let codec = bench.codec
         let (index, control, _) = try bench.firstTable()
         let records = try Hwp5TestRecord.records(of: bench.source.paragraphs[index])
         let list = try XCTUnwrap(records.firstIndex { $0.tag == .listHeader })
-        let table = try XCTUnwrap(records.firstIndex { $0.tag == .table })
 
         var changes: [[Hwp5TestRecord]] = []
         for delta in [-1, 1] {
@@ -120,14 +118,6 @@ final class Hwp5CellEditTests: XCTestCase {
         var nested = records
         nested.insert(Hwp5TestRecord(tag: .shapeComponent, level: 3, payload: Data()), at: list + 1)
         changes.append(nested)
-        // 셀 머리만큼 긴 캡션 — TABLE을 둘째 LIST_HEADER 앞으로 옮긴다.
-        var caption = records
-        let property = caption.remove(at: table)
-        let second = try XCTUnwrap(caption.indices.first {
-            $0 >= list && caption[$0].tag == .listHeader
-        })
-        caption.insert(property, at: second)
-        changes.append(caption)
 
         for (number, changed) in changes.enumerated() {
             let host = Hwp5TestRecord.stream(changed)

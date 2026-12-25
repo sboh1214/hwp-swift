@@ -379,6 +379,9 @@ private extension HwpParseDiagnosticCollector {
 
     mutating func collect(table: HwpTable, path: String) {
         collectUnknownChildren(table.unknownChildren, under: path)
+        if let caption = table.caption {
+            collect(caption: caption, path: "\(path).caption")
+        }
         for (cellIndex, cell) in table.cellArray.enumerated() {
             let cellPath = "\(path).cell[\(cellIndex)]"
             collectUnknownChildren(cell.header.unknownChildren, under: cellPath)
@@ -389,6 +392,15 @@ private extension HwpParseDiagnosticCollector {
                     isMemoParagraph: false
                 )
             }
+        }
+    }
+
+    mutating func collect(caption: HwpCaption, path: String) {
+        collectUnknownChildren(caption.header.unknownChildren, under: path)
+        for (index, paragraph) in caption.paragraphArray.enumerated() {
+            collect(
+                paragraph: paragraph, path: "\(path).paragraph[\(index)]", isMemoParagraph: false
+            )
         }
     }
 

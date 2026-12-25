@@ -282,7 +282,10 @@ enum FixtureDerivedValues {
 
         switch ctrlId {
         case let .table(table):
-            return allParagraphs(from: table.cellArray.flatMap(\.paragraphArray))
+            return allParagraphs(
+                from: (table.caption?.paragraphArray ?? [])
+                    + table.cellArray.flatMap(\.paragraphArray)
+            )
         case let .genShapeObject(object):
             return nestedParagraphs(in: object.shapeComponentArray)
         case let .header(control),
