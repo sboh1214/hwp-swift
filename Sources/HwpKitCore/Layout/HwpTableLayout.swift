@@ -110,7 +110,7 @@ public struct HwpTableLayout {
             borderColor: outerBorderColor(table: table, index: index),
             borderWidth: 1
         )
-        return .success(frame)
+        return .success(frame.identified(as: numbering?.tableOccurrence))
     }
 }
 

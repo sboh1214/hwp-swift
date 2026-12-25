@@ -42,5 +42,40 @@ import XCTest
             expect(Support.notes(on: page).count) == 1
             expect(seconds) < (full ? 12.0 : 6.0)
         }
+
+        /// 뒤 단에서 바로 끝나는 표가 많아도 뒤 쪽까지 기다리는 표들을 다시 훑지 않는다 (PR 리뷰) — 끝난 표마다 대기
+        /// 목록 전체를 거르면 두 수의 곱이 든다.
+        func testTablesEndingInALaterColumnDoNotRescanTheWaitingOnes() async throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 12000 : 2000
+            // 2단 쪽 — 한 행짜리 표가 쪽 높이의 한 배 반이면 둘째 단에서 끝나고, 두 배 반이면 다음 쪽까지 간다.
+            func table(height: CoreHwp.HWPUNIT) throws -> [CoreHwp.HwpCtrlId] {
+                try XCTUnwrap(try Support.host(
+                    rowHeights: [height], cells: [Support.lines("행", 1)], textWrap: .inFrontOfText
+                ).ctrlHeaderArray)
+            }
+            let waiting = try table(height: 50000)
+            let ending = try table(height: 30000)
+            var host = try HwpSynthetic.textParagraph("앵커")
+            host.ctrlHeaderArray = (0 ..< count).flatMap { _ in waiting }
+                + (0 ..< count).flatMap { _ in ending }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                columns: 2, pageHeight: 30000, bodyParagraphs: [host]
+            )
+            await paginator.overrideMaximumFloatingContinuations(count * 10)
+            let clock = ContinuousClock()
+            let start = clock.now
+            let firstPage = try await paginator.page(at: 0)
+            let elapsed = clock.now - start
+            let seconds = Double(elapsed.components.seconds)
+                + Double(elapsed.components.attoseconds) / 1e18
+            print(
+                "HWP_PERF floating tables ending beside waiting ones: tables=\(count * 2) "
+                    + "time=\(String(format: "%.3f", seconds))s"
+            )
+            let page = try XCTUnwrap(firstPage)
+            expect(page.blocks.filter { $0.kind == .table }.count) == count * 4
+            expect(seconds) < (full ? 25.0 : 12.0)
+        }
     }
 #endif

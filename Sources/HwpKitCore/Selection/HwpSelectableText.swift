@@ -22,6 +22,8 @@ public struct HwpTextUnit {
 
     /// 표와 그 칸의 격자 자리.
     struct CellKey: Hashable {
+        let table: HwpTableOccurrence?
+        /// 자리를 모르는(손으로 만든) 표는 인스턴스 id로만 가린다.
         let tableId: UInt32?
         let row: Int
         let column: Int
@@ -62,11 +64,17 @@ public enum HwpSelectableText {
             // 접합을 판정한다 (`HwpSelectionGeometry.joinsWithPrevious`).
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
+            let occurrence: HwpTableOccurrence? = if case let .table(table)? = block.payload {
+                table.occurrence
+            } else {
+                nil
+            }
             var cellKey: HwpTextUnit.CellKey?
             HwpBlockContentWalker.walkListedText(block: block, onCell: { cell in
                 cellKey = cell.map {
                     HwpTextUnit.CellKey(
-                        tableId: block.source?.controlInstanceId, row: $0.row, column: $0.column
+                        table: occurrence, tableId: block.source?.controlInstanceId,
+                        row: $0.row, column: $0.column
                     )
                 }
             }, visit: { attributed, rect, paragraphId, _ in

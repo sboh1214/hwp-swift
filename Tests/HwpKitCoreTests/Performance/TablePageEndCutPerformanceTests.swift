@@ -51,6 +51,57 @@ import XCTest
             }
         }
 
+        /// 문단이 하나여도 같다 (PR 리뷰) — 조각마다 남은 줄을 다시 재거나 글자열·줄 배열을 새로 만들면 쪽 수 × 줄
+        /// 수가 된다. 링크가 걸린 문단은 조각마다 링크 스팬을 찾느라 문단 전체를 다시 조판하지 않아야 한다.
+        func testCarryingOneLongParagraphDoesNotRescanItsLines() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            for isLinked in [false, true] {
+                var paragraph = try HwpSynthetic.textParagraph(
+                    String(repeating: "가나다라마바사아자차", count: full ? 20000 : 10000)
+                )
+                if isLinked {
+                    var link = CoreHwp.HwpHyperlink()
+                    link.url = "https://example.com"
+                    paragraph.ctrlHeaderArray = [.hyperLink(link)]
+                }
+                let table = HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [1000], cellParagraphs: [[[paragraph]]]
+                )
+                var rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                    table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+                ).get().rows[...]
+                let whole = try XCTUnwrap(rows.first?.cells.first?.paragraphs.first)
+                expect(whole.hyperlinkURL != nil) == isLinked
+                let clock = ContinuousClock()
+                let start = clock.now
+                var lineCount = 0
+                var text = ""
+                var fragmentCount = 0
+                while !rows.isEmpty {
+                    let fill = try XCTUnwrap(
+                        HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 100)
+                    )
+                    let pieces = fill.segment.flatMap(\.cells).map { $0.offsetBy(deltaY: 0) }
+                        .flatMap(\.paragraphs)
+                    lineCount += pieces.reduce(0) { $0 + $1.frame.lines.count }
+                    text += pieces.map(\.attributedString.string).joined()
+                    fragmentCount += 1
+                    fill.advance(&rows)
+                }
+                let elapsed = clock.now - start
+                let seconds = Double(elapsed.components.seconds)
+                    + Double(elapsed.components.attoseconds) / 1e18
+                print(
+                    "HWP_PERF long table paragraph carried: lines=\(lineCount) "
+                        + "fragments=\(fragmentCount) time=\(String(format: "%.3f", seconds))s"
+                )
+                expect(lineCount) == whole.frame.lines.count
+                expect(text == whole.attributedString.string) == true
+                expect(fragmentCount) >= lineCount / 7
+                expect(seconds) < (full ? 6.0 : 4.0)
+            }
+        }
+
         /// 칸 하나를 끝까지 이어 가르고, 내용이 모두 한 번씩 실렸는지와 걸린 시간을 본다.
         private static func carry(
             paragraphCount count: Int, content: CellContent, limit: Double

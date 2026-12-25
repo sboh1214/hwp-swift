@@ -30,7 +30,9 @@ struct HwpTableCellPieces {
         cut != nil
     }
 
-    init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat) {
+    /// `sendsCrossing`이면 떠 있는 개체로 막힌 칸도 가른다 — 쪽 끝에 걸린 그 개체를 아래 조각으로 보낸다
+    /// (`HwpTableCellObjectDivider`).
+    init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false) {
         source = cell
         let placement = cell.contentPlacement
         // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableSplitter.splitCell`과 같다, R58). 아래 조각은
@@ -44,9 +46,10 @@ struct HwpTableCellPieces {
             aligned.paragraphList, nestedTables: objects.nestedTables, limit: limit
         )
         let divided = HwpTableCellObjectDivider(
-            objects, reader: reader, cut: division.cut, cutY: cutY
+            objects, reader: reader, cut: division.cut, cutY: cutY, sendsCrossing: sendsCrossing
         )
-        cut = division.cut
+        let cut = divided.cut
+        self.cut = cut
         bottomParagraphs = division.bottom
         bottomObjects = divided.bottom
         bottomLead = division.bottom.first.map(\.spacingBefore) ?? 0
@@ -58,7 +61,7 @@ struct HwpTableCellPieces {
             frame: topFrame, paragraphs: division.top, objects: divided.top
         )
         top = kept.realigned(placement.limited(to: kept))
-        bottomContentHeight = division.cut.map { [bottomLead] cut in
+        bottomContentHeight = cut.map { [bottomLead] cut in
             let text = division.bottom.last?.lastLineBottom ?? -CGFloat.greatestFiniteMagnitude
             return max(0, max(text, divided.bottomExtent) - cut.start) + bottomLead
         } ?? 0
@@ -129,11 +132,17 @@ struct HwpTableCellPieces {
                 guard blankLine <= limit else { return movingWhole }
                 continue
             }
-            let fitting = paragraph.fittingLines(limit: limit)
-            guard fitting.count < paragraph.frame.lines.count else { continue }
-            guard fitting.count > 0 else { return movingWhole }
+            let lines = paragraph.remainingLines
+            guard let fitting = paragraph.fittingLines(lines, limit: limit) else { continue }
+            guard fitting.count > 0 else {
+                // 저장본의 줄이 더 많아 다 안 들어가는 한 줄이라도, 칸의 첫 줄이 들어가면 한글은 행을 가른다.
+                if index == 0, paragraph.lineCount == 1, paragraph.drawnLastLineBottom <= limit {
+                    continue
+                }
+                return movingWhole
+            }
             let pieces = HwpTableSplitter.fragments(
-                of: paragraph, topLineCount: fitting.count, cutY: fitting.bottom
+                of: paragraph, lines: lines, topLineCount: fitting.count, cutY: fitting.bottom
             )
             return (
                 .init(paragraphs.prefix(index) + [pieces.top]),
@@ -151,81 +160,62 @@ struct HwpTableCellPieces {
 extension HwpLaidOutParagraph {
     /// 줄 프레임을 비운 빈 문단이면 그 한 줄 상자의 아래.
     var blankLineBottom: CGFloat? {
-        frame.lines.isEmpty ? rect.maxY - (frame.trailingGap ?? 0) : nil
+        lineCount == 0 ? rect.maxY - (trailingGap ?? 0) : nil
     }
 
     /// `rect` 위에 비워 둔 문단 위 간격 — 측정 높이에는 들고 `rect`에는 안 든다. 문단을 가른 조각은 0이다.
     var spacingBefore: CGFloat {
-        max(0, frame.totalHeight - rect.height)
-    }
-
-    /// 가장 낮은 줄 상자의 아래 (빈 문단이면 그 한 줄). 줄 간격이 글자보다 좁고 글자 크기가 섞이면 마지막 줄이
-    /// 아니라 그 위 큰 글자 줄의 상자다 — 한글도 그 줄이 안 들어가면 행을 가르지 않는다 (12.30 실측).
-    ///
-    /// 저장본 줄 캐시로 잰 높이가 우리 줄들보다 낮으면(캐시 한 줄 ↔ CoreText 네 줄) 캐시가 정본이다 —
-    /// 문단 바닥에서 캐시의 마지막 줄 상자 아래 몫(`HwpParagraphFrame.trailingGap`)을 뺀다. 우리가 잰 문단이
-    /// 바닥을 넘는 것은 줄 간격이 글자보다 좁아서라 그 줄 상자가 정본이다.
-    var textBottom: CGFloat {
-        let boxes = lineBoxes
-        // 줄들이 캐시의 마지막 줄 상자를 넘으면 앞 줄의 자리도 캐시와 다르다.
-        return boxes.overrunsCache ? boxes.last : max(boxes.above, boxes.last)
+        remainder == nil ? max(0, frame.totalHeight - rect.height) : 0
     }
 
     /// 마지막 줄 상자의 아래 — 세로 정렬이 칸 바닥에 맞추는 자리다 (`HwpTableLayout.verticallyAligned`, #193).
     /// 줄이 겹치면 그 위 큰 줄은 칸 밖으로 흘러 나간다 (한글 실측).
+    ///
+    /// 높이가 저장본 줄 캐시인 문단은 줄 수가 우리와 달라도 캐시의 마지막 줄 상자가 정본이다 — 문단 바닥에서 그
+    /// 아래 몫(`HwpParagraphFrame.trailingGap`)을 뺀다.
     var lastLineBottom: CGFloat {
-        lineBoxes.last
+        if let blankLineBottom {
+            return blankLineBottom
+        }
+        return heightIsMeasured
+            ? drawnLastLineBottom : rect.maxY - min(rect.height, trailingGap ?? 0)
     }
 
     /// 우리 줄들이 저장본 줄 캐시의 마지막 줄 상자보다 아래까지 그려지는가 — 캐시와 줄 수가 다른 문단이다.
+    ///
+    /// 문단 바닥이 아니라 **캐시의 마지막 줄 상자**로 가린다 — 문단 높이에는 문단 아래 간격이 들어 있어, 간격이
+    /// 크면 넘친 줄이 그 안에 숨는다.
     var overrunsCache: Bool {
-        lineBoxes.overrunsCache
+        !heightIsMeasured && lineCount > 0 && drawnLastLineBottom > lastLineBottom + 0.5
     }
 
-    /// 마지막 줄 상자의 아래와 그 위 줄들 가운데 가장 낮은 상자의 아래.
-    ///
-    /// 캐시와 줄 수가 같은지는 문단 바닥이 아니라 **캐시의 마지막 줄 상자**로 가린다 — 문단 높이에는 문단 아래
-    /// 간격이 들어 있어, 간격이 크면 넘친 줄이 그 안에 숨는다.
-    private var lineBoxes: (above: CGFloat, last: CGFloat, overrunsCache: Bool) {
-        var above = -CGFloat.greatestFiniteMagnitude
-        guard let last = frame.lines.last else {
-            return (above, blankLineBottom ?? rect.maxY, false)
-        }
-        var top = rect.minY
-        let advances = HwpTableSplitter.lineAdvances(of: self)
-        for (line, advance) in zip(frame.lines.dropLast(), advances) {
-            above = max(above, top + line.boxHeight)
-            top += advance
-        }
-        let measured = top + last.boxHeight
-        guard !heightIsMeasured else { return (above, measured, false) }
-        let cached = rect.maxY - min(rect.height, frame.trailingGap ?? 0)
-        return (above, min(measured, cached), measured > cached + 0.5)
+    /// 우리 줄들 가운데 마지막 줄 상자가 그려지는 자리의 아래
+    fileprivate var drawnLastLineBottom: CGFloat {
+        let lines = remainder?.frames ?? frame.lines[...]
+        guard let first = lines.first, let last = lines.last else { return rect.maxY }
+        return rect.minY + last.origin.y - first.origin.y + last.boxHeight
     }
 
     /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리(`bottom`), 그 줄이 그려진
-    /// 자리(`drawnBottom`).
+    /// 자리(`drawnBottom`). 줄이 모두 들어가면 nil.
+    ///
+    /// 모두 들어가려면 가장 낮은 줄 상자까지 들어가야 한다 — 줄 간격이 글자보다 좁고 글자 크기가 섞이면 마지막 줄이
+    /// 아니라 그 위 큰 글자 줄의 상자다. 한글도 그 줄이 안 들어가면 행을 가르지 않는다 (12.30 실측). 줄들이
+    /// 캐시를 넘으면 앞 줄의 자리도 캐시와 달라 캐시의 마지막 줄 상자만 본다.
     ///
     /// 줄 전진량의 합이 캐시 높이보다 크면 자리는 그 비율로 줄인다 — 더한 값 그대로 자르면 문단 바닥을
     /// 넘어 아래 조각의 높이가 음수가 된다.
-    func fittingLines(
-        limit: CGFloat
-    ) -> (count: Int, bottom: CGFloat, drawnBottom: CGFloat) {
-        guard textBottom > limit else { return (frame.lines.count, rect.maxY, rect.maxY) }
-        let advances = HwpTableSplitter.lineAdvances(of: self)
-        var count = 0
-        var height: CGFloat = 0
-        for (line, advance) in zip(frame.lines, advances) {
-            guard count + 1 < frame.lines.count,
-                  rect.minY + height + line.boxHeight <= limit
-            else { break }
-            height += advance
-            count += 1
-        }
-        let total = advances.reduce(0, +)
+    fileprivate func fittingLines(
+        _ lines: HwpParagraphRemainder, limit: CGFloat
+    ) -> (count: Int, bottom: CGFloat, drawnBottom: CGFloat)? {
+        let lowest = overrunsCache
+            ? lastLineBottom : max(lastLineBottom, rect.minY + lines.upperBoxBottom)
+        guard lowest > limit else { return nil }
+        let fitting = lines.fitting(limit: limit - rect.minY)
+        let total = lines.lastLineTop + max(1, rect.height - lines.lastLineTop)
+        let scale = total > rect.height ? rect.height / total : 1
         return (
-            count, rect.minY + (total > rect.height ? height * rect.height / total : height),
-            rect.minY + height
+            fitting.count, rect.minY + fitting.height * scale, rect.minY + fitting.height
         )
     }
 }

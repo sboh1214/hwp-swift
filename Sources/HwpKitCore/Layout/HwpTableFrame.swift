@@ -205,6 +205,8 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
     public let rows: [HwpTableRowFrame]
     public let borderColor: HwpRGBColor
     public let borderWidth: CGFloat
+    /// 문서의 어느 표인가 — 쪽 끝에서 갈린 조각들이 같은 값을 든다. 조판을 거치지 않고 만든 프레임은 nil이다.
+    private(set) var occurrence: HwpTableOccurrence?
 
     /// 셀 테두리의 맥락(단선 이음·모서리·그리는 차례)은 이 표의 셀 배치로 셈한다 (#238·#246) —
     /// `rows`의 칸이 싣고 온 맥락은 버리고 새로 셈한다 (쪽 조각·옮겨 온 칸도 이 표 기준이 된다).
@@ -219,6 +221,19 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
         self.borderColor = borderColor
         self.borderWidth = borderWidth
     }
+
+    func identified(as occurrence: HwpTableOccurrence?) -> HwpTableFrame {
+        var frame = self
+        frame.occurrence = occurrence
+        return frame
+    }
+}
+
+/// 문서에서 표 하나의 자리 — 표를 품은 문단의 경로와 그 문단 안 컨트롤 서수. 인스턴스 id(표 69)는 표끼리 겹칠 수
+/// 있어 (파서가 중복을 거부하지 않고 기본값이 0이다) 같은 표인지를 가리지 못한다.
+struct HwpTableOccurrence: Hashable {
+    let hostPath: HwpParagraphPath
+    let controlIndex: Int
 }
 
 // MARK: - borderFill 참조 해석

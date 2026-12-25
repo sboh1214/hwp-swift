@@ -7,8 +7,15 @@ import Foundation
 /// `paragraphId`는 CoreHwp `HwpParaHeader.paraId`로, 추후 편집 기능이
 /// 렌더 결과에서 모델 문단으로 되돌아갈 수 있게 한다.
 public struct HwpLaidOutParagraph: @unchecked Sendable {
-    public let attributedString: NSAttributedString
-    public let frame: HwpParagraphFrame
+    public var attributedString: NSAttributedString {
+        content.attributedString ?? settled.attributedString
+    }
+
+    public var frame: HwpParagraphFrame {
+        content.frame ?? settled.frame
+    }
+
+    private let content: Content
     /// 블록 로컬 좌표계에서 이 문단이 차지하는 영역
     public private(set) var rect: CGRect
     /// 원본 CoreHwp 문단의 paraId (편집용 모델 참조)
@@ -31,10 +38,20 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         hyperlinkURL: String? = nil,
         heightIsMeasured: Bool = true
     ) {
-        self.attributedString = NSAttributedString(attributedString: attributedString)
-        self.frame = frame
+        content = .laidOut(NSAttributedString(attributedString: attributedString), frame)
         self.rect = rect
         self.paragraphId = paragraphId
+        self.hyperlinkURL = hyperlinkURL
+        self.heightIsMeasured = heightIsMeasured
+    }
+
+    /// `remainder`의 줄들만 담은 문단 — 글자열과 줄 배열은 읽을 때 만든다.
+    init(
+        remainder: HwpParagraphRemainder, rect: CGRect, hyperlinkURL: String?, heightIsMeasured: Bool
+    ) {
+        content = .remainder(remainder)
+        self.rect = rect
+        paragraphId = remainder.source.paragraphId
         self.hyperlinkURL = hyperlinkURL
         self.heightIsMeasured = heightIsMeasured
     }
@@ -43,6 +60,57 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         var copy = self
         copy.rect = rect.offsetBy(dx: 0, dy: deltaY)
         return copy
+    }
+}
+
+// MARK: - 남은 줄
+
+extension HwpLaidOutParagraph {
+    /// 글자열과 줄 배열, 또는 원래 문단을 함께 쓰는 남은 줄들
+    private enum Content {
+        case laidOut(NSAttributedString, HwpParagraphFrame)
+        case remainder(HwpParagraphRemainder)
+
+        var attributedString: NSAttributedString? {
+            guard case let .laidOut(attributedString, _) = self else { return nil }
+            return attributedString
+        }
+
+        var frame: HwpParagraphFrame? {
+            guard case let .laidOut(_, frame) = self else { return nil }
+            return frame
+        }
+    }
+
+    /// 앞 조각에 줄을 두고 온 문단이면 그 남은 줄들
+    var remainder: HwpParagraphRemainder? {
+        guard case let .remainder(remainder) = content else { return nil }
+        return remainder
+    }
+
+    /// 이 문단의 줄들. 온전한 문단이면 줄 자리를 처음 재므로 줄 수만큼 든다.
+    var remainingLines: HwpParagraphRemainder {
+        remainder ?? HwpParagraphRemainder(self)
+    }
+
+    /// `frame.lines.count` — 남은 줄들은 배열을 만들지 않고 센다.
+    var lineCount: Int {
+        remainder?.frames.count ?? frame.lines.count
+    }
+
+    /// `frame.trailingGap`
+    var trailingGap: CGFloat? {
+        guard let remainder else { return frame.trailingGap }
+        return heightIsMeasured ? nil : remainder.source.trailingGap
+    }
+
+    /// 제 글자열과 줄 배열을 담은 사본 — 쪽에 실리는 조각이 나누기 전 문단을 붙들지 않게 한다.
+    var settled: HwpLaidOutParagraph {
+        guard let remainder else { return self }
+        return HwpTableSplitter.paragraphFragment(
+            of: remainder.source, lines: remainder.frames, rect: rect,
+            heightIsMeasured: heightIsMeasured, hyperlinkURL: hyperlinkURL
+        )
     }
 }
 

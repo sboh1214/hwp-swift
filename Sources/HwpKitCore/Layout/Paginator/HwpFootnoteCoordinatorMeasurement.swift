@@ -300,8 +300,11 @@ extension HwpFootnoteCoordinator {
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
+                // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,
+                    depth: 1,
+                    includeTableCells: true,
                     state: &state,
                     environment: environment,
                     childParagraphs: childParagraphs,
@@ -321,6 +324,7 @@ extension HwpFootnoteCoordinator {
     private mutating func anticipatedFootnoteBodyHeight(
         for paragraph: CoreHwp.HwpParagraph,
         depth: Int = 0,
+        includeTableCells: Bool = false,
         state: inout PreflightState,
         environment: Environment,
         childParagraphs: ChildParagraphs,
@@ -377,8 +381,8 @@ extension HwpFootnoteCoordinator {
                 continue
             }
             guard depth < 3 else { continue }
-            // 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
-            if case .table = ctrl {
+            // 본문 문단이 품은 표의 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
+            if !includeTableCells, case .table = ctrl {
                 continue
             }
             // 각주 컨트롤의 자식은 그 조각이, 나머지 컨테이너(글상자·도형·미주)의 자식은
@@ -403,6 +407,7 @@ extension HwpFootnoteCoordinator {
                 total += anticipatedFootnoteBodyHeight(
                     for: nested,
                     depth: depth + 1,
+                    includeTableCells: includeTableCells,
                     state: &state,
                     environment: environment,
                     childParagraphs: childParagraphs,

@@ -69,7 +69,6 @@ import XCTest
         /// 자리를 찾는 반복은 문단 하나 안에서 돌아, 문단마다 하는 확인으로는 각주를 다 실을 때까지 못 멈춘다.
         func testCancelStopsSkippingPagesOfACarriedNote() async throws {
             typealias Support = TablePageBreakSupport
-            let clock = ContinuousClock()
             for (mode, headers) in [(UInt32(0), 0), (1, 0), (2, 1)] {
                 let paginator = FloatingTablePrecedesTextSupport.paginator(
                     pageHeight: 30000, bodyParagraphs: [
@@ -81,21 +80,19 @@ import XCTest
                         ),
                     ]
                 )
-                // 각주를 단 쪽까지는 취소 없이 조판한다. 남은 일은 표를 놓을 쪽을 찾아 400쪽을 넘기는 것이고, 이
-                // 준비보다 오래 걸린다 — 기기 속도에 매이지 않게 그 시간을 자로 쓴다.
-                let start = clock.now
+                // 각주를 단 쪽까지는 취소 없이 조판한다. 남은 일은 표를 놓을 쪽을 찾아 수백 쪽을 넘기는 것이다.
                 _ = try await paginator.page(at: 0)
-                let setup = clock.now - start
-                let task = Task { try await paginator.page(at: 100_000) }
-                try await Task.sleep(for: setup / 3)
-                let cancelled = clock.now
-                task.cancel()
-                _ = try? await task.value
-                expect(clock.now - cancelled)
-                    .to(beLessThan(setup * 0.75), description: "나눔 \(mode)")
+                let probe = CancellationProbe()
+                await paginator.observeCancellationChecks { probe.check() }
+                await Self.cancelLayout(of: paginator, atCheck: 5, of: probe)
+                let isCut = await paginator.isCutShort
+                expect(isCut).to(beTrue(), description: "나눔 \(mode)")
+                let stopped = await paginator.cachedPages.count
                 // 끊긴 조판은 이어 가지 않는다 — 다시 부르면 놓다 만 표의 행이 빠지지 않는다.
-                let last = await paginator.totalPages() - 1
-                let page = try await paginator.page(at: last)
+                let total = await paginator.totalPages()
+                expect(total).to(beGreaterThan(100), description: "나눔 \(mode)")
+                expect(stopped).to(beLessThan(10), description: "나눔 \(mode)")
+                let page = try await paginator.page(at: total - 1)
                 expect(page.map { Support.cellTexts(on: $0) })
                     .to(equal(["행 0"]), description: "나눔 \(mode)")
             }
@@ -104,16 +101,17 @@ import XCTest
         /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
         /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
         func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {
-            let (paginator, setup) = try await Self.paginatorCutInsideATable()
+            let (paginator, probe, _) = try await Self.paginatorCutInsideATable()
             let reported = await paginator.outline().map(\.title)
             let progress = await paginator.progressEstimate()
             expect(reported) == ["앞 0", "앞 1"]
-            // 다시 하는 조판이 첫 문단의 각주를 재는 동안 또 끊는다 — 낸 것이 아직 없다.
-            try await Self.cancelLayout(of: paginator, after: setup / 4)
+            // 다시 하는 조판을 첫 문단에서 또 끊는다 — 낸 것이 아직 없다.
+            await Self.cancelLayout(of: paginator, atCheck: 1, of: probe)
+            expect(probe.count) >= 1
             let resumed = await paginator.outline().map(\.title)
-            expect(Array(resumed.prefix(reported.count))) == reported
+            expect(resumed) == reported
             let resumedProgress = await paginator.progressEstimate()
-            expect(resumedProgress) >= progress
+            expect(resumedProgress) == progress
             _ = await paginator.totalPages()
             let finished = await paginator.outline().map(\.title)
             expect(finished) == ["앞 0", "앞 1", "뒤"]
@@ -124,9 +122,10 @@ import XCTest
         /// 다시 하던 조판까지 거듭 끊겨도 조판은 하나만 더 든다 (PR 리뷰) — 끊길 때마다 이으면 문서 하나에 쪽을 든
         /// 조판이 취소 수만큼 쌓인다.
         func testRepeatedCancellationKeepsOneRestartedLayout() async throws {
-            let (paginator, setup) = try await Self.paginatorCutInsideATable()
-            for round in 0 ..< 2 {
-                try await Self.cancelLayout(of: paginator, after: setup * 4 / 3)
+            let (paginator, probe, cutAt) = try await Self.paginatorCutInsideATable()
+            for round in 0 ..< 3 {
+                await Self.cancelLayout(of: paginator, atCheck: cutAt, of: probe)
+                expect(probe.count).to(beGreaterThanOrEqualTo(cutAt), description: "\(round)")
                 let nested = await paginator.retry?.retry
                 expect(nested).to(beNil(), description: "\(round)")
             }
@@ -139,11 +138,82 @@ import XCTest
             expect(page.map { TablePageBreakSupport.cellTexts(on: $0) }) == ["행 0"]
         }
 
+        /// 표를 놓다 끊긴 문단의 뒤 컨트롤은 보고하지 않는다 (PR 리뷰) — 표가 끝나기 전의 쪽으로 보고하면 다시 한
+        /// 조판의 올바른 보고가 같은 개수라 그 틀린 보고에 밀린다.
+        func testUnsupportedElementsAfterACutTableAreLeftToTheRestart() async throws {
+            typealias Support = TablePageBreakSupport
+            // 앞의 것은 글줄 앞에, 뒤의 것은 그림과 같은 차례(글줄 뒤)에 놓는 표다.
+            for verticalOffset in [Int32(0), 100] {
+                func paginator() throws -> HwpPaginator {
+                    var host = try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 60),
+                        cells: Support.lines("행", 60).map { [$0] }, verticalOffset: verticalOffset
+                    )
+                    host.ctrlHeaderArray?.append(.genShapeObject(HwpSynthetic.inlinePictureObject(
+                        width: 5000, height: 2000, binItemId: 7
+                    )))
+                    return FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: [host]
+                    )
+                }
+                let whole = try paginator()
+                let pageCount = await whole.totalPages()
+                let expected = await whole.unsupportedElements()
+                expect(pageCount) > 5
+                expect(expected.map(\.page)) == [pageCount]
+
+                let cut = try paginator()
+                let probe = CancellationProbe()
+                await cut.observeCancellationChecks { probe.check() }
+                await Self.cancelLayout(of: cut, atCheck: 6, of: probe)
+                let isCut = await cut.isCutShort
+                expect(isCut) == true
+                let reported = await cut.unsupportedElements()
+                expect(reported).to(beEmpty(), description: "\(verticalOffset)")
+                _ = await cut.totalPages()
+                let finished = await cut.unsupportedElements()
+                expect(finished).to(equal(expected), description: "\(verticalOffset)")
+            }
+        }
+
         // MARK: 헬퍼
 
+        /// 조판 도중의 취소 확인을 세고, 정한 번째에서 그 조판을 돌리는 태스크를 취소한다 — 시간에 기대면 기기가
+        /// 느리거나 바쁠 때 엉뚱한 자리에서 끊긴다 (PR 리뷰).
+        private final class CancellationProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            private var checks = 0
+            private var target: Int?
+
+            /// `cancel(at:)` 뒤로 확인한 횟수
+            var count: Int {
+                lock.withLock { checks }
+            }
+
+            func cancel(at check: Int) {
+                lock.withLock { (checks, target) = (0, check) }
+            }
+
+            /// 더는 취소하지 않는다. 센 횟수는 남는다.
+            func stop() {
+                lock.withLock { target = nil }
+            }
+
+            func check() {
+                let cancels = lock.withLock {
+                    checks += 1
+                    return checks == target
+                }
+                guard cancels else { return }
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+
         /// 여러 쪽을 넘기는 각주, 책갈피가 있는 두 쪽, 각주가 끝나야 들어가는 표, 책갈피 하나가 차례로 있는 문서를
-        /// 조판하다가 표의 자리를 찾는 동안 끊은 paginator와, 책갈피까지 놓는 데 걸린 시간.
-        private static func paginatorCutInsideATable() async throws -> (HwpPaginator, Duration) {
+        /// 조판하다가 표의 자리를 찾는 동안 끊은 paginator와, 처음부터 세어 몇 번째 확인에서 끊었는지.
+        private static func paginatorCutInsideATable() async throws
+            -> (paginator: HwpPaginator, probe: CancellationProbe, cutAt: Int)
+        {
             typealias Support = TablePageBreakSupport
             func marked(
                 _ name: String, _ paragraph: CoreHwp.HwpParagraph
@@ -164,24 +234,24 @@ import XCTest
                     marked("뒤", try HwpSynthetic.textParagraph("뒤")),
                 ]
             )
-            let clock = ContinuousClock()
-            let start = clock.now
+            let probe = CancellationProbe()
+            await paginator.observeCancellationChecks { probe.check() }
             _ = try await paginator.page(at: 2)
-            let setup = clock.now - start
-            try await cancelLayout(of: paginator, after: setup / 3)
+            let placed = probe.count
+            await cancelLayout(of: paginator, atCheck: 20, of: probe)
             let isCut = await paginator.isCutShort
             expect(isCut) == true
-            return (paginator, setup)
+            return (paginator, probe, placed + 20)
         }
 
-        /// 문서 끝까지 조판하다가 `delay` 뒤에 취소한다.
+        /// 문서 끝까지 조판하다가 지금부터 `check`번째 취소 확인에서 취소한다.
         private static func cancelLayout(
-            of paginator: HwpPaginator, after delay: Duration
-        ) async throws {
+            of paginator: HwpPaginator, atCheck check: Int, of probe: CancellationProbe
+        ) async {
+            probe.cancel(at: check)
             let task = Task { try await paginator.page(at: 100_000) }
-            try await Task.sleep(for: delay)
-            task.cancel()
             _ = try? await task.value
+            probe.stop()
         }
 
         private let linesPerPage = 34

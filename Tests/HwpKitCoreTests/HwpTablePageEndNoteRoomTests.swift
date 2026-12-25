@@ -234,6 +234,32 @@ import XCTest
             }
         }
 
+        /// 칸 안 표의 칸에 달린 각주도 자리를 비운다 — 각주를 모을 때는 칸 안 표까지 걷는데 자리를 잴 때는 건너뛰어,
+        /// 다음 쪽을 거의 채운 끝 조각을 그 각주가 덮었다.
+        func testNotesInsideANestedTableAreReserved() async throws {
+            for pageBreakProperty in [UInt32(1), 2] {
+                for rowCount in 5 ... 13 {
+                    var rows = try Support.lines("행", rowCount).map { [$0] }
+                    let nested = HwpSynthetic.placed(
+                        HwpSynthetic.table(
+                            cellWidth: 6000, rowHeights: [1500],
+                            cellParagraphs: [[[try Support.noted(
+                                try HwpSynthetic.textParagraph("안"), lineCount: 4
+                            )]]]
+                        ),
+                        treatAsChar: false
+                    )
+                    rows[0][0].ctrlHeaderArray = [.table(nested)]
+                    let pages = try await Support.pages(bodyParagraphs: [try Support.host(
+                        rowHeights: Array(repeating: 3000, count: rowCount), cells: rows,
+                        pageBreakProperty: pageBreakProperty
+                    )])
+                    expect(pages.flatMap { Support.notes(on: $0) }).toNot(beEmpty())
+                    Self.expectNotesBelowTables(on: pages, "나눔 \(pageBreakProperty), \(rowCount)행")
+                }
+            }
+        }
+
         private static func expectNotesBelowTables(on pages: [HwpPage], _ label: String) {
             for (index, page) in pages.enumerated() {
                 let noteTop = Support.notes(on: page).map(\.frame.minY).min() ?? .infinity

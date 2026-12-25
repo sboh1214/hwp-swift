@@ -208,6 +208,94 @@ import XCTest
             }
         }
 
+        /// 쪽보다 큰 떠 있는 개체로 막힌 병합 칸을 빈 쪽에서 가르면, 글은 위 조각에 남고 개체만 다음 조각의 맨 위로
+        /// 간다 — 한글 12.30 실측 (2026-12-26, 자리 차지·글 앞으로 표와 개체가 같다). 위 조각에 두면 쪽 밖으로 나간
+        /// 몫이 사라진다.
+        func testFloatingObjectBlockingASpanMovesToTheNextFragment() throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for position in [0, 1] {
+                    let rows = try Self.rows(
+                        rowHeights: [8000, 20000], spanStart: 0, spanCount: 2,
+                        span: Self.spanWithObject(at: position, height: 26000, wrap: wrap),
+                        lines: [1, 1]
+                    )
+                    let label = "\(wrap) \(position)"
+                    expect(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 200))
+                        .to(beNil(), description: label)
+                    let fill = HwpTableSplitter.forcedPageEndFill(rows: rows[...], remaining: 200)
+                    let top = try XCTUnwrap(Self.span(in: fill.segment), label)
+                    expect(top.paragraphs.count).to(equal(3), description: label)
+                    expect(top.shapes.count).to(equal(0), description: label)
+                    expect(top.cellFrame.maxY).to(beCloseTo(200, within: 0.01), description: label)
+                    let bottom = try XCTUnwrap(Self.span(in: fill.replacements), label)
+                    expect(bottom.paragraphs.count).to(equal(0), description: label)
+                    let shape = try XCTUnwrap(bottom.shapes.first, label)
+                    expect(shape.rect.minY)
+                        .to(beCloseTo(bottom.cellFrame.minY, within: 0.01), description: label)
+                    expect(shape.rect.height).to(beCloseTo(260, within: 0.01), description: label)
+                    expect(bottom.cellFrame.height)
+                        .to(beCloseTo(260, within: 0.01), description: label)
+                }
+            }
+        }
+
+        /// 글도 넘치면 남은 줄과 개체가 함께 다음 조각의 맨 위에서 시작한다.
+        func testBlockingObjectStartsBesideTheRemainingLines() throws {
+            var span = try Self.spanWithObject(at: 2, height: 26000, wrap: .inFrontOfText)
+            span += Self.paragraphs(20)
+            let rows = try Self.rows(
+                rowHeights: [8000, 40000], spanStart: 0, spanCount: 2, span: span, lines: [1, 1]
+            )
+            let fill = HwpTableSplitter.forcedPageEndFill(rows: rows[...], remaining: 200)
+            let top = try XCTUnwrap(Self.span(in: fill.segment))
+            let bottom = try XCTUnwrap(Self.span(in: fill.replacements))
+            expect(top.shapes).to(beEmpty())
+            expect(top.paragraphs.count + bottom.paragraphs.count) == 23
+            expect(bottom.paragraphs.first?.rect.minY)
+                .to(beCloseTo(bottom.cellFrame.minY, within: 0.01))
+            expect(bottom.shapes.first?.rect.minY)
+                .to(beCloseTo(bottom.cellFrame.minY, within: 0.01))
+        }
+
+        /// 이미 조각의 맨 위에 있는데도 안 들어가는 개체는 다시 넘기지 않는다 — 넘기면 병합 칸이 덮는 행마다 빈 쪽이
+        /// 생긴다. 그림은 '셀 단위' 강제 절단처럼 잘라 이어 그린다.
+        func testObjectTallerThanThePageIsNotMovedAgain() throws {
+            for isImage in [false, true] {
+                var rows = try Self.rows(
+                    rowHeights: [8000, 20000, 20000, 20000], spanStart: 0, spanCount: 4,
+                    span: Self.spanWithObject(at: 0, height: 45000, wrap: .topAndBottom),
+                    lines: [1, 1, 1, 1]
+                )
+                if isImage {
+                    rows[0] = Self.replacingShapesWithImages(in: rows[0])
+                }
+                var remaining = rows[...]
+                var pieces: [HwpTableCellFrame] = []
+                while !remaining.isEmpty, pieces.count < 10 {
+                    let fill = HwpTableSplitter.forcedPageEndFill(rows: remaining, remaining: 200)
+                    pieces.append(contentsOf: fill.segment.flatMap(\.cells).filter { $0.column == 0 })
+                    remaining = remaining.dropFirst(fill.consumed)
+                    if !fill.replacements.isEmpty {
+                        remaining = (fill.replacements
+                            + remaining.dropFirst(fill.replacements.count))[...]
+                    }
+                }
+                let label = isImage ? "그림" : "도형"
+                expect(pieces[0].shapes.count + pieces[0].images.count)
+                    .to(equal(0), description: label)
+                expect(pieces[1].shapes.count + pieces[1].images.count)
+                    .to(equal(1), description: label)
+                if isImage {
+                    // 450pt 그림이 200 + 200 + 50으로 빠짐없이 이어진다.
+                    let heights = pieces.flatMap(\.images).map(\.visibleRect.height)
+                    expect(heights.reduce(0, +)).to(beCloseTo(450, within: 1), description: label)
+                    expect(heights.count).to(equal(3), description: label)
+                } else {
+                    expect(pieces.flatMap(\.shapes).count).to(equal(1), description: label)
+                }
+            }
+        }
+
         // MARK: 도우미
 
         private static func paragraphs(_ count: Int) -> [CoreHwp.HwpParagraph] {
@@ -221,6 +309,36 @@ import XCTest
                 .genShapeObject(HwpSynthetic.inlineShapeObject(width: 5000, height: height)),
             ]
             return paragraph
+        }
+
+        /// 글 세 줄 가운데 `position`번째 문단에 떠 있는 도형을 붙인 것
+        private static func spanWithObject(
+            at position: Int, height: UInt32, wrap: CoreHwp.HwpCommonCtrlTextWrap
+        ) throws -> [CoreHwp.HwpParagraph] {
+            var shape = HwpSynthetic.floatingShapeObject(width: 5000, height: height, textWrap: wrap)
+            shape.commonCtrlProperty.propertyInfo.restrictInPage = true
+            var paragraphs = paragraphs(3)
+            paragraphs[position].ctrlHeaderArray = [.genShapeObject(shape)]
+            return paragraphs
+        }
+
+        /// 첫 칸의 도형을 같은 자리의 그림으로 바꾼 행
+        private static func replacingShapesWithImages(in row: HwpTableRowFrame) -> HwpTableRowFrame {
+            let cells = row.cells.map { cell in
+                HwpTableCellFrame(
+                    cellFrame: cell.cellFrame, row: cell.row, column: cell.column,
+                    rowSpan: cell.rowSpan, columnSpan: cell.columnSpan,
+                    paragraphs: cell.paragraphs, borders: cell.borders, fillColor: cell.fillColor,
+                    images: cell.shapes.map {
+                        HwpCellImage(
+                            rect: $0.rect, binItemId: 1, style: nil, sourceOrder: $0.sourceOrder,
+                            controlInstanceId: 1
+                        )
+                    }
+                )
+                .withContentPlacement(cell.contentPlacement)
+            }
+            return HwpTableRowFrame(rowFrame: row.rowFrame, cells: cells)
         }
 
         private static func span(in rows: [HwpTableRowFrame]) -> HwpTableCellFrame? {

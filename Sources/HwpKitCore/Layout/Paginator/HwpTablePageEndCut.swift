@@ -127,7 +127,7 @@ extension HwpTableSplitter {
     /// 호출자가 새 쪽으로 넘기고, 빈 쪽에서도 nil이면 `fillSegment`의 강제 절단으로 진행한다.
     ///
     /// `headerRowCount`는 `rows` 앞쪽에 남은, 반복할 제목 행 수다 — 그 행들(과 그 병합 칸이 덮는
-    /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 위 조각을 비운 채 가른다.
+    /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 막은 내용을 아래로 보내고 가른다.
     static func fillToPageEnd(
         rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat, headerRowCount: Int = 0,
         cutsBlockedSpans: Bool = false
@@ -141,7 +141,7 @@ extension HwpTableSplitter {
         }
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
         var boundary = overflowing
-        var spans = openSpans(in: rows[..<boundary], at: pageEnd)
+        var spans = openSpans(in: rows[..<boundary], at: pageEnd, sendsCrossing: cutsBlockedSpans)
         // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
         let cutsCoveredRow = rows[boundary].cells.isEmpty && !spans.isEmpty
             && pageEnd > rows[boundary].rowFrame.minY + roundingTolerance
@@ -170,8 +170,8 @@ extension HwpTableSplitter {
     /// 빈 자리에서도 `fillToPageEnd`가 시작하지 못하는 행들을 `remaining`에서 강제로 자른 조각 (진행 보장).
     ///
     /// 묶어서 옮길 제목 행이 안 들어가는 것뿐이면 보통 행처럼 쪽 끝에서 가른다. 병합 칸이 시작하지 못해서면
-    /// 그 칸의 위 조각을 비우고 가른다 — 한글 12.30 실측 (2026-12-25): 쪽보다 높은 개체가 든 병합 칸은 쪽 끝까지
-    /// 빈 칸으로 서고 개체는 다음 단에 놓인다. `fillSegment`는 들어가는 행을 통째로 담아, 거기서 뒤 행까지
+    /// 막은 내용을 아래로 보내고 가른다 — 한글 12.30 실측 (2026-12-25): 쪽보다 높은 줄 안 개체가 든 병합 칸은 쪽
+    /// 끝까지 빈 칸으로 서고 개체는 다음 단에 놓인다. 떠 있는 개체는 글을 두고 저만 간다. `fillSegment`는 들어가는 행을 통째로 담아, 거기서 뒤 행까지
     /// 뻗은 병합 칸이 조각 밖으로 넘치고 나머지는 어디에도 안 그려진다.
     static func forcedPageEndFill(
         rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat
@@ -216,7 +216,7 @@ extension HwpTableSplitter {
 
     /// `rows`(조각에 담을 행들)의 바닥 아래로 뻗은 병합 칸들을 `cutY`에서 가른 것 — 행 순서.
     private static func openSpans(
-        in rows: ArraySlice<HwpTableRowFrame>, at cutY: CGFloat
+        in rows: ArraySlice<HwpTableRowFrame>, at cutY: CGFloat, sendsCrossing: Bool = false
     ) -> [OpenSpan] {
         guard let bottom = rows.last?.rowFrame.maxY else { return [] }
         return rows.indices.flatMap { row in
@@ -226,7 +226,9 @@ extension HwpTableSplitter {
                     return nil
                 }
                 return OpenSpan(
-                    row: row, cell: index, pieces: HwpTableCellPieces(cell, cutAt: cutY)
+                    row: row, cell: index, pieces: HwpTableCellPieces(
+                        cell, cutAt: cutY, sendsCrossing: sendsCrossing
+                    )
                 )
             }
         }

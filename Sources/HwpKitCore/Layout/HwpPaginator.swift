@@ -91,7 +91,24 @@ public actor HwpPaginator {
         floatingContinuationsLeft = count
     }
 
+    /// 문단을 놓는 도중에 취소를 확인할 때마다 부른다 (`observeCancellationChecks`).
+    private var onCancellationCheck: (@Sendable () -> Void)?
+
+    /// 문단을 놓는 도중의 취소 확인을 지켜본다 — 끊긴 조판을 다시 하는 paginator에도 이어진다 (테스트가 시간이
+    /// 아니라 확인 횟수로 취소할 자리를 정한다).
+    func observeCancellationChecks(_ observer: @escaping @Sendable () -> Void) {
+        onCancellationCheck = observer
+    }
+
     private var collectedUnsupported: [HwpUnsupportedElement] = []
+
+    /// 미지원 요소를 보고한다. 취소로 끊긴 뒤의 것은 받지 않는다 (PR 리뷰) — 놓다 만 표 뒤의 컨트롤을 미리
+    /// 보고하면 다시 하는 조판이 그 앞의 것을 더 찾을 때 순서가 어긋난다.
+    private func reportUnsupported(_ element: HwpUnsupportedElement) {
+        guard !isCutShort else { return }
+        collectedUnsupported.append(element)
+    }
+
     /// 이 문단의 **첫 조각이 실제로 놓인** 쪽 (1-기반, 문단마다 리셋).
     /// 배치 **전**에 잡은 값은 다단에서 낡는다 — `placeMultiColumnParagraph`는
     /// 미루기(`false` 반환)가 없어 마지막 단이 모자라면 스스로 쪽을 넘긴 뒤
@@ -451,6 +468,9 @@ public actor HwpPaginator {
                 return page
             }
             let attempt = try restarted()
+            if let onCancellationCheck {
+                await attempt.observeCancellationChecks(onCancellationCheck)
+            }
             let page = try await attempt.ownPage(at: index)
             await noteProgress(of: attempt)
             if let page {
@@ -477,6 +497,7 @@ public actor HwpPaginator {
     /// 문단을 절반만 놓은 상태로는 이어 갈 수 없다 (PR 리뷰): 커서를 넘기면 남은 표가 문서에서 사라지고, 안
     /// 넘기면 놓은 몫이 두 번 그려진다. 그래서 뒤이은 요청은 처음부터 다시 조판한다 (`restarted`).
     private func stopsForCancellation() -> Bool {
+        onCancellationCheck?()
         guard Task.isCancelled else { return false }
         isCutShort = true
         didFinishPagination = true
@@ -3039,14 +3060,14 @@ private extension HwpPaginator {
            nextParagraphIndex == 0,
            let sectionFailure = sections[nextSectionIndex].parseFailure
         {
-            collectedUnsupported.append(HwpUnsupportedElement(
+            reportUnsupported(HwpUnsupportedElement(
                 kind: .placeholder,
                 page: page,
                 hint: "손상 구역 복구 (파싱 실패: \(sectionFailure))"
             ))
         }
         if let paragraphFailure = paragraph.parseFailure {
-            collectedUnsupported.append(HwpUnsupportedElement(
+            reportUnsupported(HwpUnsupportedElement(
                 kind: .placeholder,
                 page: page,
                 hint: "손상 문단 복구 (파싱 실패: \(paragraphFailure))"
@@ -3063,7 +3084,7 @@ private extension HwpPaginator {
     private func collectMemoParseFailures(in paragraph: CoreHwp.HwpParagraph, page: Int) {
         for memoParagraph in (paragraph.memoParagraphGroups ?? []).flatMap({ $0 }) {
             if let failure = memoParagraph.parseFailure {
-                collectedUnsupported.append(HwpUnsupportedElement(
+                reportUnsupported(HwpUnsupportedElement(
                     kind: .placeholder,
                     page: page,
                     hint: "손상 메모 문단 복구 (파싱 실패: \(failure))"
@@ -3117,7 +3138,7 @@ private extension HwpPaginator {
             return
         }
         let missingFormat = !hasFormat && reference.numbering(in: index) != nil
-        collectedUnsupported.append(HwpUnsupportedElement(
+        reportUnsupported(HwpUnsupportedElement(
             kind: .placeholder,
             page: page,
             hint: missingFormat ? reference.missingFormatHint : reference.unsupportedHint
@@ -3248,7 +3269,7 @@ private extension HwpPaginator {
             // 흐름에 내므로 그 쪽은 `flowPage`다 (AGENTS.md "조각의 줄 앵커").
             let page = pages.page(of: ctrl, ordinal: controlIndex)
             if let element = unsupportedDetector.classify(ctrl: ctrl, page: page) {
-                collectedUnsupported.append(element)
+                reportUnsupported(element)
             }
             let isTable = if case .table = ctrl {
                 true
@@ -3258,7 +3279,7 @@ private extension HwpPaginator {
             // 렌더 경로 (HwpTableLayout)는 중첩 depth 3까지만 재귀 배치하므로
             // 그보다 깊은 중첩 표는 조용히 생략되는 대신 unsupported로 보고한다.
             if isTable, tableDepth > HwpTableLayout.maximumNestingDepth {
-                collectedUnsupported.append(HwpUnsupportedElement(
+                reportUnsupported(HwpUnsupportedElement(
                     kind: .placeholder,
                     page: page,
                     hint: "중첩 표 (깊이 \(HwpTableLayout.maximumNestingDepth) 초과)"
@@ -3274,7 +3295,7 @@ private extension HwpPaginator {
                containerDepth >= Self.maximumContainerDepth,
                children.contains(where: { !($0.ctrlHeaderArray ?? []).isEmpty })
             {
-                collectedUnsupported.append(HwpUnsupportedElement(
+                reportUnsupported(HwpUnsupportedElement(
                     kind: .placeholder,
                     page: page,
                     hint: "중첩 컨테이너 (깊이 \(Self.maximumContainerDepth) 초과)"
@@ -3486,7 +3507,8 @@ private extension HwpPaginator {
         skipping: [Int: Int] = [:]
     ) {
         guard let ctrls = paragraph.ctrlHeaderArray else { return }
-        for (ctrlIndex, ctrl) in ctrls.enumerated() {
+        // 앞 컨트롤의 표를 놓다가 끊겼으면 뒤 컨트롤도 놓지 않는다 (`stopsForCancellation`).
+        for (ctrlIndex, ctrl) in ctrls.enumerated() where !isCutShort {
             // 글줄 앞 표보다 앞선 쪽 장식은 표를 놓기 전에 등록됐다 (#190) — 되풀이하면
             // 쪽 감추기 마스크가 두 번 쌓인다.
             if depth == 0, chromeRegisteredBeforeText.contains(ctrlIndex) {
@@ -3856,7 +3878,7 @@ private extension HwpPaginator {
     ) {
         switch layoutTable(table, numbering: numbering) {
         case let .failure(element):
-            collectedUnsupported.append(HwpUnsupportedElement(
+            reportUnsupported(HwpUnsupportedElement(
                 kind: element.kind,
                 page: cachedPages.count + 1,
                 hint: element.hint
@@ -4304,15 +4326,24 @@ private extension HwpPaginator {
             currentBlocks.append(fragment)
             bandHasNonTextContent = true
         }
+        let hadContinuations = floatingContinuationsLeft > 0
         place(nextFragment(
             of: &carry, top: anchored.minY, in: currentColumnFrame, slot: slots[0]
         ))
         for (column, slot) in zip(laterColumns, slots.dropFirst()) {
             place(nextFragment(of: &carry, top: column.minY, in: column, slot: slot))
         }
-        floatingTableCarries.append(carry)
-        if carry.isFinished || floatingContinuationsLeft <= 0 {
+        // 대기 목록은 이 표가 몫을 다 쓴 때만 훑는다 — 바로 끝나는 표마다 훑으면 기다리는 표 수를 곱한다.
+        if hadContinuations, floatingContinuationsLeft <= 0 {
             retireFloatingCarries()
+        }
+        if floatingContinuationsLeft <= 0, carry.hasStarted {
+            carry.abandon()
+        }
+        if carry.isFinished {
+            recordDrawnRows(of: carry)
+        } else {
+            floatingTableCarries.append(carry)
         }
         return true
     }
@@ -5798,7 +5829,7 @@ private extension HwpPaginator {
             return
         }
         guard imageStore.data(forBinItemId: binItemId) != nil else {
-            collectedUnsupported.append(HwpUnsupportedElement(
+            reportUnsupported(HwpUnsupportedElement(
                 kind: .placeholder,
                 page: cachedPages.count + 1,
                 hint: "그림: 데이터 없음"

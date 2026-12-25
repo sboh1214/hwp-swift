@@ -230,6 +230,51 @@ import XCTest
             }
         }
 
+        /// 저장본의 줄이 우리 줄보다 많은 문단(글꼴이 달라 한 줄로 줄었다)도 캐시의 마지막 줄 상자까지 차지한다 —
+        /// 우리 줄만 보면 가른 조각의 가운데·아래 정렬이 표를 놓을 때와 달라지고, 뒤 줄의 높이가 사라진다.
+        func testParagraphWithFewerLinesThanItsCacheKeepsItsExtent() throws {
+            // 캐시 두 줄: 줄 상자 바닥 26, 문단 32
+            let cached = try HwpSynthetic.lineSegParagraph("한 줄", segments: [(0, 1000), (1600, 1000)])
+            let line = try HwpSynthetic.textParagraph("앞")
+            for (alignment, share) in [
+                (CoreHwp.HwpListHeaderVerticalAlignment.bottom, CGFloat(1)), (.center, 0.5),
+            ] {
+                var table = HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [20000],
+                    cellParagraphs: [[[line, cached, line, line]]]
+                )
+                table.cellArray[0].header.propertyInfo.verticalAlignment = alignment
+                let rows = try Self.rows(table, index: Self.index(lineSpacing: 160))
+                expect(rows[0].cells[0].paragraphs[1].frame.lines.count) == 1
+                expect(rows[0].cells[0].paragraphs[1].rect.height).to(beCloseTo(32, within: 0.01))
+                // 앞 16 + 캐시 상자 26 = 42는 들어가고, 다음 줄(48 + 10)은 안 들어간다.
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 56)
+                )
+                let top = fill.segment[0].cells[0]
+                expect(top.paragraphs.count).to(equal(2), description: "\(alignment)")
+                expect(top.paragraphs[0].rect.minY - top.cellFrame.minY)
+                    .to(beCloseTo((56 - 42) * share, within: 0.01), description: "\(alignment)")
+            }
+            // 캐시의 둘째 줄이 안 들어가면 문단째 넘어가고, 다음 조각이 그 높이를 담는다.
+            let rows = try Self.rows([line, cached], rowHeight: 4200)
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 30))
+            expect(fill.segment[0].cells[0].paragraphs.count) == 1
+            expect(fill.replacement?.cells[0].paragraphs.count) == 1
+            expect(fill.replacement?.rowFrame.height).to(beCloseTo(26, within: 0.01))
+        }
+
+        /// 칸의 첫 문단이면 그 첫 줄이 들어가는 한 행을 가른다 (한글의 규칙) — 저장본의 줄이 더 많다고 행째 넘기지
+        /// 않는다.
+        func testFirstLineOfATallerCacheStillStartsTheRow() throws {
+            let cached = try HwpSynthetic.lineSegParagraph("한 줄", segments: [(0, 1000), (1600, 1000)])
+            let rows = try Self.rows([cached, try HwpSynthetic.textParagraph("뒤")])
+            let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 20))
+            expect(fill.segment[0].cells[0].paragraphs.map(\.attributedString.string)) == ["한 줄"]
+            expect(fill.replacement?.cells[0].paragraphs.map(\.attributedString.string)) == ["뒤"]
+            expect(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 11)).to(beNil())
+        }
+
         /// 가른 조각의 세로 정렬도 표를 놓을 때처럼 **마지막 줄** 상자에 맞춘다 — 겹쳐서 더 아래까지 내려가는 앞
         /// 줄은 칸 밖으로 흐른다 (#193 한글 실측).
         func testPieceIsAlignedByItsLastLineBox() throws {

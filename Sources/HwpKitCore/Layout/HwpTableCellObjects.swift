@@ -99,6 +99,14 @@ struct HwpUncutCellObject {
 protocol HwpTableCellObject: HwpTableCellContent {
     var sourceOrder: Int { get }
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject
+    /// `cutY`에서 자른 두 몫. 잘라 그릴 수 없는 개체면 nil.
+    func sliced(at cutY: CGFloat) -> (top: Self, bottom: Self)?
+}
+
+extension HwpTableCellObject {
+    func sliced(at _: CGFloat) -> (top: Self, bottom: Self)? {
+        nil
+    }
 }
 
 extension HwpNestedTableFrame: HwpTableCellObject {
@@ -121,6 +129,14 @@ extension HwpCellImage: HwpTableCellObject {
 
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
         reader.object(drawnIn: visibleRect, order: sourceOrder)
+    }
+
+    func sliced(at cutY: CGFloat) -> (top: HwpCellImage, bottom: HwpCellImage)? {
+        let bands = HwpTableSplitter.splitRect(visibleRect, at: cutY)
+        guard let top = HwpTableSplitter.clippedImage(self, band: bands.top),
+              let bottom = HwpTableSplitter.clippedImage(self, band: bands.bottom)
+        else { return nil }
+        return (top, bottom)
     }
 }
 
@@ -148,12 +164,15 @@ extension HwpCellTextbox: HwpTableCellObject {
 struct HwpTableCellObjectReader {
     let paragraphs: HwpTableCellParagraphs
     let placement: HwpTableCellContentPlacement
+    /// 칸 내용이 시작하는 자리
+    let contentTop: CGFloat
     /// 줄이 상자 밖에 그려지는 문단의 바닥 — 줄 안 개체가 있는 문단만 한 번씩 잰다.
     private var ends: [Int: CGFloat] = [:]
 
     init(_ cell: HwpTableCellFrame) {
         paragraphs = cell.paragraphList
         placement = cell.contentPlacement
+        contentTop = paragraphs.first?.rect.minY ?? cell.cellFrame.minY + placement.topMargin
     }
 
     /// 그려진 개체의 자리 — 칸이 담지 않는 겹침 개체는 앵커 문단의 상단에, 나머지는 그려진 상단에 딸린다.
@@ -172,7 +191,7 @@ struct HwpTableCellObjectReader {
             return end
         }
         let end = paragraphs.indices ~= index && paragraphs[index].overrunsCache
-            ? paragraphs[index].textBottom : .greatestFiniteMagnitude
+            ? paragraphs[index].lastLineBottom : .greatestFiniteMagnitude
         ends[index] = end
         return end
     }
@@ -270,10 +289,20 @@ struct HwpTableCellCut {
 }
 
 /// 칸의 개체를 가른 자리에서 위·아래 조각에 나눈다. 아래로 가는 것은 갈린 자리 가까이만 하나씩 본다.
+///
+/// `sendsCrossing`이면 쪽 끝에 걸린 떠 있는 개체도 아래로 보낸다 — 한글 12.30 실측 (2026-12-26): 쪽보다 큰 개체가
+/// 붙은 병합 칸은 글을 위 조각에 두고 개체만 다음 단 조각의 맨 위에 놓는다. 이미 이어진 조각의 맨 위에 있는 개체는
+/// 다시 넘기지 않는다: 그림은 `HwpTableSplitter.splitCell`처럼 잘라 이어 그리고, 자를 수 없는 도형·글상자는 한글처럼
+/// 넘치게 둔다.
 struct HwpTableCellObjectDivider {
-    let cut: HwpTableCellCut?
+    /// 가른 자리. 글이 모두 위에 남아도 아래로 가는 개체가 있으면 그 개체의 상단에서 가른다.
+    private(set) var cut: HwpTableCellCut?
     let cutY: CGFloat
+    /// 글을 가른 자리
+    private let textCut: HwpTableCellCut?
     private var reader: HwpTableCellObjectReader
+    /// 걸친 개체를 아래로 보낼 때, 그 개체들을 아래 내용의 시작 자리로 옮기는 거리. 보내지 않으면 nil.
+    private var sending: CGFloat?
     private(set) var top = HwpTableCellObjects()
     private(set) var bottom = HwpTableCellObjects()
     /// 아래로 가는, 칸이 담는 개체들의 가장 낮은 바닥
@@ -283,11 +312,25 @@ struct HwpTableCellObjectDivider {
 
     init(
         _ objects: HwpTableCellObjects, reader: HwpTableCellObjectReader, cut: HwpTableCellCut?,
-        cutY: CGFloat
+        cutY: CGFloat, sendsCrossing: Bool = false
     ) {
         self.cut = cut
+        textCut = cut
         self.cutY = cutY
         self.reader = reader
+        if sendsCrossing {
+            let start = min(
+                crossingTop(of: objects.nestedTables), crossingTop(of: objects.images),
+                crossingTop(of: objects.shapes), crossingTop(of: objects.textboxes)
+            )
+            if start < .greatestFiniteMagnitude {
+                let cut = cut ?? HwpTableCellCut(
+                    start: start, line: .init(paragraph: reader.paragraphs.count, line: 0)
+                )
+                self.cut = cut
+                sending = cut.start - start
+            }
+        }
         (top.nestedTables, bottom.nestedTables) = divided(objects.nestedTables)
         (top.images, bottom.images) = divided(objects.images)
         (top.shapes, bottom.shapes) = divided(objects.shapes)
@@ -297,31 +340,67 @@ struct HwpTableCellObjectDivider {
     private mutating func divided<Object: HwpTableCellObject>(
         _ list: HwpTableCellContentList<Object>
     ) -> (HwpTableCellContentList<Object>, HwpTableCellContentList<Object>) {
-        guard let cut else {
+        guard textCut != nil || sending != nil else {
             straddles = straddles || reader.bottoms(of: list).held > cutY + 0.5
             return (list, .init([]))
         }
         var kept: [Object] = []
         var moved: [Object] = []
         var index = 0
-        while index < list.count {
-            if let rest = list.rest(from: index),
-               cut.movesAll(rest, placement: reader.placement)
-            {
-                break
-            }
+        while index < list.count, !movesAll(of: list, from: index) {
             let object = list[index]
             let place = object.uncut(in: &reader)
-            if cut.moves(place.anchor) {
+            if textCut?.moves(place.anchor) ?? false {
                 moved.append(object)
+            } else if let sending, let share = crossing(object, at: place) {
+                kept += share.kept.map { [$0] } ?? []
+                moved.append(share.sent.offsetBy(deltaY: sending))
             } else {
                 kept.append(object)
-                straddles = straddles || cut.isCrossed(by: place, cutY: cutY)
+                straddles = straddles || textCut?.isCrossed(by: place, cutY: cutY) ?? false
             }
             index += 1
         }
         let rest = list.dropping(index, keeping: moved)
         bottomExtent = max(bottomExtent, reader.bottoms(of: rest).held)
         return (.init(kept), rest)
+    }
+
+    /// `index`번째부터의 개체가 모두 글을 따라 아래로 가는가.
+    private func movesAll(
+        of list: HwpTableCellContentList<some HwpTableCellObject>, from index: Int
+    ) -> Bool {
+        guard let textCut, let rest = list.rest(from: index) else { return false }
+        return textCut.movesAll(rest, placement: reader.placement)
+    }
+
+    /// 쪽 끝에 걸린, 아래로 보낼 떠 있는 개체들의 가장 높은 상단
+    private mutating func crossingTop(
+        of list: HwpTableCellContentList<some HwpTableCellObject>
+    ) -> CGFloat {
+        var top = CGFloat.greatestFiniteMagnitude
+        for index in list.indices {
+            if movesAll(of: list, from: index) {
+                break
+            }
+            let place = list[index].uncut(in: &reader)
+            if !(textCut?.moves(place.anchor) ?? false),
+               let share = crossing(list[index], at: place)
+            {
+                top = min(top, share.sent.uncut(in: &reader).anchor.top)
+            }
+        }
+        return top
+    }
+
+    /// 쪽 끝에 걸린 떠 있는 개체에서 위에 남길 몫과 아래로 보낼 몫. 보낼 것이 없으면 nil.
+    private func crossing<Object: HwpTableCellObject>(
+        _ object: Object, at place: HwpUncutCellObject
+    ) -> (kept: Object?, sent: Object)? {
+        guard !place.isFree, place.anchor.line == nil, place.bottom > cutY + 0.5 else { return nil }
+        guard reader.placement.isContinuation, place.anchor.top <= reader.contentTop + 0.5 else {
+            return (nil, object)
+        }
+        return object.sliced(at: cutY).map { ($0.top, $0.bottom) }
     }
 }

@@ -4,6 +4,14 @@ import Foundation
 /// 칸 안에 세로로 놓인 내용 하나 — 문단이나 개체.
 protocol HwpTableCellContent: Hashable {
     func offsetBy(deltaY: CGFloat) -> Self
+    /// 나누기 전 내용을 붙들지 않는 사본
+    var settled: Self { get }
+}
+
+extension HwpTableCellContent {
+    var settled: Self {
+        self
+    }
 }
 
 extension HwpLaidOutParagraph: HwpTableCellContent {}
@@ -74,7 +82,7 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
 
     /// 제 내용만 담은 배열로 편 사본
     var flattened: HwpTableCellContentList {
-        HwpTableCellContentList(array)
+        HwpTableCellContentList(array.map(\.settled))
     }
 }
 

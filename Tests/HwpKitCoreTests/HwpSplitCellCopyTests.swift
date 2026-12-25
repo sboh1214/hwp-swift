@@ -10,22 +10,24 @@ import XCTest
     final class HwpSplitCellCopyTests: XCTestCase {
         private typealias Support = TablePageBreakSupport
 
-        /// 본문 200.8pt 쪽에서 갈리는 한 행 표 — 칸마다 한 문단이고 그 글자는 `letters`의 하나뿐이다.
+        /// 본문 200.8pt 쪽에서 갈리는 한 행 표들 — 칸마다 한 문단이고 그 글자는 `tables`의 하나뿐이다.
         private func geometry(
-            _ letters: [String], textWrap: CoreHwp.HwpCommonCtrlTextWrap
+            _ tables: [[String]], textWrap: CoreHwp.HwpCommonCtrlTextWrap
         ) async throws -> HwpSelectionGeometry {
             var host = try HwpSynthetic.textParagraph("앵커")
-            var table = HwpSynthetic.placed(
-                HwpSynthetic.table(
-                    cellWidth: 6000, rowHeights: [3000], property: 1,
-                    cellParagraphs: [try letters.map {
-                        [try HwpSynthetic.textParagraph(String(repeating: $0, count: 100))]
-                    }]
-                ),
-                treatAsChar: false, textWrap: textWrap, margins: [283, 283, 283, 283]
-            )
-            table.commonCtrlProperty.propertyInfo.restrictInPage = true
-            host.ctrlHeaderArray = [.table(table)]
+            host.ctrlHeaderArray = try tables.map { letters in
+                var table = HwpSynthetic.placed(
+                    HwpSynthetic.table(
+                        cellWidth: 6000, rowHeights: [3000], property: 1,
+                        cellParagraphs: [try letters.map {
+                            [try HwpSynthetic.textParagraph(String(repeating: $0, count: 100))]
+                        }]
+                    ),
+                    treatAsChar: false, textWrap: textWrap, margins: [283, 283, 283, 283]
+                )
+                table.commonCtrlProperty.propertyInfo.restrictInPage = true
+                return .table(table)
+            }
             let pages = try await Support.pages(bodyParagraphs: [host])
             return HwpSelectionGeometry(document: HwpDocument(
                 pages: pages, metadata: HwpDocumentMetadata(pageCount: pages.count),
@@ -33,11 +35,12 @@ import XCTest
             ))
         }
 
-        /// 문서 전체를 복사한 줄 가운데 `letters`가 든 줄 — 평문과 서식 복사가 같다.
+        /// 문서 전체를 복사한 줄 가운데 `tables`의 글자가 든 줄 — 평문과 서식 복사가 같다.
         private func copiedLines(
-            _ letters: [String], textWrap: CoreHwp.HwpCommonCtrlTextWrap
+            _ tables: [String]..., textWrap: CoreHwp.HwpCommonCtrlTextWrap
         ) async throws -> [String] {
-            let geometry = try await geometry(letters, textWrap: textWrap)
+            let letters = tables.flatMap { $0 }
+            let geometry = try await geometry(tables, textWrap: textWrap)
             let selection = try XCTUnwrap(geometry.documentSelection())
             let text = geometry.plainText(for: selection)
             expect(geometry.attributedText(for: selection).string) == text
@@ -79,6 +82,22 @@ import XCTest
                 let lines = try await copiedLines(["가"], textWrap: wrap)
                 expect(lines).to(equal([String(repeating: "가", count: 100)]), description: "\(wrap)")
             }
+        }
+
+        /// 한 문단에 나란한 다른 표의 칸과도 붙지 않는다 (PR 리뷰) — 표의 인스턴스 id는 둘 다 0이고 칸 자리와 문단의
+        /// paraId도 같다.
+        func testSplitCellsAreNotGluedToAnotherTable() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .topAndBottom] {
+                let lines = try await copiedLines(["가"], ["나"], textWrap: wrap)
+                expect(lines.map { Set($0).count })
+                    .to(equal(lines.map { _ in 1 }), description: "\(wrap)")
+                for letter in ["가", "나"] {
+                    expect(lines.filter { $0.hasPrefix(letter) }.joined().count) == 100
+                }
+            }
+            // 글 앞으로 표는 두 조각이 같은 쪽에 잇달아 온다.
+            let lines = try await copiedLines(["가"], ["나"], textWrap: .inFrontOfText)
+            expect(lines.map { $0.prefix(1) }) == ["가", "나", "가", "나"]
         }
 
         func testSplitCellsAreNotGluedToTheNeighbouringCell() async throws {
