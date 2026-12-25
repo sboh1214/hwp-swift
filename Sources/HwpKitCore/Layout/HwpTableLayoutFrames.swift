@@ -77,6 +77,13 @@ extension HwpTableLayout {
             nestedTables.filter { !$0.isHeldByLine }
         }
 
+        /// 줄에 놓기로 했지만 조판한 줄에 제 글자가 없는 표의 컨트롤 서수.
+        var unanchoredTables: Set<Int> {
+            let held = Set(nestedTables.filter(\.isHeldByLine).map(\.controlIndex))
+            guard !held.isEmpty else { return [] }
+            return held.subtracting(frame.lines.flatMap(\.inlineAnchors).map(\.controlIndex))
+        }
+
         /// 조판한 글로 본다 — 문단 번호와 글머리표는 문단의 글자에 없다.
         private static func isBlank(_ measured: HwpParagraphMeasurer.Result) -> Bool {
             !measured.frame.lines.contains { $0.inlineAnchors.contains { $0.ascent > 0 } }
@@ -604,6 +611,9 @@ extension HwpTableLayout {
             objects.nextSourceOrder = collected.nextSourceOrder
             paragraphContentBottom = entry.top + content.frame.totalHeight - content.trailingGap
             var tableTops = entry.tableTops[...]
+            // 표마다 문단을 다시 훑지 않게 링크를 한 번만 찾는다.
+            let links = content.nestedTables.contains { $0.frame.caption != nil }
+                ? HwpDrawnTextLayout.wrapperHyperlinkIndex(in: [paragraph]) : [:]
             for nested in content.nestedTables {
                 let boxOrigin = content.lineOrigins[nested.controlIndex].map {
                     CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y)
@@ -621,7 +631,7 @@ extension HwpTableLayout {
                 )
                 // 자리를 쓰지 않는 표는 뒤 내용과 겹친다. 쌓기만 하는 칸의 표는 종전대로 맨 나중에 그린다.
                 placed.sharesObjectOrder = stack.overlaysFloat
-                nestedTables.append(placed.resolvingCaptionLink(in: paragraph))
+                nestedTables.append(placed.resolvingCaptionLink(in: links))
             }
         }
         return LaidOutCellContents(

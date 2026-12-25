@@ -36,9 +36,7 @@ extension HwpTableSplitter {
                 && ($0.height <= room || holdsContent(row, above: $0.minY))
         }
         let cut = alignedCut(for: row, proposed: cutY, around: pieces)
-        guard let cut, pieces.contains(where: { $0.minY > cut + 0.5 && $0.minY < cutY }),
-              !holdsContent(row, above: cut)
-        else { return cut }
+        guard let cut, cut < cutY, !holdsContent(row, above: cut) else { return cut }
         return alignedCut(for: row, proposed: cutY, around: [])
     }
 

@@ -129,6 +129,15 @@ import XCTest
             }
         }
 
+        /// 안쪽 여백을 더하면 단을 조금 넘는 표도 빈 띠를 앞세우지 않는다.
+        func testTableAsTallAsAColumnDoesNotFollowAnEmptyStrip() async throws {
+            var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            host.ctrlHeaderArray = [.table(try inner(height: 680))]
+            let fragments = try await fragments([[host]], innerMargin: 500)
+            expect(fragments.count) == 1
+            expect(fragments.first?.nested.count) == 1
+        }
+
         /// 단보다 긴 표도 빈 띠를 앞세우지 않는다.
         func testTableTallerThanAColumnDoesNotFollowAnEmptyStrip() async throws {
             var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
@@ -188,6 +197,19 @@ import XCTest
                 let top = paragraphs[0].rect.minY + line.origin.y
                 expect(top + line.boxHeight <= box.minY + 0.01 || top >= box.maxY - 0.01) == true
             }
+            expect(paragraphs[1].rect.minY).to(beGreaterThanOrEqualTo(box.maxY - 0.01))
+        }
+
+        /// 문단에 제 글자가 없는 표는 줄에 자리가 없으므로 문단 아래에 쌓는다.
+        func testTableWithoutItsCharacterIsStackedBelowTheParagraph() async throws {
+            var host = try HwpSynthetic.textParagraph("글자 없음")
+            host.ctrlHeaderArray = [.table(try inner(height: 40))]
+            let fragment = try await XCTUnwrapAsync(
+                await fragments([[host] + lines(1, "다음")]).first
+            )
+            let box = try XCTUnwrap(fragment.nested.first).boxRect
+            let paragraphs = fragment.cells.flatMap(\.paragraphs)
+            expect(box.minY).to(beGreaterThanOrEqualTo(10))
             expect(paragraphs[1].rect.minY).to(beGreaterThanOrEqualTo(box.maxY - 0.01))
         }
 

@@ -169,51 +169,6 @@ extension HwpTableLayout {
         let column: Int
     }
 
-    /// 셀 문단에 붙은 중첩 표 하나 — 감싼 `%hlk` 열쇠 (문단 `paraId`,
-    /// `ctrlHeaderArray` 서수)까지 나른다. 열쇠가 빠지면 히트가 그 링크를
-    /// 이 표의 것으로 알아보지 못해 가림으로 죽는다 (R52).
-    struct PlacedNestedTable {
-        let instanceId: UInt32
-        let controlIndex: Int
-        let paragraphId: UInt32
-        let frame: HwpTableFrame
-        /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
-        /// 아래에 쌓는다. 저장된 줄이 없는 문단에서는 0이고 우리가 조판하는 줄에 놓는다.
-        let heldLineTop: CGFloat?
-        /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
-        private(set) var lineMargins: HwpObjectAnchorGeometry.OuterMargins
-        /// 표에 적힌 바깥 여백.
-        let outerMargins: HwpObjectAnchorGeometry.OuterMargins
-        /// 그 줄의 저장된 높이.
-        private(set) var savedLineHeight: CGFloat
-        /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
-        /// (`growsContainer`와 같은 규칙).
-        let growsCell: Bool
-        /// 글 뒤로 놓인 표인가.
-        let isBehindText: Bool
-        let zOrder: Int32
-
-        var isHeldByLine: Bool {
-            heldLineTop != nil
-        }
-
-        /// 표와 위·아래 캡션 자리의 높이.
-        var boxHeight: CGFloat {
-            frame.boxSize(tableHeight: frame.outerFrame.height).height
-        }
-
-        /// 줄이 담는 높이 — 표와 캡션에 위·아래 바깥 여백을 더한 것.
-        var lineBoxHeight: CGFloat {
-            boxHeight + lineMargins.vertical
-        }
-
-        /// 저장된 줄 대신 우리가 조판하는 줄에 놓는다. 그 줄은 표와 캡션, 바깥 여백을 모두 담는다.
-        mutating func leaveSavedLine() {
-            lineMargins = outerMargins
-            savedLineHeight = .greatestFiniteMagnitude
-        }
-    }
-
     struct PlacedCell {
         let row: Int
         let column: Int
@@ -473,6 +428,16 @@ extension HwpTableLayout {
                 )
             }
             var placed = content(prefersSavedLines: true)
+            // 제 글자가 없는 표(깨진 문서)는 줄에 자리가 없다.
+            let unanchored = placed.unanchoredTables
+            if !unanchored.isEmpty {
+                for index in nestedTables.indices
+                    where unanchored.contains(nestedTables[index].controlIndex)
+                {
+                    nestedTables[index].leaveLine()
+                }
+                placed = content(prefersSavedLines: true)
+            }
             // 줄이 갈리는 자리는 폭만 정하므로 한 번만 다시 재면 된다.
             if placed.outgrowsSavedLines {
                 for index in nestedTables.indices {

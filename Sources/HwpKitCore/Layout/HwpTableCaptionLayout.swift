@@ -83,6 +83,13 @@ struct HwpTableCaptionFrame: Hashable {
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
         let visibleControls = visible.map { Self.controls(in: $0) } ?? []
+        let shifts = visible.map { Self.inlineObjectShifts(from: paragraph, to: $0) } ?? [:]
+        func moved(_ rect: CGRect, sourceOrder: Int) -> CGRect {
+            guard let marker = inlineObjects[sourceOrder], marker.paragraph == hidden.paragraph,
+                  let shift = shifts[marker.controlIndex]
+            else { return rect }
+            return rect.offsetBy(dx: shift.dx, dy: shift.dy)
+        }
         func isVisible(_ rect: CGRect, sourceOrder: Int) -> Bool {
             guard let marker = inlineObjects[sourceOrder] else { return rect.minY < hiddenTop }
             return marker.paragraph == hidden.paragraph
@@ -97,8 +104,10 @@ struct HwpTableCaptionFrame: Hashable {
             borderColor: textbox.borderColor,
             borderWidth: textbox.borderWidth,
             fillColor: textbox.fillColor,
-            images: textbox.images.filter { isVisible($0.rect, sourceOrder: $0.sourceOrder) },
+            images: textbox.images.filter { isVisible($0.rect, sourceOrder: $0.sourceOrder) }
+                .map { $0.withRect(moved($0.rect, sourceOrder: $0.sourceOrder)) },
             shapes: textbox.shapes.filter { isVisible($0.rect, sourceOrder: $0.sourceOrder) }
+                .map { $0.withRect(moved($0.rect, sourceOrder: $0.sourceOrder)) }
         )
         clipped.hasBackground = textbox.hasBackground
         // 이미 잘린 문단을 더 자르면 앞서 가려진 컨트롤도 함께 남긴다.
@@ -185,7 +194,7 @@ struct HwpTableCaptionFrame: Hashable {
             )
         }
         guard !kept.isEmpty else { return nil }
-        return markedAsClipped(HwpTableSplitter.paragraphFragment(
+        let clipped = markedAsClipped(HwpTableSplitter.paragraphFragment(
             of: paragraph,
             lines: kept[...],
             rect: CGRect(
@@ -194,6 +203,38 @@ struct HwpTableCaptionFrame: Hashable {
             ),
             heightIsMeasured: paragraph.heightIsMeasured
         ))
+        // 우리 줄의 가운데서 잘랐으면 남은 글로 줄을 다시 잰다 — 가운데·오른쪽 정렬의 짧아진 줄은 옮겨 간다.
+        guard !paragraph.frame.lines.contains(where: {
+            NSMaxRange($0.attributedRange) == last.textEnd
+        }) else { return clipped }
+        return clipped.withLines(HwpParagraphLayout().layout(
+            attributedString: clipped.attributedString, paraShape: CoreHwp.HwpParaShape(),
+            columnWidth: clipped.rect.width
+        ).lines)
+    }
+
+    /// 문단 `old`를 잘라 `new`로 만들면서 글자처럼 놓인 개체가 옮겨 간 거리 (컨트롤 서수별).
+    private static func inlineObjectShifts(
+        from old: HwpLaidOutParagraph, to new: HwpLaidOutParagraph
+    ) -> [Int: CGVector] {
+        func origins(in paragraph: HwpLaidOutParagraph) -> [Int: CGPoint] {
+            var origins: [Int: CGPoint] = [:]
+            for line in paragraph.frame.lines {
+                for anchor in line.inlineAnchors {
+                    origins[anchor.controlIndex] = HwpObjectAnchorGeometry.inlineAnchorOrigin(
+                        paragraphOrigin: paragraph.rect.origin, line: line, anchor: anchor
+                    )
+                }
+            }
+            return origins
+        }
+        let before = origins(in: old)
+        return origins(in: new).reduce(into: [:]) { shifts, item in
+            guard let origin = before[item.key] else { return }
+            shifts[item.key] = CGVector(
+                dx: item.value.x - origin.x, dy: item.value.y - origin.y
+            )
+        }
     }
 
     /// 뒷줄을 그리지 않는 문단에 표식을 단다 — 다음 쪽으로 이어지는 조각과 달리 복사가 다음 글을
@@ -274,6 +315,21 @@ private extension HwpParagraphMeasurer {
     }
 }
 
+private extension HwpLaidOutParagraph {
+    /// 줄만 바꾼 사본.
+    func withLines(_ lines: [HwpLineFrame]) -> HwpLaidOutParagraph {
+        HwpLaidOutParagraph(
+            attributedString: attributedString,
+            frame: HwpParagraphFrame(totalHeight: frame.totalHeight, lines: lines),
+            rect: rect,
+            paragraphId: paragraphId,
+            hyperlinkURL: hyperlinkURL,
+            heightIsMeasured: heightIsMeasured,
+            path: path
+        )
+    }
+}
+
 extension HwpNestedTableFrame {
     /// 컨테이너(표 셀·각주) 안의 표. `boxOrigin`은 캡션 자리까지 담은 상자의 왼쪽 위다.
     init(
@@ -297,13 +353,13 @@ extension HwpNestedTableFrame {
         )
     }
 
-    /// 캡션이 있는 표를 감싼 링크를 문단에서 표로 옮긴다. 저장된 문단 번호는 흔히 겹치므로 표가 놓인 문단에서만
-    /// 찾고, 링크가 없는 표가 다른 문단의 링크를 열지 않게 찾는 열쇠도 지운다.
-    func resolvingCaptionLink(in paragraph: HwpLaidOutParagraph) -> HwpNestedTableFrame {
+    /// 캡션이 있는 표를 감싼 링크를 문단에서 표로 옮긴다. `links`는 표가 놓인 문단 하나의 링크다 — 저장된 문단
+    /// 번호는 흔히 겹친다. 링크가 없는 표가 다른 문단의 링크를 열지 않게 찾는 열쇠도 지운다.
+    func resolvingCaptionLink(in links: [HwpWrapperLinkKey: String]) -> HwpNestedTableFrame {
         guard table.caption != nil else { return self }
-        var resolved = withWrapperURL(HwpDrawnTextLayout.wrapperHyperlinkURL(
-            in: [paragraph], paragraphId: paragraphId, controlIndex: controlIndex
-        ))
+        var resolved = withWrapperURL(links[HwpWrapperLinkKey(
+            paragraphId: paragraphId, controlIndex: controlIndex
+        )])
         resolved.controlIndex = -1
         return resolved
     }
