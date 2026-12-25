@@ -55,6 +55,11 @@ HWPX(OCF ZIP + OWPML XML, KS X 6101)를 **기존 `Hwp*` 모델로 변환 파싱*
 - `mimetype != application/hwp+zip`은 `invalidArchive` — .docx 등 임의
   ZIP이 하류 XML 오류로 표류하지 않게 하는 포맷 게이트다.
 - `META-INF/encryption.xml` 존재 = `unsupportedFeature(.encryptedDocument)`.
+- **spine에는 구역이 아닌 항목도 있다.** 첫 itemref는 헤더이고, 한글이 저장한 문서
+  일부는 문서 스크립트(`Scripts/*.js`, media-type `application/x-javascript
+  ;charset=utf-16`)도 싣는다. `HwpxManifest.sectionHrefs`는 헤더와 **XML이 아니라고
+  선언한** 항목만 뺀다 — 이름 관례로 거르면 관례 밖 경로의 유효한 구역이 조용히
+  사라진다. 형식을 적지 않은 항목은 거르지 않는다 (가드: `HwpxSpineResolutionTests`).
 - 집계 예산은 `HwpxByteBudget` — `StreamReader`의 aggregate와 같은 역할.
 
 ## 1차 범위 밖 (미해석 강등 — 진단으로 보고됨)
