@@ -61,10 +61,13 @@ enum HwpLineBreaker {
                 rect: CGRect(x: 0, y: 0, width: lineWidth, height: height), transform: nil
             )
             let created = CTFramesetterCreateFrame(framesetter, range, path, nil)
-            guard let lines = CTFrameGetLines(created) as? [CTLine], !lines.isEmpty
+            guard let framed = CTFrameGetLines(created) as? [CTLine], !framed.isEmpty
             else { return nil }
-            var origins = [CGPoint](repeating: .zero, count: lines.count)
-            CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &origins)
+            var framedOrigins = [CGPoint](repeating: .zero, count: framed.count)
+            CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &framedOrigins)
+            let (lines, origins) = joiningControlOnlyLines(
+                framed, origins: framedOrigins, typesetter: typesetter, in: attributedString
+            )
             let aligned = overflowStartAligned(origins, lines: lines, in: attributedString)
             return (lines, lineEndSpacingAligned(
                 aligned, lines: lines, in: attributedString, containerWidth: lineWidth
