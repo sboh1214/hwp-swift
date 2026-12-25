@@ -73,6 +73,49 @@ import XCTest
             }
         }
 
+        /// 저장된 줄보다 우리 줄이 더 많거나 큰 개체가 든 줄이 마지막 줄보다 낮으면 글자가 캡션 아래로 나간다.
+        /// 그 글자도 아래의 링크를 가린다.
+        func testLinesBelowTheCaptionCoverTheTextUnderThem() async throws {
+            let digits = String(repeating: "0123456789", count: 3)
+            let saved = try HwpSynthetic.columnCacheParagraph(digits, segments: [
+                .init(textIndex: 0, location: 0, height: 900, width: 3000),
+                .init(textIndex: 10, location: 900, height: 900, width: 3000),
+                .init(textIndex: 20, location: 1800, height: 900, width: 3000),
+            ])
+            // 셋째 줄부터 가려지면 스무 글자가 남는다.
+            for (rows, count) in [(2, 30), (1, 20)] {
+                let table = HwpSynthetic.placed(
+                    try Support.table(rows: rows, caption: Support.caption(
+                        .left, paragraphs: [saved], width: 2000, gap: 2000
+                    )), treatAsChar: false, textWrap: .inFrontOfText
+                )
+                let body = [Support.host(table, suffix: ""), try Support.linked(link: text)]
+                let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[body]]
+                ), treatAsChar: false))
+                for paragraphs in [body, [cell]] {
+                    let (laid, page) = try await lay(paragraphs)
+                    let (textbox, rect) = try caption(on: page)
+                    let paragraph = try XCTUnwrap(textbox.paragraphs.first)
+                    expect(paragraph.attributedString.length) == count
+                    let lines = paragraph.frame.lines
+                    expect(lines.count) >= 5
+                    // 첫 줄들의 옆에는 링크가 없다.
+                    for line in lines where line.origin.y >= 40 {
+                        let y = rect.minY + line.origin.y + line.boxHeight / 2
+                        for (x, isCovered) in [(rect.minX + 4, true), (rect.maxX + 10, false)] {
+                            let point = CGPoint(x: x, y: y)
+                            let name = "\(rows) \(paragraphs.count) \(line.origin.y) \(x)"
+                            expect(Self.opensLink(point, on: page))
+                                .to(equal(!isCovered), description: name)
+                            expect(laid.locator.caret(at: point, pageIndex: 0) == nil)
+                                .to(equal(isCovered), description: name)
+                        }
+                    }
+                }
+            }
+        }
+
         /// 캡션에 글자처럼 놓인 그림의 바깥 여백에는 아무것도 없어 아래의 글이 눌린다.
         func testMarginOfAnInlineObjectInACaptionIsBlank() async throws {
             var object = HwpSynthetic.inlinePictureObject(width: 3000, height: 3000, binItemId: 1)

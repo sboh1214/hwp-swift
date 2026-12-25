@@ -446,9 +446,16 @@ extension HwpHitTester {
         // 글자 하나보다 좁은 문단(폭을 적지 않은 옆 캡션은 1pt다)도 글자가 폭 밖으로 나간다. 전각 글자의 폭은
         // 줄 높이에 장평을 곱한 것을 넘지 않는다.
         let overhang = glyphOffset > 0 || rect.width < glyph.width ? glyph.width : 0
-        return rect.insetBy(
+        var bounds = rect.insetBy(
             dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
         )
+        // 캡션의 줄은 여럿이 문단 자리 아래로 나갈 수 있다.
+        if attributed.length > 0, let below = attributed.attribute(
+            HwpAttributedStringKey.linesBelowRect, at: 0, effectiveRange: nil
+        ) as? NSNumber {
+            bounds.size.height += CGFloat(below.doubleValue)
+        }
+        return bounds
     }
 
     /// 이 문단이 쓸 수 있는 가장 큰 CT 줄 높이와, 거기에 장평을 곱한 글자 폭의 상한 (좁힌 장평은 곱하지

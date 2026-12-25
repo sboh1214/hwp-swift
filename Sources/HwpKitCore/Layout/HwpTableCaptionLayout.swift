@@ -78,7 +78,8 @@ struct HwpTableCaptionFrame: Hashable {
         guard isBesideTable, let hidden = firstHiddenLine(below: tableHeight) else { return self }
         let paragraph = textbox.paragraphs[hidden.paragraph]
         let visible = hidden.line == 0
-            ? nil : Self.clipped(paragraph, to: lines[hidden.paragraph][..<hidden.line])
+            ? nil : Self.clipped(paragraph, to: lines[hidden.paragraph][..<hidden.line])?
+            .recordingLinesBelowRect()
         let keptLines = lines[..<hidden.paragraph]
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
@@ -319,6 +320,28 @@ private extension HwpParagraphMeasurer {
 }
 
 private extension HwpLaidOutParagraph {
+    /// 우리 줄이 `rect` 아래로 나가는 만큼을 글에 적는다 (`HwpAttributedStringKey.linesBelowRect`). `rect`는
+    /// 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더 많거나 큰 개체가 든 줄이 있으면 글자가 그 아래에
+    /// 그려진다.
+    func recordingLinesBelowRect() -> HwpLaidOutParagraph {
+        let key = HwpAttributedStringKey.linesBelowRect
+        let top = frame.lines.first?.origin.y ?? 0
+        let bottom = frame.lines.map {
+            $0.origin.y - top + HwpContainerContentExtent.lineBoxHeight(of: $0)
+        }.max() ?? 0
+        let overhang = max(0, bottom - rect.height)
+        let whole = NSRange(location: 0, length: attributedString.length)
+        guard whole.length > 0, overhang > 0 || attributedString.attribute(
+            key, at: 0, effectiveRange: nil
+        ) != nil else { return self }
+        let marked = NSMutableAttributedString(attributedString: attributedString)
+        marked.addAttribute(key, value: NSNumber(value: Double(overhang)), range: whole)
+        return HwpLaidOutParagraph(
+            attributedString: marked, frame: frame, rect: rect, paragraphId: paragraphId,
+            hyperlinkURL: hyperlinkURL, heightIsMeasured: heightIsMeasured, path: path
+        )
+    }
+
     /// 줄만 바꾼 사본.
     func withLines(_ lines: [HwpLineFrame]) -> HwpLaidOutParagraph {
         HwpLaidOutParagraph(
@@ -426,9 +449,16 @@ extension HwpTableFrame {
 }
 
 extension HwpTableLayout {
+    /// 그려지는 캡션. 문단이 없는 캡션과, 격자가 없어 그리지 않는 표의 캡션은 자리도 비우지 않는다.
+    static func drawnCaption(of table: CoreHwp.HwpTable) -> CoreHwp.HwpCaption? {
+        guard let caption = table.caption, !caption.paragraphArray.isEmpty, grid(of: table) != nil
+        else { return nil }
+        return caption
+    }
+
     /// 옆 캡션이 있는 표인가. 폭과 간격이 0이면 자리를 쓰지 않아 `sideCaptionRooms`로는 알 수 없다.
     static func hasSideCaption(_ table: CoreHwp.HwpTable) -> Bool {
-        guard let caption = table.caption, !caption.paragraphArray.isEmpty else { return false }
+        guard let caption = drawnCaption(of: table) else { return false }
         let direction = caption.header.captionProperty.direction
         return direction == .left || direction == .right
     }
@@ -437,8 +467,7 @@ extension HwpTableLayout {
     static func sideCaptionRooms(
         of table: CoreHwp.HwpTable
     ) -> HwpObjectAnchorGeometry.OuterMargins {
-        // 문단이 없는 캡션은 그리지 않으므로 자리도 비우지 않는다 (`captionFrame`).
-        guard let caption = table.caption, !caption.paragraphArray.isEmpty else { return .zero }
+        guard let caption = drawnCaption(of: table) else { return .zero }
         let property = caption.header.captionProperty
         let width = HwpUnits.points(fromHwpUnitU: property.width)
         let room = max(0, width + HwpUnits.points(fromHwpUnit16: property.gap))
@@ -457,7 +486,7 @@ extension HwpTableLayout {
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
     ) -> HwpTableCaptionFrame? {
-        guard let caption = table.caption, !caption.paragraphArray.isEmpty else { return nil }
+        guard let caption = Self.drawnCaption(of: table) else { return nil }
         let property = caption.header.captionProperty
         let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)
         let gap = HwpUnits.points(fromHwpUnit16: property.gap)
@@ -552,7 +581,7 @@ extension HwpTableLayout {
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
             )
-            paragraphs.append(laidOut)
+            paragraphs.append(laidOut.recordingLinesBelowRect())
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.nextSourceOrder, numbering: scope

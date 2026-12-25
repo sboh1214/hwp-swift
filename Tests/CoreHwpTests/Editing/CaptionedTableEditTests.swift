@@ -111,4 +111,20 @@ final class CaptionedTableEditTests: XCTestCase {
         expect(plainText(caption: [blank, blank], cells: cells)) == "가\t나"
         expect(plainText(caption: caption + [blank], cells: [])) == "표  "
     }
+
+    /// 캡션 안의 캡션을 겹마다 두 번 읽으면 스무 겹에 백만 번이 된다.
+    func testPlainTextOfNestedCaptionsReadsEachOnce() throws {
+        let file = try HwpFile(fromData: Samples.hwpx())
+        let (path, control, table) = try Samples.firstTable(in: file)
+        var paragraph = file.sectionArray[0].paragraph[path.paragraph]
+        for _ in 0 ..< 20 {
+            var outer = table
+            outer.caption?.paragraphArray = [paragraph]
+            paragraph.ctrlHeaderArray?[control] = .table(outer)
+        }
+        let start = ContinuousClock.now
+        let text = paragraph.plainText(in: 0 ..< .max)
+        expect(ContinuousClock.now - start) < .seconds(2)
+        expect(text.components(separatedBy: "가\t나").count) == 22
+    }
 }

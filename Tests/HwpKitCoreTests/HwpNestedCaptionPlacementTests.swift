@@ -281,6 +281,31 @@ import XCTest
             expect(frames[1]) == frames[0]
         }
 
+        /// 격자가 없어 그리지 않는 표는 캡션도 그리지 않으므로 줄에 캡션의 자리를 비우지 않는다.
+        func testTableWithoutAGridReservesNothingForItsCaption() async throws {
+            for (direction, width) in [
+                (Support.Direction.top, UInt32(0)), (.left, 0), (.right, 0), (.left, 5000), (.right, 5000),
+            ] {
+                var frames: [[CGRect]] = []
+                for caption in [nil, Support.caption(direction)] {
+                    var table = try inner(height: 40)
+                    table.caption = caption
+                    table.commonCtrlProperty.width = width
+                    table.commonCtrlProperty.marginArray = [0, 0, 500, 500]
+                    table.tableProperty.columnCount = 0
+                    var host = HwpSynthetic.paragraphWithInlineControl(prefix: "앞글", suffix: "뒷글")
+                    host.ctrlHeaderArray = [.table(table)]
+                    let blocks = try await XCTUnwrapAsync(await Support.pages([host]).first).blocks
+                    frames.append(blocks.flatMap { block in
+                        HwpBlockContentWalker.plainText(of: block)
+                            .map { Self.textRects($0, in: block.frame) } ?? []
+                    })
+                }
+                expect(frames[0]).toNot(beEmpty())
+                expect(frames[1]).to(equal(frames[0]), description: "\(direction) \(width)")
+            }
+        }
+
         /// 문단에 제 글자가 없는 표는 줄에 자리가 없으므로 문단 아래에 쌓는다.
         func testTableWithoutItsCharacterIsStackedBelowTheParagraph() async throws {
             var host = try HwpSynthetic.textParagraph("글자 없음")

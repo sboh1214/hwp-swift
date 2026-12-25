@@ -151,6 +151,9 @@ public enum HwpAttributedStringKey {
     /// `continuedParagraphFragment`도 함께 지니지만, 이어질 조각이 없어 복사는 다음 글을 새 줄에서
     /// 시작한다.
     static let clippedParagraph = NSAttributedString.Key("hwp.clippedParagraph")
+    /// 캡션 문단의 줄이 문단 자리 아래로 나가는 만큼 (NSNumber pt, 글자 전체) — 누른 점이 글자에 닿을 수
+    /// 있는지를 조판하지 않고 가릴 때 읽는다 (`HwpHitTester.textBounds`).
+    static let linesBelowRect = NSAttributedString.Key("hwp.linesBelowRect")
     /// 문단 조판 문자열에서 이 조각이 시작하는 자리 (NSNumber, UTF-16) — 쪽·단·표 행·각주의
     /// 모든 분할이 지나는 `HwpParagraphLayout.continuationFragment`가 문단 첫머리가 아닌 조각
     /// **전체**에 붙인다. 없으면 0이다. 이미 잘린 조각을 다시 자르면 앞 값에 더해 언제나 문단
