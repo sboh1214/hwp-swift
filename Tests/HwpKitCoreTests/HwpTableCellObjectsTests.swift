@@ -106,7 +106,7 @@ import XCTest
         /// 칸을 키우지 않는 겹침 그림은 칸 바닥 아래로 나가도 강제 절단에서 사라지지 않는다.
         func testForcedCutKeepsImagesBelowTheCell() throws {
             var placement = HwpTableCellContentPlacement()
-            placement.freeOverlays[11] = 60
+            placement.freeOverlays[11] = 11
             let fill = HwpTableSplitter.fillSegment(
                 rows: [try row(count: 12, placement: placement) { index in
                     CGFloat(index) * 20 + (index == 11 ? 60 : 1)
@@ -126,7 +126,7 @@ import XCTest
                 let drawn = CGRect(x: 0, y: CGFloat(anchor) * 20 + offset, width: 5, height: 5)
                 var placement = HwpTableCellContentPlacement()
                 for order in 0 ..< 3 {
-                    placement.freeOverlays[order] = offset
+                    placement.freeOverlays[order] = anchor
                 }
                 let cell = try XCTUnwrap(
                     try row(count: 12, placement: placement) { _ in 0 }.cells.first

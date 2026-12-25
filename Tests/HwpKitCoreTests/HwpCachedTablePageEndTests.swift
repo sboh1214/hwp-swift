@@ -173,42 +173,100 @@ import XCTest
             }
         }
 
-        /// 글이 없어도 탭의 점선이 그려지는 앵커 줄은 덮지 않는다. 채움이 없는 탭만 든 줄은 빈 줄이다.
+        /// 글이 없어도 탭의 점선이 그려지는 앵커 줄은 덮지 않는다. 채움이 없는 탭만 든 줄은 빈 줄이다 — 탭 자리마다
+        /// 채움이 달라, 렌더러처럼 탭이 실제로 닿은 자리의 것을 본다 (PR 리뷰).
         func testTabLeaderOfTheAnchorLineIsNotCovered() async throws {
-            for (fill, covers) in [(UInt8(3), false), (0, true)] {
+            for (fills, tabCount, covers) in [
+                ([UInt8(3)], 1, false), ([0], 1, true), ([0, 3], 1, true), ([0, 3], 2, false),
+                ([3, 0], 1, false), ([0, 3, 0], 1, true),
+            ] {
+                // 탭 자리는 100pt마다다 (저장값은 두 배).
                 var reader = DataReader(Data(
-                    [0, 0, 0, 0, 1, 0, 0, 0, 0x20, 0x4E, 0, 0, 0, fill, 0, 0]
+                    [0, 0, 0, 0, UInt8(fills.count), 0, 0, 0] + fills.enumerated().flatMap {
+                        let place = UInt32($0.offset + 1) * 20000
+                        return [UInt8(place & 0xFF), UInt8(place >> 8 & 0xFF), 0, 0, 0, $0.element, 0, 0]
+                    }
                 ))
-                let tabDef = try CoreHwp.HwpTabDef(&reader)
-                let index = HwpIndex(
-                    charShapes: [:], paraShapes: [0: CoreHwp.HwpParaShape(
-                        property1: 0, marginLeft: 0, tabDefId: 1
-                    )],
-                    borderFills: [:], tabDefs: [1: tabDef], styles: [:], bullets: [:],
-                    numberings: [:], binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:],
-                    faceNamesChinese: [:], faceNamesJapanese: [:], faceNamesEtc: [:],
-                    faceNamesSymbol: [:], faceNamesUser: [:]
+                let tabs = Array(
+                    repeating: CoreHwp.HwpChar(type: .inline, value: 9), count: tabCount
                 )
-                var host = try HwpSynthetic.lineSegParagraph(
-                    "", segments: [(location: 1600, height: 1000)]
+                let isCovered = try await Self.coversAnchorLine(
+                    of: tabs, tabDef: CoreHwp.HwpTabDef(&reader)
                 )
-                host.paraText?.charArray.insert(CoreHwp.HwpChar(type: .inline, value: 9), at: 0)
-                host.ctrlHeaderArray = try Support.host(rowCount: 24, textWrap: .topAndBottom)
-                    .ctrlHeaderArray
-                let tail = try (1 ... 4).map {
-                    try HwpSynthetic.lineSegParagraph(
-                        "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                expect(isCovered)
+                    .to(equal(covers), description: "채움 \(fills), 탭 \(tabCount)개")
+            }
+        }
+
+        /// 빈칸에 씌운 음영·밑줄·취소선도 그려지므로 그 줄을 덮지 않는다. 장식 없는 빈칸과, 장식이 있어도 폭이 없는
+        /// 줄은 빈 줄이다.
+        func testDecoratedBlanksOfTheAnchorLineAreNotCovered() async throws {
+            var plain = CoreHwp.HwpCharShapeProperty()
+            plain.strikethrough = 0
+            var below = plain, above = plain, through = plain
+            below.underlineType = .under
+            above.underlineType = .above
+            through.strikethrough = 1
+            let white = CoreHwp.HwpColor(255, 255, 255)
+            let shades: [(CoreHwp.HwpCharShapeProperty, CoreHwp.HwpColor, Bool)] = [
+                (plain, white, true), (plain, CoreHwp.HwpColor(255, 255, 0), false),
+                (below, white, false), (above, white, false), (through, white, false),
+            ]
+            for (index, (property, shade, covers)) in shades.enumerated() {
+                let shape = CoreHwp.HwpCharShape(
+                    hwpxFaceId: Array(repeating: 0, count: 7),
+                    faceScaleX: Array(repeating: 100, count: 7),
+                    faceSpacing: Array(repeating: 0, count: 7),
+                    faceRelativeSize: Array(repeating: 100, count: 7),
+                    faceLocation: Array(repeating: 0, count: 7),
+                    baseSize: 1000, property: property, shadowIntervalX: 0, shadowIntervalY: 0,
+                    faceColor: CoreHwp.HwpColor(), underlineColor: CoreHwp.HwpColor(),
+                    shadeColor: shade, shadowColor: CoreHwp.HwpColor(),
+                    borderFillId: nil, strikethroughColor: nil
+                )
+                for text in ["   ", "\u{3000}", ""] {
+                    let isCovered = try await Self.coversAnchorLine(
+                        of: text.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }, charShape: shape
+                    )
+                    expect(isCovered).to(
+                        equal(covers || text.isEmpty), description: "\(index)번 장식, \(text.utf16.count)자"
                     )
                 }
-                let paginator = HwpSynthetic.outlinePaginator(
-                    bodyParagraphs: [host] + tail, index: index, pageHeight: 84188
-                )
-                let rendered = try await paginator.page(at: 0)
-                let page = try XCTUnwrap(rendered)
-                let top = Support.tables(on: page).first?.frame.minY ?? .infinity
-                expect(top < Support.bodyTop(of: page) + 32)
-                    .to(equal(covers), description: "채움 \(fill)")
             }
+        }
+
+        /// 글자 대신 `characters`가 든 앵커 줄에 자리 차지 표가 겹쳐 놓이는가.
+        private static func coversAnchorLine(
+            of characters: [CoreHwp.HwpChar], tabDef: CoreHwp.HwpTabDef? = nil,
+            charShape: CoreHwp.HwpCharShape? = nil
+        ) async throws -> Bool {
+            let index = HwpIndex(
+                charShapes: charShape.map { [0: $0] } ?? [:], paraShapes: [0: CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, tabDefId: 1
+                )],
+                borderFills: [:], tabDefs: tabDef.map { [1: $0] } ?? [:], styles: [:], bullets: [:],
+                numberings: [:], binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:],
+                faceNamesChinese: [:], faceNamesJapanese: [:], faceNamesEtc: [:],
+                faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+            var host = try HwpSynthetic.lineSegParagraph(
+                "", segments: [(location: 1600, height: 1000)]
+            )
+            host.paraText?.charArray.insert(contentsOf: characters, at: 0)
+            host.ctrlHeaderArray = try Support.host(rowCount: 24, textWrap: .topAndBottom)
+                .ctrlHeaderArray
+            let tail = try (1 ... 4).map {
+                try HwpSynthetic.lineSegParagraph(
+                    "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                )
+            }
+            let paginator = HwpSynthetic.outlinePaginator(
+                bodyParagraphs: [host] + tail, index: index, pageHeight: 84188
+            )
+            let rendered = try await paginator.page(at: 0)
+            let page = try XCTUnwrap(rendered)
+            let top = Support.tables(on: page).first?.frame.minY ?? .infinity
+            return top < Support.bodyTop(of: page) + 32
         }
 
         /// 나누지 않는 표와 위로 올린 표는 종전대로 둔다.

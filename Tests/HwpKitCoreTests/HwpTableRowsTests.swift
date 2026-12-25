@@ -10,7 +10,7 @@ import XCTest
     /// 둔 것과 같은 자리에 놓인다.
     final class HwpTableRowsTests: XCTestCase {
         /// 20pt 행 `rowCount`개 — 첫 열은 행마다 한 칸(글은 일곱 행마다)이고, `spans`(덮는 행 수, 줄 높이, 줄 수)는
-        /// 저마다 한 열에서 첫 행부터 뻗은 칸이다.
+        /// 저마다 한 열에서 첫 행부터 뻗은 칸이다. 그 뒤 열은 여섯째 행부터 아홉 행씩 덮는 칸들이다.
         private static func rows(
             count rowCount: Int, spans: [(rows: Int, pitch: CGFloat, lines: Int)],
             alignment: CoreHwp.HwpListHeaderVerticalAlignment
@@ -46,9 +46,12 @@ import XCTest
             }
             let spanning = spans.enumerated().map { cell(0, $0.offset + 1, span: $0.element) }
             return (0 ..< rowCount).map { row in
-                HwpTableRowFrame(
-                    rowFrame: CGRect(x: 0, y: CGFloat(row) * 20, width: 400, height: 20),
-                    cells: [cell(row, 0, span: (1, 20, row % 7 == 0 ? 1 : 0))] + (row == 0 ? spanning : [])
+                var cells = [cell(row, 0, span: (1, 20, row % 7 == 0 ? 1 : 0))] + (row == 0 ? spanning : [])
+                if row % 9 == 5 {
+                    cells.append(cell(row, spans.count + 1, span: (min(9, rowCount - row), 20, 2)))
+                }
+                return HwpTableRowFrame(
+                    rowFrame: CGRect(x: 0, y: CGFloat(row) * 20, width: 400, height: 20), cells: cells
                 )
             }
         }
@@ -102,6 +105,13 @@ import XCTest
                         )
                         expect(recorded.indices.map { recorded.rowFrame(at: $0) })
                             .to(equal(recorded.map(\.rowFrame)), description: label)
+                        // 앞의 몇 행만 떼어 내도 같다 — 칸이 덮는 마지막 행이 그 밖에 있어도 그렇다 (PR 리뷰).
+                        for count in [2, 10] where count < recorded.count {
+                            expect(Self.places(Array(recorded.prefix(count)))).to(
+                                beCloseTo(Self.places(Array(rebuilt.prefix(count))), within: 0.001),
+                                description: "\(label), 앞 \(count)행"
+                            )
+                        }
                     }
                     expect(grew).to(beGreaterThan(1), description: label)
                 }

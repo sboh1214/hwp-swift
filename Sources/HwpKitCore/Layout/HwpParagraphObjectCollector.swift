@@ -164,7 +164,7 @@ struct HwpParagraphObjectCollector {
                 commonProperty, placement: placement, since: marker, into: &collected
             )
             if Self.floatsFreeOfContainer(commonProperty) {
-                collected.noteFreeOverlays(since: marker, anchoredAt: paragraphRect.minY)
+                collected.noteFreeOverlays(since: marker)
             } else if let line = placement.anchor?.line,
                       commonProperty?.propertyInfo.treatAsChar ?? true
             {

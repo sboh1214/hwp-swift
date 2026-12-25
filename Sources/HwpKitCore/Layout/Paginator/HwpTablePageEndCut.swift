@@ -14,9 +14,10 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 세로 정렬이 내용을 내린 양 (pt) — 위 정렬이면 0.
     var alignmentOffset: CGFloat = 0
     /// 칸이 담지 않는 겹침 개체(`HwpParagraphObjectCollector.floatsFreeOfContainer`)의 원본 순서(칸 안에서
-    /// 겹치지 않는 번호) → 앵커 문단 상단에서 그려진 자리까지의 거리. 조각의 높이에도, 행을 가를 수 있는지에도
-    /// 들지 않고 앵커 문단을 따라간다.
-    var freeOverlays: [Int: CGFloat] = [:]
+    /// 겹치지 않는 번호) → 나누기 전 칸에서 앵커 문단의 순번. 조각의 높이에도, 행을 가를 수 있는지에도 들지 않고
+    /// 앵커 문단을 따라간다. 자리로는 앵커를 가릴 수 없다 — 음수 문단 간격으로 높이가 0이 된 문단은 다음 문단과
+    /// 상단이 같다 (PR 리뷰).
+    var freeOverlays: [Int: Int] = [:]
     /// 줄 안 개체의 원본 순서 → 나누기 전 칸에서 놓인 줄. 저장본 줄 캐시가 우리 줄들보다 낮거나 줄 간격이 글자보다
     /// 좁으면 개체가 제 문단·제 줄의 상자 밖에 그려져, 그려진 자리만으로는 어느 줄의 것인지 모른다. 남은 조각들이
     /// 함께 쓰므로 조각마다 고쳐 적지 않는다 — 조각에서의 자리는 `linePosition(of:)`로 묻는다.
@@ -40,6 +41,20 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 줄 안 개체가 이 조각에서 놓인 줄. 줄 안 개체가 아니거나 그 줄이 앞 조각에 있으면 nil.
     func linePosition(of order: Int) -> LinePosition? {
         guard let line = lineObjects[order], line >= dropped else { return nil }
+        return position(of: line)
+    }
+
+    /// 겹침 개체가 이 조각에서 딸린 줄 — 앵커 문단의 첫 줄이다. 칸이 담는 개체면 nil.
+    func overlayPosition(of order: Int) -> LinePosition? {
+        freeOverlays[order].map(firstLine(ofParagraph:))
+    }
+
+    /// 나누기 전 칸의 `paragraph`번째 문단의 첫 줄이 이 조각에서 놓인 자리. 앞 조각에 두고 왔으면 첫 줄보다 앞이다.
+    func firstLine(ofParagraph paragraph: Int) -> LinePosition {
+        position(of: LinePosition(paragraph: paragraph, line: 0))
+    }
+
+    private func position(of line: LinePosition) -> LinePosition {
         let paragraph = line.paragraph - dropped.paragraph
         return LinePosition(
             paragraph: paragraph, line: paragraph == 0 ? line.line - dropped.line : line.line

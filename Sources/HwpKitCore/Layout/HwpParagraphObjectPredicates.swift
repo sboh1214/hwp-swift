@@ -23,8 +23,8 @@ extension HwpParagraphObjectCollector {
         /// 담지 않은 표(`collectsTables`가 거짓)의 원본 순서 — 컨트롤 서수별. 표 셀은 표를
         /// `HwpTableLayout`이 따로 놓으므로 순서만 여기서 받아 간다.
         var tableSourceOrders: [Int: Int] = [:]
-        /// 칸 높이에 들지 않는 겹침 개체(`floatsFreeOfContainer`)의 원본 순서 → 앵커 문단 상단에서의 거리.
-        var freeOverlays: [Int: CGFloat] = [:]
+        /// 칸 높이에 들지 않는 겹침 개체(`floatsFreeOfContainer`)의 원본 순서
+        var freeOverlays: Set<Int> = []
         /// 줄 안에 놓인 개체의 원본 순서 → 그 문단의 몇 번째 줄인가.
         var lineObjects: [Int: Int] = [:]
         /// 다음 문단의 `firstSourceOrder` — 원본 순서 ordinal이 컨테이너 전체에서 이어진다.
@@ -45,27 +45,22 @@ extension HwpParagraphObjectCollector {
             )
         }
 
-        /// 표식 이후 추가된 개체들을 겹침 개체(`freeOverlays`)로 적는다 — `top`은 앵커 문단의 상단이다.
-        mutating func noteFreeOverlays(since marker: ObjectMarker, anchoredAt top: CGFloat) {
-            for image in images[marker.images...] {
-                freeOverlays[image.sourceOrder] = image.visibleRect.minY - top
-            }
-            for shape in shapes[marker.shapes...] {
-                freeOverlays[shape.sourceOrder] = shape.rect.minY - top
-            }
-            for textbox in textboxes[marker.textboxes...] {
-                freeOverlays[textbox.sourceOrder] = textbox.rect.minY - top
-            }
+        /// 표식 이후 추가된 개체들을 겹침 개체(`freeOverlays`)로 적는다.
+        mutating func noteFreeOverlays(since marker: ObjectMarker) {
+            freeOverlays.formUnion(sourceOrders(since: marker))
         }
 
         /// 표식 이후 추가된 개체들을 `line`번째 줄의 개체(`lineObjects`)로 적는다.
         mutating func noteLineObjects(since marker: ObjectMarker, line: Int) {
-            let orders = images[marker.images...].map(\.sourceOrder)
-                + shapes[marker.shapes...].map(\.sourceOrder)
-                + textboxes[marker.textboxes...].map(\.sourceOrder)
-            for order in orders {
+            for order in sourceOrders(since: marker) {
                 lineObjects[order] = line
             }
+        }
+
+        private func sourceOrders(since marker: ObjectMarker) -> [Int] {
+            images[marker.images...].map(\.sourceOrder)
+                + shapes[marker.shapes...].map(\.sourceOrder)
+                + textboxes[marker.textboxes...].map(\.sourceOrder)
         }
 
         /// 표식 이후 추가된 개체들의 하단 최대값을 떠 있는 개체 하단으로 기록한다.

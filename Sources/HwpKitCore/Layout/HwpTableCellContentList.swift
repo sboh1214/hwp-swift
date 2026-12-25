@@ -6,11 +6,17 @@ protocol HwpTableCellContent: Hashable {
     func offsetBy(deltaY: CGFloat) -> Self
     /// 나누기 전 내용을 붙들지 않는 사본
     var settled: Self { get }
+    /// `lift`가 이 내용을 더 올리는 거리
+    func rise(by lift: HwpTableCellLineLift) -> CGFloat
 }
 
 extension HwpTableCellContent {
     var settled: Self {
         self
+    }
+
+    func rise(by _: HwpTableCellLineLift) -> CGFloat {
+        0
     }
 }
 
@@ -33,8 +39,10 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
     /// `base`의 내용을 옮긴 거리
     private var offset: CGFloat = 0
     /// `base`의 남은 내용 앞에 오는 것들 — 문단 안에서 갈랐으면 그 문단의 아래 조각, 갈린 자리에서 순서가 섞인
-    /// 개체들. `offset`은 이미 들어 있다.
+    /// 개체들. `offset`과 `lift`는 이미 들어 있다.
     private var head: [Element] = []
+    /// 갈린 문단의 줄 안 개체를 `offset`보다 더 올린 거리
+    private var lift: HwpTableCellLineLift?
     /// `base`의 각 자리부터 끝까지를 한데 본 값 (개체만, `indexed(by:)`)
     private var extents: [HwpTableCellObjectExtent] = []
 
@@ -51,13 +59,14 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
     }
 
     subscript(position: Int) -> Element {
-        position < head.count
-            ? head[position] : base[first + position - head.count].offsetBy(deltaY: offset)
+        guard position >= head.count else { return head[position] }
+        let element = base[first + position - head.count]
+        return element.offsetBy(deltaY: offset - (lift.map(element.rise(by:)) ?? 0))
     }
 
     /// 옮긴 자리의 내용. 가르지도 옮기지도 않았으면 베끼지 않는다.
     var array: [Element] {
-        first == 0 && offset == 0 && head.isEmpty ? base : Array(self)
+        first == 0 && offset == 0 && head.isEmpty && lift == nil ? base : Array(self)
     }
 
     /// 앞의 `count`개를 뺀 나머지. `head`가 있으면 남은 첫 내용을 대신한다.
@@ -77,6 +86,15 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
         var copy = self
         copy.offset += deltaY
         copy.head = head.map { $0.offsetBy(deltaY: deltaY) }
+        return copy
+    }
+
+    /// 갈린 문단의 줄 안 개체를 더 올린 목록
+    func lifting(_ lift: HwpTableCellLineLift?) -> HwpTableCellContentList {
+        guard let lift else { return self }
+        var copy = self
+        copy.head = head.map { $0.offsetBy(deltaY: -$0.rise(by: lift)) }
+        copy.lift = lift.adding(self.lift)
         return copy
     }
 
@@ -121,13 +139,6 @@ extension HwpTableCellContentList where Element: HwpTableCellObject {
         guard index >= head.count, extents.count == base.count, position < extents.count else {
             return nil
         }
-        return extents[position].offsetBy(deltaY: offset)
-    }
-
-    /// 앞에 따로 든 개체만 바꾼 목록.
-    func mappingHead(_ transform: (Element) -> Element) -> HwpTableCellContentList {
-        var copy = self
-        copy.head = head.map(transform)
-        return copy
+        return extents[position].offsetBy(deltaY: offset, lift: lift)
     }
 }

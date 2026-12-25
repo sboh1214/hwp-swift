@@ -70,7 +70,8 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     }
 
     /// `maxY`에서 끝나는 칸이 덮는 마지막 행 (이분 탐색). 병합 칸은 조각마다 다시 물으므로, 남은 행을 앞에서부터
-    /// 훑으면 칸 수 × 남은 행 수가 조각마다 든다 (PR 리뷰).
+    /// 훑으면 칸 수 × 남은 행 수가 조각마다 든다 (PR 리뷰). 앞의 몇 행만 떼어 낸 목록이라도 원래 표에서 찾는다 —
+    /// 칸은 그 목록 밖에서 끝날 수 있고, 떼어 낸 끝에서 멈추면 그 뒤 행이 늘어난 몫을 놓친다 (PR 리뷰).
     func lastRow(endingAt maxY: CGFloat) -> Int {
         lastRow(endingAt: maxY, from: startIndex, frame: rowFrame(at:))
     }
@@ -79,7 +80,7 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         endingAt maxY: CGFloat, from first: Int, frame: (Int) -> CGRect
     ) -> Int {
         var lower = first
-        var upper = endIndex - 1
+        var upper = base.count - 1
         while lower < upper {
             let middle = (lower + upper) / 2
             if frame(middle).maxY >= maxY - HwpTableSplitter.edgeTolerance {

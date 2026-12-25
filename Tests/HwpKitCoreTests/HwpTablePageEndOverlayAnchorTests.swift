@@ -1,0 +1,113 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 칸 안 겹침 개체와 겹쳐 그리는 중첩 표는 쪽 끝에서 **앵커 문단**이 간 조각에 실린다. 음수 문단 간격으로 높이가
+    /// 0이 된 문단은 다음 문단과 상단이 같아 자리만으로는 앵커를 가릴 수 없다 (PR 리뷰).
+    final class HwpTablePageEndOverlayAnchorTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 겹침 도형이 쪽 영역 제한 없이 `offset`만큼 옮겨 놓인 것
+        private static func shape(offset: Int32) -> CoreHwp.HwpCtrlId {
+            var shape = HwpSynthetic.floatingShapeObject(
+                width: 5000, height: 500, verticalOffset: offset, textWrap: .inFrontOfText
+            )
+            shape.commonCtrlProperty.propertyInfo.restrictInPage = false
+            return .genShapeObject(shape)
+        }
+
+        /// 겹쳐 그리는 낮은 중첩 표
+        private static func table(offset: Int32) -> CoreHwp.HwpCtrlId {
+            var table = HwpSynthetic.placed(
+                HwpSynthetic.table(cellWidth: 5000, rowHeights: [500], cellParagraphs: [[[]]]),
+                treatAsChar: false, verticalOffset: offset, textWrap: .inFrontOfText
+            )
+            table.commonCtrlProperty.propertyInfo.restrictInPage = true
+            return .table(table)
+        }
+
+        /// 글 한 줄, 높이가 0인 문단 `flatCount`개, 첫 줄에 30pt 도형이 놓인 여러 줄 문단. `anchor`번째 문단에
+        /// `control`을 단다.
+        private static func rows(
+            flatCount: Int, anchor: Int, control: CoreHwp.HwpCtrlId
+        ) throws -> [HwpTableRowFrame] {
+            // 저장값은 두 배다 — 캐시 한 줄 16pt에서 문단 아래 -16pt를 빼면 높이가 0이다.
+            let index = try HwpTablePageEndPieceTests.index(shapes: [0, 1].reduce(into: [:]) {
+                $0[$1] = CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, paragraphSpacingBottom: Int32($1) * -3200,
+                    tabDefId: 0, lineSpacing2: 160
+                )
+            })
+            var flat = try HwpSynthetic.lineSegParagraph("낮음", segments: [(location: 0, height: 1000)])
+            flat.paraHeader = try HwpSynthetic.outlineParaHeader(paraShapeId: 1, paraStyleId: 0)
+            var tall = HwpSynthetic.paragraphWithInlineControl(
+                prefix: "", suffix: String(repeating: "가", count: 60)
+            )
+            tall.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 3000, height: 3000)),
+            ]
+            var paragraphs = try Support.lines("앞", 1) + Array(repeating: flat, count: flatCount)
+                + [tall]
+            paragraphs[anchor].ctrlHeaderArray = (paragraphs[anchor].ctrlHeaderArray ?? []) + [control]
+            let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [8000], cellParagraphs: [[paragraphs]]
+                ), availableWidth: 400, index: index
+            ).get().rows
+            let placed = try XCTUnwrap(rows.first?.cells.first?.paragraphs)
+            for flat in placed[1 ... flatCount] {
+                expect(flat.rect.height).to(beCloseTo(0, within: 0.01))
+                expect(flat.rect.minY).to(beCloseTo(placed[flatCount + 1].rect.minY, within: 0.01))
+            }
+            return rows
+        }
+
+        /// 높이가 0인 문단의 줄까지 들어가고 그 뒤 문단의 첫 줄은 안 들어가는 자리에서 가른 위·아래 칸
+        private static func pieces(
+            of rows: [HwpTableRowFrame], forced: Bool
+        ) throws -> [HwpTableCellFrame] {
+            let fill = forced
+                ? HwpTableSplitter.fillSegment(rows: rows[...], remaining: 35)
+                : try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 35))
+            return [
+                try XCTUnwrap(fill.segment.first?.cells.first),
+                try XCTUnwrap(fill.replacements.first?.cells.first),
+            ]
+        }
+
+        private static func objectCount(_ cell: HwpTableCellFrame) -> Int {
+            cell.shapes.count + cell.textboxes.count + cell.nestedTables.count
+        }
+
+        func testOverlaysStayWithAnAnchorThatHasNoHeight() throws {
+            let controls: [(name: String, control: (Int32) -> CoreHwp.HwpCtrlId)] = [
+                ("도형", Self.shape), ("표", Self.table),
+            ]
+            for (name, control) in controls {
+                for (flatCount, anchor) in [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3)] {
+                    // 위로 올린 개체와 상단에 놓인 개체
+                    for offset in [Int32(-1000), 0] {
+                        let rows = try Self.rows(
+                            flatCount: flatCount, anchor: anchor, control: control(offset)
+                        )
+                        for forced in [false, true] {
+                            let pieces = try Self.pieces(of: rows, forced: forced)
+                            let label = "\(name) \(flatCount)개 중 \(anchor)번째, \(offset), 강제 \(forced)"
+                            expect(pieces.map(\.paragraphs.count))
+                                .to(equal([1 + flatCount, 1]), description: label)
+                            // 강제로 자르면 절단선은 뒤 문단의 상단이다 — 그 아래에 그려진 표는 앵커가 위에 남아도
+                            // 조각 밖으로 나가지 않게 보낸다 (`HwpTableSplitter.splitCell`).
+                            let stays = anchor <= flatCount && !(forced && name == "표" && offset == 0)
+                            expect(pieces.map(Self.objectCount))
+                                .to(equal(stays ? [1, 1] : [0, 2]), description: label)
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif

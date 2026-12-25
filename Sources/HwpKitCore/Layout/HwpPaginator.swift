@@ -4476,8 +4476,21 @@ private extension HwpPaginator {
             holdsNoText: HwpFloatingTableCarry.holdsNoText(paragraph)
                 && currentParagraphNumber?.text.isEmpty != false
                 && index.headingBullet(of: paragraph) == nil
-                && !index.drawsTabLeader(in: paragraph)
+                && !drawsDecoratedBlanks(in: paragraph)
         )
+    }
+
+    /// 글이 없는 문단의 빈칸·탭에 그려지는 것이 있는가 — 렌더러가 그릴 줄을 그대로 놓아 본다.
+    private func drawsDecoratedBlanks(in paragraph: CoreHwp.HwpParagraph) -> Bool {
+        guard paragraph.paraText?.charArray.contains(where: {
+            HwpFloatingTableCarry.blankCharacters.contains($0.value)
+        }) == true else { return false }
+        return HwpDrawnTextLayout.lines(
+            attributedString: textRunBuilder().build(
+                paragraph: paragraph, number: currentParagraphNumber
+            ),
+            origin: .zero, lineWidth: max(currentColumnFrame.width, 1)
+        ).contains(where: \.drawsDecorations)
     }
 
     /// 다음 문단의 띠 계산에 넘길 저작 아래 간격 — **이 문단을 캐시로 배치했을 때만**

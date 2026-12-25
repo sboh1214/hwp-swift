@@ -35,6 +35,8 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     var overlay: Overlay?
 
     struct Overlay: Sendable, Hashable {
+        /// 나누기 전 칸에서 앵커 문단의 순번. 앵커를 앞 조각에 두고 저만 온 표면 nil이다.
+        var paragraph: Int?
         /// 앵커 문단 상단에서 표까지 (pt)
         var offsetY: CGFloat
         /// 아래 바깥 여백 (pt)

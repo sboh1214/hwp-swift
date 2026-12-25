@@ -263,16 +263,18 @@ struct HwpFloatingTableCarry {
 }
 
 extension HwpFloatingTableCarry {
+    /// 줄에 자리를 잡지만 글리프는 없는 글자 — 탭·빈칸들과 그리지 않는 하이픈(24)·묶음 빈칸(30)·고정폭 빈칸(31)
+    static let blankCharacters: Set<CoreHwp.WCHAR> = [9, 24, 30, 31, 0x20, 0xA0, 0x3000]
+
     /// 문단에 줄 위에 보이는 것이 없는가 — 공백·문단 끝·그리지 않는 글자(`HwpTextRunBuilder.controlText`의
     /// 묶음 빈칸 30·고정폭 빈칸 31·하이픈 24)와 폭 0 컨트롤 표식뿐이고 글자처럼 취급
-    /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글과 탭의 점선은 부르는 쪽이 본다. 책갈피·찾아보기 표시·새 번호만 든
+    /// 개체도 없다. 번호·글머리표처럼 만들어 붙이는 글과 빈칸·탭에 그려지는 장식은 부르는 쪽이 본다. 책갈피·찾아보기 표시·새 번호만 든
     /// 문단을 한글이 빈 문단과 같게 놓는 것은 실측했다 (12.30, 2026-12-25).
     static func holdsNoText(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
         let characters = paragraph.paraText?.charArray ?? []
-        let blanks: Set<CoreHwp.WCHAR> = [9, 10, 13, 24, 30, 31, 0x20, 0xA0, 0x3000]
-        guard characters.allSatisfy({ $0.type != .char || blanks.contains($0.value) }) else {
-            return false
-        }
+        guard characters.allSatisfy({
+            $0.type != .char || [10, 13].contains($0.value) || blankCharacters.contains($0.value)
+        }) else { return false }
         return (paragraph.ctrlHeaderArray ?? []).allSatisfy { ctrl in
             switch ctrl {
             case let .table(table): !table.commonCtrlProperty.propertyInfo.treatAsChar

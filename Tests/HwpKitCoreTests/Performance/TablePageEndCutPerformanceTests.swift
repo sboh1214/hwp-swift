@@ -104,6 +104,16 @@ import XCTest
 
         /// 긴 문단의 줄마다 그림이 있어도 같다 (PR 리뷰) — 가른 줄 뒤의 그림을 조각마다 베끼면 쪽 수 × 그림 수가 된다.
         func testCarryingOneLongParagraphDoesNotCopyItsInlineObjects() throws {
+            try Self.carryInlineObjects(cacheRatio: nil)
+        }
+
+        /// 저장본 줄 캐시가 우리 줄들보다 낮아 줄 안 그림이 뒤 내용과 다르게 옮겨지는 문단도 같다 (PR 리뷰).
+        func testCarryingAParagraphPastItsCacheDoesNotCopyItsInlineObjects() throws {
+            try Self.carryInlineObjects(cacheRatio: 0.9)
+        }
+
+        /// `cacheRatio`는 문단의 저장본 높이를 우리 줄들의 높이에 견준 비율이다. 저장본이 없으면 nil.
+        private static func carryInlineObjects(cacheRatio: CGFloat?) throws {
             let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
             let paragraph = try HwpSynthetic.textParagraph(
                 String(repeating: "가나다라마바사아자차", count: full ? 20000 : 10000)
@@ -115,7 +125,18 @@ import XCTest
                 table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
             ).get().rows.first)
             let cell = try XCTUnwrap(row.cells.first)
-            let whole = try XCTUnwrap(cell.paragraphs.first)
+            var whole = try XCTUnwrap(cell.paragraphs.first)
+            if let cacheRatio {
+                whole = HwpLaidOutParagraph(
+                    attributedString: whole.attributedString, frame: whole.frame,
+                    rect: CGRect(
+                        origin: whole.rect.origin, size: CGSize(
+                            width: whole.rect.width, height: whole.rect.height * cacheRatio
+                        )
+                    ),
+                    paragraphId: whole.paragraphId, heightIsMeasured: false
+                )
+            }
             let base = try XCTUnwrap(whole.frame.lines.first).origin.y
             var placement = HwpTableCellContentPlacement()
             let images = whole.frame.lines.enumerated().map { index, line in
@@ -136,12 +157,19 @@ import XCTest
             let clock = ContinuousClock()
             let start = clock.now
             var orders: [Int] = []
+            var isAligned = true
             var fragmentCount = 0
             while !rows.isEmpty {
                 let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 50))
                 for piece in fill.segment.flatMap(\.cells) {
                     orders += piece.images.map(\.sourceOrder)
                     expect(piece.images.count) == piece.paragraphs.first?.frame.lines.count
+                    // 그림은 제 줄의 상단에서 1pt 아래 그대로다.
+                    let text = try XCTUnwrap(piece.paragraphs.first)
+                    let first = try XCTUnwrap(text.frame.lines.first)
+                    isAligned = isAligned && zip(piece.images, text.frame.lines).allSatisfy {
+                        abs($0.rect.minY - 1 - text.rect.minY - $1.origin.y + first.origin.y) < 0.01
+                    }
                 }
                 fragmentCount += 1
                 fill.advance(&rows)
@@ -154,6 +182,7 @@ import XCTest
                     + "fragments=\(fragmentCount) time=\(String(format: "%.3f", seconds))s"
             )
             expect(orders == Array(images.indices)) == true
+            expect(isAligned) == true
             expect(fragmentCount) >= images.count / 4
             expect(seconds) < (full ? 6.0 : 3.0)
         }

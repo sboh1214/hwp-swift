@@ -286,19 +286,22 @@ enum HwpTableSplitter {
         let frames = splitRect(cell.cellFrame, at: cutY)
         var topParagraphs: [HwpLaidOutParagraph] = []
         var bottomParagraphs: [HwpLaidOutParagraph] = []
-        // 첫 줄부터 아래로 간 문단들의 위 끝
+        // 첫 줄부터 아래로 간 문단들과 그 위 끝
+        var moved: Set<Int> = []
         var movedTop = CGFloat.greatestFiniteMagnitude
-        for paragraph in cell.paragraphs {
+        for (index, paragraph) in cell.paragraphs.enumerated() {
             if paragraph.rect.maxY <= cutY + 0.5 {
                 topParagraphs.append(paragraph)
             } else if paragraph.rect.minY >= cutY - 0.5 {
                 bottomParagraphs.append(paragraph)
+                moved.insert(index)
                 movedTop = min(movedTop, paragraph.rect.minY)
             } else {
                 let fragments = slicedParagraph(paragraph, at: cutY)
                 if let top = fragments.top {
                     topParagraphs.append(top)
                 } else {
+                    moved.insert(index)
                     movedTop = min(movedTop, paragraph.rect.minY)
                 }
                 if let bottom = fragments.bottom {
@@ -307,11 +310,14 @@ enum HwpTableSplitter {
             }
         }
         // 겹쳐 놓는 개체는 앵커 문단이 간 조각에 둔다. 표는 `lineAlignedCut`이 그 문단 위로 절단선을 올린다.
-        func followsDown(anchorTop: CGFloat) -> Bool {
-            anchorTop >= movedTop - 0.5
+        func followsDown(paragraph: Int) -> Bool {
+            moved.contains(cell.contentPlacement.firstLine(ofParagraph: paragraph).paragraph)
         }
         func staysAbove(_ nested: HwpNestedTableFrame) -> Bool {
-            nested.rect.minY < cutY && !(nested.isOverlay && followsDown(anchorTop: nested.anchorTop))
+            guard nested.rect.minY < cutY else { return false }
+            guard let overlay = nested.overlay else { return true }
+            // 앵커를 앞 조각에 두고 온 표는 그려진 자리로 본다.
+            return !(overlay.paragraph.map(followsDown) ?? (nested.anchorTop >= movedTop - 0.5))
         }
         let topNested = cell.nestedTables.filter(staysAbove)
         let bottomNested = cell.nestedTables.filter { !staysAbove($0) }
@@ -376,23 +382,23 @@ enum HwpTableSplitter {
     private static func partitionedObjects(
         of cell: HwpTableCellFrame,
         at cutY: CGFloat,
-        followsDown: (_ anchorTop: CGFloat) -> Bool
+        followsDown: (_ paragraph: Int) -> Bool
     ) -> (top: HwpParagraphObjectCollector.Objects, bottom: HwpParagraphObjectCollector.Objects) {
         // 칸 밖으로 나간 그림은 절단선으로만 자른다 — 칸 바닥으로도 자르면 칸을 키우지 않는 겹침 그림이 사라진다.
         let (topFrame, bottomFrame) = splitRect(
             cell.images.reduce(cell.cellFrame) { $0.union($1.visibleRect) }, at: cutY
         )
         // 겹침 개체면 앵커 문단과 함께 아래로 가는지, 아니면 nil.
-        func followsAnchor(_ order: Int, _ drawn: CGRect) -> Bool? {
-            cell.contentPlacement.freeOverlays[order].map { followsDown(drawn.minY - $0) }
+        func followsAnchor(_ order: Int) -> Bool? {
+            cell.contentPlacement.freeOverlays[order].map(followsDown)
         }
         func objects(isBottom: Bool) -> HwpParagraphObjectCollector.Objects {
             func holds(_ order: Int, _ rect: CGRect) -> Bool {
-                (followsAnchor(order, rect) ?? (rect.midY >= cutY)) == isBottom
+                (followsAnchor(order) ?? (rect.midY >= cutY)) == isBottom
             }
             return HwpParagraphObjectCollector.Objects(
                 images: cell.images.compactMap { image in
-                    followsAnchor(image.sourceOrder, image.visibleRect)
+                    followsAnchor(image.sourceOrder)
                         .map { $0 == isBottom ? image : nil }
                         ?? clippedImage(image, band: isBottom ? bottomFrame : topFrame)
                 },

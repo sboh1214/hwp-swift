@@ -59,7 +59,7 @@ struct HwpTableCellPieces {
         let mode: Mode = sendsCrossing ? (placement.isContinuation ? .advancing : .sending) : .fitting
         let division = Self.divide(
             aligned.paragraphList, nestedTables: objects.nestedTables,
-            contentTop: reader.contentTop, limit: limit, mode: mode
+            reader: reader, limit: limit, mode: mode
         )
         let divided = HwpTableCellObjectDivider(
             objects, reader: reader, cut: division.cut, cutY: cutY, sendsCrossing: sendsCrossing
@@ -111,26 +111,31 @@ struct HwpTableCellPieces {
             .dropping(paragraphs: cut.line.paragraph, lines: cut.line.line)
         let shift = minY + placement.topMargin + bottomLead - cut.start
         return source.replacingContents(
-            frame: frame, paragraphs: bottomParagraphs,
-            objects: bottomObjects.liftingFirstParagraph(by: cut.lineLift, placement: placement)
+            frame: frame, paragraphs: bottomParagraphs, objects: bottomObjects
         )
         .withContentPlacement(placement)
         .movingContents(by: shift)
         .realigned(placement)
     }
 
-    /// 줄 상자 아래가 `limit`을 넘지 않는 줄까지 위, 나머지는 아래. 중첩 표는 제 문단에 딸려 있어
-    /// (`HwpNestedTableFrame.anchorTop`) 그 표가 안 들어가면 문단째 아래로 간다 — 앵커 줄만 위에 남기지 않는다.
+    /// 줄 상자 아래가 `limit`을 넘지 않는 줄까지 위, 나머지는 아래. 중첩 표는 제 문단에 딸려 있어 그 표가 안
+    /// 들어가면 문단째 아래로 간다 — 앵커 줄만 위에 남기지 않는다.
     /// 강제로 가를 때는 첫 문단을 남기고 문단 아래에 쌓인 표부터 보낸다 (겹쳐 그리는 표는
     /// `HwpTableCellObjectDivider`가 보낸다) — 문단째 보내면 행이 끝날 때까지 빈 칸만 이어진다.
     private static func divide(
         _ paragraphs: HwpTableCellParagraphs,
         nestedTables nested: HwpTableCellContentList<HwpNestedTableFrame>,
-        contentTop: CGFloat, limit: CGFloat, mode: Mode
+        reader: HwpTableCellObjectReader, limit: CGFloat, mode: Mode
     ) -> Division {
         /// 앞 문단의 개체가 맨 위에 있으면 그 개체가 조각을 채우므로 뒤 내용은 안 들어가는 대로 넘긴다.
         func staysAtTop(_ rect: CGRect) -> Bool {
-            mode == .advancing && rect.minY <= contentTop + 0.5
+            mode == .advancing && rect.minY <= reader.contentTop + 0.5
+        }
+        // `index`번째 문단까지에 딸린 표인가 — 쌓인 표는 다음 문단(상단 `nextTop`)보다 위에 있다.
+        func belongs(_ table: HwpNestedTableFrame, through index: Int, before nextTop: CGFloat) -> Bool {
+            table.overlay?.paragraph.map {
+                reader.placement.firstLine(ofParagraph: $0).paragraph <= index
+            } ?? (table.anchorTop < nextTop - 0.5)
         }
         // 중첩 표는 문단 순서로 들어 있어 문단과 나란히 위에서부터 한 번만 짚는다 — 문단마다 다시 훑으면 문단 많은
         // 칸이 쪽마다 이차가 된다.
@@ -138,7 +143,7 @@ struct HwpTableCellPieces {
         // 앞 조각에 두고 온 문단의 표가 첫 문단보다 위에 쌓여 있으면 그 표들도 위에서부터 담는다.
         let firstTop = paragraphs.first?.rect.minY ?? -.greatestFiniteMagnitude
         var keepsLeadingTable = false
-        while nextNested < nested.count, nested[nextNested].anchorTop < firstTop - 0.5 {
+        while nextNested < nested.count, belongs(nested[nextNested], through: -1, before: firstTop) {
             let table = nested[nextNested]
             nextNested += 1
             guard !table.isOverlay else { continue }
@@ -156,7 +161,9 @@ struct HwpTableCellPieces {
                 ? paragraphs[index + 1].rect.minY : .greatestFiniteMagnitude
             var isBlocked = false
             var blockedStack: CGFloat?
-            while nextNested < nested.count, nested[nextNested].anchorTop < nextTop - 0.5 {
+            while nextNested < nested.count,
+                  belongs(nested[nextNested], through: index, before: nextTop)
+            {
                 let table = nested[nextNested]
                 if table.contentBottom > limit {
                     isBlocked = true
@@ -197,9 +204,7 @@ struct HwpTableCellPieces {
                             cut: HwpTableCellCut(
                                 start: fitting.bottom,
                                 line: .init(paragraph: index, line: fitting.count),
-                                firstLine: fitting.drawnBottom,
-                                adjustsLineObjects: fitting.drawnBottom != fitting.bottom
-                                    || paragraph.overrunsCache
+                                firstLine: fitting.drawnBottom
                             ),
                             keepsLeadingTable: keepsLeadingTable
                         )
