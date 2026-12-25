@@ -1,0 +1,117 @@
+import CoreGraphics
+@testable import CoreHwp
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 뒤 단에 실린 행의 각주는 쪽의 폭으로 놓인다. 앞 단에 놓은 같은 표의 캡션과 줄을 덮지 않아야 한다.
+    final class HwpCaptionedColumnNoteTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        private let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+
+        private func pages(
+            _ paragraphs: [CoreHwp.HwpParagraph], columns: Int, index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+        ) async throws -> [HwpPage] {
+            try await Support.pages(in: [HwpSynthetic.section(
+                firstParagraphControls: [
+                    .section(HwpSynthetic.sectionDef()),
+                    .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                ],
+                bodyParagraphs: paragraphs
+            )], index: index)
+        }
+
+        /// 각주 영역의 위 끝. 구분선부터다.
+        private func noteTop(on page: HwpPage) -> CGFloat? {
+            page.blocks.compactMap { block in
+                guard case let .footnote(note) = block.payload else { return nil }
+                return min(block.frame.minY, note.separatorLine.minY)
+            }.min()
+        }
+
+        /// 표와 한 단에 못 들어가 앞 단 아래쪽에 따로 놓인 위 캡션.
+        func testNoteOfAWholeTableDoesNotCoverItsDetachedCaption() async throws {
+            var detachedCount = 0
+            for columns in [2, 3] {
+                for leading in stride(from: 30, through: 46, by: 2) {
+                    for noteCount in [1, 6] {
+                        var table = HwpSynthetic.placed(try Support.table(
+                            property: 0, caption: Support.caption(.top),
+                            cell: [Support.noted("칸", note: (0 ..< noteCount).map {
+                                try HwpSynthetic.textParagraph("각주 \($0)")
+                            })]
+                        ), treatAsChar: false)
+                        // 표와 각주는 한 단에 들어가지만 캡션까지는 안 들어간다.
+                        table.cellArray[0].header.cellProperty?.height =
+                            UInt32((content.height - CGFloat(noteCount) * 16 - 20) * 100)
+                        let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                        let pages = try await pages(before + [Support.host(table, suffix: "")], columns: columns)
+                        let name = "\(columns) \(leading) \(noteCount)"
+                        let placed = pages.map(Support.placed)
+                        expect(placed.flatMap { $0 }.map(\.kind)).to(equal([.textbox, .table]), description: name)
+                        for (page, placed) in zip(pages, placed) {
+                            guard let top = noteTop(on: page) else { continue }
+                            for block in placed {
+                                expect(block.frame.maxY).to(beLessThanOrEqualTo(top + 0.01), description: name)
+                            }
+                        }
+                        let lefts = placed.flatMap { $0 }.map(\.frame.minX)
+                        detachedCount += Set(lefts).count > 1 || placed.filter { !$0.isEmpty }.count > 1 ? 1 : 0
+                    }
+                }
+            }
+            expect(detachedCount) >= 20
+        }
+
+        /// 고정 줄 간격에서 행보다 아래로 나간 높은 줄.
+        func testNoteOfALaterRowDoesNotCoverALineBelowItsRow() async throws {
+            var shape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
+            )
+            shape.property3 = 1
+            // 8pt 간격의 두 줄이라 행은 26pt이고, 첫 줄의 60pt 개체는 그 아래로 나간다.
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "\n끝")
+            tall.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 500, height: 6000)),
+            ]
+            var tallCount = 0
+            for direction in [Support.Direction.top, .bottom] {
+                for leading in 74 ... 84 {
+                    for noteCount in [1, 3, 5] {
+                        var table = HwpSynthetic.placed(HwpSynthetic.table(
+                            cellWidth: 10000, rowHeights: [2600, 30000],
+                            cellParagraphs: [
+                                [[tall]],
+                                [[try Support.noted("칸", note: (0 ..< noteCount).map {
+                                    try HwpSynthetic.textParagraph("각주 \($0)")
+                                })]],
+                            ]
+                        ), treatAsChar: false)
+                        table.caption = Support.caption(direction)
+                        let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                        let pages = try await pages(
+                            before + [Support.host(table, suffix: "")], columns: 2,
+                            index: HwpSynthetic.outlineIndex(paraShapes: [0: shape])
+                        )
+                        let name = "\(direction) \(leading) \(noteCount)"
+                        for page in pages {
+                            guard let top = noteTop(on: page) else { continue }
+                            for block in page.blocks {
+                                guard case let .table(drawn) = block.payload else { continue }
+                                for paragraph in drawn.rows.flatMap(\.cells).flatMap(\.paragraphs) {
+                                    let height = paragraph.frame.lines.map(\.boxHeight).max() ?? 0
+                                    let bottom = block.frame.minY + paragraph.rect.minY + height
+                                    expect(bottom).to(beLessThanOrEqualTo(top + 0.01), description: name)
+                                    tallCount += height > 50 ? 1 : 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            expect(tallCount) > 10
+        }
+    }
+#endif

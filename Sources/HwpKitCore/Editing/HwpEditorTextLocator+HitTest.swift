@@ -25,25 +25,33 @@ extension HwpEditorTextLocator {
         }
         // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
         // 문단과 줄이다.
-        let units = geometry.units(forPage: page)
-        let painted = candidates.last {
-            HwpHitTester().textPaints(units[$0].attributedString, in: units[$0].rect, at: point)
+        for ordinal in candidates.reversed() {
+            guard let line = paintedLine(at: point, pageIndex: page, unitOrdinal: ordinal) else { continue }
+            return caret(
+                LineLocation(pageIndex: page, unitOrdinal: ordinal, lineIndex: line), atX: point.x
+            )
         }
-        guard let ordinal = painted ?? nearestUnit(to: point, among: candidates, page: page) else {
-            return nil
-        }
+        guard let ordinal = nearestUnit(to: point, among: candidates, page: page) else { return nil }
         let lines = geometry.drawnLines(pageIndex: page, unitOrdinal: ordinal)
-        let paintedLine = painted.flatMap { _ in
-            HwpDrawnTextLayout.lineTextRegions(of: lines, in: units[ordinal].attributedString)
-                .lastIndex { $0.contains { $0.contains(point) } }
-        }
         return caret(
             LineLocation(
-                pageIndex: page, unitOrdinal: ordinal, lineIndex: paintedLine
-                    ?? HwpSelectionGeometry.editorLineIndex(in: lines, atY: point.y)
+                pageIndex: page, unitOrdinal: ordinal,
+                lineIndex: HwpSelectionGeometry.editorLineIndex(in: lines, atY: point.y)
             ),
             atX: point.x
         )
+    }
+
+    /// 단위에서 점에 글자를 칠한 마지막 줄. 끌어서 고르는 동안 거듭 불리므로 조판해 둔 줄을 쓴다.
+    private func paintedLine(at point: CGPoint, pageIndex page: Int, unitOrdinal: Int) -> Int? {
+        let unit = geometry.units(forPage: page)[unitOrdinal]
+        guard HwpHitTester.textBounds(unit.rect, of: unit.attributedString).contains(point) else {
+            return nil
+        }
+        return HwpDrawnTextLayout.lineTextRegions(
+            of: geometry.drawnLines(pageIndex: page, unitOrdinal: unitOrdinal),
+            in: unit.attributedString
+        ).lastIndex { $0.contains { $0.contains(point) } }
     }
 
     // MARK: 줄 → 캐럿
@@ -94,45 +102,49 @@ extension HwpEditorTextLocator {
         case notEditable
         /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.
         case caption(isPainted: Bool)
+
+        static func cell(_ cell: HwpTableCellFrame) -> Container {
+            .cell(cell.paragraphs.compactMap(\.path))
+        }
     }
 
     /// 점에 그려진 것 가운데 맨 위의 컨테이너. 글 뒤로 배치한 개체는 글자가 그 위에 있는 자리를 글자에
     /// 내준다 — 배경으로 깐 글상자 하나가 그 위의 본문을 통째로 누를 수 없게 만들지 않는다. 캡션은 바탕이
     /// 없어, 문단의 자리라도 글자가 없으면 거기 보이는 캡션을 누른 것이다.
     private func container(at point: CGPoint, page: Int) -> Container {
-        let isOnBodyText = pageIndex(page).ordinals.contains { path, ordinals in
-            path.isTopLevel && ordinals.contains {
-                geometry.units(forPage: page)[$0].rect.contains(point)
-            }
-        }
+        let units = geometry.units(forPage: page)
+        let bodyUnits = pageIndex(page).ordinals.filter(\.key.isTopLevel).values.joined().map { units[$0] }
+        let isOnBodyText = bodyUnits.contains { $0.rect.contains(point) }
         let blocks = AnyHwpBlock.paintOrdered(geometry.document.pages[page].blocks)
         var isInCaption = false
-        var textAbove: [(text: NSAttributedString, rect: CGRect)] = []
-        for (_, block) in blocks.reversed() where block.role == .body {
+        // 지금까지 본 것 가운데 점에 글자를 칠한 맨 위의 컨테이너. 조판해야 알므로 캡션을 만났을 때만 본다.
+        var texts: [() -> Container?] = []
+        func paintedText() -> Container? {
+            texts.lazy.compactMap { $0() }.first
+        }
+        for (index, block) in blocks.reversed() where block.role == .body {
             switch Self.container(at: point, in: block) {
             case nil:
-                if let text = HwpBlockContentWalker.plainText(of: block) {
-                    textAbove.append((text, block.frame))
-                }
+                break
             case .caption(isPainted: false)?:
                 isInCaption = true
             case .caption(isPainted: true)?:
-                // 캡션 위에 그려진 본문 글자는 그대로 누른다.
-                return textAbove.contains { HwpHitTester().textPaints($0.text, in: $0.rect, at: point) }
-                    ? .body : .caption(isPainted: true)
+                return paintedText() ?? .caption(isPainted: true)
             case let found?:
-                // 캡션의 빈 자리에서는 글자가 있을 때만 본문이 이긴다.
-                guard block.paintPlane == .behind, isOnBodyText,
-                      !isInCaption || showsBodyText(at: point, page: page)
-                else { return found }
-                return .body
+                guard !isInCaption else { return paintedText() ?? found }
+                return block.paintPlane == .behind && isOnBodyText ? .body : found
+            }
+            texts.append {
+                if case let .table(table) = block.payload {
+                    return Self.paintedText(at: point, in: table, origin: block.frame.origin)
+                }
+                guard let text = HwpBlockContentWalker.plainText(of: block),
+                      HwpHitTester().textPaints(text, in: block.frame, at: point)
+                else { return nil }
+                return bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable
             }
         }
-        return bodyContainer(at: point, page: page, isInCaption: isInCaption)
-    }
-
-    private func bodyContainer(at point: CGPoint, page: Int, isInCaption: Bool) -> Container {
-        !isInCaption || showsBodyText(at: point, page: page) ? .body : .caption(isPainted: false)
+        return isInCaption ? paintedText() ?? .caption(isPainted: false) : .body
     }
 
     /// 본문 블록이 점을 덮었으면 그 컨테이너. 글·그림·도형은 덮지 않는다.
@@ -172,15 +184,6 @@ extension HwpEditorTextLocator {
         return blank
     }
 
-    private func showsBodyText(at point: CGPoint, page: Int) -> Bool {
-        pageIndex(page).ordinals.contains { path, ordinals in
-            path.isTopLevel && ordinals.contains {
-                let unit = geometry.units(forPage: page)[$0]
-                return HwpHitTester().textPaints(unit.attributedString, in: unit.rect, at: point)
-            }
-        }
-    }
-
     /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다. 링크가
     /// 눌리는 자리는 칠한 자리보다 넓으므로(줄 사이까지) 링크로 가리지 않는다.
     private static func caption(
@@ -201,14 +204,6 @@ extension HwpEditorTextLocator {
     ) -> Container? {
         func placed(_ rect: CGRect) -> CGRect {
             rect.offsetBy(dx: origin.x, dy: origin.y)
-        }
-        func editable(_ cell: HwpTableCellFrame) -> Container {
-            .cell(cell.paragraphs.compactMap(\.path))
-        }
-        func showsText(in cell: HwpTableCellFrame) -> Bool {
-            HwpHitTester().paragraphsPaint(
-                cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
-            )
         }
         func container(
             of layer: HwpBlockContentWalker.ContentLayer, in cell: HwpTableCellFrame
@@ -231,13 +226,14 @@ extension HwpEditorTextLocator {
         var isInCaption = false
         // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리의 캡션은 못 가린다.
         var textCell: HwpTableCellFrame?
-        func text(of cell: HwpTableCellFrame) -> Container {
-            !isInCaption || showsText(in: cell) ? editable(cell) : .caption(isPainted: false)
+        // 지금까지 본 것 가운데 점에 글자를 칠한 맨 위의 칸. 조판해야 알므로 캡션을 만났을 때만 본다.
+        var texts: [() -> Container?] = []
+        func paintedText() -> Container? {
+            texts.lazy.compactMap { $0() }.first
         }
-        // 칸의 문단이 점을 담았는가. 캡션의 빈 자리에서는 글자가 있어야 한다.
         func hasText(_ cell: HwpTableCellFrame) -> Bool {
-            !isInCaption && cell.paragraphs.contains { placed($0.rect).contains(point) }
-                || showsText(in: cell)
+            cell.paragraphs.contains { placed($0.rect).contains(point) }
+                || Self.paintsText(cell, at: point, origin: origin)
         }
         func hit(
             _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame,
@@ -246,21 +242,19 @@ extension HwpEditorTextLocator {
             for layer in layers.reversed() {
                 switch container(of: layer, in: cell) {
                 case nil:
-                    continue
+                    break
                 case .caption(isPainted: false)?:
                     isInCaption = true
                 case .caption(isPainted: true)?:
-                    guard let textCell, showsText(in: textCell) else {
-                        return .caption(isPainted: true)
-                    }
-                    return editable(textCell)
+                    return paintedText() ?? .caption(isPainted: true)
                 case let found?:
-                    // 캡션의 빈 자리에서는 글자가 있을 때만 칸의 글이 이긴다.
+                    guard !isInCaption else { return paintedText() ?? found }
                     if let textCell {
-                        return !isInCaption || showsText(in: textCell) ? editable(textCell) : found
+                        return .cell(textCell)
                     }
                     guard isBehindText, hasText(cell) else { return found }
                 }
+                texts.append { Self.paintedText(at: point, in: [layer], origin: origin) }
             }
             return nil
         }
@@ -270,19 +264,48 @@ extension HwpEditorTextLocator {
             if let found = hit(layers.inFrontOfText, of: cell) {
                 return found
             }
+            texts.append { Self.paintsText(cell, at: point, origin: origin) ? .cell(cell) : nil }
             // 글자의 자리는 조판해야 알므로, 점을 담지 않은 칸의 글은 그 뒤에서 무엇을 찾았을 때만 본다.
-            if textCell == nil, placed(cell.cellFrame).contains(point), hasText(cell) {
+            if !isInCaption, textCell == nil, placed(cell.cellFrame).contains(point), hasText(cell) {
                 textCell = cell
             }
             if let found = hit(layers.behindText, of: cell, isBehindText: true) {
                 return found
             }
         }
-        if let textCell {
-            return text(of: textCell)
-        }
-        return isInCaption ? .caption(isPainted: false)
-            : cells.first { placed($0.cellFrame).contains(point) }.map(editable)
+        guard !isInCaption else { return paintedText() ?? .caption(isPainted: false) }
+        return (textCell ?? cells.first { placed($0.cellFrame).contains(point) }).map(Container.cell)
+    }
+
+    /// 표에서 점에 글자를 칠한 맨 위의 칸. 글자 위치로 옮겨져 칸이나 표 밖에 그려진 글자도 본다.
+    private static func paintedText(
+        at point: CGPoint, in table: HwpTableFrame, origin: CGPoint
+    ) -> Container? {
+        table.rows.flatMap(\.cells).reversed().lazy.compactMap { cell in
+            let layers = HwpBlockContentWalker.cellLayersInPaintOrder(cell)
+            return paintedText(at: point, in: layers.inFrontOfText, origin: origin)
+                ?? (paintsText(cell, at: point, origin: origin) ? .cell(cell) : nil)
+                ?? paintedText(at: point, in: layers.behindText, origin: origin)
+        }.first
+    }
+
+    private static func paintedText(
+        at point: CGPoint, in layers: [HwpBlockContentWalker.ContentLayer], origin: CGPoint
+    ) -> Container? {
+        layers.reversed().lazy.compactMap { layer in
+            guard case let .nestedTable(nested) = layer else { return nil }
+            return paintedText(at: point, in: nested.table, origin: CGPoint(
+                x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
+            ))
+        }.first
+    }
+
+    private static func paintsText(
+        _ cell: HwpTableCellFrame, at point: CGPoint, origin: CGPoint
+    ) -> Bool {
+        HwpHitTester().paragraphsPaint(
+            cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        )
     }
 
     /// 점에서 가장 가까운 단위. 먼저 가로로 가장 가까운 단을 정하고 그 단 안에서 세로로 고른다 —

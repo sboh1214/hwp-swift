@@ -22,21 +22,22 @@ import XCTest
         }
 
         /// 첫 캡션과 그 자리 (쪽 좌표).
-        private func caption(on page: HwpPage) throws -> (textbox: HwpTextboxFrame, rect: CGRect) {
-            for block in page.blocks {
-                if case let .textbox(textbox) = block.payload {
-                    return (textbox, block.frame)
-                }
-                if case let .table(table) = block.payload,
-                   let caption = table.rows.flatMap(\.cells).flatMap(\.nestedTables)
-                       .compactMap(\.caption).first
-                {
-                    return (caption.textbox, caption.rect.offsetBy(
-                        dx: block.frame.minX, dy: block.frame.minY
-                    ))
-                }
+        static func caption(on page: HwpPage) throws -> (textbox: HwpTextboxFrame, rect: CGRect) {
+            func caption(in table: HwpTableFrame, at origin: CGPoint) -> (HwpTextboxFrame, CGRect)? {
+                table.rows.flatMap(\.cells).flatMap(\.nestedTables).lazy.compactMap { nested in
+                    nested.caption.map { ($0.textbox, $0.rect.offsetBy(dx: origin.x, dy: origin.y)) }
+                        ?? caption(in: nested.table, at: CGPoint(
+                            x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
+                        ))
+                }.first
             }
-            return try XCTUnwrap(nil)
+            return try XCTUnwrap(page.blocks.lazy.compactMap { block in
+                switch block.payload {
+                case let .textbox(textbox): (textbox, block.frame)
+                case let .table(table): caption(in: table, at: block.frame.origin)
+                default: nil
+                }
+            }.first)
         }
 
         private static func opensLink(_ point: CGPoint, on page: HwpPage) -> Bool {
@@ -61,7 +62,7 @@ import XCTest
                 let (laid, page) = try await lay([
                     Support.host(table, suffix: ""), Support.linked(link: text),
                 ], index: Self.index(scaleX: scale))
-                let rect = try caption(on: page).rect
+                let rect = try Self.caption(on: page).rect
                 expect(rect.width) == 1
                 for (x, isCovered) in points {
                     let point = CGPoint(x: rect.minX + x, y: rect.minY + 24)
@@ -94,7 +95,7 @@ import XCTest
                 let (laid, page) = try await lay([
                     Support.host(table, suffix: ""), Support.linked(link: text),
                 ], index: HwpNumberingHeadingRenderTests.index(paraShape: shape))
-                let rect = try caption(on: page).rect
+                let rect = try Self.caption(on: page).rect
                 expect(rect.width) == 20
                 for (x, isCovered) in points {
                     let point = CGPoint(x: rect.minX + x, y: rect.minY + 21)
@@ -127,7 +128,7 @@ import XCTest
                 ), treatAsChar: false))
                 for (name, paragraphs) in [("body", body), ("cell", [cell])] {
                     let (laid, page) = try await lay(paragraphs)
-                    let rect = try caption(on: page).rect
+                    let rect = try Self.caption(on: page).rect
                     let point = CGPoint(x: rect.minX + 100, y: rect.minY + 5)
                     let caret = laid.locator.caret(at: point, pageIndex: 0)
                     let path = caret.flatMap { laid.locator.editPosition(for: $0.position)?.path }
@@ -159,7 +160,7 @@ import XCTest
                 ), treatAsChar: false))
                 for paragraphs in [body, [cell]] {
                     let (laid, page) = try await lay(paragraphs)
-                    let (textbox, rect) = try caption(on: page)
+                    let (textbox, rect) = try Self.caption(on: page)
                     let paragraph = try XCTUnwrap(textbox.paragraphs.first)
                     expect(paragraph.attributedString.length) == count
                     let lines = paragraph.frame.lines
@@ -203,13 +204,16 @@ import XCTest
                 func time(at x: CGFloat) -> Duration {
                     let point = CGPoint(x: block.frame.minX + x, y: block.frame.minY + 5)
                     expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
-                    return ContinuousClock().measure {
-                        for _ in 0 ..< 100 {
-                            _ = laid.locator.caret(at: point, pageIndex: 0)
+                    // 다른 일로 바쁜 컴퓨터에서 한 번 튀는 값은 버린다.
+                    return (0 ..< 10).map { _ in
+                        ContinuousClock().measure {
+                            for _ in 0 ..< 10 {
+                                _ = laid.locator.caret(at: point, pageIndex: 0)
+                            }
                         }
-                    }
+                    }.min() ?? .zero
                 }
-                // 칸의 글까지 조판하면 120배가 걸린다. 다른 일로 바쁜 컴퓨터에서 흔들리지 않게 넉넉히 견준다.
+                // 칸의 글까지 조판하면 120배가 걸린다.
                 expect(time(at: 199)).to(beLessThan(time(at: 100) * 20), description: "\(hasPicture)")
             }
         }
@@ -236,7 +240,7 @@ import XCTest
                     paraShapes: [0: shape(lineSpacing: 100), 1: shape(lineSpacing: 400)]
                 )
             )
-            let rect = try caption(on: page).rect
+            let rect = try Self.caption(on: page).rect
             var carets = 0
             for y in stride(from: rect.minY + 14, to: rect.minY + 39, by: 1) {
                 let point = CGPoint(x: rect.minX + 20, y: y)
@@ -264,7 +268,7 @@ import XCTest
             let (laid, page) = try await lay([
                 Support.host(table, suffix: ""), Support.linked(link: text),
             ])
-            let caption = try caption(on: page)
+            let caption = try Self.caption(on: page)
             let image = try XCTUnwrap(caption.textbox.images.first).rect
                 .offsetBy(dx: caption.rect.minX, dy: caption.rect.minY)
             expect(image.minX - caption.rect.minX).to(beCloseTo(20, within: 0.01))
@@ -300,7 +304,7 @@ import XCTest
                 for (name, paragraphs, offset) in [("body", body, CGFloat(8)), ("cell", [cell], 3)] {
                     for (raise, isText) in [(Int8(-100), true), (0, false)] {
                         let (laid, page) = try await lay(paragraphs, index: Self.index(position: raise))
-                        let rect = try caption(on: page).rect
+                        let rect = try Self.caption(on: page).rect
                         let point = CGPoint(x: rect.midX, y: rect.minY + offset)
                         expect(rect.contains(point)) == true
                         // 캐럿은 자리가 거기 있는 앞 문단이 아니라 글자를 그린 문단에 선다.
@@ -324,7 +328,7 @@ import XCTest
                     [Support.host(table, suffix: ""), HwpSynthetic.textParagraph(text)],
                     index: Self.index(position: raise)
                 )
-                let rect = try caption(on: page).rect
+                let rect = try Self.caption(on: page).rect
                 let geometry = laid.locator.geometry
                 let units = geometry.units(forPage: 0)
                 let ordinal = try XCTUnwrap(units.firstIndex { $0.attributedString.string.hasPrefix("본문") })
@@ -343,7 +347,7 @@ import XCTest
         }
 
         /// 누른 자리에 캐럿이 선 문단의 글.
-        private static func clickedText(at point: CGPoint, in laid: EditorFixture.Laid) throws -> String? {
+        static func clickedText(at point: CGPoint, in laid: EditorFixture.Laid) throws -> String? {
             guard let caret = laid.locator.caret(at: point, pageIndex: 0) else { return nil }
             let geometry = laid.locator.geometry
             let ordinal = try XCTUnwrap(geometry.unitOrdinal(of: caret.position))
@@ -351,7 +355,7 @@ import XCTest
         }
 
         /// 장평과 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.
-        private static func index(scaleX: UInt8 = 100, position: Int8 = 0) throws -> HwpIndex {
+        static func index(scaleX: UInt8 = 100, position: Int8 = 0) throws -> HwpIndex {
             var data = Data(count: 14) // faceId
             for value in [scaleX, 0, 100, UInt8(bitPattern: position)] { // 장평, 자간, 상대 크기, 글자 위치
                 data.append(contentsOf: [UInt8](repeating: value, count: 7))
