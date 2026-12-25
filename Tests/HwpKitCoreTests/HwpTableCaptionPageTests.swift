@@ -324,6 +324,33 @@ import XCTest
             expect(texts) == ["제목", "제목칸 1", "제목칸 2", "제목칸 3", "제목칸 4"]
         }
 
+        /// 단 구성이 바뀐 짧은 단에서 시작한 표도 뒤 쪽에서 제목 행을 반복한다.
+        func testHeaderIsRepeatedAfterAShortColumn() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            for direction in [Support.Direction.top, .bottom] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [4000] + Array(repeating: 2000, count: 40),
+                    property: 2 | 1 << 2, headerRowCount: 1,
+                    cellParagraphs: try (0 ..< 41).map {
+                        [[try HwpSynthetic.textParagraph($0 == 0 ? "제목" : "칸")]]
+                    }
+                ), treatAsChar: false, margins: [0, 0, 1000, 1000])
+                table.caption = Support.caption(direction)
+                // 글줄은 16pt다. 새 단에는 캡션이나 여백을 빼면 제목이 안 들어가는 50pt 남짓이 남는다.
+                var band = try HwpSynthetic.textParagraph("새 단")
+                band.ctrlHeaderArray = [.column(HwpSynthetic.column(count: 2, spacing: 1000))]
+                let lines = Int((content.height - 50) / 16) - 1
+                let pages = try await Support.pages(
+                    (0 ..< lines).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                        + [band, Support.host(table)]
+                )
+                let tables = pages.dropFirst().flatMap(Support.placed).filter { $0.kind == .table }
+                expect(tables.count).to(beGreaterThan(1), description: "\(direction)")
+                expect(tables.dropFirst().map(\.text))
+                    .to(allPass(beginWith("제목")), description: "\(direction)")
+            }
+        }
+
         /// 다음 행과 한 쪽에 못 들어가는 제목은 자리를 쓰지 않는다 — 그 행이 앞 행과 같은 쪽에 놓인다.
         func testHeaderThatCannotBeRepeatedTakesNoRoom() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

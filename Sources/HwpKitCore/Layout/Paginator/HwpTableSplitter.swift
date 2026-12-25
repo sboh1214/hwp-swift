@@ -42,6 +42,7 @@ enum HwpTableSplitter {
         remaining: CGFloat,
         columnHeight: CGFloat? = nil
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
+        let limit = remaining + (columnHeight == nil ? 0 : fitTolerance)
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
@@ -63,14 +64,14 @@ enum HwpTableSplitter {
             // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
                 && rowExtent <= groupBottom + fitTolerance
-            if segmentHeight > 0, !isInGroup, prospectiveHeight > remaining {
+            if segmentHeight > 0, !isInGroup, prospectiveHeight > limit {
                 break
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
             if let columnHeight, row.rowFrame.minY >= filledBottom - fitTolerance,
                let group = mergedGroupHeight(rows[index...], capacity: columnHeight)
             {
-                if row.rowFrame.minY + group - segmentStartY <= remaining + fitTolerance {
+                if row.rowFrame.minY + group - segmentStartY <= limit {
                     groupBottom = row.rowFrame.minY + group
                 } else if segmentHeight > 0 {
                     break
@@ -81,7 +82,7 @@ enum HwpTableSplitter {
             // 행 아래로 내려가 height 0 continuation 행이 생겨 비진행·콘텐츠
             // 손실이 난다 (round13 #1). rowspan 셀이 페이지를 넘는 경우는 caller
             // (appendTableSegments)가 스팬 그룹을 통째로 다음 페이지에 유지한다 (#3).
-            if segmentHeight == 0, row.rowFrame.height > remaining {
+            if segmentHeight == 0, row.rowFrame.height > limit {
                 // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
                 let fragments = sliced(
                     row: row,

@@ -76,11 +76,6 @@ struct HwpTableCaptionFrame: Hashable {
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
         let visibleControls = visible.map { Self.controls(in: $0) } ?? []
-        // 개체를 감싼 링크는 문단에 있다 — 문단이 가려지기 전에 개체로 옮긴다.
-        let links = HwpDrawnTextLayout.wrapperHyperlinkIndex(in: textbox.paragraphs)
-        func link(_ paragraphId: UInt32, _ controlIndex: Int) -> String? {
-            links[HwpWrapperLinkKey(paragraphId: paragraphId, controlIndex: controlIndex)]
-        }
         func isVisible(_ rect: CGRect, sourceOrder: Int, controlIndex: Int) -> Bool {
             guard let paragraph = inlineObjects[sourceOrder] else { return rect.minY < hiddenTop }
             return paragraph == hidden.paragraph
@@ -97,13 +92,9 @@ struct HwpTableCaptionFrame: Hashable {
             fillColor: textbox.fillColor,
             images: textbox.images.filter {
                 isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
-            }.map {
-                $0.withWrapperURL($0.wrapperURL ?? link($0.paragraphId, $0.controlIndex))
             },
             shapes: textbox.shapes.filter {
                 isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
-            }.map {
-                $0.withWrapperURL($0.wrapperURL ?? link($0.paragraphId, $0.controlIndex))
             }
         )
         clipped.hasBackground = textbox.hasBackground
@@ -483,8 +474,17 @@ extension HwpTableLayout {
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.count, numbering: scope
             )
-            objects.images.append(contentsOf: collected.images)
-            objects.shapes.append(contentsOf: collected.shapes)
+            // 개체를 감싼 링크는 문단에 있다 — 문단이 가려져도 남게 개체로 옮긴다. 문단 번호는 겹칠 수 있어
+            // 문단마다 찾는다.
+            let links = collected.images.isEmpty && collected.shapes.isEmpty
+                ? [:] : HwpDrawnTextLayout.wrapperHyperlinkIndex(in: [laidOut])
+            func link(_ controlIndex: Int) -> String? {
+                links[HwpWrapperLinkKey(
+                    paragraphId: laidOut.paragraphId, controlIndex: controlIndex
+                )]
+            }
+            objects.images += collected.images.map { $0.withWrapperURL(link($0.controlIndex)) }
+            objects.shapes += collected.shapes.map { $0.withWrapperURL(link($0.controlIndex)) }
             let inlineControls = Set(measured.frame.lines.flatMap(\.inlineAnchors)
                 .filter { $0.ascent > 0 }.map(\.controlIndex))
             for (order, controlIndex) in collected.images.map({ ($0.sourceOrder, $0.controlIndex) })

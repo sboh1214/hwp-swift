@@ -463,22 +463,20 @@ public struct HwpHitTester {
 
     /// 셀 하나의 **내용** 층(중첩 표 → 개체·문단) — 채움·칸막이는 `tableHit`의 둘째 단계
     private func cellContentHit(_ cell: HwpTableCellFrame, at point: CGPoint) -> LayerHit {
-        // 셀 안 표는 **평면 정렬에 넣지 않는다** (R48). 각주와 갈리는
-        // 이유는 생산자다 — 각주 수집기는 표에 평면·정렬 키를 채우지만
-        // (R47 #1) 셀 생산자 (`HwpTableLayout`) 는 채우지 않아 전부
-        // 기본값이라, 정렬에 넣으면 `sourceOrder: 0`으로 맨 앞에 놓여
-        // 히트가 가장 나중에 본다. 반면 셀 페인터 (`walkTable`) 는 표를
-        // 모든 개체 **뒤에** 그린다 — 그 순서를 그대로 따라 최상단으로
-        // 먼저 훑는다.
+        // 셀 안 표는 글 뒤로 그리는 것만 **평면 정렬에 넣는다** (R48). 셀 페인터
+        // (`walkListedTable`)가 나머지 표를 모든 개체 **뒤에** 그리므로, 그 순서를
+        // 그대로 따라 최상단으로 먼저 훑는다. 모든 표를 정렬에 넣는 각주(R47 #1)와
+        // 갈린다.
         let nestedHit = layerHit(
-            cell.nestedTables.flatMap(HwpBlockContentWalker.nestedTableLayers),
+            cell.nestedTables.filter { !$0.paintsBehindText }
+                .flatMap(HwpBlockContentWalker.nestedTableLayers),
             wrappedBy: cell.paragraphs, at: point
         )
         if case .miss = nestedHit {
             return containerHit(
                 paragraphs: cell.paragraphs,
                 images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
-                nestedTables: [], at: point
+                nestedTables: cell.nestedTables.filter(\.paintsBehindText), at: point
             )
         }
         return nestedHit

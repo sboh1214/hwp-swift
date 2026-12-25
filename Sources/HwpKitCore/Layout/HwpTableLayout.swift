@@ -180,6 +180,8 @@ extension HwpTableLayout {
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
         /// 아래에 쌓는다.
         var heldLineTop: CGFloat?
+        /// 저장된 줄에 있었으나 칸이 좁아 문단 아래에 쌓는 표인가 — 저장된 칸 높이에 그 자리가 없다.
+        var isReflowed = false
         /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
         let lineMargins: HwpObjectAnchorGeometry.OuterMargins
         /// 그 줄의 저장된 높이.
@@ -187,6 +189,9 @@ extension HwpTableLayout {
         /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
         /// (`growsContainer`와 같은 규칙).
         let growsCell: Bool
+        /// 글 뒤로 놓인 표인가.
+        let isBehindText: Bool
+        let zOrder: Int32
 
         var isHeldByLine: Bool {
             heldLineTop != nil
@@ -497,6 +502,7 @@ extension HwpTableLayout {
                 margins.top = min(margins.top, spare)
                 margins.bottom = min(margins.bottom, spare - margins.top)
             }
+            let info = nested.commonCtrlProperty.propertyInfo
             return PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
@@ -505,8 +511,10 @@ extension HwpTableLayout {
                 heldLineTop: holdingLine?.top,
                 lineMargins: margins,
                 savedLineHeight: holdingLine?.height ?? 0,
-                growsCell: nested.commonCtrlProperty.propertyInfo.treatAsChar
-                    || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty)
+                growsCell: info.treatAsChar
+                    || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),
+                isBehindText: !info.treatAsChar && info.textWrap == .behindText,
+                zOrder: nested.commonCtrlProperty.zOrder
             )
         }
     }

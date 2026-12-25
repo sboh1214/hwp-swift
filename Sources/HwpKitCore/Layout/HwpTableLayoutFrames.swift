@@ -110,6 +110,7 @@ extension HwpTableLayout {
                 else { continue }
                 if line > firstLines[top, default: line] {
                     tables[index].heldLineTop = nil
+                    tables[index].isReflowed = true
                     changed = true
                 }
                 firstLines[top] = min(line, firstLines[top] ?? line)
@@ -179,14 +180,18 @@ extension HwpTableLayout {
         private(set) var entries: [Entry] = []
         /// 마지막 줄 상자나 그 아래 표의 끝.
         private(set) var bottom: CGFloat
-        /// 위·아래 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
+        /// 위·아래 캡션이 있거나 줄에서 밀려났고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가
+        /// 없으면 nil이다.
         private(set) var captionedBottom: CGFloat?
+        /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가.
+        let overlaysFloat: Bool
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
             func isCaptioned(_ table: PlacedNestedTable) -> Bool {
-                table.frame.captionRooms.vertical > 0
+                table.frame.captionRooms.vertical > 0 || table.isReflowed
             }
             let overlaysFloat = contents.contains { $0.stackedTables.contains(where: isCaptioned) }
+            self.overlaysFloat = overlaysFloat
             bottom = top
             var cursorY = top
             for (index, content) in contents.enumerated() {
@@ -559,6 +564,10 @@ extension HwpTableLayout {
                         ?? CGPoint(x: innerX, y: tableTops.popFirst() ?? rect.maxY),
                     table: nested.frame,
                     controlInstanceId: nested.instanceId,
+                    // 자리를 쓰지 않는 표는 뒤 글과 겹친다. 쌓은 표는 겹치지 않아 종전대로 맨 나중에 그린다.
+                    paintsBehindText: stack.overlaysFloat && nested.isBehindText,
+                    zOrder: nested.zOrder,
+                    sourceOrder: objects.count,
                     controlIndex: nested.controlIndex,
                     paragraphId: nested.paragraphId
                 ))

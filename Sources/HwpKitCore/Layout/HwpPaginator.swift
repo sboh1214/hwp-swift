@@ -4497,9 +4497,9 @@ private extension HwpPaginator {
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`effectiveContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
         // 캡션 자리까지 빼고 다시 보는 일은 그 자리를 비울지 정한 뒤에 한다 (조각 루프·`appendWholeTable`).
-        var margins = fittingTableMargins(
-            margins, rows: frame.rows[...], capacity: currentColumnFrame.height
-        )
+        // 캡션이 있는 표는 단 구성이 바뀐 짧은 단에서 시작해도 뒤 쪽의 제목을 반복한다.
+        let columnHeight = caption.rooms.vertical > 0 ? freshColumnHeight : currentColumnFrame.height
+        var margins = fittingTableMargins(margins, rows: frame.rows[...], capacity: columnHeight)
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
         // 전수 스캔 방지, #15; fallback 셀도 실제 행에 귀속, #23).
@@ -4520,7 +4520,8 @@ private extension HwpPaginator {
         let (repeatedRows, repeatedHeight) = repeatedHeaderRows(
             of: frame, count: headerRowCount,
             // 캡션이 있는 표는 여백을 버리면 들어가는 제목도 반복한다 — 조각마다 `refitContinuation`이 정한다.
-            reserved: caption.rooms.vertical > 0 ? caption.continuedRoom : margins.total
+            reserved: caption.rooms.vertical > 0 ? caption.continuedRoom : margins.total,
+            capacity: columnHeight
         )
 
         // 커서로 소비한다 — removeFirst의 배열 앞 반복 시프트(O(n²))를 피한다 (#5).
@@ -4967,7 +4968,7 @@ private extension HwpPaginator {
     }
 
     /// 이어지는 세그먼트마다 반복할 제목 행과 그 높이 (표 76 bit 2). 표 전체가 제목이면
-    /// 반복하지 않는다. 반복 제목이 **빈 단**(바깥 여백과 캡션 자리 `reserved`를 뺀)보다 크거나
+    /// 반복하지 않는다. 반복 제목이 **빈 단**(높이 `capacity`에서 바깥 여백과 캡션 자리 `reserved`를 뺀)보다 크거나
     /// 같으면 continuation에 본문 행 공간이 남지 않아 splitter가 0-높이 조각을 유지하며 제목만
     /// 반복해 페이지가 폭주한다 — 반복을 끈다 (#13). 실제 제목(몇 줄)은 페이지보다 훨씬 작아 불변. 용량은
     /// 이 쪽의 각주 예약을 뺀 `effectiveContentHeight`가 **아니다** — 앞 문단의 큰 각주가
@@ -4976,7 +4977,8 @@ private extension HwpPaginator {
     private func repeatedHeaderRows(
         of frame: HwpTableFrame,
         count: Int,
-        reserved: CGFloat
+        reserved: CGFloat,
+        capacity: CGFloat
     ) -> (rows: [HwpTableRowFrame], height: CGFloat) {
         let candidateRows = count > 0 && count < frame.rows.count
             ? Array(frame.rows.prefix(count))
@@ -4991,7 +4993,7 @@ private extension HwpPaginator {
             }
             return max(partial, rowExtent)
         } - firstRow.rowFrame.minY
-        guard candidateHeight + reserved < currentColumnFrame.height else { return ([], 0) }
+        guard candidateHeight + reserved < capacity else { return ([], 0) }
         return (candidateRows, candidateHeight)
     }
 

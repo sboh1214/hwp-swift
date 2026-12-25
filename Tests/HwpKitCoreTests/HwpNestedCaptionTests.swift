@@ -148,6 +148,41 @@ import XCTest
             }
         }
 
+        /// 캡션 있는 표와 한 칸에 든 글 뒤로 놓인 표는 뒤 글보다 먼저 그리고, 겹친 자리의 링크는 글의 것이
+        /// 눌린다.
+        func testTableBehindTextStaysBehindTheFollowingText() async throws {
+            let captioned = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top)), treatAsChar: false
+            )
+            let behind = HwpSynthetic.placed(
+                try Support.table(caption: nil, cell: (0 ..< 8).map { _ in
+                    try Support.linked(link: "뒤로 놓인 표", url: "https://example.com/behind")
+                }), treatAsChar: false, textWrap: .behindText
+            )
+            for tables in [[captioned, behind], [behind, captioned]] {
+                let page = try await firstPage(Support.host(HwpSynthetic.placed(
+                    try Support.table(caption: nil, cell: [
+                        Support.host(tables[0], tables[1]), Support.linked(link: "따라오는 글"),
+                    ]), treatAsChar: false
+                )))
+                let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+                guard case let .table(frame) = block.payload else { return fail("no table") }
+                var texts: [String] = []
+                HwpBlockContentWalker.walkListedTable(
+                    frame, origin: .zero,
+                    onParagraphText: { text, _, _, _ in texts.append(text.string) }
+                )
+                let last = try XCTUnwrap(texts.lastIndex { $0.contains("뒤로") })
+                expect(texts.firstIndex { $0.contains("따라오는") }).to(beGreaterThan(last))
+                let rect = try XCTUnwrap(Support.linkRects(on: page).first)
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: rect.midX, y: rect.midY))
+                guard case .hyperlink("https://example.com/link", _) = hit else {
+                    fail(String(describing: hit))
+                    continue
+                }
+            }
+        }
+
         /// 글 앞에 놓인 표의 캡션도 글이 없는 곳에서는 밑의 본문 링크를 가리지 않는다.
         func testBodyLinkUnderAPageCaptionIsHit() async throws {
             var host = try Support.linked(link: String(repeating: "링크 ", count: 8))

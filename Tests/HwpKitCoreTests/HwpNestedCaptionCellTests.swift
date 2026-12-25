@@ -361,7 +361,9 @@ import XCTest
 
         /// 저장된 줄에 나란히 있던 표도 칸이 좁아 줄이 갈리면 서로 덮지 않는다.
         func testTablesThatNoLongerShareALineDoNotOverlap() async throws {
-            for count in [2, 3] {
+            for (count, direction) in [
+                (2, .bottom), (3, .bottom), (2, .left), (3, .right),
+            ] as [(Int, Support.Direction)] {
                 var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
                     .init(textIndex: 0, location: 0, height: 3800, width: 40000),
                 ])
@@ -369,7 +371,7 @@ import XCTest
                     repeating: CoreHwp.HwpChar(type: .extended, value: 11), count: count
                 )
                 paragraph.ctrlHeaderArray = try (0 ..< count).map { _ in
-                    .table(HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom))))
+                    .table(HwpSynthetic.placed(try Support.table(caption: Support.caption(direction))))
                 }
                 let cell = try await cell(
                     [paragraph, HwpSynthetic.columnCacheParagraph("뒤", segments: [
@@ -379,14 +381,17 @@ import XCTest
                 )
                 let boxes = cell.nestedTables.map(\.boxRect).sorted { $0.minY < $1.minY }
                 expect(boxes.count) == count
+                let name = "\(count) \(direction)"
                 for (upper, lower) in zip(boxes, boxes.dropFirst()) {
-                    expect(lower.minY).to(
-                        beGreaterThanOrEqualTo(upper.maxY - 0.01), description: "\(count)"
-                    )
+                    expect(lower.minY)
+                        .to(beGreaterThanOrEqualTo(upper.maxY - 0.01), description: name)
                 }
-                expect(cell.paragraphs.last?.rect.minY).to(
-                    beGreaterThanOrEqualTo((boxes.last?.maxY ?? .infinity) - 0.01), description: "\(count)"
-                )
+                let last = try XCTUnwrap(cell.paragraphs.last).rect.minY
+                expect(last)
+                    .to(beGreaterThanOrEqualTo((boxes.last?.maxY ?? .infinity) - 0.01), description: name)
+                // 글줄은 10pt다.
+                expect(cell.cellFrame.maxY)
+                    .to(beGreaterThanOrEqualTo(last + 10 - 0.01), description: name)
             }
         }
 

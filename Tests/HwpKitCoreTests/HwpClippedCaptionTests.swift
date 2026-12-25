@@ -225,6 +225,23 @@ import XCTest
             guard case .hyperlink = hit else { return fail("\(String(describing: hit))") }
         }
 
+        /// 가려진 문단의 링크는 다른 문단의 개체에 옮겨 붙지 않는다 — 저장된 문단 번호는 흔히 겹친다.
+        func testHiddenLinkDoesNotMoveToAnotherObject() async throws {
+            let shape = CoreHwp.HwpCtrlId.genShapeObject(
+                HwpSynthetic.floatingShapeObject(width: 800, height: 800, verticalOffset: 0)
+            )
+            let plain = try Support.bookmarked("보임", shape)
+            var linked = try Support.linked("숨음", link: "")
+            linked.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 3)
+            linked.ctrlHeaderArray?.append(shape)
+            let pages = try await Support.pages([host([plain] + lines(2) + [linked])])
+            let page = try XCTUnwrap(pages.first)
+            let box = try captionBox(on: page)
+            expect(box.paragraphs.map(Support.text)) == ["보임"]
+            expect(box.shapes.map(\.wrapperURL)) == [nil]
+            expect(Support.linkRects(on: page)).to(beEmpty())
+        }
+
         /// 글자처럼 놓인 개체는 그 글자가 남을 때 남는다 — 우리 글꼴이 줄을 다르게 나눠도 그렇다.
         func testInlineObjectFollowsItsSavedLine() async throws {
             let digits = String(repeating: "0123456789", count: 3)
