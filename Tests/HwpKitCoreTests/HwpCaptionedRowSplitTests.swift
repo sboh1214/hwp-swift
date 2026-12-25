@@ -147,11 +147,22 @@ import XCTest
             }
         }
 
-        /// 앞 단의 각주는 옆의 빈 단도 줄인다 — 거기에 캡션과 함께 안 들어가는 표는 다음 쪽에 놓는다.
-        func testColumnNarrowedByFootnotesIsSkipped() async throws {
+        /// 각주 네 줄이 달린 문단 뒤에 표가 오는 두 단짜리 구역.
+        private func twoColumns(_ table: CoreHwp.HwpTable) throws -> CoreHwp.HwpSection {
             let noted = try Support.noted("본문", note: (0 ..< 4).map {
                 try HwpSynthetic.textParagraph("각주 \($0)")
             })
+            return HwpSynthetic.section(
+                firstParagraphControls: [
+                    .section(HwpSynthetic.sectionDef()),
+                    .column(HwpSynthetic.column(count: 2, spacing: 1000)),
+                ],
+                bodyParagraphs: [noted, Support.host(table)]
+            )
+        }
+
+        /// 앞 단의 각주는 옆의 빈 단도 줄인다 — 거기에 캡션과 함께 안 들어가는 표는 다음 쪽에 놓는다.
+        func testColumnNarrowedByFootnotesIsSkipped() async throws {
             for direction in [Support.Direction.top, .bottom, .left] {
                 for property in [UInt32(2), 0] {
                     // 각주가 줄인 단보다는 높고, 캡션과 함께 온전한 단에는 들어간다.
@@ -160,16 +171,112 @@ import XCTest
                         cellWidth: 5000, property: property
                     )
                     table.caption = Support.caption(direction)
-                    let section = HwpSynthetic.section(
-                        firstParagraphControls: [
-                            .section(HwpSynthetic.sectionDef()),
-                            .column(HwpSynthetic.column(count: 2, spacing: 1000)),
-                        ],
-                        bodyParagraphs: [noted, Support.host(table)]
-                    )
-                    let pages = try await Support.pages(in: [section]).map(Support.placed)
+                    let pages = try await Support.pages(in: [twoColumns(table)])
+                        .map(Support.placed)
                     expect(pages.map(\.count))
                         .to(equal([0, 2]), description: "\(direction) \(property)")
+                }
+            }
+        }
+
+        /// 따로 놓는 캡션도 각주가 줄인 단에 안 들어가면 다음 쪽에 놓는다.
+        func testDetachedCaptionSkipsANarrowedColumn() async throws {
+            let lines = try (0 ..< Int(content.height / 16) - 1).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }
+            for direction in [Support.Direction.top, .bottom] {
+                var table = try merged(
+                    total: 200, count: 2, trailingRows: 0, cellWidth: 5000, property: 0
+                )
+                table.caption = Support.caption(direction, paragraphs: lines)
+                let pages = try await Support.pages(in: [twoColumns(table)])
+                let captioned = try XCTUnwrap(pages.first {
+                    $0.blocks.contains { $0.kind == .textbox }
+                })
+                let caption = try XCTUnwrap(captioned.blocks.first { $0.kind == .textbox })
+                let noteTop = captioned.blocks.filter { $0.kind == .footnote }.map(\.frame.minY).min()
+                expect(caption.frame.maxY)
+                    .to(beLessThanOrEqualTo((noteTop ?? content.maxY) + 0.01), description: "\(direction)")
+            }
+        }
+
+        /// 쪽 수 상한에 걸리면 표를 놓을 새 쪽이 없어도 조판을 끝낸다.
+        func testPageLimitEndsPlacement() async throws {
+            for caption in [nil, Support.caption(.top), Support.caption(.bottom), Support.caption(.left)] {
+                for property in [UInt32(2), 0] {
+                    var table = try merged(total: content.height - 45, count: 2, property: property)
+                    table.caption = caption
+                    let paginator = try HwpPaginator(
+                        sections: [Support.section(
+                            (0 ..< 5).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                                + [Support.host(table, table, table)]
+                        )],
+                        index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                    )
+                    await paginator.overrideMaximumPages(2)
+                    var count = 0
+                    while try await paginator.page(at: count) != nil {
+                        count += 1
+                    }
+                    expect(count).to(equal(2), description: "\(caption != nil) \(property)")
+                }
+            }
+        }
+
+        /// 한 줄에 16pt인 줄을 채워 표에 `room`만 남기는 캡션.
+        private func caption(
+            _ direction: Support.Direction, leaving room: CGFloat
+        ) async throws -> CoreHwp.HwpCaption {
+            let lines = try (0 ..< Int(content.height / 16) - 4).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }
+            let height = try await Support.single([Support.host(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.bottom, paragraphs: lines, gap: 0)),
+                treatAsChar: false
+            ))]).caption.frame.height
+            return Support.caption(
+                direction, paragraphs: lines,
+                gap: CoreHwp.HWPUNIT16((content.height - height - room) * 100)
+            )
+        }
+
+        /// 줄 간격만 모자란 자리에는 위 캡션과 한 줄을 함께 놓는다. 줄은 10pt, 줄 간격까지는 16pt다.
+        func testSingleLineFitsWithoutItsTrailingSpacing() async throws {
+            for (room, expected) in [
+                (12, [[.textbox, .table], [.table]]), (9, [[.textbox], [.table]]),
+            ] as [(CGFloat, [[HwpBlockKind]])] {
+                var table = await HwpSynthetic.placed(
+                    try Support.table(caption: caption(.top, leaving: room)), treatAsChar: false
+                )
+                table.cellArray[0].header.cellProperty?.height = 9000
+                let pages = try await Support.pages([Support.host(table)]).map(Support.placed)
+                expect(pages.filter { !$0.isEmpty }.map { $0.map(\.kind) })
+                    .to(equal(expected), description: "\(room)")
+            }
+        }
+
+        /// 여백까지 꼭 맞는 표는 캡션을 따로 놓아도 여백을 지킨다.
+        func testDetachedCaptionKeepsTheTableMargins() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                for property in [UInt32(2), 0] {
+                    var table = HwpSynthetic.placed(
+                        try Support.table(property: property, caption: nil),
+                        treatAsChar: false, margins: [0, 0, 500, 500]
+                    )
+                    table.cellArray[0].header.cellProperty?.height = UInt32((content.height - 10) * 100)
+                    // 칸의 위 여백 때문에 첫 줄이 캡션이 남긴 자리에 안 들어간다.
+                    table.cellArray[0].header.cellProperty?.marginArray = [0, 0, 1200, 0]
+                    table.cellArray[0].header.cellPropertyInfo.appliesInnerMargin = true
+                    func top(_ caption: CoreHwp.HwpCaption?) async throws -> CGFloat {
+                        table.caption = caption
+                        let blocks = try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+                        return try XCTUnwrap(blocks.first { $0.kind == .table }).frame.minY
+                    }
+                    let plain = try await top(nil)
+                    expect(plain).to(beCloseTo(content.minY + 5, within: 0.01))
+                    let captioned = try await top(caption(direction, leaving: 18))
+                    expect(captioned)
+                        .to(beCloseTo(plain, within: 0.01), description: "\(direction) \(property)")
                 }
             }
         }
@@ -210,6 +317,28 @@ import XCTest
             ] {
                 let captioned = try await rowCounts(Support.caption(direction))
                 expect(captioned).to(equal(expected), description: "\(direction)")
+            }
+        }
+
+        /// 이어진 덩어리가 한 쪽보다 길어도, 뒤 행에서 시작하는 합친 칸이 조각 밖으로 나가지 않는다.
+        func testChainLongerThanAPageStaysOnThePage() async throws {
+            for plainRows in [0, 1] {
+                for share in [2.3, 2.5, 2.9] {
+                    for direction in [Support.Direction.top, .bottom] {
+                        var table = try chained(
+                            plainRows: plainRows, height: UInt32(content.height * 100 / share)
+                        )
+                        table.caption = Support.caption(direction)
+                        for block in try await Support.pages([Support.host(table)]).flatMap(\.blocks) {
+                            guard case let .table(drawn) = block.payload else { continue }
+                            let bottom = drawn.rows.flatMap(\.cells).map(\.cellFrame.maxY).max() ?? 0
+                            expect(block.frame.minY + bottom).to(
+                                beLessThanOrEqualTo(content.maxY + 0.01),
+                                description: "\(plainRows) \(share) \(direction)"
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -255,13 +384,6 @@ import XCTest
         /// 한 줄짜리 문단은 나누지 못한다 — 캡션이 남긴 자리에 안 들어가면 다음 쪽으로 보내고, 첫 줄부터
         /// 안 들어가면 캡션을 따로 놓는다.
         func testSingleLinesDoNotCrossThePageEnd() async throws {
-            let lines = try (0 ..< Int(content.height / 16) - 4).map {
-                try HwpSynthetic.textParagraph("캡션 \($0)")
-            }
-            let height = try await Support.single([Support.host(HwpSynthetic.placed(
-                try Support.table(caption: Support.caption(.bottom, paragraphs: lines, gap: 0)),
-                treatAsChar: false
-            ))]).caption.frame.height
             // 캡션이 남긴 자리와 칸의 위 여백, 문단 수. 줄은 10~16pt다.
             for direction in [Support.Direction.top, .bottom] {
                 for (room, padding, count) in [
@@ -269,11 +391,8 @@ import XCTest
                     (18, 0, 2), (18, 0, 4), (40, 0, 4), (40, 1200, 4), (18, 1200, 4), (24, 700, 3),
                 ] as [(CGFloat, CoreHwp.HWPUNIT16, Int)] {
                     let words = (0 ..< count).map { "칸 \($0)" }
-                    var table = HwpSynthetic.placed(try Support.table(
-                        caption: Support.caption(
-                            direction, paragraphs: lines,
-                            gap: CoreHwp.HWPUNIT16((content.height - height - room) * 100)
-                        ),
+                    var table = await HwpSynthetic.placed(try Support.table(
+                        caption: caption(direction, leaving: room),
                         cell: words.map(HwpSynthetic.textParagraph)
                     ), treatAsChar: false)
                     table.cellArray[0].header.cellProperty?.height = 9000

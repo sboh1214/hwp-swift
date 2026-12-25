@@ -339,6 +339,17 @@ import XCTest
                         let listed = try await Support.bookmarks([host]).contains("깊은 글")
                         expect(listed)
                             .to(equal(drawn), description: "\(inTextbox) \(outer) \(inner)")
+                        guard !inTextbox else { continue }
+                        // 그려진 표를 너무 깊다고 알리지도 않는다.
+                        let paginator = HwpPaginator(
+                            sections: [Support.section([host])],
+                            index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                        )
+                        _ = try await paginator.totalPages()
+                        let reported = await paginator.unsupportedElements()
+                            .contains { $0.hint.hasPrefix("중첩 표") }
+                        expect(reported)
+                            .to(equal(!drawn), description: "\(outer) \(inner)")
                     }
                 }
             }

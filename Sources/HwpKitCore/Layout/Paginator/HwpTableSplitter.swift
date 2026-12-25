@@ -60,7 +60,9 @@ enum HwpTableSplitter {
                 cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
             }
             let prospectiveHeight = rowExtent - segmentStartY
+            // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
+                && rowExtent <= groupBottom + fitTolerance
             if segmentHeight > 0, !isInGroup, prospectiveHeight > remaining {
                 break
             }

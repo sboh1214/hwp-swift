@@ -653,10 +653,13 @@ private extension HwpPaginator {
         currentPageGeometry.contentFrame.height
     }
 
-    /// 단이나 쪽을 넘기면 더 넓은 자리가 나올 수 있는가 — 새 쪽의 첫 단 맨 위가 아니다.
+    /// 단이나 쪽을 넘기면 더 넓은 자리가 나올 수 있는가 — 새 쪽의 첫 단 맨 위가 아니다. 쪽 수 상한에
+    /// 걸려 조판이 끝났으면 넘겨도 자리가 그대로라 거짓이다.
     private var hasFresherColumn: Bool {
-        contentHeightUsed > 0 || band.columnIndex > 0
-            || currentColumnFrame.minY > currentPageGeometry.contentFrame.minY + 0.5
+        !didFinishPagination && (
+            contentHeightUsed > 0 || band.columnIndex > 0
+                || currentColumnFrame.minY > currentPageGeometry.contentFrame.minY + 0.5
+        )
     }
 
     var sectionDefaultColumnSpacing: CGFloat {
@@ -3128,7 +3131,9 @@ private extension HwpPaginator {
                 walkUnsupported(
                     ctrls: nestedCtrls,
                     pages: pages.inside(containers[childIndex], page: page),
-                    tableDepth: isTable ? tableDepth + 1 : tableDepth,
+                    // 캡션 속 표는 흐름에 새로 놓여 깊이를 처음부터 센다.
+                    tableDepth: containers.isCaption(childIndex)
+                        ? 0 : isTable ? tableDepth + 1 : tableDepth,
                     containerDepth: containerDepth + 1,
                     numbering: scope
                 )
@@ -4491,9 +4496,9 @@ private extension HwpPaginator {
         )
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`effectiveContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
+        // 캡션 자리까지 빼고 다시 보는 일은 그 자리를 비울지 정한 뒤에 한다 (조각 루프·`appendWholeTable`).
         var margins = fittingTableMargins(
-            margins, rows: frame.rows[...],
-            capacity: currentColumnFrame.height - caption.reservedRoom
+            margins, rows: frame.rows[...], capacity: currentColumnFrame.height
         )
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
@@ -4547,11 +4552,7 @@ private extension HwpPaginator {
                 isCaptioned: caption.rooms.vertical > 0,
                 captionRoom: caption.segmentRoom
             )
-            // 캡션 자리 때문에 빈 단에도 안 들어가는 덩어리는 그 자리를 비우지 않고 싣는다.
-            releaseCaptionRoom(
-                &fit, rows: rows[cursor...],
-                capacity: hasFresherColumn ? freshColumnHeight : effectiveContentHeight
-            )
+            fitCaption(&fit, rows: rows[cursor...], isFirstSegment: isFirstSegment)
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
                 continue
@@ -4566,12 +4567,12 @@ private extension HwpPaginator {
                     numbering: cellNumbering
                 )
             }
-            // 한 번 버린 여백은 남은 조각에도 없다.
-            margins = fit.margins
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
                 continue
             }
+            // 한 번 버린 여백은 남은 조각에도 없다.
+            margins = fit.margins
 
             let fill = HwpTableSplitter.fillSegment(
                 rows: rows[cursor...], remaining: remaining,
@@ -4795,9 +4796,9 @@ private extension HwpPaginator {
             let needed = bareHeight + caption.reservedRoom + anticipatedNotes()
             let fits = contentHeightUsed + needed + margins.total <= effectiveContentHeight
             // 캡션이 있는 표는 앞 글의 각주나 앞 단 띠가 줄인 빈 단도 건너뛴다.
-            let skipsEmptyColumn = frame.caption != nil && hasFresherColumn
+            let skipsEmptyColumn = frame.caption != nil
                 && needed > effectiveContentHeight && needed <= freshColumnHeight
-            guard !fits, contentHeightUsed > 0 || skipsEmptyColumn else { break }
+            guard !fits, hasFresherColumn, contentHeightUsed > 0 || skipsEmptyColumn else { break }
             advanceColumn()
             caption = fittedCaption()
         }
@@ -4862,6 +4863,21 @@ private extension HwpPaginator {
            header + fit.margins.total + HwpTableSplitter.minimumRowHeight(rows) > capacity
         {
             fit.repeatsHeader = false
+        }
+    }
+
+    /// 조각에 캡션 자리를 비울지 정한다 — 그 자리 때문에 빈 단에도 안 들어가는 덩어리는 비우지 않고
+    /// 싣는다. 바깥 여백은 첫 조각에서 남은 용량에 맞춘다.
+    private func fitCaption(
+        _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>, isFirstSegment: Bool
+    ) {
+        guard fit.isCaptioned else { return }
+        let capacity = hasFresherColumn ? freshColumnHeight : effectiveContentHeight
+        releaseCaptionRoom(&fit, rows: rows, capacity: capacity)
+        if isFirstSegment {
+            fit.margins = fittingTableMargins(
+                fit.margins, rows: rows, capacity: capacity - fit.captionRoom
+            )
         }
     }
 
@@ -5002,7 +5018,9 @@ private extension HwpPaginator {
     ) {
         guard let caption = frame.caption else { return }
         let room = caption.rooms.vertical
-        if contentHeightUsed > 0, contentHeightUsed + room > effectiveContentHeight {
+        while hasFresherColumn, contentHeightUsed + room > effectiveContentHeight,
+              contentHeightUsed > 0 || room <= freshColumnHeight
+        {
             advanceColumn()
         }
         beginTableContent()
