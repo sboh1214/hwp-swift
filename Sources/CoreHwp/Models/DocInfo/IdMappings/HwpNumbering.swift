@@ -22,12 +22,12 @@ public struct HwpNumbering {
     /** 수준별 시작번호 (5.0.2.5 이상) */
     public var startingIndexArray: [UInt32]?
     /**
-     3회 반복 수준(8~10)
+     3회 반복 수준(8~10). 없는 저장본에서는 nil이다.
 
      각 레벨에 해당하는 숫자 또는 문자 또는 기호를 표시
      */
     public var extendedFormatArray: [HwpNumberingFormat]?
-    /** 확장 수준별 시작번호 (5.1.0.0 이상) */
+    /** 확장 수준별 시작번호. 확장 수준이 없으면 nil이다. */
     public var extendedStartingIndexArray: [UInt32]?
 }
 
@@ -40,11 +40,13 @@ extension HwpNumbering: HwpFromDataWithVersion {
             formatArray.append(try Self.numberingFormat(from: &reader))
         }
         startingIndex = try reader.read(UInt16.self)
-        if version >= HwpVersion(5, 0, 2, 5) {
+        // 수준별 시작번호와 확장 수준은 남은 바이트로 안다. 옛 5.0.1.5를 적은 채 모두 담은 저장본,
+        // 확장 수준까지 적은 5.0.3.4 저장본, 적지 않은 5.1.0.0 저장본이 있고, 한글은 모두 연다.
+        if version >= HwpVersion(5, 0, 2, 5) || !reader.isEOF {
             let startingIndexCount = try Self.startingIndexCount(from: reader, version)
             startingIndexArray = try reader.read(UInt32.self, startingIndexCount)
         }
-        if version >= HwpVersion(5, 1, 0, 0) {
+        if !reader.isEOF {
             extendedFormatArray = [HwpNumberingFormat]()
             for _ in 8 ... 10 {
                 extendedFormatArray?.append(try Self.numberingFormat(from: &reader))
@@ -79,7 +81,7 @@ private extension HwpNumbering {
         return try HwpNumberingFormat(
             bytes,
             length,
-            formatCharacters.string,
+            reader.displayText(formatCharacters),
             formatRawPayload: formatRawPayload
         )
     }

@@ -24,7 +24,7 @@ public struct HwpBullet {
     public let imageId: Int32
     /** 이미지 글머리 (대비, 밝기 ,효과, ID) 4바이트 */
     public let imageProperty: [BYTE]
-    /** 체크 글머리표 문자 */
+    /** 체크 글머리표 문자. 이 필드가 없는 옛 저장본에서는 빈 문자열이다. */
     public let checkChar: String
     /** 체크 글머리표 문자 원문 WCHAR payload */
     @ExcludeEquatable
@@ -73,12 +73,25 @@ extension HwpBullet: HwpFromData {
         let charValue = try reader.read(WCHAR.self)
         charRawPayload = try reader.consumedData(from: charStartOffset)
         char = try [charValue].string
-        imageId = try reader.read(Int32.self)
-        imageProperty = try reader.readBytes(4).bytes
-        let checkCharStartOffset = reader.byteOffset
-        let checkCharValue = try reader.read(WCHAR.self)
-        checkCharRawPayload = try reader.consumedData(from: checkCharStartOffset)
-        checkChar = try [checkCharValue].string
+        // 5.0.1.7 저장본은 글머리표 문자에서 끝나기도 한다. 한글은 연다.
+        if reader.isEOF {
+            imageId = 0
+            imageProperty = [0, 0, 0, 0]
+        } else {
+            imageId = try reader.read(Int32.self)
+            imageProperty = try reader.readBytes(4).bytes
+        }
+        // 5.0.5.0까지는 체크 글머리표 문자 없이 한 바이트만 더 있는 저장본도 있다. 잘린 것과 가릴
+        // 수 없어 부분 복구 모드에서만 받는다.
+        if reader.isEOF || reader.options.recoverPartialContent && reader.remainBytes == 1 {
+            checkCharRawPayload = Data()
+            checkChar = ""
+        } else {
+            let checkCharStartOffset = reader.byteOffset
+            let checkCharValue = try reader.read(WCHAR.self)
+            checkCharRawPayload = try reader.consumedData(from: checkCharStartOffset)
+            checkChar = try [checkCharValue].string
+        }
         undocumentedTrailing = try reader.readToEnd().bytes
         rawPayload = try reader.consumedData(from: startOffset)
     }

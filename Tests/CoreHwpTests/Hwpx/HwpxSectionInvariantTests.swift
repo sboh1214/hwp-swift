@@ -136,6 +136,21 @@ final class HwpxSectionInvariantTests: XCTestCase {
         }) == true
     }
 
+    /// 한글은 하이픈을 `hypen`으로 쓴다. 모르는 요소로 세면 하이픈과 줄 캐시를 함께 잃는다.
+    func testHyphenIsReadInBothSpellings() throws {
+        for name in ["hypen", "hyphen"] {
+            let paragraph = try HwpxSectionFixture.mapSection(
+                HwpxSectionFixture.blankBody.replacingOccurrences(
+                    of: "<hp:t/>", with: "<hp:t>가<hp:\(name)/>나</hp:t>"
+                )
+            ).paragraph[0]
+            expect(paragraph.paraText?.charArray.suffix(4).map(\.value))
+                == [0xAC00, 24, 0xB098, 13]
+            expect(paragraph.unknownChildren).to(beEmpty())
+            expect(paragraph.paraLineSeg.paraLineSegInternalArray.count) == 1
+        }
+    }
+
     func testUnknownSubtreeDepthHonorsTheCallerLimit() throws {
         // 파서의 512는 XML 요소 깊이 상한이지 호출자 한도가 아니다 —
         // 낮은 maxNestingDepth를 준 호출자가 수백 단계 진단 트리를 받으면

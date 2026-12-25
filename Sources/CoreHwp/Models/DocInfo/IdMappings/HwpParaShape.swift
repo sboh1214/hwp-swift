@@ -68,10 +68,13 @@ extension HwpParaShape: HwpFromDataWithVersion {
         borderSpacingRight = try reader.read(Int16.self)
         borderSpacingTop = try reader.read(Int16.self)
         borderSpacingBottom = try reader.read(Int16.self)
-        if version >= HwpVersion(5, 0, 1, 7) {
+        // 5.0.1.5를 적고도 아래를 모두 담은 저장본과, 5.0.2.5를 적고도 뒤의 둘이 없는 저장본이
+        // 있다. 한글은 모두 연다.
+        let hasEveryField = reader.remainBytes >= 3 * MemoryLayout<UInt32>.size
+        if hasEveryField || version >= HwpVersion(5, 0, 1, 7) {
             property2 = try reader.read(UInt32.self)
         }
-        if version >= HwpVersion(5, 0, 2, 5) {
+        if hasEveryField || version >= HwpVersion(5, 0, 2, 5) && !reader.isEOF {
             property3 = try reader.read(UInt32.self)
             lineSpacing2 = try reader.read(UInt32.self)
         }

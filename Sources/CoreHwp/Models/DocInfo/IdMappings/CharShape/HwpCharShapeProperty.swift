@@ -34,7 +34,7 @@ public struct HwpCharShapeProperty {
     public var reserved: Bool
     /** 취소선 여부 */
     public var strikethrough: Int
-    /** 강조점 종류 */
+    /** 강조점 종류. 부분 복구 모드에서 모르는 번호는 `.none`이고, 그 번호는 `rawValue`에 남는다. */
     public var emphasisType: HwpEmphasisType
     /** 글꼴에 어울리는 빈칸 사용 여부 */
     public var doesAdjustBlank: Bool
@@ -110,6 +110,20 @@ extension HwpCharShapeProperty: HwpFromUInt {
         if !reader.isEOF {
             throw HwpError.bitsAreNotEOF(model: Self.self, remain: reader.remainBits)
         }
+        property.rawValue = uint
+        return property
+    }
+
+    /// 공개 문서는 강조점 번호를 6까지만 적지만 7을 쓴 실제 저장본이 있고, 한글은 연다.
+    ///
+    /// - Parameter recovering: 부분 복구 모드인가. 켜지면 모르는 강조점 하나로 문서를 거부하지
+    ///   않고 강조점만 없는 것으로 읽는다.
+    static func load(_ uint: UInt32, recovering: Bool) throws -> Self {
+        let emphasisBits = UInt32(0b1111) << 21
+        guard recovering, HwpEmphasisType(rawValue: Int((uint & emphasisBits) >> 21)) == nil else {
+            return try load(uint)
+        }
+        var property = try load(uint & ~emphasisBits)
         property.rawValue = uint
         return property
     }

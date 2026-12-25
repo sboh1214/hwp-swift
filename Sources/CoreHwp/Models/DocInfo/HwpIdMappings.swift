@@ -207,10 +207,16 @@ extension HwpIdMappings: HwpTagValidatedRecordWithVersion {
         let bulletCount = try reader.read(Int32.self)
         let paraShapeCount = try reader.read(Int32.self)
         let styleCount = try reader.read(Int32.self)
-        if version >= HwpVersion(5, 0, 2, 1) {
+        // 뒤쪽 개수가 붙는 버전은 저장한 프로그램마다 조금씩 다르다. 실제 저장본에는 메모 모양
+        // 개수가 있는 5.0.1.7, 변경 추적 개수가 없는 5.0.5.0, 옛 버전을 적은 채 셋을 모두 담은
+        // 5.0.0.4가 있고, 한글은 모두 연다.
+        let hasEveryCount = reader.remainBytes == 3 * MemoryLayout<Int32>.size
+        if hasEveryCount || version >= HwpVersion(5, 0, 2, 1)
+            || version >= HwpVersion(5, 0, 1, 7) && !reader.isEOF
+        {
             memoShapeCount = try reader.read(Int32.self)
         }
-        if version >= HwpVersion(5, 0, 3, 2) {
+        if hasEveryCount || version >= HwpVersion(5, 0, 3, 2) && !reader.isEOF {
             changeTraceCount = try reader.read(Int32.self)
             changeTraceUserCount = try reader.read(Int32.self)
         }

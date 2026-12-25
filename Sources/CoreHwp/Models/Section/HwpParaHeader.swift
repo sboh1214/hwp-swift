@@ -36,7 +36,7 @@ public struct HwpParaHeader: HwpFromDataWithVersion {
     /** 문단 Instance ID (unique ID) */
     @ExcludeEquatable
     public var paraId: UInt32
-    /** 변경추적 병합 문단여부. (5.0.3.2 버전 이상) */
+    /** 변경추적 병합 문단여부. (5.0.3.2 버전 이상) 없는 저장본에서는 nil이다. */
     public var isTraceChange: UInt16?
 
     init() {
@@ -99,7 +99,14 @@ public struct HwpParaHeader: HwpFromDataWithVersion {
         rangeTagInfoCount = try reader.read(UInt16.self)
         alignInfoCount = try reader.read(UInt16.self)
         paraId = try reader.read(UInt32.self)
-        if version >= HwpVersion(5, 0, 3, 2) {
+        // 실제 저장본에는 5.0.0.5가 여기에 뜻을 모르는 4바이트를 붙이기도 하고, 5.0.3.0이 아래
+        // 필드를 미리 담기도 하고, 5.1.0.1이 빠뜨리기도 한다. 한글은 모두 연다.
+        if version < HwpVersion(5, 0, 3, 2), reader.remainBytes == 4 {
+            try reader.readBytes(4)
+        }
+        if version >= HwpVersion(5, 0, 3, 2) && !reader.isEOF
+            || reader.remainBytes == MemoryLayout<UInt16>.size
+        {
             isTraceChange = try reader.read(UInt16.self)
         }
         rawPayload = try reader.consumedData(from: startOffset)

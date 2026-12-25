@@ -53,16 +53,18 @@ public struct HwpBinData: HwpFromData {
         property = try HwpBinDataProperty.load(try reader.read(UInt16.self))
 
         if property.type == .link {
-            let absolutePathLength = try reader.read(WORD.self)
-            let absolutePathStartOffset = reader.byteOffset
-            let absolutePathCharacters = try reader.read(WCHAR.self, absolutePathLength)
-            absolutePathRawPayload = try reader.consumedData(from: absolutePathStartOffset)
-            absolutePath = try absolutePathCharacters.string
-            let relativePathLength = try reader.read(WORD.self)
-            let relativePathStartOffset = reader.byteOffset
-            let relativePathCharacters = try reader.read(WCHAR.self, relativePathLength)
-            relativePathRawPayload = try reader.consumedData(from: relativePathStartOffset)
-            relativePath = try relativePathCharacters.string
+            let paths = reader
+            do {
+                try readLinkPaths(from: &reader)
+            } catch where reader.options.recoverPartialContent {
+                // 문서에 담은 그림을 연결로 잘못 적은 저장본이 있다. 한글은 그 그림만 빼고 연다.
+                reader = paths
+                try reader.readToEnd()
+                absolutePath = nil
+                absolutePathRawPayload = nil
+                relativePath = nil
+                relativePathRawPayload = nil
+            }
             extensionNameRawPayload = nil
         } else {
             absolutePathRawPayload = nil
@@ -75,6 +77,19 @@ public struct HwpBinData: HwpFromData {
             extensionName = try extensionNameCharacters.string
         }
         rawPayload = try reader.consumedData(from: startOffset)
+    }
+
+    private mutating func readLinkPaths(from reader: inout DataReader) throws {
+        let absolutePathLength = try reader.read(WORD.self)
+        let absolutePathStartOffset = reader.byteOffset
+        let absolutePathCharacters = try reader.read(WCHAR.self, absolutePathLength)
+        absolutePathRawPayload = try reader.consumedData(from: absolutePathStartOffset)
+        absolutePath = try absolutePathCharacters.string
+        let relativePathLength = try reader.read(WORD.self)
+        let relativePathStartOffset = reader.byteOffset
+        let relativePathCharacters = try reader.read(WCHAR.self, relativePathLength)
+        relativePathRawPayload = try reader.consumedData(from: relativePathStartOffset)
+        relativePath = try relativePathCharacters.string
     }
 
     static func load(_ data: Data, options: HwpLoadOptions = .default) throws -> Self {

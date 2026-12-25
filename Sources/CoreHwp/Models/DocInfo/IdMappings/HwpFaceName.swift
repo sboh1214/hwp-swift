@@ -49,7 +49,7 @@ extension HwpFaceName: HwpFromData {
         let faceNameStartOffset = reader.byteOffset
         let faceNameCharacters = try reader.read(WCHAR.self, faceNameLength)
         faceNameRawPayload = try reader.consumedData(from: faceNameStartOffset)
-        faceName = try faceNameCharacters.string
+        faceName = try reader.displayText(faceNameCharacters)
 
         if hasAlternative {
             alternativeFaceType = try reader.read(BYTE.self)
@@ -63,7 +63,7 @@ extension HwpFaceName: HwpFromData {
             alternativeFaceNameRawPayload = try reader.consumedData(
                 from: alternativeFaceNameStartOffset
             )
-            alternativeFaceName = try alternativeFaceNameCharacters.string
+            alternativeFaceName = try reader.displayText(alternativeFaceNameCharacters)
         } else {
             alternativeFaceNameRawPayload = nil
         }
@@ -76,7 +76,7 @@ extension HwpFaceName: HwpFromData {
             let defaultFaceNameStartOffset = reader.byteOffset
             let defaultFaceNameCharacters = try reader.read(WCHAR.self, defaultFaceNameLength)
             defaultFaceNameRawPayload = try reader.consumedData(from: defaultFaceNameStartOffset)
-            defaultFaceName = try defaultFaceNameCharacters.string
+            defaultFaceName = try reader.displayText(defaultFaceNameCharacters)
         } else {
             defaultFaceNameRawPayload = nil
         }

@@ -16,6 +16,9 @@ public struct HwpLoadOptions: Sendable {
     /// 복구는 BodyText 한정이다 — ViewText는 구역 하나라도 실패하면 전량
     /// 폐기해 BodyText로 강등하는 기존 채택 규칙을 유지한다 (#65).
     /// FileHeader `unsupportedFeature`·자원 한도 2종은 켜져 있어도 전파된다.
+    ///
+    /// 본문을 잃지 않는 손상도 받아들인다. 미리보기와 글꼴·스타일 이름의 깨진 글자는 U+FFFD로
+    /// 읽고, 모르는 강조점 번호와 경로 없는 연결 그림, 256개를 넘는 HWPX 스타일은 그 항목만 비운다.
     public var recoverPartialContent: Bool
 
     public init(

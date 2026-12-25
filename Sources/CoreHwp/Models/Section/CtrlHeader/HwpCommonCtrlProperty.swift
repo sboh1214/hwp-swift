@@ -82,6 +82,17 @@ public struct HwpCommonCtrlProperty: HwpPrimitive {
             rawPayload = try reader.consumedData(from: startOffset)
             return
         }
+        // 쪽 나눔 방지 값을 빼고 빈 설명문의 길이(0)만 적는 프로그램이 있고, 한글은 그 개체를 그린다.
+        var tail = reader
+        if tail.remainBytes == MemoryLayout<WORD>.size, try tail.read(WORD.self) == 0 {
+            reader = tail
+            isDividablePage = false
+            objectDescriptionLength = 0
+            objectDescription = ""
+            objectDescriptionRawPayload = Data()
+            rawPayload = try reader.consumedData(from: startOffset)
+            return
+        }
         guard reader.remainBytes >= MemoryLayout<Int32>.size else {
             throw HwpError.truncatedData(
                 expected: MemoryLayout<Int32>.size,

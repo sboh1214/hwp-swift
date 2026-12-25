@@ -23,8 +23,18 @@ public struct HwpPreviewText: HwpFromData {
 
     init(_ reader: inout DataReader) throws {
         let payload = try reader.readToEnd()
-        text = try Self.decodeText(from: payload)
+        text = reader.options.recoverPartialContent
+            ? Self.decodeDamagedText(from: payload) : try Self.decodeText(from: payload)
         rawPayload = reader.options.preservedPayload(payload)
+    }
+
+    /// 미리보기 때문에 본문까지 못 열면 안 되므로, 풀리지 않는 글자만 U+FFFD로 바꾼다. 한글이 정해진
+    /// 길이에서 자르며 대리 코드 한 쌍을 갈라 놓은 저장본이 실제로 있다.
+    private static func decodeDamagedText(from rawPayload: Data) -> String {
+        let bytes = Array(rawPayload)
+        return String(decoding: stride(from: 0, to: bytes.count - 1, by: 2).map {
+            WCHAR(bytes[$0]) | WCHAR(bytes[$0 + 1]) << 8
+        }, as: UTF16.self)
     }
 
     private static func decodeText(from rawPayload: Data) throws -> String {

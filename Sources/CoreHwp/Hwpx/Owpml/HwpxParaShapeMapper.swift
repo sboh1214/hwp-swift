@@ -132,9 +132,7 @@ enum HwpxParaShapeMapper {
             name,
             englishName,
             property: node.attribute("type") == "CHAR" ? 1 : 0,
-            nextId: BYTE(
-                clamping: tables.style.resolvedOffset(of: node.attribute("nextStyleIDRef"))
-            ),
+            nextId: tables.styleReference(of: node.attribute("nextStyleIDRef")),
             paraShapeId: UInt16(
                 clamping: tables.paraShape.resolvedOffset(of: node.attribute("paraPrIDRef"))
             ),

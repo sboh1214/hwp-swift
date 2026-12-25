@@ -146,6 +146,22 @@ final class HwpxDocumentPartMapperTests: XCTestCase {
         expect(manifest.resolvedHeaderHref) == "Contents/header.xml"
     }
 
+    /// 한글은 spine에 스크립트와 참고 문헌도 적는다. 구역으로 세면 멀쩡한 문서가 손상으로 보인다.
+    func testSpineItemsThatAreNotSectionsAreSkipped() throws {
+        let manifest = try parseManifest("""
+        <opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest>\
+        <opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>\
+        <opf:item id="s0" href="Contents/section0.xml" media-type="application/xml"/>\
+        <opf:item id="s1" href="Body/second" media-type=""/>\
+        <opf:item id="script" href="Scripts/headerScripts" media-type="application/x-javascript"/>\
+        <opf:item id="bibliography" href="Custom/Bibliography.xml" media-type="application/xml"/>\
+        </opf:manifest><opf:spine><opf:itemref idref="header"/><opf:itemref idref="s0"/>\
+        <opf:itemref idref="s1"/><opf:itemref idref="script"/>\
+        <opf:itemref idref="bibliography"/></opf:spine></opf:package>
+        """)
+        expect(manifest.sectionHrefs) == ["Contents/section0.xml", "Body/second"]
+    }
+
     func testManifestThrowsOnUnexpectedRootElement() {
         expect {
             _ = try parseManifest("<html/>")

@@ -31,7 +31,7 @@ enum CompoundFileSamples {
         func visit(_ entry: DirectoryEntry, _ parent: [String]) throws {
             let path = parent + [entry.name]
             if entry.type == .stream {
-                streams[path] = try file.stream(entry).readDataToEnd()
+                streams[path] = entry.streamSize == 0 ? Data() : try file.stream(entry).readDataToEnd()
             }
             for child in entry.children {
                 try visit(child, path)

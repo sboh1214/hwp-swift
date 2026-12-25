@@ -135,6 +135,34 @@ final class HwpxContainerTests: XCTestCase {
         })
     }
 
+    /// 한글이 암호를 걸거나 배포용으로 저장한 문서는 매니페스트에 암호화 정보를 적는다.
+    func testEncryptedManifestEntryThrowsUnsupportedFeature() {
+        func archive(_ entry: String) -> Data {
+            makeArchive(extraEntries: [.init(
+                name: "META-INF/manifest.xml",
+                content: Data((
+                    "<odf:manifest xmlns:odf=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+                        + "\(entry)</odf:manifest>"
+                ).utf8),
+                method: 0
+            )])
+        }
+        let encrypted = "<odf:file-entry odf:full-path=\"Contents/section0.xml\">"
+            + "<odf:encryption-data odf:checksum=\"\"/></odf:file-entry>"
+        expect {
+            try HwpxContainer(data: archive(encrypted), limits: self.limits)
+        }.to(throwError { error in
+            guard case HwpError.unsupportedFeature(.encryptedDocument) = error else {
+                return fail("Expected unsupportedFeature(.encryptedDocument), got \(error)")
+            }
+        })
+        // 암호화하지 않은 문서의 매니페스트와, 읽히지 않는 매니페스트는 막지 않는다.
+        for entry in ["<odf:file-entry odf:full-path=\"/\"/>", "", "<odf:broken>"] {
+            expect { try HwpxContainer(data: archive(entry), limits: self.limits) }
+                .toNot(throwError())
+        }
+    }
+
     func testSectionEntryNamesSortNumerically() throws {
         let sectionNames = (0 ... 10).map { "Contents/section\($0).xml" }
         let container = try HwpxContainer(
