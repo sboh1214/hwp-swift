@@ -211,20 +211,20 @@ extension HwpHitTester {
                 // 글상자는 `textboxCommands`가 늘 칠한다 (fillColor 없어도 .hwpWhite) — 바탕이
                 // 없는 표 캡션은 아래의 글자와 개체만 칠이다
                 note(textbox.textbox.paintsBackground && rect.contains(point))
-                HwpBlockContentWalker.walkParagraphs(
-                    textbox.textbox.paragraphs, offset: rect.origin
-                ) { attributed, inner, _ in note(paintsText(attributed, in: inner)) }
                 // 글상자를 넘어 그려지는 자식 (R46 #1) 도 같은 규칙으로 본다
-                let local = CGPoint(x: point.x - rect.minX, y: point.y - rect.minY)
-                for image in textbox.textbox.images {
-                    note(HwpBlockContentWalker.ContentLayer.image(image).paints(local))
-                }
-                for shape in textbox.textbox.shapes {
-                    note(HwpBlockContentWalker.ContentLayer.shape(shape).paints(local))
-                }
+                note(paintsContent(of: textbox.textbox, at: CGPoint(
+                    x: point.x - rect.minX, y: point.y - rect.minY
+                )))
             }
         )
         return painted
+    }
+
+    /// 글상자의 글자나 개체가 이 지점(글상자 좌표)을 칠했는가. 바탕은 보지 않는다.
+    func paintsContent(of textbox: HwpTextboxFrame, at point: CGPoint) -> Bool {
+        textbox.images.contains { HwpBlockContentWalker.ContentLayer.image($0).paints(point) }
+            || textbox.shapes.contains { HwpBlockContentWalker.ContentLayer.shape($0).paints(point) }
+            || paragraphsPaint(textbox.paragraphs, at: point)
     }
 
     /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준.

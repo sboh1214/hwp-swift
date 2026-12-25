@@ -66,6 +66,33 @@ extension HwpTableSplitter {
         return alignedCut(for: row, proposed: cutY, around: [])
     }
 
+    /// 문단이 그리는 줄의 아래 끝. 고정 줄 간격에서 큰 개체가 든 줄은 문단보다 아래로 내려간다. 저장된 높이보다 우리
+    /// 줄이 많은 문단은 글꼴이 달라 생긴 것이므로 저장된 높이를 따른다.
+    static func drawnBottom(of paragraph: HwpLaidOutParagraph) -> CGFloat {
+        let lines = paragraph.frame.lines
+        guard let first = lines.first, let last = lines.last,
+              paragraph.heightIsMeasured || last.origin.y - first.origin.y < paragraph.rect.height - 0.5
+        else { return paragraph.rect.maxY }
+        return paragraph.rect.minY + (lines.map { $0.origin.y - first.origin.y + $0.boxHeight }.max() ?? 0)
+    }
+
+    /// 행이 그리는 줄의 아래 끝. 한글은 표를 놓을 쪽을 행의 높이가 아니라 이 자리로 정한다 — 26pt 행에 50pt 글자가
+    /// 들었으면 50pt가 남아야 놓는다(12.30 실측). 캡션이 없는 표도 같지만 우리는 종전대로 행의 높이만 본다.
+    static func drawnBottom(of row: HwpTableRowFrame, countingMergedCells: Bool = true) -> CGFloat {
+        var bottom = row.rowFrame.maxY
+        for cell in row.cells where countingMergedCells || cell.rowSpan <= 1 {
+            if cell.rowSpan > 1 {
+                bottom = max(bottom, cell.cellFrame.maxY)
+            }
+            for paragraph in cell.paragraphs {
+                let line = drawnBottom(of: paragraph)
+                // 저장된 행 높이와 우리 줄 높이의 소수점 차이는 보지 않는다.
+                bottom = line > bottom + 0.5 ? line : bottom
+            }
+        }
+        return bottom
+    }
+
     /// `cut`에서 자를 때 위 조각에 남는, 여러 줄인 문단의 줄 상자가 모두 `limit` 위에서 끝나는가.
     static func keepsLineBoxes(of row: HwpTableRowFrame, cutAt cut: CGFloat, above limit: CGFloat) -> Bool {
         row.cells.flatMap(\.paragraphs).filter { $0.frame.lines.count > 1 }.allSatisfy { paragraph in

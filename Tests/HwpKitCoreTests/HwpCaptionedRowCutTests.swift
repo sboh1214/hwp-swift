@@ -72,6 +72,53 @@ import XCTest
             }
         }
 
+        /// 행보다 아래로 나간 줄까지 들어가야 그 자리에 놓는다. 한글 12.30은 26pt 행에 50pt 글자가 든 표를 캡션
+        /// 자리를 빼고 50pt가 남은 쪽에만 놓는다. 높은 줄이 가운데면 그 앞에서 행을 나눈다.
+        func testRowMovesWithTheLineBelowIt() async throws {
+            var shape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
+            )
+            shape.property3 = 1
+            for (name, paragraphs, lineCount) in [
+                ("first", [tall(suffix: "\n끝")], 3), ("middle", [tall(prefix: "첫\n", suffix: "\n끝")], 4),
+                ("paragraph", [tall(), try HwpSynthetic.textParagraph("끝")], 3),
+            ] {
+                for direction in [Support.Direction.top, .bottom, .left] {
+                    for used in stride(from: 0, through: 6, by: 1) {
+                        for gap in stride(from: CoreHwp.HWPUNIT16(0), through: 7500, by: 1500) {
+                            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                                cellWidth: 10000, rowHeights: [500, 500],
+                                cellParagraphs: [[paragraphs], [[try HwpSynthetic.textParagraph("밑")]]]
+                            ), treatAsChar: false)
+                            table.caption = Support.caption(direction, gap: gap)
+                            let pages = try await Support.pages(
+                                in: [Support.section(
+                                    try (0 ..< used).map { _ in try HwpSynthetic.textParagraph("글") }
+                                        + [Support.host(table)],
+                                    sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+                                )],
+                                index: HwpSynthetic.outlineIndex(paraShapes: [0: shape])
+                            )
+                            let name = "\(name) \(direction) \(used) \(gap)"
+                            var count = 0
+                            for block in pages.flatMap(\.blocks) {
+                                guard case let .table(drawn) = block.payload else { continue }
+                                for paragraph in drawn.rows.flatMap(\.cells).flatMap(\.paragraphs) {
+                                    let lines = paragraph.frame.lines
+                                    count += lines.count
+                                    let bottom = lines.map { $0.origin.y - lines[0].origin.y + $0.boxHeight }.max()
+                                    expect(block.frame.minY + paragraph.rect.minY + (bottom ?? 0))
+                                        .to(beLessThanOrEqualTo(top + 100.01), description: name)
+                                }
+                            }
+                            expect(count).to(equal(lineCount), description: name)
+                            expect(pages.count).to(beLessThanOrEqualTo(4), description: name)
+                        }
+                    }
+                }
+            }
+        }
+
         /// 높은 줄이 아래쪽에 있는 칸은 첫 조각에서 자리를 안 쓴다. 다른 칸의 줄이 들어가면 캡션을 떼지 않는다.
         func testTallLineLowInAnotherCellKeepsTheCaption() async throws {
             for (height, column) in [(UInt32(12000), 0), (9500, 0), (9500, 1)] {

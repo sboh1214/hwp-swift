@@ -4,6 +4,27 @@ import Foundation
 // MARK: - 한 단에 실을 첫 덩어리의 높이 (캡션 자리를 비울지 정한다)
 
 extension HwpTableSplitter {
+    /// 첫 행의 높이. 캡션이 있는 표는 행 아래로 나간 줄까지 본다.
+    static func minimumRowHeight(
+        _ rows: ArraySlice<HwpTableRowFrame>, isCaptioned: Bool
+    ) -> CGFloat {
+        guard let row = rows.first else { return 1 }
+        return isCaptioned
+            ? drawnBottom(of: row, countingMergedCells: false) - row.rowFrame.minY : row.rowFrame.height
+    }
+
+    /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
+    /// 병합 셀 하단 중 큰 값 − 행 상단). 이 스팬이 남은 공간을 넘는데 새 페이지엔
+    /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
+    /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
+    static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
+        guard let row = rows.first else { return 1 }
+        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
+            cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
+        }
+        return max(1, extent - row.rowFrame.minY)
+    }
+
     /// 높이를 더하고 뺀 차례가 달라 생기는 소수점 오차. 꼭 맞는 묶음을 안 들어간다고 보지 않게 한다.
     static let fitTolerance: CGFloat = 0.01
 
@@ -12,6 +33,7 @@ extension HwpTableSplitter {
     /// 높이가 그 줄이다. 높은 줄이 다른 칸의 줄보다 아래에서 시작하면 그 줄은 다음 조각으로 간다.
     static func minimumSliceHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         guard let row = rows.first else { return 1 }
+        let height = minimumRowHeight(rows, isCaptioned: true)
         let lines = row.cells.compactMap(\.paragraphs.first).map { paragraph in
             CGRect(
                 x: 0, y: paragraph.rect.minY - row.rowFrame.minY, width: 0,
@@ -19,12 +41,12 @@ extension HwpTableSplitter {
             )
         }
         guard let tallest = lines.map(\.height).max(), var cut = lines.map(\.maxY).min()
-        else { return max(1, row.rowFrame.height) }
+        else { return max(1, height) }
         // 아무 줄도 가르지 않고 적어도 한 줄을 싣는 절단선 가운데 맨 위의 것.
         for line in lines.sorted(by: { $0.minY < $1.minY }) where line.minY < cut {
             cut = max(cut, line.maxY)
         }
-        return max(1, min(tallest, cut, row.rowFrame.height))
+        return max(1, min(tallest, cut, height))
     }
 
     static func firstLineHeight(of paragraph: HwpLaidOutParagraph) -> CGFloat {
@@ -47,7 +69,9 @@ extension HwpTableSplitter {
     /// 맞는 절단선이 있으며 그 선이 한 줄짜리 문단이나 안쪽 표를 지나지 않는다. 그런 것은 통째로 위 조각에
     /// 남아 절단선 아래로 넘치고, 줄에 맞지 않게 자른 칸의 글은 다음 조각 위로 올라간다 (`slicedParagraph`).
     static func keepsLines(_ rows: ArraySlice<HwpTableRowFrame>, at height: CGFloat) -> Bool {
-        guard let row = rows.first, row.rowFrame.height > height + fitTolerance else { return true }
+        guard let row = rows.first,
+              minimumRowHeight(rows, isCaptioned: true) > height + fitTolerance
+        else { return true }
         let limit = row.rowFrame.minY + height
         guard let cut = alignedCut(for: row, proposed: limit, keepsUnsplittable: true),
               keepsLineBoxes(of: row, cutAt: cut, above: limit)
@@ -73,12 +97,12 @@ extension HwpTableSplitter {
         guard let first = rows.first, first.cells.contains(where: { $0.rowSpan > 1 })
         else { return nil }
         let top = first.rowFrame.minY
-        let own = firstRowSpanningHeight([first])
+        let own = drawnBottom(of: first) - top
         guard own <= capacity + fitTolerance else { return nil }
         var bottom = top + own
         for row in rows.dropFirst() {
             guard row.rowFrame.minY < bottom - fitTolerance else { break }
-            bottom = max(bottom, row.rowFrame.minY + firstRowSpanningHeight([row]))
+            bottom = max(bottom, drawnBottom(of: row))
             guard bottom - top <= capacity + fitTolerance else { return max(1, own) }
         }
         return max(1, bottom - top)

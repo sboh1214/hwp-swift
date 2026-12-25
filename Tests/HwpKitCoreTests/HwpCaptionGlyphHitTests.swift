@@ -180,29 +180,75 @@ import XCTest
             }
         }
 
-        /// 누른 칸이 아닌 칸의 글은 조판하지 않는다 — 옆 칸의 긴 글 곁을 눌러도 느려지지 않는다.
+        /// 누른 칸이 아닌 칸의 글은 조판하지 않는다 — 옆 칸의 긴 글 곁을 눌러도 느려지지 않는다. 그 칸의 글 뒤에
+        /// 그림이 있어도 같다.
         func testHitBesideALongCellDoesNotLayItOut() async throws {
-            let table = HwpSynthetic.placed(HwpSynthetic.table(
-                cellWidth: 20000, rowHeights: [2000],
-                cellParagraphs: [[[try HwpSynthetic.textParagraph("앞")], [
-                    try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 250)),
-                ]]]
-            ), treatAsChar: false)
-            let (laid, page) = try await lay([Support.host(table)])
-            let frame = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
-            func time(at x: CGFloat) -> Duration {
-                let point = CGPoint(x: frame.minX + x, y: frame.minY + 5)
-                expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
-                return ContinuousClock().measure {
-                    for _ in 0 ..< 200 {
-                        _ = laid.locator.caret(at: point, pageIndex: 0)
+            var picture = HwpSynthetic.inlinePictureObject(width: 3000, height: 1000, binItemId: 1)
+            picture.commonCtrlProperty.propertyInfo.treatAsChar = false
+            picture.commonCtrlProperty.propertyInfo.textWrap = .behindText
+            for hasPicture in [false, true] {
+                var long = try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 250))
+                if hasPicture {
+                    long.paraText?.charArray.insert(.init(type: .extended, value: 11), at: 0)
+                    long.ctrlHeaderArray = [.genShapeObject(picture)]
+                }
+                let table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [2000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("앞")], [long]]]
+                ), treatAsChar: false)
+                let (laid, page) = try await lay([Support.host(table)])
+                let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+                guard case let .table(drawn) = block.payload else { return fail("no table") }
+                expect(drawn.rows[0].cells[1].images.count) == (hasPicture ? 1 : 0)
+                func time(at x: CGFloat) -> Duration {
+                    let point = CGPoint(x: block.frame.minX + x, y: block.frame.minY + 5)
+                    expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+                    return ContinuousClock().measure {
+                        for _ in 0 ..< 100 {
+                            _ = laid.locator.caret(at: point, pageIndex: 0)
+                        }
                     }
                 }
+                // 칸의 글까지 조판하면 120배가 걸린다. 다른 일로 바쁜 컴퓨터에서 흔들리지 않게 넉넉히 견준다.
+                expect(time(at: 199)).to(beLessThan(time(at: 100) * 20), description: "\(hasPicture)")
             }
-            let (away, beside) = (time(at: 100), time(at: 199))
-            print("caret away from a long cell: \(away), beside it: \(beside)")
-            // 칸의 글까지 조판하면 120배가 걸린다. 다른 일로 바쁜 컴퓨터에서 흔들리지 않게 넉넉히 견준다.
-            expect(beside) < away * 20
+        }
+
+        /// 캡션 링크의 줄 사이는 눌리는 자리지만 칠하지 않았으므로, 비치는 글자에 캐럿이 선다.
+        func testCaretEntersTheTextUnderTheGapOfACaptionLink() async throws {
+            var link = try Support.linked(link: "가나다라마바사")
+            link.paraText?.charArray.append(contentsOf: "\n끝".utf16.map { .init(type: .char, value: $0) })
+            link.paraHeader = try HwpSynthetic.outlineParaHeader(paraShapeId: 1, paraStyleId: 0)
+            let table = HwpSynthetic.placed(
+                try Support.table(rows: 3, caption: Support.caption(.top, paragraphs: [link])),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )
+            // 캡션의 줄만 벌어지고 본문의 줄은 촘촘하다.
+            func shape(lineSpacing: Int32) -> CoreHwp.HwpParaShape {
+                CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, lineSpacing: lineSpacing, tabDefId: 0,
+                    lineSpacing2: UInt32(lineSpacing)
+                )
+            }
+            let (laid, page) = try await lay(
+                [Support.host(table, suffix: ""), HwpSynthetic.textParagraph(text)],
+                index: HwpSynthetic.outlineIndex(
+                    paraShapes: [0: shape(lineSpacing: 100), 1: shape(lineSpacing: 400)]
+                )
+            )
+            let rect = try caption(on: page).rect
+            var carets = 0
+            for y in stride(from: rect.minY + 14, to: rect.minY + 39, by: 1) {
+                let point = CGPoint(x: rect.minX + 20, y: y)
+                let shows = page.blocks.contains { block in
+                    guard block.kind == .text, let string = block.attributedString else { return false }
+                    return HwpHitTester().textPaints(string, in: block.frame, at: point)
+                }
+                expect(laid.locator.caret(at: point, pageIndex: 0) != nil)
+                    .to(equal(shows), description: "\(y - rect.minY)")
+                carets += shows ? 1 : 0
+            }
+            expect(carets) > 5
         }
 
         /// 캡션에 글자처럼 놓인 그림의 바깥 여백에는 아무것도 없어 아래의 글이 눌린다.

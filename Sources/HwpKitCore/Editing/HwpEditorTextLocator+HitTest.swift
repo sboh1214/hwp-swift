@@ -171,16 +171,15 @@ extension HwpEditorTextLocator {
         }
     }
 
-    /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다.
+    /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다. 링크가
+    /// 눌리는 자리는 칠한 자리보다 넓으므로(줄 사이까지) 링크로 가리지 않는다.
     private static func caption(
         _ caption: HwpTextboxFrame, frame: CGRect, at point: CGPoint
     ) -> Container? {
-        let hit = HwpHitTester().containerHit(
-            paragraphs: caption.paragraphs, images: caption.images, shapes: caption.shapes,
-            textboxes: [], nestedTables: [],
-            at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-        )
-        guard case .miss = hit else { return .caption(isPainted: true) }
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        guard !HwpHitTester().paintsContent(of: caption, at: local) else {
+            return .caption(isPainted: true)
+        }
         return frame.contains(point) ? .caption(isPainted: false) : nil
     }
 
@@ -225,9 +224,14 @@ extension HwpEditorTextLocator {
         func text(of cell: HwpTableCellFrame) -> Container {
             !isInCaption || showsText(in: cell) ? editable(cell) : .caption(isPainted: false)
         }
+        // 칸의 문단이 점을 담았는가. 캡션의 빈 자리에서는 글자가 있어야 한다.
+        func hasText(_ cell: HwpTableCellFrame) -> Bool {
+            !isInCaption && cell.paragraphs.contains { placed($0.rect).contains(point) }
+                || showsText(in: cell)
+        }
         func hit(
             _ layers: [HwpBlockContentWalker.ContentLayer], of cell: HwpTableCellFrame,
-            isUnderText: Bool = false
+            isBehindText: Bool = false
         ) -> Container? {
             for layer in layers.reversed() {
                 switch container(of: layer, in: cell) {
@@ -242,11 +246,10 @@ extension HwpEditorTextLocator {
                     return editable(textCell)
                 case let found?:
                     // 캡션의 빈 자리에서는 글자가 있을 때만 칸의 글이 이긴다.
-                    guard let above = textCell ?? (isUnderText ? cell : nil),
-                          !isInCaption || showsText(in: above) else { return found }
-                    if textCell != nil {
-                        return editable(above)
+                    if let textCell {
+                        return !isInCaption || showsText(in: textCell) ? editable(textCell) : found
                     }
+                    guard isBehindText, hasText(cell) else { return found }
                 }
             }
             return nil
@@ -257,18 +260,11 @@ extension HwpEditorTextLocator {
             if let found = hit(layers.inFrontOfText, of: cell) {
                 return found
             }
-            var isUnderText = false
-            let isInCell = placed(cell.cellFrame).contains(point)
-            // 글자의 자리는 조판해야 안다. 점을 담지도, 글 뒤에 무엇을 두지도 않은 칸의 글은 답을 바꾸지 않는다.
-            if textCell == nil, isInCell || !layers.behindText.isEmpty {
-                isUnderText = !isInCaption
-                    && cell.paragraphs.contains { placed($0.rect).contains(point) }
-                    || showsText(in: cell)
-                if isUnderText, isInCell {
-                    textCell = cell
-                }
+            // 글자의 자리는 조판해야 알므로, 점을 담지 않은 칸의 글은 그 뒤에서 무엇을 찾았을 때만 본다.
+            if textCell == nil, placed(cell.cellFrame).contains(point), hasText(cell) {
+                textCell = cell
             }
-            if let found = hit(layers.behindText, of: cell, isUnderText: isUnderText) {
+            if let found = hit(layers.behindText, of: cell, isBehindText: true) {
                 return found
             }
         }

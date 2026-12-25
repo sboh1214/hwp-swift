@@ -4537,16 +4537,16 @@ private extension HwpPaginator {
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil
     ) -> Int? {
         guard !frame.rows.isEmpty else { return nil }
-        var caption = HwpTableSegmentCaption(
-            splitting: frame, columnHeight: freshColumnHeight
-        )
+        var caption = HwpTableSegmentCaption(splitting: frame, columnHeight: freshColumnHeight)
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`effectiveContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
         // 캡션 자리까지 빼고 다시 보는 일은 그 자리를 비울지 정한 뒤에 한다 (조각 루프·`appendWholeTable`).
         // 캡션이 있는 표는 단 구성이 바뀐 짧은 단에서 시작해도 뒤 쪽의 제목을 반복한다.
         let columnHeight = caption.isPresent
             ? freshColumnHeight + HwpTableSplitter.fitTolerance : currentColumnFrame.height
-        var margins = fittingTableMargins(margins, rows: frame.rows[...], capacity: columnHeight)
+        var margins = fittingTableMargins(
+            margins, rows: frame.rows[...], capacity: columnHeight, isCaptioned: caption.isPresent
+        )
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
         // 전수 스캔 방지, #15; fallback 셀도 실제 행에 귀속, #23).
@@ -4746,7 +4746,9 @@ private extension HwpPaginator {
         let deferForSpan = merged.map { remaining + HwpTableSplitter.fitTolerance < $0 }
             ?? (remaining + fit.tolerance < spanHeight && spanHeight <= freshPage + fit.tolerance)
         guard contentHeightUsed > 0 || (fit.isCaptioned && hasFresherColumn),
-              remaining + fit.tolerance < HwpTableSplitter.minimumRowHeight(rows) || deferForSpan
+              remaining + fit.tolerance < HwpTableSplitter.minimumRowHeight(
+                  rows, isCaptioned: fit.isCaptioned
+              ) || deferForSpan
         else { return room }
         // 넘긴 단·쪽의 용량으로 여백·제목 행 반복을 다시 잰다 — 새 쪽은 각주 예약이 다르다
         // (앞 쪽 값을 쓰면 앞 문단 각주만큼 덜 채우거나, 여백과 만나 들어갈 행을 자른다).
@@ -4807,10 +4809,14 @@ private extension HwpPaginator {
     /// `cellSpacing`)이 있는 표에서 첫 행 앞 간격 한 칸을 더 담는데 방출은 그것을 0으로
     /// 정규화하므로, 그대로 쓰면 들어가는 여백을 버리거나 이르게 넘긴다 (PR 리뷰 — 띠 판정
     /// `floatingTableBand`와 같은 처방).
+    ///
+    /// 캡션이 있는 표는 행 아래로 나간 줄까지 본다 (`HwpTableSplitter.drawnBottom`).
     private func wholeTableHeight(of frame: HwpTableFrame) -> CGFloat {
-        HwpTableSplitter.segmentFrame(
+        let height = HwpTableSplitter.segmentFrame(
             rows: frame.rows, original: frame, repeatedHeaderRows: []
         )?.outerFrame.height ?? frame.flowBlockHeight
+        guard frame.caption != nil, let top = frame.rows.first?.rowFrame.minY else { return height }
+        return frame.rows.reduce(height) { max($0, HwpTableSplitter.drawnBottom(of: $1) - top) }
     }
 
     /// 통째로 놓는 표의 셀 각주가 예약할 높이 (#6, 분할 경로의 `remainingAfterCellNotes`와 같은
@@ -5004,13 +5010,18 @@ private extension HwpPaginator {
         let capacity = capacity - fit.captionRoom + fit.tolerance
         let header = fit.repeatsHeader ? fit.repeatedHeight : 0
         let margins = fit.margins
-        fit.margins = fittingTableMargins(margins, rows: rows, capacity: capacity - header)
+        fit.margins = fittingTableMargins(
+            margins, rows: rows, capacity: capacity - header, isCaptioned: fit.isCaptioned
+        )
         if fit.repeatsHeader,
-           header + fit.margins.total + HwpTableSplitter.minimumRowHeight(rows) > capacity
+           header + fit.margins.total
+           + HwpTableSplitter.minimumRowHeight(rows, isCaptioned: fit.isCaptioned) > capacity
         {
             fit.repeatsHeader = false
             if fit.isCaptioned {
-                fit.margins = fittingTableMargins(margins, rows: rows, capacity: capacity)
+                fit.margins = fittingTableMargins(
+                    margins, rows: rows, capacity: capacity, isCaptioned: true
+                )
             }
         }
     }
@@ -5057,9 +5068,11 @@ private extension HwpPaginator {
     /// 복사하면 큰 표의 분할 비용이 행 수 × 조각 수가 된다 (PR 리뷰: 32,768행·4,096회 전진
     /// Debug 실측 복사 1.50s vs 슬라이스 0.00145s).
     private func fittingTableMargins(
-        _ margins: TableFlowMargins, rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
+        _ margins: TableFlowMargins, rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat,
+        isCaptioned: Bool
     ) -> TableFlowMargins {
-        margins.total + HwpTableSplitter.minimumRowHeight(rows) <= capacity ? margins : .none
+        margins.total + HwpTableSplitter.minimumRowHeight(rows, isCaptioned: isCaptioned) <= capacity
+            ? margins : .none
     }
 
     /// 표 조각 아래 바깥 여백을 흐름 커서로 소비한다 (#190) — 다음 글줄은 여백 뒤에서
@@ -5136,7 +5149,7 @@ private extension HwpPaginator {
             let merged = isCaptioned ? HwpTableSplitter.mergedGroupHeight(
                 rows, capacity: freshColumnHeight - freshNotes
             ) : nil
-            return merged ?? HwpTableSplitter.minimumRowHeight(rows)
+            return merged ?? HwpTableSplitter.minimumRowHeight(rows, isCaptioned: isCaptioned)
         }
         // 넘길지 정할 때 볼 각주 — 캡션이 있는 표는 첫 덩어리의 각주만 본다.
         func decisive(_ remaining: CGFloat) -> HwpFootnoteCoordinator.TableNoteRoom {
@@ -5173,9 +5186,13 @@ private extension HwpPaginator {
         }
         guard fits(first) else { return remaining - notes(min(remaining, first)) }
         let top = rows.first?.rowFrame.minY ?? 0
+        var bottom = top
         let heights = Array(
-            rows.lazy.map { $0.rowFrame.maxY - top }.drop { $0 <= first }
-                .prefix { $0 <= remaining + HwpTableSplitter.fitTolerance }
+            rows.lazy.map { row in
+                bottom = max(bottom, HwpTableSplitter.drawnBottom(of: row, countingMergedCells: false))
+                return bottom - top
+            }
+            .drop { $0 <= first }.prefix { $0 <= remaining + HwpTableSplitter.fitTolerance }
         )
         // 조각이 길수록 각주도 늘므로 반씩 줄여 찾는다.
         var (lower, upper) = (0, heights.count)

@@ -62,10 +62,12 @@ enum HwpTableSplitter {
                 cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
             }
             let prospectiveHeight = rowExtent - segmentStartY
+            // 캡션이 있는 표는 행 아래로 나간 줄까지 본다.
+            let drawnExtent = columnHeight == nil ? rowExtent : max(rowExtent, drawnBottom(of: row))
             // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
                 && rowExtent <= groupBottom + fitTolerance
-            if segmentHeight > 0, !isInGroup, prospectiveHeight > limit {
+            if segmentHeight > 0, !isInGroup, drawnExtent - segmentStartY > limit {
                 break
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
@@ -83,13 +85,10 @@ enum HwpTableSplitter {
             // 행 아래로 내려가 height 0 continuation 행이 생겨 비진행·콘텐츠
             // 손실이 난다 (round13 #1). rowspan 셀이 페이지를 넘는 경우는 caller
             // (appendTableSegments)가 스팬 그룹을 통째로 다음 페이지에 유지한다 (#3).
-            if segmentHeight == 0, row.rowFrame.height > limit {
-                // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
-                let fragments = sliced(
-                    row: row,
-                    at: row.rowFrame.minY + max(1, remaining),
-                    keepsUnsplittable: columnHeight != nil
-                )
+            // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
+            if segmentHeight == 0, let fragments = slicedToFit(
+                row, limit: limit, remaining: remaining, isCaptioned: columnHeight != nil
+            ) {
                 segmentRows.append(fragments.top)
                 if leavesOnlyPadding(of: row, in: fragments) {
                     return (segmentRows, consumed + 1, nil)
@@ -108,20 +107,15 @@ enum HwpTableSplitter {
         return (segmentRows, consumed, nil)
     }
 
-    static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        rows.first?.rowFrame.height ?? 1
-    }
-
-    /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
-    /// 병합 셀 하단 중 큰 값 − 행 상단). 이 스팬이 남은 공간을 넘는데 새 페이지엔
-    /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
-    /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
-    static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        guard let row = rows.first else { return 1 }
-        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
-            cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
-        }
-        return max(1, extent - row.rowFrame.minY)
+    /// `limit`보다 높은 행의 두 조각. 들어가는 행이거나, 행 아래로 나간 줄을 피해 나눌 자리가 없으면 nil이다.
+    private static func slicedToFit(
+        _ row: HwpTableRowFrame, limit: CGFloat, remaining: CGFloat, isCaptioned: Bool
+    ) -> (top: HwpTableRowFrame, bottom: HwpTableRowFrame)? {
+        guard minimumRowHeight([row], isCaptioned: isCaptioned) > limit else { return nil }
+        let fragments = sliced(
+            row: row, at: row.rowFrame.minY + max(1, remaining), keepsUnsplittable: isCaptioned
+        )
+        return row.rowFrame.height > limit || fragments.bottom.rowFrame.height > 0 ? fragments : nil
     }
 
     // MARK: 세그먼트 표 프레임
