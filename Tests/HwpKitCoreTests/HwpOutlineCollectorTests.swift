@@ -365,7 +365,7 @@ import XCTest
                         headingPage: 1,
                         bookmarkPage: 1,
                         maximumPage: 1,
-                        childParagraphs: { _, _ in [] }
+                        childParagraphs: { _, _, _ in [] }
                     )
                 }
             }

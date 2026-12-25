@@ -20,11 +20,19 @@ struct HwpTableCaptionFrame: Hashable {
     /// 표 왼쪽에서 캡션 왼쪽까지.
     let originX: CGFloat
     let verticalAlignment: CoreHwp.HwpListHeaderVerticalAlignment
-    /// 문단마다 글이 끝나는 자리 — 마지막 줄 상자의 아래. 저장된 줄 높이가 있으면 그것을 따른다.
-    /// 대체 글꼴이 줄을 더 만들어도 한글이 보인 글을 가리지 않는다 (칸의 글도 같다).
-    let contentBottoms: [CGFloat]
+    /// 문단마다 줄의 자리. 어느 줄까지 보이는지를 이것으로 정한다. 저장된 줄이 있으면 그것이다 —
+    /// 대체 글꼴이 줄을 다르게 나눠도 한글이 보인 글이 보인다 (높이를 저장본에서 읽는 것과 같다).
+    let lines: [[Line]]
     /// 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
     var hiddenControls: Set<Int> = []
+
+    struct Line: Hashable {
+        /// 줄 상자의 위와 아래 (캡션 좌표).
+        let top: CGFloat
+        let bottom: CGFloat
+        /// 이 줄이 끝나는 조판 문자열 자리.
+        let textEnd: Int
+    }
 
     /// 표보다 앞에 읽는 캡션인가. 그리는 순서가 곧 선택·복사·검색·낭독 순서다.
     var precedesTable: Bool {
@@ -57,19 +65,19 @@ struct HwpTableCaptionFrame: Hashable {
     /// 줄은 상자가 표 안에서 끝나야 남고, 첫 줄은 언제나 남는다. 개체는 가려진 첫 줄보다 위에서
     /// 시작하면 남는다. 잘린 캡션은 정렬과 무관하게 표 위쪽에서 시작한다.
     func fitting(tableHeight: CGFloat) -> HwpTableCaptionFrame {
-        guard isBesideTable,
-              let cut = contentBottoms.firstIndex(where: { $0 > tableHeight + 0.5 })
-        else { return self }
-        let (visible, hiddenTop) = Self.visibleLines(
-            of: textbox.paragraphs[cut], above: tableHeight, keepsFirstLine: cut == 0
-        )
-        let bottom = visible.map { min(tableHeight, $0.rect.maxY) }
-            ?? contentBottoms[..<cut].last ?? 0
+        guard isBesideTable, let hidden = firstHiddenLine(below: tableHeight) else { return self }
+        let paragraph = textbox.paragraphs[hidden.paragraph]
+        let visible = hidden.line == 0
+            ? nil : Self.clipped(paragraph, to: lines[hidden.paragraph][..<hidden.line])
+        let keptLines = lines[..<hidden.paragraph]
+            + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
+        let hiddenTop = lines[hidden.paragraph][hidden.line].top
         var clipped = HwpTextboxFrame(
             outerFrame: CGRect(
-                x: 0, y: 0, width: textbox.outerFrame.width, height: max(0, bottom)
+                x: 0, y: 0, width: textbox.outerFrame.width,
+                height: max(0, keptLines.last?.last?.bottom ?? 0)
             ),
-            paragraphs: textbox.paragraphs[..<cut] + [visible].compactMap { $0 },
+            paragraphs: textbox.paragraphs[..<hidden.paragraph] + [visible].compactMap { $0 },
             borderColor: textbox.borderColor,
             borderWidth: textbox.borderWidth,
             fillColor: textbox.fillColor,
@@ -78,27 +86,41 @@ struct HwpTableCaptionFrame: Hashable {
         )
         clipped.hasBackground = textbox.hasBackground
         // 이미 잘린 문단을 더 자르면 앞서 가려진 컨트롤도 함께 남긴다.
-        let alreadyHidden = cut == textbox.paragraphs.count - 1 ? hiddenControls : []
+        let alreadyHidden = hidden.paragraph == lines.count - 1 ? hiddenControls : []
         return HwpTableCaptionFrame(
             direction: direction,
             textbox: clipped,
             rooms: rooms,
             originX: originX,
             verticalAlignment: .top,
-            contentBottoms: contentBottoms[..<cut] + (visible == nil ? [] : [bottom]),
+            lines: Array(keptLines),
             hiddenControls: visible.map {
-                alreadyHidden.union(Self.controls(in: textbox.paragraphs[cut]))
-                    .subtracting(Self.controls(in: $0))
+                alreadyHidden.union(Self.controls(in: paragraph)).subtracting(Self.controls(in: $0))
             } ?? []
         )
     }
 
-    /// 문단 글에 놓인 컨트롤 서수.
-    private static func controls(in paragraph: HwpLaidOutParagraph) -> Set<Int> {
+    /// 상자가 `limit` 아래로 나가는 첫 줄. 캡션의 첫 줄은 나가도 보이므로 그 다음 줄이다.
+    private func firstHiddenLine(below limit: CGFloat) -> (paragraph: Int, line: Int)? {
+        for (paragraph, paragraphLines) in lines.enumerated() {
+            for (line, box) in paragraphLines.enumerated()
+                where box.bottom > limit + 0.5 && (paragraph, line) != (0, 0)
+            {
+                return (paragraph, line)
+            }
+        }
+        return nil
+    }
+
+    /// 문단 글의 `end` 앞에 놓인 컨트롤 서수.
+    private static func controls(
+        in paragraph: HwpLaidOutParagraph, before end: Int = .max
+    ) -> Set<Int> {
         var controls: Set<Int> = []
         let text = paragraph.attributedString
         text.enumerateAttribute(
-            HwpAttributedStringKey.controlIndex, in: NSRange(location: 0, length: text.length)
+            HwpAttributedStringKey.controlIndex,
+            in: NSRange(location: 0, length: min(end, text.length))
         ) { value, _, _ in
             if let number = value as? NSNumber {
                 controls.insert(number.intValue)
@@ -117,37 +139,44 @@ struct HwpTableCaptionFrame: Hashable {
             rooms: rooms,
             originX: originX,
             verticalAlignment: verticalAlignment,
-            contentBottoms: contentBottoms,
+            lines: lines,
             hiddenControls: hiddenControls
         )
     }
 
-    /// 줄 상자가 `limit` 위에서 끝나는 앞쪽 줄만 남긴 문단(남는 줄이 없으면 nil)과, 가려진 첫 줄의
-    /// 위쪽.
-    private static func visibleLines(
-        of paragraph: HwpLaidOutParagraph, above limit: CGFloat, keepsFirstLine: Bool
-    ) -> (paragraph: HwpLaidOutParagraph?, hiddenTop: CGFloat) {
-        let lines = paragraph.frame.lines
-        guard lines.count > 1 else {
-            return keepsFirstLine
-                ? (paragraph, paragraph.rect.maxY) : (nil, paragraph.rect.minY)
+    /// 앞쪽 줄들만 남긴 문단. 글은 마지막 줄이 끝나는 자리에서 자른다 — 저장된 줄의 끝은 우리 줄의
+    /// 가운데일 수 있다.
+    private static func clipped(
+        _ paragraph: HwpLaidOutParagraph, to lines: ArraySlice<Line>
+    ) -> HwpLaidOutParagraph? {
+        guard let last = lines.last else { return nil }
+        guard last.textEnd < paragraph.attributedString.length else { return paragraph }
+        let controls = controls(in: paragraph, before: last.textEnd)
+        let kept = paragraph.frame.lines.compactMap { line -> HwpLineFrame? in
+            let range = NSIntersectionRange(
+                line.attributedRange, NSRange(location: 0, length: last.textEnd)
+            )
+            guard range.length > 0 else { return nil }
+            return HwpLineFrame(
+                origin: line.origin,
+                width: line.width,
+                baseline: line.baseline,
+                attributedRange: range,
+                inlineAnchors: line.inlineAnchors.filter { controls.contains($0.controlIndex) },
+                boxHeight: line.boxHeight,
+                objectBaselineRatio: line.objectBaselineRatio
+            )
         }
-        let advances = HwpTableSplitter.lineAdvances(of: paragraph)
-        var count = 0
-        var top = paragraph.rect.minY
-        for (line, advance) in zip(lines, advances) {
-            let lineBottom = top + HwpContainerContentExtent.lineBoxHeight(of: line)
-            guard lineBottom <= limit + 0.5 else { break }
-            top += advance
-            count += 1
-        }
-        if count == 0 {
-            guard keepsFirstLine else { return (nil, top) }
-            top += advances[0]
-        }
-        let kept = HwpTableSplitter.slicedParagraph(paragraph, at: top + 0.01)
-        guard kept.bottom != nil else { return (kept.top, top) }
-        return (kept.top.map(markedAsClipped), top)
+        guard !kept.isEmpty else { return nil }
+        return markedAsClipped(HwpTableSplitter.paragraphFragment(
+            of: paragraph,
+            lines: kept[...],
+            rect: CGRect(
+                x: paragraph.rect.minX, y: paragraph.rect.minY,
+                width: paragraph.rect.width, height: max(0, last.bottom - paragraph.rect.minY)
+            ),
+            heightIsMeasured: paragraph.heightIsMeasured
+        ))
     }
 
     /// 뒷줄을 그리지 않는 문단에 표식을 단다 — 다음 쪽으로 이어지는 조각과 달리 복사가 다음 글을
@@ -222,6 +251,64 @@ struct HwpTableSegmentCaption {
         case .left where isFirst, .right where isFirst: .attached
         case .bottom where isLast: rooms.bottom > 0 && reservedRoom == 0 ? .detached : .attached
         default: .absent
+        }
+    }
+}
+
+extension HwpTableCaptionFrame {
+    /// 우리가 나눈 줄의 자리. `bottom`은 마지막 줄 상자의 아래다.
+    static func measuredLines(of paragraph: HwpLaidOutParagraph, bottom: CGFloat) -> [Line] {
+        var top = paragraph.rect.minY
+        var lines: [Line] = []
+        for (line, advance) in zip(
+            paragraph.frame.lines, HwpTableSplitter.lineAdvances(of: paragraph)
+        ) {
+            lines.append(Line(
+                top: top,
+                bottom: min(bottom, top + HwpContainerContentExtent.lineBoxHeight(of: line)),
+                textEnd: NSMaxRange(line.attributedRange)
+            ))
+            top += advance
+        }
+        // 빈 문단은 줄 프레임이 없다.
+        let last = lines.popLast()
+        lines.append(Line(
+            top: last?.top ?? top, bottom: bottom, textEnd: paragraph.attributedString.length
+        ))
+        return lines
+    }
+}
+
+private extension HwpParagraphMeasurer {
+    /// 저장된 줄의 자리. 저장된 높이를 쓰지 않은 문단과, 줄의 시작이 글과 안 맞는 문단은 nil이다.
+    func savedLines(
+        of paragraph: CoreHwp.HwpParagraph, laidOut: HwpLaidOutParagraph, bottom: CGFloat,
+        options: Options
+    ) -> [HwpTableCaptionFrame.Line]? {
+        let segments = paragraph.paraLineSeg.paraLineSegInternalArray
+        guard !laidOut.heightIsMeasured, let first = segments.first else { return nil }
+        let length = laidOut.attributedString.length
+        let map = HwpTextSourceMap(
+            paragraph: paragraph,
+            builder: HwpTextRunBuilder(
+                index: index, fontResolver: fontResolver, sizeResolver: sizeResolver,
+                attributeCache: attributeCache
+            ),
+            controlReplacements: options.controlReplacements, number: options.number
+        )
+        let ends = segments.dropFirst().map {
+            map.outputOffset(forWchar: Int($0.textStartingIndex))
+        } + [length]
+        guard map.outputLength == length, zip([0] + ends, ends).allSatisfy(<) else { return nil }
+        return zip(segments, ends).map { segment, end in
+            let top = laidOut.rect.minY + HwpUnits.points(
+                fromHwpUnit: Int32(clamping: Int(segment.lineLocation) - Int(first.lineLocation))
+            )
+            return HwpTableCaptionFrame.Line(
+                top: top,
+                bottom: end == length ? bottom : top + HwpUnits.points(fromHwpUnit: segment.lineHeight),
+                textEnd: end
+            )
         }
     }
 }
@@ -336,7 +423,7 @@ extension HwpTableLayout {
         let width = isBeside
             ? HwpUnits.points(fromHwpUnitU: property.width)
             : tableSize.width + (spansMargins ? margins.horizontal : 0)
-        let (textbox, contentBottoms) = captionTextbox(
+        let (textbox, lines) = captionTextbox(
             of: table, caption: caption, width: max(1, width),
             maximumHeight: isBeside ? tableSize.height : nil,
             index: index, sizeResolver: sizeResolver, numbering: numbering
@@ -362,13 +449,13 @@ extension HwpTableLayout {
             rooms: rooms,
             originX: originX,
             verticalAlignment: caption.header.propertyInfo.verticalAlignment ?? .top,
-            contentBottoms: contentBottoms
+            lines: lines
         ).fitting(tableHeight: tableSize.height)
-        numbering?.sideCaptions?.record(frame, of: caption)
+        numbering?.recordSideCaption(frame)
         return frame
     }
 
-    /// 캡션 글과 문단마다 글이 끝나는 자리. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
+    /// 캡션 글과 문단마다 줄의 자리. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
     private func captionTextbox(
         of table: CoreHwp.HwpTable,
         caption: CoreHwp.HwpCaption,
@@ -377,7 +464,7 @@ extension HwpTableLayout {
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
-    ) -> (textbox: HwpTextboxFrame, contentBottoms: [CGFloat]) {
+    ) -> (textbox: HwpTextboxFrame, lines: [[HwpTableCaptionFrame.Line]]) {
         let resolver = sizeResolver?.withParagraphWidth(width)
         let measurer = HwpParagraphMeasurer(
             index: index, fontResolver: fontResolver, sizeResolver: resolver,
@@ -391,22 +478,23 @@ extension HwpTableLayout {
         var paragraphs: [HwpLaidOutParagraph] = []
         var objects = HwpParagraphObjectCollector.Objects()
         var cursorY: CGFloat = 0
-        var contentBottoms: [CGFloat] = []
+        var lines: [[HwpTableCaptionFrame.Line]] = []
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
             let scope = numbering?.paragraph(childIndex: firstChildIndex + offset)
             // 셀 문단과 같은 방식으로 잰다 — 저장된 줄 높이가 있으면 그것을 따른다.
-            let measured = measurer.measure(paragraph, width: width, options: .init(
+            let options = HwpParagraphMeasurer.Options(
                 controlReplacements: HwpTextRunBuilder.captionNumberReplacements(
                     in: paragraph, number: numbering?.captionNumber
                 ),
                 preferCachedHeight: true, addHalfSpacingBefore: true, number: scope?.number
-            ))
+            )
+            let measured = measurer.measure(paragraph, width: width, options: options)
             let spacingBefore = halfSpacingBefore(of: paragraph, index: index)
             let rect = CGRect(
                 x: 0, y: cursorY + spacingBefore,
                 width: width, height: measured.frame.totalHeight - spacingBefore
             )
-            paragraphs.append(HwpLaidOutParagraph(
+            let laidOut = HwpLaidOutParagraph(
                 attributedString: measured.attributed,
                 frame: measured.frame,
                 rect: rect,
@@ -414,7 +502,8 @@ extension HwpTableLayout {
                 hyperlinkURL: paragraph.hyperlinkURL,
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
-            ))
+            )
+            paragraphs.append(laidOut)
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.count, numbering: scope
@@ -423,14 +512,17 @@ extension HwpTableLayout {
             objects.shapes.append(contentsOf: collected.shapes)
             cursorY += measured.frame.totalHeight
             let bottom = cursorY - measured.trailingGap
-            contentBottoms.append(bottom)
+            lines.append(
+                measurer.savedLines(of: paragraph, laidOut: laidOut, bottom: bottom, options: options)
+                    ?? HwpTableCaptionFrame.measuredLines(of: laidOut, bottom: bottom)
+            )
             if let maximumHeight, bottom > maximumHeight + 0.5 {
                 break
             }
         }
         var textbox = HwpTextboxFrame(
             outerFrame: CGRect(
-                x: 0, y: 0, width: width, height: max(0, contentBottoms.last ?? 0)
+                x: 0, y: 0, width: width, height: max(0, lines.last?.last?.bottom ?? 0)
             ),
             paragraphs: paragraphs,
             borderColor: nil,
@@ -440,6 +532,6 @@ extension HwpTableLayout {
             shapes: objects.shapes
         )
         textbox.hasBackground = false
-        return (textbox, contentBottoms)
+        return (textbox, lines)
     }
 }

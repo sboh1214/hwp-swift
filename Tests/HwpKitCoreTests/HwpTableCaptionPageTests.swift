@@ -184,6 +184,100 @@ import XCTest
             expect(pages.filter { !$0.isEmpty }.map { $0.map(\.kind) }) == [[.table], [.textbox]]
         }
 
+        /// 세로로 합친 칸은 나눌 수 없다 — 캡션 자리 때문에 쪽을 넘게 되면 캡션을 따로 놓는다.
+        func testCaptionDoesNotPushAMergedCellOffThePage() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            // 마지막 두 행이 합쳐진 묶음은 캡션 없이는 한 쪽에 들어가고, 캡션과 함께는 안 들어간다.
+            let half = UInt32((content.height - 10) * 50)
+            for direction in [Support.Direction.top, .bottom] {
+                for (leading, plainRows) in [(0, 0), (3, 0), (0, 2), (3, 2)] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000,
+                        rowHeights: Array(repeating: 2000, count: plainRows) + [half, half],
+                        cellParagraphs: try (0 ..< plainRows + 2).map { row in
+                            try ["왼", "오"].map { [try HwpSynthetic.textParagraph("\($0)\(row)")] }
+                        }
+                    ), treatAsChar: false)
+                    table.caption = Support.caption(direction)
+                    table.cellArray[plainRows * 2].header.cellProperty?.rowSpan = 2
+                    table.cellArray[plainRows * 2].header.cellProperty?.height = half * 2
+                    table.cellArray.remove(at: plainRows * 2 + 2)
+                    let before = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                    let pages = try await Support.pages(before + [Support.host(table)])
+                    let name = "\(direction) \(leading) \(plainRows)"
+                    for block in pages.flatMap(\.blocks) {
+                        var bottom = block.frame.maxY
+                        if case let .table(drawn) = block.payload {
+                            bottom = drawn.rows.flatMap(\.cells)
+                                .map { block.frame.minY + $0.cellFrame.maxY }.max() ?? bottom
+                        }
+                        expect(bottom)
+                            .to(beLessThanOrEqualTo(content.maxY + 0.01), description: name)
+                    }
+                    let text = pages.flatMap(Support.placed).filter { $0.kind == .table }
+                        .map(\.text).joined()
+                    expect(text.filter { $0 == "왼" }.count)
+                        .to(equal(plainRows + 1), description: name)
+                    expect(text.filter { $0 == "오" }.count)
+                        .to(equal(plainRows + 2), description: name)
+                }
+            }
+        }
+
+        /// 앞 문단의 각주 때문에 캡션과 함께 못 놓는 묶음은 다음 쪽에 캡션과 함께 놓는다.
+        func testMergedCellMovesPastAPageNarrowedByFootnotes() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            var noted = HwpSynthetic.paragraphWithInlineControl(prefix: "본문", suffix: "")
+            noted.ctrlHeaderArray = [try XCTUnwrap(HwpSynthetic.noteControl(
+                .footnote, paragraphs: [HwpSynthetic.textParagraph("각주")]
+            ))]
+            let probe = try await Support.pages([noted])
+            let noteTop = try XCTUnwrap(
+                probe.first?.blocks.first { $0.kind == .footnote }?.frame.minY
+            )
+            // 각주가 있는 쪽의 빈 단에 표만 겨우 들어간다.
+            let half = UInt32((noteTop - content.minY - 20) * 50)
+            for direction in [Support.Direction.top, .bottom] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [half, half],
+                    cellParagraphs: try (0 ..< 2).map { row in
+                        try ["왼", "오"].map { [try HwpSynthetic.textParagraph("\($0)\(row)")] }
+                    }
+                ), treatAsChar: false)
+                table.caption = Support.caption(direction)
+                table.cellArray[0].header.cellProperty?.rowSpan = 2
+                table.cellArray[0].header.cellProperty?.height = half * 2
+                table.cellArray.remove(at: 2)
+                let pages = try await Support.pages([noted, Support.host(table)])
+                    .map(Support.placed)
+                expect(pages.map(\.count)).to(equal([0, 2]), description: "\(direction)")
+            }
+        }
+
+        /// 위 캡션이 제목 행 사이에서 쪽을 넘기면, 제목이 다 나온 뒤의 조각부터 반복한다.
+        func testHeaderSplitByTheCaptionIsNotRepeatedYet() async throws {
+            let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+            let long = try (0 ..< Int(content.height / 16) - 5).map {
+                try HwpSynthetic.textParagraph("캡션 \($0)")
+            }
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [5000, 5000] + Array(repeating: 2000, count: 60),
+                property: 2 | 1 << 2, headerRowCount: 2,
+                cellParagraphs: try (0 ..< 62).map {
+                    [[try HwpSynthetic.textParagraph($0 < 2 ? "제목\($0)" : "칸 \($0)")]]
+                }
+            ), treatAsChar: false)
+            table.caption = Support.caption(.top, paragraphs: long)
+            let texts = try await Support.pages([Support.host(table)]).flatMap(Support.placed)
+                .filter { $0.kind == .table }.map(\.text)
+            expect(texts.count) >= 3
+            expect(texts.first) == "제목0"
+            expect(texts.dropFirst().first).to(beginWith("제목1칸 2"))
+            for text in texts.dropFirst(2) {
+                expect(text).to(beginWith("제목0제목1"))
+            }
+        }
+
         /// 따로 놓을 캡션의 자리는 이어지는 조각의 제목 행을 밀어내지 않는다.
         func testCaptionPlacedAloneKeepsTheRepeatedHeader() async throws {
             let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

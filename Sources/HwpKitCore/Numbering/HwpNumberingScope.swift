@@ -58,9 +58,23 @@ struct HwpNumberingScope {
             paragraph(childIndex: childIndex).number
         }
 
+        private var owner: HwpCaptionNumbers.Owner {
+            .init(host: hostPath, controlIndex: controlIndex)
+        }
+
         /// 이 컨트롤이 캡션을 지닌 개체일 때 그 번호.
         var captionNumber: Int? {
-            numbering.captions.numbers[.init(host: hostPath, controlIndex: controlIndex)]
+            numbering.captions.numbers[owner]
+        }
+
+        /// 이 컨트롤이 옆 캡션이 있는 표일 때 캡션에서 보인 몫. 조판하기 전에는 nil이다.
+        var visibleSideCaption: HwpSideCaptionLog.Visible? {
+            sideCaptions?[owner]
+        }
+
+        func recordSideCaption(_ frame: HwpTableCaptionFrame?) {
+            guard let frame, frame.isBesideTable else { return }
+            sideCaptions?.record(frame, of: owner)
         }
 
         /// 표 하나의 셀 문단 열쇠.

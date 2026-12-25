@@ -279,14 +279,13 @@ extension HwpTableLayout {
     func renderedCells(
         of table: CoreHwp.HwpTable,
         rowLimit: Int? = nil
-    ) -> [CoreHwp.HwpTableCell] {
+    ) -> [AcceptedCell] {
         guard let grid = Self.grid(of: table) else { return [] }
         return Self.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
             .filter { accepted in
                 guard let rowLimit else { return true }
                 return accepted.placement.row < rowLimit
             }
-            .map(\.cell)
     }
 
     /// 셀 하나의 문단/중첩 표 콘텐츠를 레이아웃해 PlacedCell로 만든다.

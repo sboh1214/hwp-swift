@@ -485,7 +485,7 @@ enum HwpTableSplitter {
     /// 재기준화해 (다중 페이지 row에서) 이후 분할에서도 라인 정보를 쓸 수 있게 한다.
     /// `heightIsMeasured`는 `rect.height`가 측정 줄 전진량에서 왔는지 — 그럴 때만 측정
     /// 줄 조각 표식을 달고(#166), 하위 문단에도 그 출처를 실어 다시 나뉠 때 같은 판정을 한다.
-    private static func paragraphFragment(
+    static func paragraphFragment(
         of paragraph: HwpLaidOutParagraph,
         lines: ArraySlice<HwpLineFrame>,
         rect: CGRect,
@@ -549,6 +549,16 @@ extension HwpTableSplitter {
             .compactMap { $0.paragraphs.first.map { lineAdvances(of: $0).first ?? $0.rect.height } }
             .max() ?? row.rowFrame.height
         return max(1, min(line, row.rowFrame.height))
+    }
+
+    /// `overhead`와 함께 한 단에 실을 첫 조각의 가장 낮은 높이. 세로로 합친 칸은 나누지 못하므로 단에
+    /// 들어가는 묶음은 통째로, 그 밖에는 한 줄이다. 캡션 자리를 비울지는 이 높이로 정한다.
+    static func minimumSegmentHeight(
+        _ rows: ArraySlice<HwpTableRowFrame>, overhead: CGFloat, capacity: CGFloat
+    ) -> CGFloat {
+        let spanning = overhead + firstRowSpanningHeight(rows)
+        let isMerged = rows.first?.cells.contains { $0.rowSpan > 1 } == true
+        return isMerged && spanning <= capacity ? spanning : minimumSliceHeight(rows)
     }
 
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
