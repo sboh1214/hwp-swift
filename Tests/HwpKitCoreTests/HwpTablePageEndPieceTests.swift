@@ -259,7 +259,7 @@ import XCTest
                 .to(beCloseTo(first.rowFrame.minY + bottom, within: 0.01))
         }
 
-        private static func index(lineSpacing: UInt32) throws -> HwpIndex {
+        static func index(lineSpacing: UInt32) throws -> HwpIndex {
             try index(shapes: [0: CoreHwp.HwpParaShape(
                 property1: 0, marginLeft: 0, lineSpacing: Int32(lineSpacing), tabDefId: 0,
                 lineSpacing2: lineSpacing

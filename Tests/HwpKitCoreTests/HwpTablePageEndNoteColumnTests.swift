@@ -216,5 +216,49 @@ import XCTest
                 }
             }
         }
+
+        /// 한 번 버린 바깥 여백은 뒤 단의 앞보기에서도 없다 — 되살리면 이 쪽에서 끝날 표가 안 끝난다고 보고 앞 단에
+        /// 각주 자리를 안 비운다.
+        func testLookaheadKeepsDroppedMargins() async throws {
+            var noted = 0
+            for last in stride(from: CoreHwp.HWPUNIT(5000), through: 9000, by: 500) {
+                var cells = try Support.lines("행", 4).map { [$0] }
+                cells[3][0] = try Support.noted(cells[3][0])
+                let host = try Support.host(
+                    rowHeights: [10400, 16000, 10000, last], cells: cells
+                ) { $0.commonCtrlProperty.marginArray = [0, 0, 8000, 0] }
+                // 첫 단에는 호스트의 글 한 줄(16pt)을 뺀 184pt가 남아 위 여백과 첫 행이 꼭 맞는다.
+                let pages = try await Support.pages(columns: 3, bodyParagraphs: [host])
+                for (index, page) in pages.enumerated() {
+                    noted += Support.notes(on: page).count
+                    Self.expectNotesBelowTables(on: page, "끝 행 \(last), \(index)쪽")
+                }
+            }
+            expect(noted) > 0
+        }
+
+        /// 셀 간격까지는 안 들어가 앞 행에서 끝난 단에 다음 행을 이어 놓지 않는다 — 새 조각은 앞 셀 간격을 지우므로
+        /// 같은 자리에 들어가고, 저작한 간격 없이 붙는다.
+        func testRowRejectedAtASpacedBoundaryStartsTheNextColumn() async throws {
+            for (mode, second) in [(UInt32(2), CoreHwp.HWPUNIT(4000)), (1, 1500)] {
+                for columns in [1, 2] {
+                    for room in stride(from: CoreHwp.HWPUNIT(1000), through: 4500, by: 250) {
+                        // 본문 200pt, 표 바깥 여백 위·아래 2.83pt씩
+                        let host = try Support.host(
+                            rowHeights: [19434 - room, second],
+                            cells: Support.lines("행", 2).map { [$0] }, pageBreakProperty: mode
+                        ) { $0.tableProperty.cellSpacing = 2000 }
+                        let pages = try await Support.pages(columns: columns, bodyParagraphs: [host])
+                        let label = "나눔 \(mode), \(columns)단, 남은 자리 \(room)"
+                        for page in pages {
+                            let places = Support.tables(on: page).map(\.frame.minX)
+                            expect(Set(places).count).to(equal(places.count), description: label)
+                        }
+                        expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { !$0.isEmpty })
+                            .to(equal(["행 0", "행 1"]), description: label)
+                    }
+                }
+            }
+        }
     }
 #endif

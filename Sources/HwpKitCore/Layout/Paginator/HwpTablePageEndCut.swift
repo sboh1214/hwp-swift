@@ -17,15 +17,52 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 겹치지 않는 번호) → 앵커 문단 상단에서 그려진 자리까지의 거리. 조각의 높이에도, 행을 가를 수 있는지에도
     /// 들지 않고 앵커 문단을 따라간다.
     var freeOverlays: [Int: CGFloat] = [:]
-    /// 줄 안 개체의 원본 순서 → 칸에서 몇 번째 문단인가. 저장본 줄 캐시가 우리 줄들보다 낮으면 개체가 문단의
-    /// 상자 밖에 그려져, 그려진 자리만으로는 어느 문단의 것인지 모른다.
-    var lineObjects: [Int: Int] = [:]
+    /// 줄 안 개체의 원본 순서 → 나누기 전 칸에서 놓인 줄. 저장본 줄 캐시가 우리 줄들보다 낮거나 줄 간격이 글자보다
+    /// 좁으면 개체가 제 문단·제 줄의 상자 밖에 그려져, 그려진 자리만으로는 어느 줄의 것인지 모른다. 남은 조각들이
+    /// 함께 쓰므로 조각마다 고쳐 적지 않는다 — 조각에서의 자리는 `linePosition(of:)`로 묻는다.
+    var lineObjects: [Int: LinePosition] = [:]
+    /// 앞 조각에 두고 온 문단 수와, 지금 첫 문단에서 두고 온 줄 수
+    private(set) var dropped = LinePosition(paragraph: 0, line: 0)
 
-    /// 앞 문단 `count`개를 다른 조각에 두고 온 조각의 자리.
-    func droppingParagraphs(_ count: Int) -> HwpTableCellContentPlacement {
-        guard count > 0, !lineObjects.isEmpty else { return self }
+    /// 칸 안의 줄 하나 — 몇 번째 문단의 몇 번째 줄인가.
+    struct LinePosition: Sendable, Hashable, Comparable {
+        var paragraph: Int
+        var line: Int
+
+        static func < (lhs: LinePosition, rhs: LinePosition) -> Bool {
+            (lhs.paragraph, lhs.line) < (rhs.paragraph, rhs.line)
+        }
+    }
+
+    /// 줄 안 개체가 이 조각에서 놓인 줄. 줄 안 개체가 아니거나 그 줄이 앞 조각에 있으면 nil.
+    func linePosition(of order: Int) -> LinePosition? {
+        guard let line = lineObjects[order], line >= dropped else { return nil }
+        let paragraph = line.paragraph - dropped.paragraph
+        return LinePosition(
+            paragraph: paragraph, line: paragraph == 0 ? line.line - dropped.line : line.line
+        )
+    }
+
+    /// 앞 문단 `paragraphs`개와 그 다음 문단의 앞줄 `lines`개를 다른 조각에 두고 온 조각의 자리.
+    func dropping(paragraphs: Int, lines: Int) -> HwpTableCellContentPlacement {
         var copy = self
-        copy.lineObjects = lineObjects.compactMapValues { $0 >= count ? $0 - count : nil }
+        copy.dropped = LinePosition(
+            paragraph: dropped.paragraph + paragraphs,
+            line: paragraphs == 0 ? dropped.line + lines : lines
+        )
+        return copy
+    }
+
+    /// `cell`에 있는 줄 안 개체의 자리만 남긴 사본 — 쪽에 쌓이는 조각이 남은 칸 전체의 자리를 붙들지 않게 한다.
+    func limited(to cell: HwpTableCellFrame) -> HwpTableCellContentPlacement {
+        guard !lineObjects.isEmpty else { return self }
+        var copy = self
+        copy.lineObjects = [:]
+        let orders = cell.images.map(\.sourceOrder) + cell.shapes.map(\.sourceOrder)
+            + cell.textboxes.map(\.sourceOrder)
+        for order in orders {
+            copy.lineObjects[order] = lineObjects[order]
+        }
         return copy
     }
 }
@@ -104,10 +141,13 @@ extension HwpTableSplitter {
             spans = openSpans(in: rows[..<boundary], at: pageEnd)
         }
         guard boundary > rows.startIndex || cut != nil else { return nil }
-        let bottom = cut == nil ? rows[boundary - 1].rowFrame.maxY : pageEnd
-        guard headerRowCount == 0
-            || extent(of: rows.prefix(headerRowCount)) <= bottom + edgeTolerance
-        else { return nil }
+        // 행 앞에서 끝나면 그 경계와 견주고, 행을 가르면 쪽 끝에 들어가는지를 본다 — 여유를 섞으면 거의 들어가는
+        // 제목 행이 갈린다.
+        let bottom = cut == nil
+            ? rows[boundary - 1].rowFrame.maxY + edgeTolerance : pageEnd + roundingTolerance
+        guard headerRowCount == 0 || extent(of: rows.prefix(headerRowCount)) <= bottom else {
+            return nil
+        }
         guard let cut else {
             return endingBefore(boundary, of: rows, spans: spans, pageEnd: pageEnd)
         }

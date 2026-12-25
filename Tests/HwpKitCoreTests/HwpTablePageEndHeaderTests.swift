@@ -162,5 +162,56 @@ import XCTest
                     .to(equal((0 ..< count).map { "행 \($0)" }), description: label)
             }
         }
+
+        /// 남은 자리에 거의 들어가는 반복 제목도 가르지 않는다 — 가르는 판정과 들어가는 판정의 여유가 다르면 그
+        /// 사이의 제목이 줄 단위로 갈린다.
+        func testHeaderThatAlmostFitsIsNotCut() throws {
+            let table = try HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2600, 3000],
+                cellParagraphs: [[try Support.lines("제목", 2)], [try Support.lines("행", 1)]]
+            )
+            let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get().rows
+            let height = rows[0].rowFrame.height
+            for (short, fits) in [(CGFloat(0), true), (0.005, true), (0.02, false), (0.2, false),
+                                  (0.45, false), (2, false)]
+            {
+                let fill = HwpTableSplitter.fillToPageEnd(
+                    rows: rows[...], remaining: height - short, headerRowCount: 1
+                )
+                expect(fill?.consumed).to(fits ? equal(1) : beNil(), description: "\(short)pt 모자람")
+            }
+        }
+
+        /// 표 전체가 반복 제목이면 되풀이할 조각이 없어도 묶어서 옮긴다 — 한글 12.30 실측 (2026-12-25): 제목이
+        /// 아닌 같은 표는 '나눔'이면 가르지만, 제목뿐인 표는 나눔 방식과 배치를 가리지 않고 다음 단에 통째로 놓는다.
+        /// 한 쪽보다 크면 보통 행처럼 가른다.
+        func testTableMadeOnlyOfHeaderRowsMovesWhole() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, lines) in [(UInt32(2), [6]), (2, [3, 4]), (1, [3, 4]), (2, [16]), (2, [9, 9])] {
+                    let cells = try lines.enumerated().map { row, count in
+                        try Support.lines("\(row)행", count)
+                    }
+                    let pages = try await Support.pages(
+                        bodyParagraphs: try Support.lines("앞", 7) + [try Support.host(
+                            rowHeights: lines.map { CoreHwp.HWPUNIT($0) * 1600 }, cells: cells,
+                            pageBreakProperty: mode, headerRowCount: lines.count, textWrap: wrap
+                        )]
+                    )
+                    let label = "\(wrap), 나눔 \(mode), \(lines)줄"
+                    let fits = lines.reduce(0, +) * 16 < 190
+                    let tables = pages.flatMap { Support.tables(on: $0) }
+                    expect(tables.count).to(fits ? equal(1) : beGreaterThan(1), description: label)
+                    if fits {
+                        expect(Support.tables(on: pages[0])).to(beEmpty(), description: label)
+                    }
+                    expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { !$0.isEmpty })
+                        .to(equal(lines.enumerated().flatMap { row, count in
+                            (0 ..< count).map { "\(row)행 \($0)" }
+                        }), description: label)
+                }
+            }
+        }
     }
 #endif

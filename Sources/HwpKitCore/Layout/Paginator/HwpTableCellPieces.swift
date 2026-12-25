@@ -26,8 +26,8 @@ struct HwpTableCellPieces {
     private struct Cut {
         /// 아래로 가는 내용이 시작하는 자리
         let start: CGFloat
-        /// 아래로 가는 첫 문단 — 문단 안에서 갈랐으면 그 문단이다.
-        let paragraph: Int
+        /// 아래로 가는 첫 줄 — 문단 안에서 갈랐으면 그 문단의 줄이다.
+        let line: HwpTableCellContentPlacement.LinePosition
         /// 문단 안에서 갈랐으면, 아래로 가는 첫 줄이 **그려진** 자리. 저장본 줄 캐시가 우리 줄들보다 낮으면
         /// `start`는 그 비율로 줄인 자리라 이보다 위다.
         var firstLine: CGFloat?
@@ -39,21 +39,18 @@ struct HwpTableCellPieces {
 
         /// 아래로 가는가. 줄 안 개체는 제 줄을 따라간다.
         func moves(_ anchor: ObjectAnchor) -> Bool {
-            guard let owner = anchor.paragraph else { return anchor.top >= start - 0.5 }
-            guard owner == paragraph, let firstLine else { return owner >= paragraph }
-            return anchor.top >= firstLine - 0.5
+            anchor.line.map { $0 >= line } ?? (anchor.top >= start - 0.5)
         }
 
-        /// 위에 남는 `object`가 가른 자리나 쪽 끝(`cutY`)을 넘는가.
+        /// 위에 남는 `object`가 가른 자리나 쪽 끝(`cutY`)을 넘는가. 줄 안 개체는 제 줄이 이미 들어갔으므로 쪽 끝만
+        /// 본다 — 줄 간격이 글자보다 좁으면 다음 줄이 시작하는 자리보다 아래까지 그려진다.
         func isCrossed(by object: UncutObject, cutY: CGFloat) -> Bool {
             guard !object.isFree, !moves(object.anchor) else { return false }
-            if object.overlaps {
-                return object.bottom > cutY + 0.5
+            if let owner = object.anchor.line {
+                let isCut = firstLine != nil && owner.paragraph == line.paragraph
+                return (isCut ? object.drawnBottom : object.bottom) > cutY + 0.5
             }
-            if let firstLine, object.anchor.paragraph == paragraph {
-                return object.drawnBottom > min(firstLine, cutY) + 0.5
-            }
-            return object.bottom > min(start, cutY) + 0.5
+            return object.bottom > (object.overlaps ? cutY : min(start, cutY)) + 0.5
         }
     }
 
@@ -83,8 +80,10 @@ struct HwpTableCellPieces {
             x: cell.cellFrame.minX, y: cell.cellFrame.minY,
             width: cell.cellFrame.width, height: max(0, cutY - cell.cellFrame.minY)
         )
-        top = aligned.piece(frame: topFrame, paragraphs: division.top) { cut?.moves($0) != true }
-            .realigned(placement)
+        let kept = aligned.piece(frame: topFrame, paragraphs: division.top) {
+            cut?.moves($0) != true
+        }
+        top = kept.realigned(placement.limited(to: kept))
         bottomContentHeight = cut.map { cut in
             max(0, aligned.contentBottom(of: division.bottom) {
                 !$0.isFree && cut.moves($0.anchor)
@@ -117,7 +116,8 @@ struct HwpTableCellPieces {
             return topAligned.piece(frame: frame, paragraphs: []) { _ in false }
                 .realigned(source.contentPlacement)
         }
-        let placement = source.contentPlacement.droppingParagraphs(cut.paragraph)
+        let placement = source.contentPlacement
+            .dropping(paragraphs: cut.line.paragraph, lines: cut.line.line)
         let shift = minY + placement.topMargin + bottomLead - cut.start
         return topAligned.piece(frame: frame, paragraphs: bottomParagraphs) { cut.moves($0) }
             .withContentPlacement(placement)
@@ -148,7 +148,7 @@ struct HwpTableCellPieces {
             var movingWhole: Division {
                 (
                     Array(paragraphs[..<index]), Array(paragraphs[index...]),
-                    Cut(start: paragraph.rect.minY, paragraph: index)
+                    Cut(start: paragraph.rect.minY, line: .init(paragraph: index, line: 0))
                 )
             }
             guard nestedBottom <= limit else { return movingWhole }
@@ -164,7 +164,10 @@ struct HwpTableCellPieces {
             )
             return (
                 paragraphs[..<index] + [pieces.top], [pieces.bottom] + paragraphs[(index + 1)...],
-                Cut(start: fitting.bottom, paragraph: index, firstLine: fitting.drawnBottom)
+                Cut(
+                    start: fitting.bottom, line: .init(paragraph: index, line: fitting.count),
+                    firstLine: fitting.drawnBottom
+                )
             )
         }
         return (paragraphs, [], nil)
@@ -245,8 +248,8 @@ extension HwpTableCellFrame {
 /// 칸의 문단이 아닌 내용이 어느 조각에 딸리는지 가르는 자리.
 private struct ObjectAnchor {
     let top: CGFloat
-    /// 줄 안 개체면 몇 번째 문단의 것인가 (`HwpTableCellContentPlacement.lineObjects`)
-    var paragraph: Int?
+    /// 줄 안 개체면 그 줄 (`HwpTableCellContentPlacement.linePosition(of:)`)
+    var line: HwpTableCellContentPlacement.LinePosition?
 }
 
 /// 칸의 문단이 아닌 내용 하나 — 쪽 끝에서 가르지 않는다.
@@ -270,8 +273,14 @@ private extension HwpTableCellFrame {
             + textboxes.map { ($0.rect, $0.sourceOrder) }
         // 줄이 상자 밖에 그려지는 문단의 바닥 — 줄 안 개체가 있는 문단만 한 번씩 잰다.
         var ends: [Int: CGFloat] = [:]
-        for index in Set(contentPlacement.lineObjects.values) where paragraphs.indices ~= index {
-            ends[index] = paragraphs[index].drawsBelowItsRect ? paragraphs[index].textBottom : nil
+        func end(of index: Int) -> CGFloat {
+            if let end = ends[index] {
+                return end
+            }
+            let end = paragraphs.indices ~= index && paragraphs[index].drawsBelowItsRect
+                ? paragraphs[index].textBottom : .greatestFiniteMagnitude
+            ends[index] = end
+            return end
         }
         return nestedTables.map {
             UncutObject(
@@ -282,7 +291,7 @@ private extension HwpTableCellFrame {
             let anchor = anchor(of: rect, order: order)
             return UncutObject(
                 anchor: anchor,
-                bottom: min(rect.maxY, anchor.paragraph.flatMap { ends[$0] } ?? rect.maxY),
+                bottom: min(rect.maxY, anchor.line.map { end(of: $0.paragraph) } ?? rect.maxY),
                 drawnBottom: rect.maxY, isFree: contentPlacement.freeOverlays[order] != nil
             )
         }
@@ -292,7 +301,7 @@ private extension HwpTableCellFrame {
     private func anchor(of rect: CGRect, order: Int) -> ObjectAnchor {
         ObjectAnchor(
             top: rect.minY - (contentPlacement.freeOverlays[order] ?? 0),
-            paragraph: contentPlacement.lineObjects[order]
+            line: contentPlacement.linePosition(of: order)
         )
     }
 
@@ -315,7 +324,7 @@ private extension HwpTableCellFrame {
     func liftingLineObjects(ofParagraph index: Int, by distance: CGFloat) -> HwpTableCellFrame {
         guard distance > 0 else { return self }
         func lift(_ order: Int) -> CGFloat {
-            contentPlacement.lineObjects[order] == index ? -distance : 0
+            contentPlacement.linePosition(of: order)?.paragraph == index ? -distance : 0
         }
         return HwpTableCellFrame(
             cellFrame: cellFrame,

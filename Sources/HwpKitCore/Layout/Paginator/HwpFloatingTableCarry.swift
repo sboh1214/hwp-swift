@@ -64,8 +64,9 @@ struct HwpFloatingTableCarry {
         case .column, .paragraph: isPageAnchored ? nil : originX - column.minX
         case .paper, .page, nil: nil
         }
-        let headerCount = HwpTableSplitter.repeatingHeaderRowCount(of: table)
-        repeatedRows = headerCount < frame.rows.count ? Array(frame.rows.prefix(headerCount)) : []
+        repeatedRows = Array(
+            frame.rows.prefix(HwpTableSplitter.repeatingHeaderRowCount(of: table))
+        )
         repeatedHeight = HwpTableSplitter.repeatedHeaderHeight(repeatedRows)
         unplacedHeaderRows = repeatedRows.count
     }

@@ -320,10 +320,16 @@ enum HwpTableSplitter {
             leaving: offset,
             whole: bottomParagraphs.isEmpty && bottomNested.isEmpty && objects.bottom.count == 0
         )
+        let keptParagraphs = cell.paragraphs.count - bottomParagraphs.count
         let bottomPlacement = placement(
             leaving: offset - frames.top.height,
             whole: topParagraphs.isEmpty && topNested.isEmpty && objects.top.count == 0
-        ).droppingParagraphs(cell.paragraphs.count - bottomParagraphs.count)
+        ).dropping(
+            paragraphs: keptParagraphs,
+            lines: bottomParagraphs.first.map {
+                cell.paragraphs[keptParagraphs].frame.lines.count - $0.frame.lines.count
+            } ?? 0
+        )
         func fragment(
             _ frame: CGRect,
             _ paragraphs: [HwpLaidOutParagraph],

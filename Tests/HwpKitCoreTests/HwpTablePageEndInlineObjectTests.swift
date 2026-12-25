@@ -29,13 +29,14 @@ import XCTest
         }
 
         private static func rows(
-            _ paragraphs: [CoreHwp.HwpParagraph], rowHeight: CoreHwp.HWPUNIT = 9000
+            _ paragraphs: [CoreHwp.HwpParagraph], rowHeight: CoreHwp.HWPUNIT = 9000,
+            index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
         ) throws -> [HwpTableRowFrame] {
             try HwpTableLayout(fontResolver: .testDeterministic).layout(
                 table: HwpSynthetic.table(
                     cellWidth: 20000, rowHeights: [rowHeight], cellParagraphs: [[paragraphs]]
                 ),
-                availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+                availableWidth: 400, index: index
             ).get().rows
         }
 
@@ -137,6 +138,65 @@ import XCTest
                 expect(found).to(equal([marked]), description: "도형 \(marked)번째 줄")
                 expect(line).to(equal(Self.lineCount))
             }
+        }
+
+        /// 줄 간격이 글자보다 좁으면 줄 안 개체가 다음 줄이 시작하는 자리보다 아래에 그려진다 — 그려진 자리가 아니라
+        /// 제 줄로 가른다. 줄 상자 10pt가 5pt마다 선다.
+        func testInlineObjectStaysWithItsLineWhenLinesOverlap() throws {
+            let index = try HwpTablePageEndPieceTests.index(lineSpacing: 50)
+            for marked in 0 ..< Self.lineCount {
+                var paragraph = try HwpSynthetic.splitParagraphWithControlMarkers(
+                    lines: (0 ..< Self.lineCount).map { (characters: 3, marker: $0 == marked) },
+                    segments: (0 ..< Self.lineCount).map {
+                        (location: Int32($0) * 500, height: 1000, textStart: UInt32($0) * 4)
+                    },
+                    markerCode: 11
+                )
+                paragraph.ctrlHeaderArray = [
+                    .genShapeObject(HwpSynthetic.inlineShapeObject(width: 200, height: 200)),
+                ]
+                let rows = try Self.rows([paragraph], index: index)
+                let whole = rows[0].cells[0]
+                let label = "도형 \(marked)번째 줄"
+                expect(whole.paragraphs[0].frame.lines.count).to(equal(Self.lineCount))
+                let drawn = try XCTUnwrap(Self.shapes(whole).first, label)
+                expect(drawn.minY - whole.paragraphs[0].rect.minY)
+                    .to(beGreaterThan(CGFloat(marked) * 5 + 5), description: label)
+                for kept in 1 ..< Self.lineCount {
+                    let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                        rows: rows[...], remaining: CGFloat(kept) * 5 + 7
+                    ), label)
+                    let pieces = [fill.segment[0], try XCTUnwrap(fill.replacement)].map(\.cells[0])
+                    expect(pieces[0].paragraphs.reduce(0) { $0 + $1.frame.lines.count })
+                        .to(equal(kept), description: label)
+                    expect(pieces.map { Self.shapes($0).count })
+                        .to(equal(marked < kept ? [1, 0] : [0, 1]), description: "\(label), \(kept)줄")
+                }
+            }
+        }
+
+        /// 줄마다 이어지는 긴 칸도 조각마다 제 개체의 자리만 싣는다 — 남은 칸 전체의 자리를 조각마다 싣고 쪽에
+        /// 쌓이면 메모리가 개체 수의 제곱으로 는다.
+        func testPiecesCarryOnlyTheirOwnObjects() throws {
+            let count = 40
+            var rest = try Self.rows((0 ..< count).map { _ in
+                try Self.paragraph(marked: 0, cachedLines: Self.lineCount)
+            })[...]
+            var carried = 0
+            var drawn = 0
+            for _ in 0 ..< count * Self.lineCount where !rest.isEmpty {
+                let fill = try XCTUnwrap(
+                    HwpTableSplitter.fillToPageEnd(rows: rest, remaining: 28)
+                )
+                let cell = fill.segment[0].cells[0]
+                carried += cell.contentPlacement.lineObjects.count
+                drawn += Self.shapes(cell).count
+                fill.advance(&rest)
+            }
+            expect(rest).to(beEmpty())
+            expect(drawn).to(equal(count))
+            // 칸이 끝나는 조각은 나누기 전 칸의 자리를 통째로 들고 있을 수 있다 — 칸마다 한 벌이다.
+            expect(carried).to(beLessThanOrEqualTo(2 * count))
         }
     }
 #endif

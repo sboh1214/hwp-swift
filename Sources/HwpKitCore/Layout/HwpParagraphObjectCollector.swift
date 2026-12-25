@@ -165,8 +165,10 @@ struct HwpParagraphObjectCollector {
             )
             if Self.floatsFreeOfContainer(commonProperty) {
                 collected.noteFreeOverlays(since: marker, anchoredAt: paragraphRect.minY)
-            } else if placement.anchor != nil, commonProperty?.propertyInfo.treatAsChar ?? true {
-                collected.noteLineObjects(since: marker)
+            } else if let line = placement.anchor?.line,
+                      commonProperty?.propertyInfo.treatAsChar ?? true
+            {
+                collected.noteLineObjects(since: marker, line: line)
             }
         }
         collected.nextSourceOrder = state.sourceOrder
@@ -264,6 +266,8 @@ struct HwpParagraphObjectCollector {
     /// (`inlineObjectReservation`가 nil — 공통 속성이 없는 레거시 도형) 도 앵커를 얻는다.
     /// 위치만 보면 "줄이 담았다"로 오해한다 (R53).
     struct LineAnchor {
+        /// 문단의 몇 번째 줄인가
+        let line: Int
         let origin: CGPoint
         /// 줄이 실제로 잡아 준 상자 — run delegate의 (width, ascent)
         let reserved: CGSize
@@ -414,9 +418,10 @@ struct HwpParagraphObjectCollector {
         frame: HwpParagraphFrame,
         paragraphRect: CGRect
     ) -> LineAnchor? {
-        for line in frame.lines {
+        for (index, line) in frame.lines.enumerated() {
             for anchor in line.inlineAnchors where anchor.controlIndex == controlIndex {
                 return LineAnchor(
+                    line: index,
                     origin: HwpObjectAnchorGeometry.inlineAnchorOrigin(
                         paragraphOrigin: paragraphRect.origin, line: line, anchor: anchor
                     ),
