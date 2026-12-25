@@ -96,6 +96,33 @@ final class Hwp5VariantEditingTests: XCTestCase {
         }
     }
 
+    /// DocInfo의 레코드 뒤에 옛 데이터 조각이 남은 문서. 보기와 편집은 조각을 건너뛰고, 저장은 남긴다.
+    func testLeftoverBytesAfterDocInfoRecords() throws {
+        let records = try Hwp5FixtureStreams.load("plain-text-minimal").docInfo
+        // 0으로 채운 뒤 어긋난 자리에서 앞서 쓴 레코드 머리가 이어진다.
+        let leftover = Data(count: 11) + Data([0x1E, 0x00, 0x40, 0x00]) + Data(count: 7)
+        let stream = records + leftover
+        let data = try Variant(
+            streams: [["DocInfo"]: HwpCompressedStream.encode(stream)]
+        ).data()
+        expect { try HwpFile(fromData: data) }.to(throwError())
+        let original = try HwpFile(
+            fromData: CompoundFileSamples.data("plain-text-minimal"), options: .viewer
+        )
+        expect(try HwpFile(fromData: data, options: .viewer).docInfo) == original.docInfo
+        try checkEditing(data, "DocInfo 뒤에 남은 조각")
+
+        var document = try HwpEditableDocument(data: data)
+        try document.applyAlignment(.center, in: HwpEditRange(caret: document.startPosition))
+        let saved = try Support.parts(of: document.verifiedFileData())
+        expect(saved[["DocInfo"]]?.suffix(leftover.count)) == leftover
+
+        // 레코드로 끝까지 나뉘는 스트림과 조각이 아닌 데서 끊긴 스트림은 자르지 않는다.
+        let zeros = records + Data(count: 8)
+        expect(docInfoRecords(in: zeros)) == zeros
+        expect(docInfoRecords(in: records.dropLast())) == records.dropLast()
+    }
+
     /// 표의 레코드가 짧은 문서도 표를 읽고 셀까지 고친다.
     func testTablesWithShortRecords() throws {
         let fixture = "inline-table-actual-height"

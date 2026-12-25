@@ -30,7 +30,7 @@ struct Hwp5DocInfoEditor: Sendable {
         let frames: [HwpRecordFrame]
         do {
             frames = try HwpRecordScanner.scan(
-                source, maxNestingDepth: readLimits.maxNestingDepth
+                docInfoRecords(in: source), maxNestingDepth: readLimits.maxNestingDepth
             )
         } catch let error as HwpError {
             throw HwpEditError.unsupportedContent(String(describing: error))
@@ -212,7 +212,7 @@ extension Hwp5DocInfoEditor {
     /// - Parameter firstParagraphLength: 문단 끝까지 센 첫 문단의 글자 수. 단 정의가 없는 문서는
     ///   첫 문단이 그보다 짧을 수 있어, 그때는 문단 끝 바로 앞을 가리킨다.
     static func resettingCaret(in docInfo: Data, firstParagraphLength: Int) throws -> Data {
-        let frames = try HwpRecordScanner.scan(docInfo)
+        let frames = try HwpRecordScanner.scan(docInfoRecords(in: docInfo))
         guard let properties = frames.first(where: {
             $0.level == 0 && $0.tag == HwpDocInfoTag.documentProperties.rawValue
         }), properties.payloadRange.count >= 26 else {

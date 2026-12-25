@@ -111,6 +111,29 @@ func parseTreeRecord(data: Data, options: HwpLoadOptions = .default) throws -> H
     return root
 }
 
+/// 압축을 푼 DocInfo에서 레코드가 이어지는 데까지.
+///
+/// 레코드 뒤에 옛 데이터 조각을 남긴 저장본이 있고, 한글은 그것을 읽지 않는다. 끝까지 레코드로
+/// 나뉘지 않는 스트림만 쓰이지 않는 태그 0에서 자르고, 나머지는 받은 그대로 돌려준다.
+func docInfoRecords(in data: Data) -> Data {
+    var reader = DataReader(data)
+    var leftover: Int?
+    do {
+        while !reader.isEOF {
+            let offset = data.count - reader.remainBytes
+            let header = try reader.read(UInt32.self)
+            if header & 0x3FF == 0, leftover == nil {
+                leftover = offset
+            }
+            let size = header >> 20
+            try reader.readBytes(size == 0xFFF ? reader.read(UInt32.self) : size)
+        }
+        return data
+    } catch {
+        return leftover.map { data.prefix($0) } ?? data
+    }
+}
+
 func validateSectionRecordTag(
     _ record: HwpRecord,
     expectedTag: HwpSectionTag

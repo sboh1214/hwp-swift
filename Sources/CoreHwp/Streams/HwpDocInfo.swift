@@ -79,8 +79,9 @@ public struct HwpDocInfo: HwpFromDataWithVersion {
     init(_ reader: inout DataReader, _ version: HwpVersion) throws {
         let startOffset = reader.byteOffset
         rawPayload = Data()
+        let stream = try reader.readBytes(reader.remainBytes)
         let record = try parseTreeRecord(
-            data: try reader.readBytes(reader.remainBytes),
+            data: reader.options.recoverPartialContent ? docInfoRecords(in: stream) : stream,
             options: reader.options
         )
         let children = Self.classify(record.children)

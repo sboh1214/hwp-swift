@@ -193,7 +193,7 @@ extension HwpDocumentIntegrity {
 
     private static func tree(_ data: Data) -> HwpRecord? {
         do {
-            return try parseTreeRecord(data: data)
+            return try parseTreeRecord(data: docInfoRecords(in: data))
         } catch {
             return nil
         }
