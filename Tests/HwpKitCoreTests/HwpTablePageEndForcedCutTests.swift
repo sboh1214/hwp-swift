@@ -39,21 +39,47 @@ import XCTest
             }
         }
 
-        /// 앵커에서 멀리 내려 겹쳐 놓은 표는 앵커가 아니라 그려진 자리로 보고, 다음 조각의 맨 위로 온다.
+        /// 앵커에서 멀리 내려 겹쳐 놓은 표는 앵커가 아니라 그려진 자리로 보고, 다음 조각의 맨 위로 온다. 병합 칸이 쪽
+        /// 끝에 걸린 바로 그 행에서 시작해도 같다 (12.30 실측 2026-12-26).
         func testOverlayTableFarBelowItsAnchorStartsAtTheTop() throws {
             var overlay = HwpSynthetic.placed(
                 Self.nestedTable(height: 15000), treatAsChar: false, verticalOffset: 18000,
                 textWrap: .inFrontOfText
             )
             overlay.commonCtrlProperty.propertyInfo.restrictInPage = true
-            let pieces = try Self.pieces(of: Self.rows(
-                rowHeights: [8000, 20000, 20000], nested: [overlay]
-            ))
-            expect(pieces.map(\.nestedTables.count).filter { $0 > 0 }) == [1]
-            expect(pieces[0].nestedTables).to(beEmpty())
-            expect(pieces[1].nestedTables.first?.rect.minY)
-                .to(beCloseTo(pieces[1].cellFrame.minY, within: 0.01))
-            Self.expectTablesInside(pieces)
+            for first in [UInt32(8000), 22000] {
+                let pieces = try Self.pieces(of: Self.rows(
+                    rowHeights: [first, 20000, 20000], nested: [overlay]
+                ))
+                let label = "첫 행 \(first)"
+                expect(pieces.map(\.nestedTables.count).filter { $0 > 0 })
+                    .to(equal([1]), description: label)
+                expect(pieces[0].nestedTables).to(beEmpty(), description: label)
+                expect(pieces[0].paragraphs.count).to(equal(3), description: label)
+                expect(pieces[1].nestedTables.first?.rect.minY)
+                    .to(beCloseTo(pieces[1].cellFrame.minY, within: 0.01), description: label)
+                Self.expectTablesInside(pieces)
+            }
+        }
+
+        /// 쪽 끝에 걸린 행에서 병합 칸과 보통 칸이 함께 막히면 두 칸 모두 개체를 다음 조각으로 보낸다 (12.30 실측
+        /// 2026-12-26) — 어느 칸의 글도 잃지 않는다.
+        func testBlockedCellsOfTheCrossingRowSendTheirObjectsTogether() throws {
+            var anchor = try HwpSynthetic.textParagraph("앵커")
+            anchor.ctrlHeaderArray = [.table(Self.nestedTable(height: 19000))]
+            var remaining = try Self.rows(rowHeights: [24000, 8000], span: [anchor], own: [anchor])[...]
+            var fragments: [[HwpTableCellFrame]] = []
+            while !remaining.isEmpty, fragments.count < 10 {
+                let fill = HwpTableSplitter.forcedPageEndFill(rows: remaining, remaining: 200)
+                fragments.append(fill.segment.flatMap(\.cells))
+                fill.advance(&remaining)
+            }
+            for column in 0 ... 1 {
+                let pieces = fragments.map { $0.filter { $0.column == column } }
+                expect(pieces.map { $0.flatMap(\.nestedTables).count }.prefix(2)) == [0, 1]
+                expect(pieces[0].flatMap(\.paragraphs).map(\.attributedString.string)) == ["앵커"]
+                Self.expectTablesInside(pieces.flatMap { $0 })
+            }
         }
 
         /// 표가 쪽보다 커도 앵커 글은 첫 조각에 남고, 뒤 글은 표가 다 선 다음에 온다 — 표를 단 문단을 통째로 미루면
@@ -146,14 +172,15 @@ import XCTest
             ])
         }
 
-        /// 첫 열이 모든 행을 병합한 표의 행들 — 그 칸이 `span`이다.
+        /// 첫 열이 모든 행을 병합한 표의 행들 — 그 칸이 `span`이고 첫 행의 둘째 칸이 `own`이다.
         private static func rows(
-            rowHeights: [UInt32], span: [CoreHwp.HwpParagraph]
+            rowHeights: [UInt32], span: [CoreHwp.HwpParagraph], own: [CoreHwp.HwpParagraph]? = nil
         ) throws -> [HwpTableRowFrame] {
             let line = [try HwpSynthetic.textParagraph("줄")]
             var table = HwpSynthetic.table(
-                cellWidth: 20000, rowHeights: rowHeights,
-                cellParagraphs: rowHeights.indices.map { [$0 == 0 ? span : line, line] }
+                cellWidth: 20000, rowHeights: rowHeights, cellParagraphs: rowHeights.indices.map {
+                    $0 == 0 ? [span, own ?? line] : [line, line]
+                }
             )
             table.cellArray[0].header.cellProperty = CoreHwp.HwpTableCellProperty(
                 columnAddress: 0, rowAddress: 0, rowSpan: UInt16(rowHeights.count),

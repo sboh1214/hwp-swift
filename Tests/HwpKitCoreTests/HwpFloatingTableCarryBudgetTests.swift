@@ -49,7 +49,7 @@ import XCTest
                         try Self.host(table: $0, rowCount: 26)
                     }
                 )
-                await paginator.overrideFloatingTableBudget(.init(fragments: budget))
+                await paginator.overrideTableBudget(.init(floatingFragments: budget))
                 let result = try await Self.result(of: paginator)
                 expect(result.fragments).to(equal(fragments), description: "예산 \(budget)")
                 expect(result.listed).to(equal(result.drawn), description: "예산 \(budget)")
@@ -65,7 +65,7 @@ import XCTest
                             try Self.host(table: $0, rowCount: 60)
                         }
                     )
-                    await paginator.overrideFloatingTableBudget(.init(fragments: budget))
+                    await paginator.overrideTableBudget(.init(floatingFragments: budget))
                     let label = "표 \(tableCount)개, 예산 \(budget)"
                     for number in await 0 ..< paginator.totalPages() {
                         let rendered = try await paginator.page(at: number)
@@ -106,7 +106,7 @@ import XCTest
                     pageHeight: 30000,
                     bodyParagraphs: [try Self.wideHost(cellCount: 10), try Self.wideHost(cellCount: 10)]
                 )
-                await paginator.overrideFloatingTableBudget(
+                await paginator.overrideTableBudget(
                     .init(headerCells: header, continuedCells: continued)
                 )
                 var headers = 0
@@ -137,6 +137,77 @@ import XCTest
             }
         }
 
+        /// 자리 차지 표도 쪽 끝마다 병합 칸들을 다시 만들므로 같은 몫을 쓴다 (PR 리뷰) — 몫이 다하면 조각 상한에 걸린 것처럼
+        /// 행을 가르던 표만 거기서 그친다. 행 사이에서 나뉘는 표는 겹치는 칸이 없어 끝까지 간다.
+        func testFlowTablesDrawTheirContinuedCellsFromTheBudget() async throws {
+            for (budget, fragments) in [(1 << 17, 16), (25, 4)] {
+                let line = [try HwpSynthetic.textParagraph("칸")]
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 3000, rowHeights: [3000, 300_000], property: 2, cellParagraphs: [
+                        Array(repeating: line, count: 10), Array(repeating: line, count: 10),
+                    ]
+                ), treatAsChar: false, margins: [283, 283, 283, 283])
+                table.cellArray.removeSubrange(10 ..< 19)
+                for column in 0 ..< 9 {
+                    table.cellArray[column].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                        columnAddress: UInt16(column), rowAddress: 0, rowSpan: 2,
+                        width: 3000, height: 303_000
+                    )
+                }
+                var host = try HwpSynthetic.textParagraph("앵커")
+                host.ctrlHeaderArray = [.table(table)]
+                let short = try Support.host(
+                    rowHeights: Array(repeating: 3000, count: 20),
+                    cells: (0 ..< 20).map { [try HwpSynthetic.textParagraph("짧은 행 \($0)")] },
+                    pageBreakProperty: 1
+                )
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [
+                        try Self.host(table: 0, rowCount: 200), host, short,
+                    ]
+                )
+                await paginator.overrideTableBudget(.init(continuedCells: budget))
+                var counts: [Int] = []
+                var texts: [String] = []
+                for index in await 0 ..< paginator.totalPages() {
+                    let rendered = try await paginator.page(at: index)
+                    let page = try XCTUnwrap(rendered)
+                    // 이어지던 글 앞으로 표도 같은 몫이라 함께 그친다 — 그릴 것 없는 쪽을 남기지 않는다.
+                    expect(page.blocks).toNot(beEmpty(), description: "\(index)쪽")
+                    counts += Support.tables(on: page).map {
+                        $0.table.rows.flatMap(\.cells).filter { $0.columnSpan == 1 }.count
+                    }
+                    texts += Support.cellTexts(on: page)
+                }
+                let label = "몫 \(budget)칸"
+                expect(counts.filter { $0 >= 10 }.count).to(equal(fragments), description: label)
+                expect(texts).to(contain("짧은 행 19"), description: label)
+            }
+        }
+
+        /// 자리 차지 표의 되풀이한 제목도 같은 몫이다 — 모자라면 그 뒤 조각의 제목만 빼고 행은 모두 낸다.
+        func testFlowTablesDropRepeatedHeadersBeyondTheBudget() async throws {
+            // 첫 쪽은 본문 한 줄 뒤라 행 넷, 그 뒤로 쪽마다 다섯이다 — 조각 13개.
+            for (budget, headers) in [(1 << 17, 13), (3, 4), (0, 1)] {
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 61),
+                        cells: (0 ... 60).map { [try HwpSynthetic.textParagraph("행 \($0)")] },
+                        pageBreakProperty: 1, headerRowCount: 1
+                    )]
+                )
+                await paginator.overrideTableBudget(.init(headerCells: budget))
+                var texts: [String] = []
+                for index in await 0 ..< paginator.totalPages() {
+                    let rendered = try await paginator.page(at: index)
+                    texts += try Support.cellTexts(on: XCTUnwrap(rendered))
+                }
+                let label = "제목 \(budget)칸"
+                expect(texts.filter { $0 == "행 0" }.count).to(equal(headers), description: label)
+                expect(Set(texts).count).to(equal(61), description: label)
+            }
+        }
+
         /// 뒤에 온 각주로 쪽이 좁아져 모의보다 조각이 더 들어도 문서 예산을 넘지 않는다.
         func testContinuationsBeyondTheEstimateDrawOnTheBudget() async throws {
             for budget in [4, 6, 9] {
@@ -147,7 +218,7 @@ import XCTest
                 let paginator = FloatingTablePrecedesTextSupport.paginator(
                     pageHeight: 30000, bodyParagraphs: hosts + noted
                 )
-                await paginator.overrideFloatingTableBudget(.init(fragments: budget))
+                await paginator.overrideTableBudget(.init(floatingFragments: budget))
                 let result = try await Self.result(of: paginator)
                 expect(result.fragments)
                     .to(beLessThanOrEqualTo(3 + budget), description: "예산 \(budget)")
@@ -218,7 +289,7 @@ import XCTest
                 )
                 await paginator.overrideMaximumTableSegments(cap)
                 await paginator.overrideMaximumPages(pageCap)
-                await paginator.overrideFloatingTableBudget(.init(fragments: budget))
+                await paginator.overrideTableBudget(.init(floatingFragments: budget))
                 let label = "조각 \(cap), 쪽 \(pageCap), 예산 \(budget)"
                 var partial: [[HwpOutlineItem]] = []
                 while try await paginator.page(at: partial.count) != nil {
@@ -260,7 +331,7 @@ import XCTest
                     let paginator = FloatingTablePrecedesTextSupport.paginator(
                         pageHeight: 30000, bodyParagraphs: paragraphs
                     )
-                    await paginator.overrideFloatingTableBudget(.init(fragments: budget))
+                    await paginator.overrideTableBudget(.init(floatingFragments: budget))
                     await paginator.overrideMaximumTableSegments(cap)
                     var drawn: [String] = []
                     for index in await 0 ..< paginator.totalPages() {

@@ -62,7 +62,7 @@ import XCTest
             let paginator = FloatingTablePrecedesTextSupport.paginator(
                 columns: 2, pageHeight: 30000, bodyParagraphs: [host]
             )
-            await paginator.overrideFloatingTableBudget(.init(fragments: count * 10))
+            await paginator.overrideTableBudget(.init(floatingFragments: count * 10))
             let clock = ContinuousClock()
             let start = clock.now
             let firstPage = try await paginator.page(at: 0)

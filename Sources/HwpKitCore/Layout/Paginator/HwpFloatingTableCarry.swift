@@ -17,23 +17,6 @@ import Foundation
 ///
 /// 어느 쪽·어느 단에 언제 놓을지는 `HwpPaginator`가 정하고, 여기는 남은 행과 조각 하나의 블록만 만든다.
 struct HwpFloatingTableCarry {
-    /// 문서 하나에서 글 앞·뒤로 표들이 나눠 쓰는, 이어지는 조각의 몫. 이 표들은 같은 쪽에 겹쳐 이어지므로 표마다의
-    /// 상한(`HwpTableLayout.maximumTableSegments`)과 쪽 상한만으로는 조각이 표 수 × 쪽 수까지 는다. 조각 수만
-    /// 세면 칸이 많은 행 하나가 조각마다 통째로 다시 만들어지므로, 앞 조각과 겹치는 칸도 센다 (PR 리뷰 — 칸 1,024개짜리
-    /// 제목과 큰 행 하나로 된 표가 3GB 가까이 썼다).
-    struct Budget {
-        /// 더 낼 수 있는 조각 수 — 쪽 상한과 같은 자릿수다: 쪽마다 한 조각꼴이다.
-        var fragments = 10000
-        /// 되풀이한 제목에 더 쓸 수 있는 칸 수. 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
-        var headerCells = 1 << 16
-        /// 앞 조각에서 이어진 행에 더 쓸 수 있는 칸 수. 다하면 조각 수가 다한 것처럼 표를 접는다.
-        var continuedCells = 1 << 16
-
-        var isExhausted: Bool {
-            fragments <= 0 || continuedCells <= 0
-        }
-    }
-
     let table: CoreHwp.HwpTable
     /// 첫 조각이 놓인(또는 놓일 자리가 없던) 쪽의 0-기반 인덱스 — 남은 조각은 이 뒤 쪽부터다.
     let startPageIndex: Int
@@ -64,7 +47,7 @@ struct HwpFloatingTableCarry {
     private var remainingFragments: Int
     /// 지금까지 낸 조각들이 그린 앞쪽 행 수 (가른 행도 그린 행이다)
     private var drawnRowCount = 0
-    /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`Budget`)을 쓰는 이어지는 조각이다.
+    /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`HwpTableContinuationBudget`)을 쓰는 이어지는 조각이다.
     private(set) var hasStarted = false
 
     init(
@@ -149,10 +132,10 @@ struct HwpFloatingTableCarry {
     /// `top`(위 바깥 여백 앞)부터 `slot`에 놓을 다음 조각. 이 자리에 하나도 못 놓거나 조각 상한에 걸렸으면
     /// nil이다. 첫 조각은 언제나 내고, 이어지는 조각은 낼 때마다 문서의 몫(`budget`)에서 뗀다.
     mutating func nextFragment(
-        top: CGFloat, in column: CGRect, slot: Slot, budget: inout Budget
+        top: CGFloat, in column: CGRect, slot: Slot, budget: inout HwpTableContinuationBudget
     ) -> AnyHwpBlock? {
         let continuedCells = rows.continuedCellCount
-        guard !isFinished, !hasStarted || !budget.isExhausted,
+        guard !isFinished, !hasStarted || !budget.stopsFloatingTables,
               let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells),
               let segment = HwpTableSplitter.segmentFrame(
                   rows: taken.fill.segment, original: original, header: taken.header,
@@ -160,7 +143,7 @@ struct HwpFloatingTableCarry {
               )
         else { return nil }
         if hasStarted {
-            budget.fragments -= 1
+            budget.floatingFragments -= 1
             budget.continuedCells -= continuedCells
             budget.headerCells -= taken.header == nil ? 0 : repeatedCellCount
         }

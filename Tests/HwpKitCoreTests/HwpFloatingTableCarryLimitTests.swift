@@ -224,7 +224,7 @@ import XCTest
                 table: table, frame: frame, originX: 0, startPageIndex: 0, fragmentLimit: 10
             )
             let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty).vertical
-            var budget = HwpFloatingTableCarry.Budget()
+            var budget = HwpTableContinuationBudget()
             let block = try XCTUnwrap(carry.nextFragment(
                 top: 0, in: column, slot: .init(room: 60 + margins), budget: &budget
             ))

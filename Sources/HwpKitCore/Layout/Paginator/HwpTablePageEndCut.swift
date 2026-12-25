@@ -165,7 +165,8 @@ extension HwpTableSplitter {
         let crossing = rows[boundary]
         let cutsCoveredRow = crossing.cells.isEmpty && !spans.isEmpty
             && pageEnd > crossing.rowFrame.minY + roundingTolerance
-        var cut = cutsCoveredRow ? [] : cutPieces(of: crossing, at: pageEnd)
+        var cut = cutsCoveredRow
+            ? [] : cutPieces(of: crossing, at: pageEnd, sendsCrossing: cutsBlockedSpans)
         while !cutsBlockedSpans,
               let blocked = spans.first(where: { !$0.pieces.startsAboveCut })?.row
         {
@@ -257,18 +258,29 @@ extension HwpTableSplitter {
         }
     }
 
-    /// 행의 칸들을 `cutY`에서 가른 조각. 이 자리에서 시작하지 못하는 칸이 있으면 nil.
+    /// 행의 칸들을 `cutY`에서 가른 조각. 이 자리에서 시작하지 못하는 칸이 있으면 nil이다.
+    ///
+    /// `sendsCrossing`이면 그런 칸에 뒤 행까지 뻗은 병합 칸이 있을 때 막힌 칸마다 막은 내용을 아래로 보내고 가른다 — 위
+    /// 행에서 내려온 병합 칸(`openSpans`)과 같고, 한글은 옆의 보통 칸도 그렇다 (12.30 실측 2026-12-26). 보통 칸만 막혔으면
+    /// 종전대로 `fillSegment`가 그 자리에서 자른다.
     private static func cutPieces(
-        of row: HwpTableRowFrame, at cutY: CGFloat
+        of row: HwpTableRowFrame, at cutY: CGFloat, sendsCrossing: Bool
     ) -> [HwpTableCellPieces]? {
         guard cutY > row.rowFrame.minY + roundingTolerance, !row.cells.isEmpty else { return nil }
         var pieces: [HwpTableCellPieces] = []
+        var blockedSpan = false
         for cell in row.cells {
             let piece = HwpTableCellPieces(cell, cutAt: cutY)
-            guard piece.startsAboveCut else { return nil }
+            guard piece.startsAboveCut || sendsCrossing else { return nil }
+            blockedSpan = blockedSpan || !piece.startsAboveCut && cell.rowSpan > 1
+                && cell.cellFrame.maxY > row.rowFrame.maxY + edgeTolerance
             pieces.append(piece)
         }
-        return pieces
+        guard !pieces.allSatisfy(\.startsAboveCut) else { return pieces }
+        return blockedSpan ? pieces.map {
+            $0.startsAboveCut
+                ? $0 : HwpTableCellPieces($0.source, cutAt: cutY, sendsCrossing: true)
+        } : nil
     }
 
     /// `rows`에서 `boundary` 앞까지의 행 — 열린 병합 칸은 위 조각으로 바꿔 넣는다.
