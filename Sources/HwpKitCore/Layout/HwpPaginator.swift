@@ -3148,12 +3148,11 @@ private extension HwpPaginator {
         // 그려지는 자리 안이라도 그 각주는 순회한다 (실측: 각주 안 글상자 속
         // 각주 텍스트가 렌더에 있는데 목록은 비어 있었다).
         switch ctrl {
-        case .footnote:
-            return context.drawsNotes ? allChildren() : []
-        case .endnote:
+        case .footnote, .endnote:
             guard context.drawsNotes else { return [] }
             let children = allChildren()
-            measureSideCaptions(inEndnote: children)
+            let isEndnote = if case .endnote = ctrl { true } else { false }
+            measureSideCaptions(inNote: children, isEndnote: isEndnote)
             return children
         default:
             break
@@ -3194,29 +3193,48 @@ private extension HwpPaginator {
         }
     }
 
-    /// 미주 안 표의 옆 캡션에서 보일 몫을 미리 잰다 — 미주는 구역이나 문서 끝에 놓이는데 탐색 목록은
-    /// 미주를 단 문단에서 모은다. 놓을 때와 같은 폭과 모양으로 잰다.
-    private func measureSideCaptions(inEndnote children: [HwpOutlineCollector.ChildParagraph]) {
+    /// 각주·미주 안 표의 옆 캡션에서 보일 몫을 아직 모르면 미리 잰다. 탐색 목록은 주를 단 문단에서
+    /// 모으는데, 미주는 구역이나 문서 끝에 놓이고, 앞 각주가 다음 쪽으로 이어진 뒤의 각주는 재지 않고
+    /// 미룬다. 놓을 때와 같은 폭과 모양으로 잰다. 주의 번호는 표의 높이에 들지 않아 아무 값이나 준다.
+    private func measureSideCaptions(
+        inNote children: [HwpOutlineCollector.ChildParagraph], isEndnote: Bool
+    ) {
         for child in children {
-            guard let scope = child.scope, Self.hasSideCaptionedTable(child.paragraph),
-                  let input = pendingEndnotes.first(where: { $0.numbering?.path == scope.path })
+            guard let scope = child.scope,
+                  Self.hasUnmeasuredSideCaption(in: child.paragraph, scope: scope)
             else { continue }
             _ = footnoteCoordinator.measuredFootnoteHeight(
-                of: input.paragraph,
-                number: input.number,
-                environment: noteEnvironment.withFootnoteShape(currentSectionDef?.endNoteShape),
+                of: child.paragraph,
+                number: 1,
+                environment: noteEnvironment.withFootnoteShape(
+                    isEndnote ? currentSectionDef?.endNoteShape : currentSectionDef?.footNoteShape
+                ),
                 numbering: scope,
                 noteCarriesObjects: true
             )
         }
     }
 
-    /// 문단이나 그 안의 표에 옆 캡션이 있는가.
-    private static func hasSideCaptionedTable(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
-        (paragraph.ctrlHeaderArray ?? []).contains { control in
+    /// 문단이나 그 안의 표에, 보일 몫을 아직 재지 않은 옆 캡션이 있는가.
+    private static func hasUnmeasuredSideCaption(
+        in paragraph: CoreHwp.HwpParagraph, scope: HwpNumberingScope
+    ) -> Bool {
+        (paragraph.ctrlHeaderArray ?? []).enumerated().contains { controlIndex, control in
             guard case let .table(table) = control else { return false }
-            return HwpTableLayout.sideCaptionRooms(of: table).horizontal > 0
-                || table.cellArray.contains { $0.paragraphArray.contains(where: hasSideCaptionedTable) }
+            let container = scope.container(controlIndex: controlIndex)
+            if HwpTableLayout.sideCaptionRooms(of: table).horizontal > 0,
+               container.visibleSideCaption == nil
+            {
+                return true
+            }
+            let cells = container.tableCells(of: table)
+            return table.cellArray.enumerated().contains { cellIndex, cell in
+                cell.paragraphArray.enumerated().contains { paragraphIndex, paragraph in
+                    hasUnmeasuredSideCaption(in: paragraph, scope: cells.paragraph(
+                        cellIndex: cellIndex, paragraphIndex: paragraphIndex
+                    ))
+                }
+            }
         }
     }
 
@@ -3294,15 +3312,13 @@ private extension HwpPaginator {
         context: HwpOutlineCollector.RenderContext,
         container: HwpNumberingScope.Container?
     ) -> [HwpOutlineCollector.ChildParagraph] {
+        let offsets = HwpNumberingScope.textboxChildOffsets(components: components)
         func children(
             ofComponent index: Int, rendersText: Bool
         ) -> [HwpOutlineCollector.ChildParagraph] {
-            let offset = HwpNumberingScope.textboxChildOffset(
-                components: components, componentIndex: index
-            )
-            return components[index].textBoxListArray.flatMap(\.paragraphArray).enumerated().map {
+            components[index].textBoxListArray.flatMap(\.paragraphArray).enumerated().map {
                 HwpOutlineCollector.ChildParagraph(
-                    paragraph: $1, scope: container?.paragraph(childIndex: offset + $0),
+                    paragraph: $1, scope: container?.paragraph(childIndex: offsets[index] + $0),
                     rendersText: rendersText
                 )
             }
@@ -4479,7 +4495,8 @@ private extension HwpPaginator {
                 // 제목 행 사이에서 쪽을 넘겼으면 나머지 제목을 마저 싣고, 그 뒤부터 반복한다.
                 repeatsHeader: !repeatedRows.isEmpty && cursor >= repeatedRows.count,
                 repeatedHeight: repeatedHeight,
-                captionRoom: caption.reservedRoom
+                isCaptioned: caption.rooms.vertical > 0,
+                captionRoom: caption.segmentRoom
             )
             // 캡션 자리 때문에 빈 단에도 안 들어가는 덩어리는 그 자리를 비우지 않고 싣는다.
             releaseCaptionRoom(
@@ -4647,22 +4664,34 @@ private extension HwpPaginator {
         func anticipatedNotes() -> CGFloat {
             wholeTableNotes(of: frame, cellsByRow: cellsByRow, cellNumbering: cellNumbering)
         }
-        var tableHeight = wholeTableHeight(of: frame)
-        var caption = HwpTableSegmentCaption(
-            of: frame, minimumTableHeight: tableHeight + anticipatedNotes(),
-            columnHeight: currentColumnFrame.height
-        )
-        tableHeight += caption.reservedRoom
-        if caption.awaitsTop, !caption.reservesRoom {
-            appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
-            caption.awaitsTop = false
+        let bareHeight = wholeTableHeight(of: frame)
+        var awaitsTop = true
+        // 캡션과 함께 놓을지 이 쪽에서 정한다. 함께 못 놓는 위 캡션은 먼저 따로 놓는다.
+        func fittedCaption() -> HwpTableSegmentCaption {
+            var caption = HwpTableSegmentCaption(
+                of: frame, minimumTableHeight: bareHeight + anticipatedNotes(),
+                columnHeight: contentHeightUsed > 0
+                    ? currentColumnFrame.height : effectiveContentHeight
+            )
+            caption.awaitsTop = caption.awaitsTop && awaitsTop
+            if caption.awaitsTop, !caption.reservesRoom {
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+                awaitsTop = false
+                caption.awaitsTop = false
+            }
+            return caption
         }
-        if contentHeightUsed > 0,
-           contentHeightUsed + tableHeight + margins.total + anticipatedNotes()
-           > effectiveContentHeight
+        var caption = fittedCaption()
+        // 셀 각주가 쓸 자리는 쪽마다 다르다 — 쪽의 첫 각주에는 구분선이 붙는다. 그래서 넘긴 쪽에서 다시
+        // 정하고, 거기서 캡션을 따로 놓았으면 표는 한 번 더 넘어갈 수 있다.
+        for _ in 0 ..< 2 where contentHeightUsed > 0
+            && contentHeightUsed + bareHeight + caption.reservedRoom + margins.total
+            + anticipatedNotes() > effectiveContentHeight
         {
             advanceColumn()
+            caption = fittedCaption()
         }
+        let tableHeight = bareHeight + caption.reservedRoom
         // 목적지 용량으로 여백을 다시 잰다 — 원자 단위가 표 전체라 첫 행 기준 폴백
         // (`fittingTableMargins`)을 지나도 표 + 여백이 안 들어갈 수 있다 (이월 각주 예약, 이 표의
         // 셀 각주 예약, 또는 표만 빈 단에 들어가는 경우). 그대로 두면 위 여백만큼 아래 여백·각주
@@ -4692,6 +4721,8 @@ private extension HwpPaginator {
         var margins: TableFlowMargins
         var repeatsHeader: Bool
         let repeatedHeight: CGFloat
+        /// 위나 아래에 캡션이 있는 표인가.
+        let isCaptioned: Bool
         /// 이 조각에서 비워 둘 캡션 자리. 위 캡션은 첫 조각에만 들고, 아래 캡션은 어느 조각이
         /// 마지막일지 행을 채운 뒤에야 알 수 있어 조각마다 비운다 (한글도 쪽마다 비운다).
         var captionRoom: CGFloat
@@ -4811,9 +4842,18 @@ private extension HwpPaginator {
                 remaining: remaining, highestCollectedRow: highestCollectedRow, numbering: numbering
             )
         }
+        // 캡션이 있는 표는 세로로 합친 칸이 통째로 들어가는지 본다 — 안 들어가면 넘기거나 캡션 자리를
+        // 내준다. 따로 놓은 캡션 뒤에 남은 자리도 마찬가지다.
+        func needed(besides notes: CGFloat) -> CGFloat {
+            let merged = fit.isCaptioned ? HwpTableSplitter.mergedGroupHeight(
+                rows, capacity: currentColumnFrame.height - notes
+                    - (fit.headerAllowance - fit.captionRoom)
+            ) : nil
+            return merged ?? HwpTableSplitter.minimumRowHeight(rows)
+        }
         var remaining = remaining
         var notes = anticipated(remaining)
-        if notes > 0, remaining - notes < HwpTableSplitter.minimumRowHeight(rows) {
+        if notes > 0, remaining - notes < needed(besides: notes) {
             if contentHeightUsed > 0 {
                 advanceColumn()
             }
@@ -6084,6 +6124,8 @@ extension HwpPaginator {
                 paragraphMargins: currentParagraphMargins,
                 trailingSpacesBelowLineBox: trailingSpacesBelowLineBox,
                 tablesPlacedBeforeText: ownsTableRecords ? tablesPlacedBeforeText : nil,
+                sideCaptions: retriesWithTables
+                    ? sideCaptions.entries(in: currentParagraphScope.path.paragraph) : [:],
                 chromeRegisteredBeforeText: ownsTableRecords ? chromeRegisteredBeforeText : [],
                 chromeScannedBefore: ownsTableRecords ? chromeScannedBefore : 0,
                 nextLogicalPageNumber: nextLogicalPageNumber,
@@ -6128,6 +6170,7 @@ extension HwpPaginator {
         if let tables = state.tablesPlacedBeforeText {
             tablesPlacedBeforeText = tables
             tablesPlacedBeforeTextParagraph = currentParagraphScope.path
+            sideCaptions.restore(state.sideCaptions, in: currentParagraphScope.path.paragraph)
             chromeRegisteredBeforeText = state.chromeRegisteredBeforeText
             chromeScannedBefore = state.chromeScannedBefore
         }

@@ -53,5 +53,27 @@ import XCTest
             // 다시 더하던 구현은 8,000개에 7.48초(이차 증가)였다.
             expect(seconds) < (full ? 3.0 : 1.5)
         }
+
+        /// 탐색 목록의 순회도 같은 서수를 쓴다 — 조판 전체의 시간으로 본다.
+        func testPaginatingManyComponentsIsLinearInComponentCount() async throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            var object = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+            object.shapeComponentArray = Array(
+                repeating: object.shapeComponentArray[0], count: full ? 40000 : 8000
+            )
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            paragraph.ctrlHeaderArray = [.genShapeObject(object)]
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000], cellParagraphs: [[[paragraph]]]
+            )
+            for host in [paragraph, TableCaptionSupport.host(table)] {
+                let clock = ContinuousClock()
+                let start = clock.now
+                _ = try await TableCaptionSupport.bookmarks([host])
+                let elapsed = clock.now - start
+                print("HWP_PERF component outline: time=\(elapsed)")
+                expect(elapsed) < .milliseconds(full ? 6000 : 3000)
+            }
+        }
     }
 #endif

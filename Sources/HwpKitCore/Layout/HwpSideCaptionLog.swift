@@ -7,7 +7,7 @@
 /// 열쇠는 표의 자리다 — 내용이 같은 표도 놓인 쪽에 따라 보이는 몫이 다르다. `HwpNumberingScope`가
 /// 나른다. 칸과 각주 안의 표까지 내려가는 문맥이 그것뿐이다.
 final class HwpSideCaptionLog {
-    struct Visible {
+    struct Visible: Hashable {
         /// 글이 보이는 앞쪽 문단의 수.
         let paragraphCount: Int
         /// 보이는 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
@@ -18,6 +18,22 @@ final class HwpSideCaptionLog {
 
     subscript(table: HwpCaptionNumbers.Owner) -> Visible? {
         visible[table]
+    }
+
+    /// 최상위 문단 하나에 든 표들의 기록. 그 문단에서 이어 조판하는 쪽에 넘긴다.
+    func entries(in paragraph: HwpParagraphKey) -> [HwpCaptionNumbers.Owner: Visible] {
+        visible.filter { $0.key.host.paragraph == paragraph }
+    }
+
+    /// `entries(in:)`를 되돌린다. 앞 문단이 늘거나 줄면 같은 문단의 번호가 달라진다.
+    func restore(
+        _ entries: [HwpCaptionNumbers.Owner: Visible], in paragraph: HwpParagraphKey
+    ) {
+        for (owner, part) in entries {
+            var owner = owner
+            owner.host = HwpParagraphPath(paragraph: paragraph, steps: owner.host.steps)
+            visible[owner] = part
+        }
     }
 
     func record(_ frame: HwpTableCaptionFrame, of table: HwpCaptionNumbers.Owner) {

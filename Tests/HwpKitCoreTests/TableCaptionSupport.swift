@@ -88,6 +88,27 @@ import XCTest
             return host
         }
 
+        /// 글과 같은 이름의 책갈피가 있는 문단.
+        static func bookmarked(
+            _ text: String, _ others: CoreHwp.HwpCtrlId...
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = try HwpSynthetic.textParagraph(text)
+            paragraph.ctrlHeaderArray = [HwpSynthetic.bookmarkControl(text)] + others
+            return paragraph
+        }
+
+        /// `text` 뒤에 각주나 미주가 달린 문단.
+        static func noted(
+            _ text: String, _ kind: CoreHwp.HwpOtherCtrlId = .footnote,
+            note: [CoreHwp.HwpParagraph]
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: text, suffix: "")
+            paragraph.ctrlHeaderArray = [
+                try XCTUnwrap(HwpSynthetic.noteControl(kind, paragraphs: note)),
+            ]
+            return paragraph
+        }
+
         /// `text` 뒤에 링크 글이 오는 문단.
         static func linked(
             _ text: String = "", link: String, url: String = "https://example.com/link"
@@ -142,12 +163,11 @@ import XCTest
         // MARK: 결과
 
         static func pages(
-            _ paragraphs: [CoreHwp.HwpParagraph], pageHeight: UInt32 = 84188
+            _ paragraphs: [CoreHwp.HwpParagraph],
+            sectionDef: CoreHwp.HwpSectionDef = HwpSynthetic.sectionDef()
         ) async throws -> [HwpPage] {
             let paginator = HwpPaginator(
-                sections: [section(
-                    paragraphs, sectionDef: HwpSynthetic.sectionDef(pageHeight: pageHeight)
-                )],
+                sections: [section(paragraphs, sectionDef: sectionDef)],
                 index: HwpIndex(from: CoreHwp.HwpFile()),
                 fontResolver: .testDeterministic
             )
@@ -200,6 +220,20 @@ import XCTest
                 try XCTUnwrap(placed.first { $0.kind == .table }),
                 try XCTUnwrap(placed.first { $0.kind == .textbox })
             )
+        }
+
+        /// 탐색 목록에 오른 이름.
+        static func bookmarks(
+            _ paragraphs: [CoreHwp.HwpParagraph], absoluteCacheMode: Bool? = nil
+        ) async throws -> [String] {
+            let paginator = HwpPaginator(
+                sections: [section(paragraphs)],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic,
+                imageStore: HwpImageStore(),
+                shared: HwpPaginatorSharedInput(absoluteCacheMode: absoluteCacheMode)
+            )
+            _ = try await paginator.totalPages()
+            return await paginator.outline().map(\.title)
         }
 
         /// 문서 순서로 모은 캡션 글.

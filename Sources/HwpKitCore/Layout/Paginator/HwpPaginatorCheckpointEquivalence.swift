@@ -38,6 +38,7 @@ extension HwpPaginatorState {
             && paragraphMargins == other.paragraphMargins
             && firstPlacedPage == other.firstPlacedPage
             && tablesPlacedBeforeText == other.tablesPlacedBeforeText
+            && sideCaptions == other.sideCaptions
             && hasSameProgress(as: other)
     }
 

@@ -556,9 +556,17 @@ extension HwpTableSplitter {
     static func minimumSegmentHeight(
         _ rows: ArraySlice<HwpTableRowFrame>, overhead: CGFloat, capacity: CGFloat
     ) -> CGFloat {
-        let spanning = overhead + firstRowSpanningHeight(rows)
-        let isMerged = rows.first?.cells.contains { $0.rowSpan > 1 } == true
-        return isMerged && spanning <= capacity ? spanning : minimumSliceHeight(rows)
+        mergedGroupHeight(rows, capacity: capacity - overhead).map { overhead + $0 }
+            ?? minimumSliceHeight(rows)
+    }
+
+    /// 첫 행에서 시작하는 합친 칸이 걸친 행들의 높이. 합친 칸이 없거나 `capacity`에 안 들어가면 nil이다.
+    static func mergedGroupHeight(
+        _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
+    ) -> CGFloat? {
+        guard rows.first?.cells.contains(where: { $0.rowSpan > 1 }) == true else { return nil }
+        let height = firstRowSpanningHeight(rows)
+        return height <= capacity ? height : nil
     }
 
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.

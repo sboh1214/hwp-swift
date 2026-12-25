@@ -23,6 +23,8 @@ struct HwpTableCaptionFrame: Hashable {
     /// 문단마다 줄의 자리. 어느 줄까지 보이는지를 이것으로 정한다. 저장된 줄이 있으면 그것이다 —
     /// 대체 글꼴이 줄을 다르게 나눠도 한글이 보인 글이 보인다 (높이를 저장본에서 읽는 것과 같다).
     let lines: [[Line]]
+    /// 문단마다 첫 개체의 `sourceOrder` — 개체가 어느 문단의 것인지 가린다.
+    let firstObjectOrders: [Int]
     /// 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
     var hiddenControls: Set<Int> = []
 
@@ -62,8 +64,9 @@ struct HwpTableCaptionFrame: Hashable {
 
     /// 높이가 `tableHeight`인 표나 표 조각 옆에 보이는 만큼만 남긴 캡션. 위·아래 캡션은 그대로다.
     ///
-    /// 줄은 상자가 표 안에서 끝나야 남고, 첫 줄은 언제나 남는다. 개체는 가려진 첫 줄보다 위에서
-    /// 시작하면 남는다. 잘린 캡션은 정렬과 무관하게 표 위쪽에서 시작한다.
+    /// 줄은 상자가 표 안에서 끝나야 남고, 첫 줄은 언제나 남는다. 글자처럼 놓인 개체는 그 글자와 함께
+    /// 남고, 떠 있는 개체는 가려진 첫 줄보다 위에서 시작하면 남는다. 잘린 캡션은 정렬과 무관하게 표
+    /// 위쪽에서 시작한다.
     func fitting(tableHeight: CGFloat) -> HwpTableCaptionFrame {
         guard isBesideTable, let hidden = firstHiddenLine(below: tableHeight) else { return self }
         let paragraph = textbox.paragraphs[hidden.paragraph]
@@ -72,6 +75,15 @@ struct HwpTableCaptionFrame: Hashable {
         let keptLines = lines[..<hidden.paragraph]
             + (visible == nil ? [] : [Array(lines[hidden.paragraph][..<hidden.line])])
         let hiddenTop = lines[hidden.paragraph][hidden.line].top
+        let visibleControls = visible.map { Self.controls(in: $0) } ?? []
+        func isVisible(_ rect: CGRect, sourceOrder: Int, controlIndex: Int) -> Bool {
+            let owner = firstObjectOrders.lastIndex { $0 <= sourceOrder } ?? 0
+            guard owner < textbox.paragraphs.count, textbox.paragraphs[owner].frame.lines.contains(
+                where: { $0.inlineAnchors.contains { $0.controlIndex == controlIndex && $0.ascent > 0 } }
+            ) else { return rect.minY < hiddenTop }
+            return owner == hidden.paragraph
+                ? visibleControls.contains(controlIndex) : owner < hidden.paragraph
+        }
         var clipped = HwpTextboxFrame(
             outerFrame: CGRect(
                 x: 0, y: 0, width: textbox.outerFrame.width,
@@ -81,8 +93,12 @@ struct HwpTableCaptionFrame: Hashable {
             borderColor: textbox.borderColor,
             borderWidth: textbox.borderWidth,
             fillColor: textbox.fillColor,
-            images: textbox.images.filter { $0.rect.minY < hiddenTop },
-            shapes: textbox.shapes.filter { $0.rect.minY < hiddenTop }
+            images: textbox.images.filter {
+                isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
+            },
+            shapes: textbox.shapes.filter {
+                isVisible($0.rect, sourceOrder: $0.sourceOrder, controlIndex: $0.controlIndex)
+            }
         )
         clipped.hasBackground = textbox.hasBackground
         // 이미 잘린 문단을 더 자르면 앞서 가려진 컨트롤도 함께 남긴다.
@@ -94,9 +110,9 @@ struct HwpTableCaptionFrame: Hashable {
             originX: originX,
             verticalAlignment: .top,
             lines: Array(keptLines),
-            hiddenControls: visible.map {
-                alreadyHidden.union(Self.controls(in: paragraph)).subtracting(Self.controls(in: $0))
-            } ?? []
+            firstObjectOrders: firstObjectOrders,
+            hiddenControls: visible == nil
+                ? [] : alreadyHidden.union(Self.controls(in: paragraph)).subtracting(visibleControls)
         )
     }
 
@@ -140,6 +156,7 @@ struct HwpTableCaptionFrame: Hashable {
             originX: originX,
             verticalAlignment: verticalAlignment,
             lines: lines,
+            firstObjectOrders: firstObjectOrders,
             hiddenControls: hiddenControls
         )
     }
@@ -196,62 +213,6 @@ struct HwpTableCaptionFrame: Hashable {
             heightIsMeasured: paragraph.heightIsMeasured,
             path: paragraph.path
         )
-    }
-}
-
-/// 흐름에 놓는 표의 캡션 — 조각마다 비울 자리와 붙을 조각을 정한다. 나누지 않는 표는 조각이 하나다.
-struct HwpTableSegmentCaption {
-    enum Placement {
-        /// 이 조각에 붙는다.
-        case attached
-        /// 이 조각 뒤에 따로 놓는다.
-        case detached
-        case absent
-    }
-
-    let direction: CoreHwp.HwpCaptionDirection?
-    let rooms: HwpObjectAnchorGeometry.OuterMargins
-    /// 조각에서 캡션 자리를 비우는가. 한글은 자리를 비우고 남은 높이에서 첫 행을 나눈다. 빈 단에
-    /// 캡션과 한 줄(나누지 않는 표는 표 전체)이 함께 안 들어가면 비우지 않고 캡션을 따로 놓는다 —
-    /// 비우면 행이 1pt씩 잘려 쪽이 끝없이 늘고, 표에 붙이면 행이나 캡션이 쪽 밖에 그려진다.
-    let reservesRoom: Bool
-    /// 표 위에 자리를 쓰는 캡션이 아직 안 놓였는가.
-    var awaitsTop: Bool
-
-    /// `minimumTableHeight`는 한 단에 캡션과 함께 놓을 표의 가장 낮은 높이다.
-    init(of frame: HwpTableFrame, minimumTableHeight: CGFloat, columnHeight: CGFloat) {
-        direction = frame.caption?.direction
-        rooms = frame.captionRooms
-        reservesRoom = rooms.vertical + minimumTableHeight <= columnHeight
-        awaitsTop = rooms.top > 0
-    }
-
-    init(splitting frame: HwpTableFrame, columnHeight: CGFloat) {
-        self.init(
-            of: frame, minimumTableHeight: HwpTableSplitter.minimumSliceHeight(frame.rows[...]),
-            columnHeight: columnHeight
-        )
-    }
-
-    /// 다음 조각에서 비워 둘 높이. 어느 조각이 마지막일지는 행을 채운 뒤에야 알 수 있어 아래 캡션
-    /// 자리는 조각마다 비운다.
-    var reservedRoom: CGFloat {
-        continuedRoom + (reservesRoom && awaitsTop ? rooms.top : 0)
-    }
-
-    /// 첫 조각 뒤의 조각에서 비워 둘 높이.
-    var continuedRoom: CGFloat {
-        reservesRoom ? rooms.bottom : 0
-    }
-
-    /// `reservedRoom`은 이 조각이 실제로 비운 높이다.
-    func placement(isFirst: Bool, isLast: Bool, reservedRoom: CGFloat) -> Placement {
-        switch direction {
-        case .top where isFirst && (rooms.top == 0 || awaitsTop): .attached
-        case .left where isFirst, .right where isFirst: .attached
-        case .bottom where isLast: rooms.bottom > 0 && reservedRoom == 0 ? .detached : .attached
-        default: .absent
-        }
     }
 }
 
@@ -423,7 +384,7 @@ extension HwpTableLayout {
         let width = isBeside
             ? HwpUnits.points(fromHwpUnitU: property.width)
             : tableSize.width + (spansMargins ? margins.horizontal : 0)
-        let (textbox, lines) = captionTextbox(
+        let (textbox, lines, firstObjectOrders) = captionTextbox(
             of: table, caption: caption, width: max(1, width),
             maximumHeight: isBeside ? tableSize.height : nil,
             index: index, sizeResolver: sizeResolver, numbering: numbering
@@ -449,13 +410,14 @@ extension HwpTableLayout {
             rooms: rooms,
             originX: originX,
             verticalAlignment: caption.header.propertyInfo.verticalAlignment ?? .top,
-            lines: lines
+            lines: lines,
+            firstObjectOrders: firstObjectOrders
         ).fitting(tableHeight: tableSize.height)
         numbering?.recordSideCaption(frame)
         return frame
     }
 
-    /// 캡션 글과 문단마다 줄의 자리. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
+    /// 캡션 글과, 문단마다 줄의 자리와 첫 개체의 순서. `maximumHeight`를 넘긴 문단 뒤는 조판하지 않는다.
     private func captionTextbox(
         of table: CoreHwp.HwpTable,
         caption: CoreHwp.HwpCaption,
@@ -464,7 +426,7 @@ extension HwpTableLayout {
         index: HwpIndex,
         sizeResolver: HwpObjectSizeResolver?,
         numbering: HwpNumberingScope.Container?
-    ) -> (textbox: HwpTextboxFrame, lines: [[HwpTableCaptionFrame.Line]]) {
+    ) -> (HwpTextboxFrame, lines: [[HwpTableCaptionFrame.Line]], firstObjectOrders: [Int]) {
         let resolver = sizeResolver?.withParagraphWidth(width)
         let measurer = HwpParagraphMeasurer(
             index: index, fontResolver: fontResolver, sizeResolver: resolver,
@@ -479,6 +441,7 @@ extension HwpTableLayout {
         var objects = HwpParagraphObjectCollector.Objects()
         var cursorY: CGFloat = 0
         var lines: [[HwpTableCaptionFrame.Line]] = []
+        var firstObjectOrders: [Int] = []
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
             let scope = numbering?.paragraph(childIndex: firstChildIndex + offset)
             // 셀 문단과 같은 방식으로 잰다 — 저장된 줄 높이가 있으면 그것을 따른다.
@@ -504,6 +467,7 @@ extension HwpTableLayout {
                 path: scope?.path
             )
             paragraphs.append(laidOut)
+            firstObjectOrders.append(objects.count)
             let collected = collector.objects(
                 in: paragraph, frame: measured.frame, paragraphRect: rect,
                 firstSourceOrder: objects.count, numbering: scope
@@ -532,6 +496,6 @@ extension HwpTableLayout {
             shapes: objects.shapes
         )
         textbox.hasBackground = false
-        return (textbox, lines)
+        return (textbox, lines, firstObjectOrders)
     }
 }

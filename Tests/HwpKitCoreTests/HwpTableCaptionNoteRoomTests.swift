@@ -1,0 +1,125 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 캡션과 셀 각주가 한 쪽의 자리를 나눠 쓰는 표.
+    final class HwpTableCaptionNoteRoomTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        private let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+
+        /// 표와 캡션이 쪽과 각주를 침범하지 않고, 글이 한 번씩 나오는지 본다.
+        private func expectSound(
+            _ pages: [HwpPage], cells: [String], name: String
+        ) {
+            for page in pages {
+                // 각주 영역은 구분선부터다.
+                let noteTop = page.blocks.compactMap { block -> CGFloat? in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return min(block.frame.minY, note.separatorLine.minY)
+                }.min()
+                let limit = min(content.maxY, noteTop ?? content.maxY)
+                for block in page.blocks {
+                    var bottom = block.frame.maxY
+                    switch block.payload {
+                    case let .table(table):
+                        bottom = table.rows.flatMap(\.cells)
+                            .map { block.frame.minY + $0.cellFrame.maxY }.max() ?? bottom
+                        // 합친 칸이 걸친 행이 갈리면 칸이 표 블록 밖으로 나간다.
+                        expect(bottom).to(
+                            beLessThanOrEqualTo(block.frame.maxY + 0.01), description: name
+                        )
+                    case .textbox: break
+                    default: continue
+                    }
+                    expect(bottom).to(beLessThanOrEqualTo(limit + 0.01), description: name)
+                }
+            }
+            let placed = pages.flatMap(Support.placed)
+            expect(placed.filter { $0.kind == .textbox }.count).to(equal(1), description: name)
+            let text = placed.filter { $0.kind == .table }.map(\.text).joined()
+            for cell in cells {
+                expect(text.components(separatedBy: cell).count - 1)
+                    .to(equal(1), description: "\(name) \(cell)")
+            }
+        }
+
+        /// 합친 칸은 캡션이 비운 자리와 셀 각주가 비운 자리를 **함께** 빼고도 들어가야 한다.
+        func testMergedCellFitsBesideTheCaptionAndItsNote() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                for slack in stride(from: CGFloat(25), through: 80, by: 5) {
+                    for leading in [0, 3] {
+                        let half = UInt32((content.height - slack) * 50)
+                        var table = HwpSynthetic.placed(HwpSynthetic.table(
+                            cellWidth: 10000, rowHeights: [half, half],
+                            cellParagraphs: try (0 ..< 2).map { row in
+                                try ["왼", "오"].map {
+                                    [try HwpSynthetic.textParagraph("\($0)\(row)")]
+                                }
+                            }
+                        ), treatAsChar: false)
+                        table.caption = Support.caption(direction)
+                        table.cellArray[0].header.cellProperty?.rowSpan = 2
+                        table.cellArray[0].header.cellProperty?.height = half * 2
+                        table.cellArray[1].paragraphArray = [
+                            try Support.noted("오0", note: [HwpSynthetic.textParagraph("각주")]),
+                        ]
+                        table.cellArray.remove(at: 2)
+                        let before = try (0 ..< leading).map {
+                            try HwpSynthetic.textParagraph("앞 \($0)")
+                        }
+                        let pages = try await Support.pages(before + [Support.host(table)])
+                        expectSound(
+                            pages, cells: ["왼0", "오0", "오1"], name: "\(direction) \(slack) \(leading)"
+                        )
+                    }
+                }
+            }
+        }
+
+        /// 나누지 않는 표는 놓일 쪽의 각주 자리로 캡션과 함께 놓을지 정한다. 앞 쪽에 각주가 있으면
+        /// 구분선 자리를 이미 낸 셈이라 셀 각주가 더 작아 보인다.
+        func testWholeTableLeavesRoomForTheNoteOnItsOwnPage() async throws {
+            let noted = try Support.noted("본문", note: [HwpSynthetic.textParagraph("앞 각주")])
+            var sectionDef = HwpSynthetic.sectionDef()
+            sectionDef.footNoteShape.dividerMarginBottom = 2000
+            for direction in [Support.Direction.top, .bottom] {
+                for slack in stride(from: CGFloat(20), through: 60, by: 1) {
+                    var table = HwpSynthetic.placed(try Support.table(
+                        property: 0, caption: Support.caption(direction),
+                        cell: [Support.noted("칸", note: [HwpSynthetic.textParagraph("각주")])]
+                    ), treatAsChar: false)
+                    table.cellArray[0].header.cellProperty?.height =
+                        UInt32((content.height - slack) * 100)
+                    let pages = try await Support.pages(
+                        [noted, Support.host(table)], sectionDef: sectionDef
+                    )
+                    expectSound(pages, cells: ["칸"], name: "\(direction) \(slack)")
+                }
+            }
+        }
+
+        /// 첫 행이 높아 캡션과 함께 못 놓여도, 뒤 조각은 저마다 캡션 자리를 비운다.
+        func testLaterFragmentsReserveTheCaptionAfterATallRow() async throws {
+            var tall = HwpSynthetic.paragraphWithInlineControl(prefix: "높음", suffix: "")
+            tall.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.inlineShapeObject(
+                width: 800, height: UInt32((content.height - 15) * 100)
+            ))]
+            for rows in 30 ... 40 {
+                var table = HwpSynthetic.placed(
+                    try Support.table(rows: rows, caption: Support.caption(.bottom)),
+                    treatAsChar: false
+                )
+                table.cellArray[0].paragraphArray = [tall]
+                let pages = try await Support.pages([Support.host(table)])
+                let last = try XCTUnwrap(pages.map(Support.placed).last { !$0.isEmpty })
+                expect(last.map(\.kind)).to(equal([.table, .textbox]), description: "\(rows)")
+                expectSound(pages, cells: ["높음", "칸 \(rows - 1)"], name: "\(rows)")
+            }
+        }
+    }
+#endif

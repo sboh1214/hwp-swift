@@ -59,7 +59,7 @@ import XCTest
                 "tablesPlacedBeforeTextParagraph", "chromeRegisteredBeforeText",
                 "chromeScannedBefore", "nextLogicalPageNumber", "pendingPageNumber", "pageChrome",
                 "band", "currentParagraphContext", "absoluteCachePlacer", "footnoteCoordinator",
-                "outlineCollector",
+                "outlineCollector", "sideCaptions",
             ]
             let excluded: Set = [
                 // 입력 — 이어 조판하는 쪽이 다시 준다
@@ -74,7 +74,7 @@ import XCTest
                 "isComputingPage",
                 // 문단 처리가 읽기 전에 다시 정하는 값
                 "paragraphEntryFlow", "collectedFootnotesDuringPlacement",
-                "inlineControlsPlacedPerFragment", "pendingChromeRegistration",
+                "inlineControlsPlacedPerFragment", "pendingChromeRegistration", "isInsideCaption",
             ]
             let labels = Mirror(reflecting: paginator).children.compactMap(\.label)
                 .filter { $0 != "$defaultActor" }

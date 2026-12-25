@@ -119,6 +119,16 @@ struct HwpNumberingScope {
         return offsets
     }
 
+    /// 개체 요소마다 첫 글상자 문단의 자식 서수 (접두 합). 요소를 모두 도는 쪽이
+    /// `textboxChildOffset`을 되풀이해 부르면 요소 수의 제곱이 든다.
+    static func textboxChildOffsets(components: [CoreHwp.HwpShapeComponent]) -> [Int] {
+        var offset = 0
+        return components.map { component in
+            defer { offset += component.textBoxListArray.reduce(0) { $0 + $1.paragraphArray.count } }
+            return offset
+        }
+    }
+
     /// 개체 요소 `componentIndex`의 첫 글상자 리스트 첫 문단의 자식 서수 — 앞선
     /// 요소들의 글상자 문단 수를 전부 더한 값. 요소 안에서는 리스트 순서·문단 순서로
     /// 이어 센다 (`childParagraphSequence`가 요소 → 리스트 → 문단으로 펼친다).
