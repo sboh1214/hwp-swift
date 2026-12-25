@@ -1069,8 +1069,10 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   줄은 표보다 높아도 보이고, 캡션 블록은 그 줄을 다 담는다. 문단이 없는 캡션은 자리를 쓰지 않는다.
 - **바탕이 없다** (`HwpTextboxFrame.hasBackground == false`) — 칸의 색이나 뒤에 놓인 것이 글 사이로 비치고,
   히트도 글과 개체가 있는 곳만 가린다(본문 블록과 셀 안 모두, 캡션 밖으로 넘친 개체까지 —
-  `captionPaints`). 편집기의 누르기도 같아서 캡션의 빈 자리로 비치는 글자와 표는 눌리고, 아무것도 안 비치면 캐럿을
-  두지 않는다(`captionGap`). 표 밖으로 넘친 안쪽 캡션은 그 캡션이 든 칸으로 답한다. 보통 글상자는 채움색이 없어도 흰 바탕을 칠한다.
+  `captionPaints`). 편집기의 누르기도 같다(`HwpEditorTextLocator`의 `Container.caption`) — 캡션의 빈
+  자리로 비치는 글자와 표는 눌리고, 아무것도 안 비치면 캐럿을 두지 않는다. 거꾸로 문단의 자리라도 글자가 없어
+  캡션이 보이면 그 캡션을 누른 것이다. 표 밖으로 넘친 안쪽 캡션은 그 캡션이 든 칸으로 답한다. 보통 글상자는
+  채움색이 없어도 흰 바탕을 칠한다.
 - **한글은 표와 캡션 자리를 묶은 상자를 개체로 본다** (`HwpTableFrame.boxSize`). 정렬·오프셋·줄 높이·쪽
   넘김을 모두 그 상자로 계산한다. 표를 놓는 경로를 더하면 `outerFrame`이 아니라 이 상자를 쓸 것.
 - **블록은 둘이다** — 표(`.table`, `withoutCaption`)와 캡션(`.textbox`). 본문의 표는 모두
@@ -1175,8 +1177,11 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   모두 그 높이를 바꾼다. 열쇠는 표의 자리(`HwpNumberingScope.Container`)라, 표를 놓는 경로는 그 자리를 받아
   `recordSideCaption`을 불러야 한다. 같은 표를 다른 단의 폭으로 재 보기도 하므로, 조판 결과를 메모에서
   다시 쓸 때는 그때의 기록도 되돌린다(`InlineTableFrameMemo.Entry`). 미주와, 앞 각주가 다음 쪽으로
-  이어진 뒤의 각주는 목록을 모은 뒤에 재므로 모으기 전에 한 번 잰다(`measureSideCaptions(inNote:isEndnote:)`). 미주는 단 구역이 아니라 놓일
-  구역의 폭으로 잰다(`endnoteEnvironment`). 표를 놓은 뒤 글줄에서 이어 조판하면 그 표를 다시 놓지
+  이어진 뒤의 각주는 목록을 모은 뒤에 재므로 모으기 전에 한 번 잰다(`measureSideCaptions(inNote:isEndnote:)`).
+  미주는 단 구역이 아니라 놓일 구역의 폭으로 잰다(`endnoteEnvironment`). 각주는 늘 단 구역의 폭으로 잰다 —
+  밀린 각주가 폭이 다른 다음 구역에 놓이면 보이는 몫이 달라질 수 있지만, 어느 구역에 놓일지는 앞 각주를 다
+  놓아야 알고, 그때는 이미 내보낸 목록의 앞부분을 바꿀 수 없다(`HwpOutlineItem.ordinal`은 스냅샷 사이에서
+  움직이지 않는다). 표를 놓은 뒤 글줄에서 이어 조판하면 그 표를 다시 놓지
   않으므로, 이어 조판할 상태에 그 문단의 기록을 함께 담는다(`HwpPaginatorState.sideCaptions`). 기록
   자체는 조판기 하나의 것이라 그 상태에 실으면 안 된다 — 쪽을 넘어 남는 각주 입력은 기록을 뗀 열쇠를
   든다(`HwpNumberingScope.withoutSideCaptions`).
