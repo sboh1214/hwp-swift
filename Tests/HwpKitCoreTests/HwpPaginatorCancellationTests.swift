@@ -65,6 +65,37 @@ import XCTest
             expect(totalPages) >= paragraphCount / linesPerPage
         }
 
+        /// 이어진 각주가 끝날 때까지 쪽을 넘기는 동안에도 취소를 본다 (PR 리뷰) — 각주만 아니면 들어갈 표를 놓을
+        /// 자리를 찾는 반복은 문단 하나 안에서 돌아, 문단마다 하는 확인으로는 각주를 다 실을 때까지 못 멈춘다.
+        func testCancelStopsSkippingPagesOfACarriedNote() async throws {
+            typealias Support = TablePageBreakSupport
+            let clock = ContinuousClock()
+            for (mode, headers) in [(UInt32(0), 0), (1, 0), (2, 1)] {
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [
+                        try Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 2000),
+                        try HwpSynthetic.pageBreakParagraph("새 쪽"),
+                        try Support.host(
+                            rowHeights: [12000], cells: [Support.lines("행", 1)],
+                            pageBreakProperty: mode, headerRowCount: headers
+                        ),
+                    ]
+                )
+                // 각주를 단 쪽까지는 취소 없이 조판한다. 남은 일은 표를 놓을 쪽을 찾아 400쪽을 넘기는 것이고, 이
+                // 준비보다 오래 걸린다 — 기기 속도에 매이지 않게 그 시간을 자로 쓴다.
+                let start = clock.now
+                _ = try await paginator.page(at: 0)
+                let setup = clock.now - start
+                let task = Task { try await paginator.page(at: 100_000) }
+                try await Task.sleep(for: setup / 3)
+                let cancelled = clock.now
+                task.cancel()
+                _ = try? await task.value
+                expect(clock.now - cancelled)
+                    .to(beLessThan(setup * 0.75), description: "나눔 \(mode)")
+            }
+        }
+
         // MARK: 헬퍼
 
         private let linesPerPage = 34

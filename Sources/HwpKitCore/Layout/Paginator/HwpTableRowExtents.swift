@@ -56,15 +56,27 @@ extension HwpTableSplitter {
     static func mergedGroupHeight(
         _ rows: ArraySlice<HwpTableRowFrame>, headerRowCount: Int = 0, limit: CGFloat
     ) -> CGFloat? {
-        guard let first = rows.first else { return nil }
-        let top = first.rowFrame.minY
+        guard !rows.isEmpty else { return nil }
+        let group = mergedGroup(rows, headerRowCount: headerRowCount, limit: limit)
+        return fits(group.height, in: limit) ? max(1, group.height) : nil
+    }
+
+    /// 첫 행부터 한 묶음인 행들의 높이와 수. `limit`을 넘는 행에서 세기를 멈춘다.
+    static func mergedGroup(
+        _ rows: ArraySlice<HwpTableRowFrame>, headerRowCount: Int = 0,
+        limit: CGFloat = .greatestFiniteMagnitude
+    ) -> (height: CGFloat, rowCount: Int) {
+        let top = rows.first?.rowFrame.minY ?? 0
         var bottom = top
-        for (offset, row) in rows.enumerated() {
-            guard offset < max(1, headerRowCount) || row.rowFrame.minY < bottom - 0.5 else { break }
+        var count = 0
+        for row in rows {
+            guard count < max(1, headerRowCount) || row.rowFrame.minY < bottom - 0.5,
+                  fits(bottom - top, in: limit)
+            else { break }
             bottom = max(bottom, extent(of: CollectionOfOne(row)))
-            guard fits(bottom - top, in: limit) else { return nil }
+            count += 1
         }
-        return max(1, bottom - top)
+        return (bottom - top, count)
     }
 
     /// 행을 자르지 않는 나눔에서 다음 조각이 적어도 담아야 하는 높이 — `mergedGroupHeight`. 그 묶음이 빈 쪽

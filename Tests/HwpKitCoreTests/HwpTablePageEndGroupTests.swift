@@ -89,9 +89,13 @@ import XCTest
             }
         }
 
-        /// 뒤 단으로 넘긴 묶음의 각주도 앞 단에서 자리를 비운다 — 각주는 쪽 전체 폭이라 앞 단의 조각을 덮는다.
+        /// 뒤 단으로 넘긴 묶음의 각주도 앞 단에서 자리를 비운다 — 각주는 쪽 전체 폭이라 앞 단의 조각을 덮는다. 묶음의
+        /// 어느 행에 달렸든 같다: 앞 단에서 넘친 첫 행까지만 세면 그 뒤 행의 각주가 앞 단을 덮는다 (PR 리뷰).
         func testNotesOfAGroupMovedToTheNextColumnStayBelowTheFirst() async throws {
-            for lineCount in 1 ... 8 {
+            let lineCounts = Array(1 ... 8) + [16]
+            for index in 0 ..< 3 * lineCounts.count {
+                let notedRow = UInt16(3 + index / lineCounts.count)
+                let lineCount = lineCounts[index % lineCounts.count]
                 var host = try Self.host(
                     rowCount: 6, spans: [(1, 3), (2, 4)], wrap: .topAndBottom,
                     heights: [4000, 4000, 4000, 2500, 2500, 2500]
@@ -100,7 +104,7 @@ import XCTest
                     return fail("표 컨트롤이 없다")
                 }
                 let index = try XCTUnwrap(table.cellArray.firstIndex {
-                    $0.header.cellProperty?.rowAddress == 3
+                    $0.header.cellProperty?.rowAddress == notedRow
                 })
                 table.cellArray[index].paragraphArray = try Support.lines("행", 1).map {
                     try Support.noted($0, lineCount: lineCount)
@@ -112,10 +116,16 @@ import XCTest
                     for table in Support.tables(on: page) {
                         expect(table.frame.maxY).to(
                             beLessThanOrEqualTo(noteTop + 0.01),
-                            description: "각주 \(lineCount)줄, \(number)쪽"
+                            description: "\(notedRow)행의 각주 \(lineCount)줄, \(number)쪽"
                         )
                     }
                 }
+                // 묶음은 갈리지 않는다.
+                let holder = pages.lazy.flatMap { Support.tables(on: $0) }.first { fragment in
+                    fragment.table.rows.flatMap(\.cells).contains { $0.row == 3 }
+                }
+                expect(holder?.table.rows.flatMap(\.cells).map(\.row).max())
+                    .to(equal(5), description: "\(notedRow)행의 각주 \(lineCount)줄")
             }
         }
 

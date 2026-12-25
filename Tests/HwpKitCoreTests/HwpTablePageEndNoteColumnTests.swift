@@ -261,6 +261,59 @@ import XCTest
             }
         }
 
+        /// 본문 행의 각주 때문에 제목 묶음을 가르지 않는다 (PR 리뷰) — 마지막 단에서 넘긴 행의 각주는 다음 쪽에
+        /// 실리므로 이 쪽의 자리를 비우지 않고, 첫 단이면 넘긴 행을 다음 쪽으로 보낸다.
+        func testLaterNoteDoesNotCutTheHeaderGroup() async throws {
+            for (columns, before) in [(1, 0), (2, 0), (2, 11), (3, 0), (3, 23)] {
+                var cells = try Support.lines("행", 4).map { [$0] }
+                cells[2][0] = try Support.noted(cells[2][0], lineCount: 16)
+                let host = try Support.host(
+                    rowHeights: [6000, 6000, 3000, 3000], cells: cells, pageBreakProperty: 1,
+                    headerRowCount: 2
+                )
+                let pages = try await Support.pages(
+                    columns: columns, bodyParagraphs: Support.lines("앞", before) + [host]
+                )
+                let label = "\(columns)단, 앞 글 \(before)줄"
+                // 첫 조각에 제목 두 행이 다 있고, 어느 행도 갈리지 않는다.
+                let first = pages.lazy.flatMap { Support.tables(on: $0) }.first?.table
+                expect(first?.rows.prefix(2).map(\.rowFrame.height))
+                    .to(equal([60, 60]), description: label)
+                expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { !$0.isEmpty }.suffix(1))
+                    .to(equal(["행 3"]), description: label)
+                for page in pages {
+                    Self.expectNotesBelowTables(on: page, label)
+                }
+            }
+        }
+
+        /// 뒤 단에 실으면 각주가 앞 단의 조각을 덮을 행은 다음 쪽에 놓는다 — 각주는 쪽 전체 폭이다. 앞 단에 들어갈
+        /// 행들의 각주만 미리 비우면, 앞 단에 못 들어간 뒤 행의 각주가 앞 단을 덮었다.
+        func testNoteOfALaterColumnDoesNotCoverTheEarlierFragment() async throws {
+            for columns in [2, 3] {
+                for noted in 0 ..< 12 {
+                    for lineCount in [1, 3, 16] {
+                        var cells = try Support.lines("행", 12).map { [$0] }
+                        cells[noted][0] = try Support.noted(cells[noted][0], lineCount: lineCount)
+                        let pages = try await Support.pages(columns: columns, bodyParagraphs: [
+                            try Support.host(
+                                rowHeights: Array(repeating: 3000, count: 12), cells: cells,
+                                pageBreakProperty: 1
+                            ),
+                        ])
+                        let label = "\(columns)단, \(noted)행의 각주 \(lineCount)줄"
+                        expect(pages.flatMap { Support.cellTexts(on: $0) })
+                            .to(equal((0 ..< 12).map { "행 \($0)" }), description: label)
+                        // 각주 16줄은 한 쪽에 다섯 줄씩 네 쪽에 걸친다.
+                        expect(pages.count).to(beLessThanOrEqualTo(5), description: label)
+                        for page in pages {
+                            Self.expectNotesBelowTables(on: page, label)
+                        }
+                    }
+                }
+            }
+        }
+
         /// 여백만 버리면 제 각주와 함께 빈 뒤 단에 들어가는 행은 다음 쪽으로 넘기지 않는다.
         func testRowThatFitsWithoutMarginsStaysInTheFreshColumn() async throws {
             for height in stride(from: CoreHwp.HWPUNIT(15000), through: 18600, by: 300) {

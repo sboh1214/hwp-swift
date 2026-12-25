@@ -373,10 +373,21 @@ extension HwpTableSplitter {
         return growth
     }
 
-    /// `maxY`에서 끝나는 칸이 덮는 마지막 행.
+    /// `maxY`에서 끝나는 칸이 덮는 마지막 행 (이분 탐색). 병합 칸은 조각마다 다시 물으므로, 남은 행을 앞에서부터
+    /// 훑으면 칸 수 × 남은 행 수가 조각마다 든다 (PR 리뷰).
     private static func lastRow(
         endingAt maxY: CGFloat, in rows: ArraySlice<HwpTableRowFrame>
     ) -> Int {
-        rows.firstIndex { $0.rowFrame.maxY >= maxY - edgeTolerance } ?? rows.endIndex - 1
+        var lower = rows.startIndex
+        var upper = rows.endIndex - 1
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if rows[middle].rowFrame.maxY >= maxY - edgeTolerance {
+                upper = middle
+            } else {
+                lower = middle + 1
+            }
+        }
+        return lower
     }
 }
