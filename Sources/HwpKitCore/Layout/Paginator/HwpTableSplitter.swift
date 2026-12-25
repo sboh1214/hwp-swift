@@ -36,10 +36,11 @@ enum HwpTableSplitter {
     ///
     /// 위·아래 캡션이 있는 표는 단의 높이 `columnHeight`를 준다. 그러면 한 단에 들어가는, 걸친 행이 이어지는
     /// 합친 칸들을 한 덩어리로 싣고, 나누지 못하는 문단과 안쪽 표도 절단선에 걸치지 않게 한다 — 캡션이
-    /// 자리를 줄인 조각에서 넘치지 않게.
+    /// 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다 — 덩어리는 가르지 않는다.
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
         remaining: CGFloat,
+        maximumRowCount: Int = .max,
         columnHeight: CGFloat? = nil
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
         let allowsRounding = columnHeight != nil || rows.first?.holdsCaptionedTable == true
@@ -58,24 +59,24 @@ enum HwpTableSplitter {
             // rowspan 셀은 시작 행에만 존재하고 아래 행까지 뻗으므로, 세그먼트
             // 높이 판정에 병합 셀의 실제 maxY를 반영해 병합 셀이 조각 경계를
             // 넘어 잘리거나 이어지는 조각에서 사라지지 않게 한다.
-            let rowExtent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
-                cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
-            }
+            let rowExtent = spannedBottom(of: row)
             let prospectiveHeight = rowExtent - segmentStartY
             // 캡션이 있는 표는 행 아래로 나간 줄까지 본다.
             let drawnExtent = columnHeight == nil ? rowExtent : max(rowExtent, drawnBottom(of: row))
             // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
                 && rowExtent <= groupBottom + fitTolerance
-            if segmentHeight > 0, !isInGroup, drawnExtent - segmentStartY > limit {
+            if segmentHeight > 0, !isInGroup,
+               drawnExtent - segmentStartY > limit || consumed >= maximumRowCount
+            {
                 break
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
             if let columnHeight, row.rowFrame.minY >= filledBottom - fitTolerance,
-               let group = mergedGroupHeight(rows[index...], capacity: columnHeight)
+               let group = mergedGroup(rows[index...], capacity: columnHeight)
             {
-                if row.rowFrame.minY + group - segmentStartY <= limit {
-                    groupBottom = row.rowFrame.minY + group
+                if row.rowFrame.minY + group.height - segmentStartY <= limit {
+                    groupBottom = group.bottom
                 } else if segmentHeight > 0 {
                     break
                 }
@@ -142,10 +143,7 @@ enum HwpTableSplitter {
             // 높이가 과소평가돼 본문 행이 클론 제목과 겹친다 — 병합 셀의
             // 실제 maxY를 반영한다 (#29).
             headerHeight = shiftedHeader.reduce(CGFloat(0)) { partial, row in
-                let rowExtent = row.cells.reduce(row.rowFrame.maxY) { extent, cell in
-                    cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
-                }
-                return max(partial, rowExtent)
+                max(partial, spannedBottom(of: row))
             }
             shiftedRows.append(contentsOf: shiftedHeader)
         }

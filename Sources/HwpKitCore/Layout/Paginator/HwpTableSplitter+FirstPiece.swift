@@ -19,10 +19,14 @@ extension HwpTableSplitter {
     /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
     static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
         guard let row = rows.first else { return 1 }
-        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
+        return max(1, spannedBottom(of: row) - row.rowFrame.minY)
+    }
+
+    /// 행과 거기서 시작하는 합친 칸의 아래 끝.
+    static func spannedBottom(of row: HwpTableRowFrame) -> CGFloat {
+        row.cells.reduce(row.rowFrame.maxY) { partial, cell in
             cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
         }
-        return max(1, extent - row.rowFrame.minY)
     }
 
     /// 높이를 더하고 뺀 차례가 달라 생기는 소수점 오차. 꼭 맞는 묶음을 안 들어간다고 보지 않게 한다.
@@ -88,23 +92,50 @@ extension HwpTableSplitter {
             && !unsplittable.contains { $0.minY < cut - 0.5 && $0.maxY > cut + 0.5 }
     }
 
-    /// 첫 행에서 시작하는 합친 칸들이 걸친 행들의 높이. 그 행들에서 시작하는 합친 칸이 더 아래로 이어지면
+    /// 한 조각에 함께 실을 첫 행들.
+    struct Group {
+        var count = 1
+        /// 행 아래로 나간 줄까지의 높이.
+        var height: CGFloat
+        /// 행과 합친 칸의 아래 끝. 이 아래에서 시작하는 행은 묶음에 들지 않는다.
+        var bottom: CGFloat
+    }
+
+    /// 첫 행에서 시작하는 합친 칸들이 걸친 행들. 그 행들에서 시작하는 합친 칸이 더 아래로 이어지면
     /// 거기까지 한 덩어리다. 이어진 덩어리가 높이 `capacity`인 단에 안 들어가면 첫 행의 칸들만 보고, 그것도
-    /// 안 들어가거나 합친 칸이 없으면 nil이다.
-    static func mergedGroupHeight(
+    /// 안 들어가거나 합친 칸이 없으면 nil이다. 행 아래로 나간 줄은 높이에만 들고 행을 잇지 않는다.
+    static func mergedGroup(
         _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
-    ) -> CGFloat? {
+    ) -> Group? {
         guard let first = rows.first, first.cells.contains(where: { $0.rowSpan > 1 })
         else { return nil }
         let top = first.rowFrame.minY
-        let own = drawnBottom(of: first) - top
-        guard own <= capacity + fitTolerance else { return nil }
-        var bottom = top + own
+        let limit = top + capacity + fitTolerance
+        let spanned = spannedBottom(of: first)
+        var own = Group(height: max(1, drawnBottom(of: first) - top), bottom: spanned)
+        guard top + own.height <= limit else { return nil }
+        own.count = rows.prefix { $0.rowFrame.minY < spanned - fitTolerance }.count
+        var group = own
+        group.count = 1
         for row in rows.dropFirst() {
-            guard row.rowFrame.minY < bottom - fitTolerance else { break }
-            bottom = max(bottom, drawnBottom(of: row))
-            guard bottom - top <= capacity + fitTolerance else { return max(1, own) }
+            guard row.rowFrame.minY < group.bottom - fitTolerance else { break }
+            group.count += 1
+            group.height = max(group.height, drawnBottom(of: row) - top)
+            group.bottom = max(group.bottom, spannedBottom(of: row))
+            guard top + group.height <= limit else { return own }
         }
-        return max(1, bottom - top)
+        return group
+    }
+
+    static func mergedGroupHeight(
+        _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
+    ) -> CGFloat? {
+        mergedGroup(rows, capacity: capacity)?.height
+    }
+
+    /// 표의 조각에서 행 아래로 나간 줄까지의 높이.
+    static func drawnHeight(of rows: [HwpTableRowFrame]) -> CGFloat {
+        guard let top = rows.first?.rowFrame.minY else { return 0 }
+        return rows.reduce(0) { max($0, drawnBottom(of: $1) - top) }
     }
 }

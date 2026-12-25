@@ -1,0 +1,225 @@
+import CoreGraphics
+@testable import CoreHwp
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 고정 줄 간격에서 행보다 아래로 나간 높은 줄이 있는 표와 그 캡션. 한 단은 100pt이고, 위·아래 캡션은 18pt를 쓴다.
+    final class HwpCaptionedLineOverhangTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        /// 높이 `height`인 개체와 10pt 줄. 줄 간격이 8pt라 문단은 18pt다.
+        private func tall(_ height: CGFloat) -> CoreHwp.HwpParagraph {
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "\n끝")
+            paragraph.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 500, height: UInt32(height * 100))),
+            ]
+            return paragraph
+        }
+
+        private func noted(_ text: String, lines: Int) throws -> CoreHwp.HwpParagraph {
+            try Support.noted(text, note: (0 ..< lines).map { try HwpSynthetic.textParagraph("각주 \($0)") })
+        }
+
+        private func table(
+            _ rows: [(height: CGFloat, cells: [CoreHwp.HwpParagraph])], property: UInt32 = 2,
+            headerRowCount: Int = 0, caption: Support.Direction
+        ) -> CoreHwp.HwpTable {
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: rows.map { UInt32($0.height * 100) }, property: property,
+                headerRowCount: headerRowCount, cellParagraphs: rows.map { $0.cells.map { [$0] } }
+            ), treatAsChar: false)
+            table.caption = Support.caption(caption)
+            return table
+        }
+
+        private func pages(_ table: CoreHwp.HwpTable, columns: Int = 1) async throws -> [HwpPage] {
+            var shape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
+            )
+            shape.property3 = 1
+            let controls: [CoreHwp.HwpCtrlId] = [
+                .section(HwpSynthetic.sectionDef(pageHeight: 19920)),
+                .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+            ]
+            return try await Support.pages(
+                in: [HwpSynthetic.section(
+                    firstParagraphControls: Array(controls.prefix(columns)),
+                    bodyParagraphs: [Support.host(table, suffix: "")]
+                )],
+                index: HwpSynthetic.outlineIndex(paraShapes: [0: shape])
+            )
+        }
+
+        /// 두 칸짜리 표에서 높이가 같은 두 행의 첫 칸을 합친다.
+        private static func mergeFirstColumn(of table: inout CoreHwp.HwpTable, from row: Int) {
+            table.cellArray[row * 2].header.cellProperty?.rowSpan = 2
+            table.cellArray[row * 2].header.cellProperty?.height *= 2
+            table.cellArray.remove(at: (row + 1) * 2)
+        }
+
+        private static func kinds(_ pages: [HwpPage]) -> [[HwpBlockKind]] {
+            pages.map { Support.placed(on: $0).map(\.kind) }.filter { !$0.isEmpty }
+        }
+
+        /// 높은 줄과 한 단에 못 들어가는 아래 캡션은 그 줄을 덮지 않고 다음 쪽으로 간다.
+        func testDetachedBottomCaptionDoesNotCoverTheLine() async throws {
+            for property in [UInt32(0), 2] {
+                for height in stride(from: CGFloat(60), through: 98, by: 4) {
+                    let table = table([(26, [tall(height)])], property: property, caption: .bottom)
+                    let kinds = try await Self.kinds(pages(table))
+                    expect(kinds).to(equal(
+                        height <= 82 ? [[.table, .textbox]] : [[.table], [.textbox]]
+                    ), description: "\(property) \(height)")
+                }
+            }
+        }
+
+        /// 표의 줄이 같은 쪽의 각주를 덮지 않는지 보고, 각주가 있는 쪽의 수를 돌려준다.
+        private func checkNotes(on pages: [HwpPage], _ name: String) -> Int {
+            var count = 0
+            for page in pages {
+                guard let top = page.blocks.compactMap({ block -> CGFloat? in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return min(block.frame.minY, note.separatorLine.minY)
+                }).min() else { continue }
+                count += 1
+                for block in page.blocks {
+                    guard case let .table(table) = block.payload else { continue }
+                    for paragraph in table.rows.flatMap(\.cells).flatMap(\.paragraphs) {
+                        let height = paragraph.frame.lines.map(\.boxHeight).max() ?? 0
+                        expect(block.frame.minY + paragraph.rect.minY + height)
+                            .to(beLessThanOrEqualTo(top + 0.6), description: name)
+                    }
+                }
+            }
+            return count
+        }
+
+        /// 되풀이한 제목의 높은 줄도 각주를 덮지 않는다.
+        func testRepeatedHeaderDoesNotCoverTheNotes() async throws {
+            var noteCount = 0
+            for direction in [Support.Direction.top, .bottom] {
+                for height in stride(from: CGFloat(30), through: 90, by: 10) {
+                    for lines in 1 ... 3 {
+                        let table = table([
+                            (26, [tall(height)]), (60, [try HwpSynthetic.textParagraph("본문")]),
+                            (20, [try noted("뒤", lines: lines)]),
+                        ], property: 2 | 1 << 2, headerRowCount: 1, caption: direction)
+                        noteCount += try await checkNotes(on: pages(table), "\(direction) \(height) \(lines)")
+                    }
+                }
+            }
+            expect(noteCount) >= 30
+        }
+
+        /// 앞 단에 놓은 행의 각주로 좁아진 단에서도 그렇다.
+        func testRepeatedHeaderDoesNotCoverTheNotesOfTheColumnBefore() async throws {
+            var noteCount = 0
+            for direction in [Support.Direction.top, .bottom] {
+                for height in stride(from: CGFloat(70), through: 98, by: 2) {
+                    let rows: [CGFloat] = [26, 26, 40, 40, 26]
+                    let table = try table(rows.enumerated().map { index, row in
+                        switch index {
+                        case 0: (row, [tall(height)])
+                        case 1: (row, [try noted("뒤", lines: 1)])
+                        case 4: (row, [tall(90)])
+                        default: (row, [try HwpSynthetic.textParagraph("본문")])
+                        }
+                    }, property: 2 | 1 << 2, headerRowCount: 1, caption: direction)
+                    noteCount += try await checkNotes(on: pages(table, columns: 3), "\(direction) \(height)")
+                }
+            }
+            expect(noteCount) >= 30
+        }
+
+        /// 합친 칸이 걸치지 않은 행은, 위 행의 줄이 거기까지 내려와도 합친 칸과 한 덩어리가 아니다.
+        func testRowUnderTheLineIsNotPartOfTheMergedGroup() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                var table = table(
+                    [(20, [text, text]), (20, [text, tall(50)]), (60, [text, text])], caption: direction
+                )
+                Self.mergeFirstColumn(of: &table, from: 0)
+                let kinds = try await Self.kinds(pages(table))
+                expect(kinds).to(equal(
+                    direction == .top ? [[.textbox, .table], [.table]] : [[.table], [.table, .textbox]]
+                ), description: "\(direction)")
+            }
+        }
+
+        /// 합친 칸의 줄 옆에 놓이는 행도 제 줄이 들어가야 싣는다.
+        func testRowBesideTheLineOfAMergedGroupFitsItsOwnLine() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                var table = table(
+                    [(20, [text, tall(80)]), (20, [text, text]), (30, [text, tall(80)])], caption: direction
+                )
+                Self.mergeFirstColumn(of: &table, from: 0)
+                let kinds = try await Self.kinds(pages(table))
+                expect(kinds).to(equal(
+                    direction == .top ? [[.textbox, .table], [.table]] : [[.table], [.table, .textbox]]
+                ), description: "\(direction)")
+            }
+        }
+
+        /// 각주 자리가 모자라 행을 덜 실을 때도 합친 칸을 가르지 않는다.
+        func testRoomForNotesDoesNotSplitAMergedGroup() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                var table = try table([
+                    (26, [text, tall(66)]), (20, [text, text]), (20, [text, noted("뒤", lines: 2)]),
+                ], caption: direction)
+                Self.mergeFirstColumn(of: &table, from: 1)
+                let rowCounts = try await pages(table).flatMap(Support.placed)
+                    .filter { $0.kind == .table }.map(\.rowCount)
+                expect(rowCounts).to(equal([1, 2]), description: "\(direction)")
+            }
+        }
+
+        /// 제 각주와 한 단에 못 들어가는 행 옆에 다음 행과 그 각주까지 싣지 않는다.
+        func testRowThatCannotHoldItsNoteIsPlacedAlone() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                let table = try table([(26, [tall(90)]), (20, [noted("뒤", lines: 1)])], caption: direction)
+                var noted = table
+                noted.cellArray[0].paragraphArray.append(try self.noted("앞", lines: 2))
+                for table in [table, noted] {
+                    let rowCounts = try await pages(table).flatMap(Support.placed)
+                        .filter { $0.kind == .table }.map(\.rowCount)
+                    expect(rowCounts).to(equal([1, 1]), description: "\(direction)")
+                }
+            }
+        }
+
+        /// 줄이 캡션 자리까지 내려오는 제목은 되풀이하지 않는다. 그 제목 때문에 표의 여백을 버리지도 않는다.
+        func testMergedGroupKeepsItsMarginsInsteadOfATallHeader() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            var table = table(
+                [(26, [text, tall(84)]), (40, [text, text]), (25, [text, text]), (25, [text, text])],
+                property: 2 | 1 << 2, headerRowCount: 1, caption: .bottom
+            )
+            Self.mergeFirstColumn(of: &table, from: 2)
+            table.commonCtrlProperty.marginArray = [0, 0, 500, 500]
+            let placed = try await pages(table).map(Support.placed).filter { !$0.isEmpty }
+            expect(placed.map { $0.map(\.kind) }).to(equal([[.table], [.table, .textbox]]))
+            expect(placed.last?.first?.rowCount) == 2
+            expect(placed.compactMap { $0.first?.frame.minY }).to(allPass(beCloseTo(
+                HwpFlowTableHorizontalPlacementTests.geometry.contentFrame.minY + 5, within: 0.01
+            )))
+        }
+
+        /// 높은 줄 아래에 놓이는 다음 행의 각주가 캡션을 떼어 내지 않는다.
+        func testNoteOfTheRowUnderTheLineDoesNotDetachTheCaption() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                let table = table([(26, [tall(60)]), (16, [try noted("뒤", lines: 2)])], caption: direction)
+                let pages = try await pages(table)
+                expect(Self.kinds(pages)).to(equal(
+                    direction == .top ? [[.textbox, .table], [.table]] : [[.table], [.table, .textbox]]
+                ), description: "\(direction)")
+                expect(pages.flatMap(Support.placed).filter { $0.kind == .table }.map(\.rowCount))
+                    .to(equal([1, 1]), description: "\(direction)")
+            }
+        }
+    }
+#endif
