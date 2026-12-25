@@ -140,6 +140,90 @@ import XCTest
             expect(result.listed).to(equal(result.drawn))
         }
 
+        /// 상한에 걸린 마지막 조각도 병합 칸을 쪽 끝에서 가른다 — 뒤 행을 먼저 버리면 병합 칸이 넘치는 줄
+        /// 모르고 조각 밖까지 그린다.
+        func testLastAllowedFragmentCutsItsSpanningCell() async throws {
+            let host = try Support.host(
+                rowHeights: [3000, 3000, 3000], cells: try Support.lines("행", 3).map { [$0] },
+                textWrap: .inFrontOfText
+            ) { table in
+                var span = table.cellArray[0]
+                span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                    columnAddress: 1, rowAddress: 0, rowSpan: 3, width: 10000, height: 9000
+                )
+                table.cellArray.insert(span, at: 1)
+                table.tableProperty.columnCount = 2
+            }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: try Support.lines("앞", 9) + [host]
+            )
+            await paginator.overrideMaximumTableSegments(1)
+            var fragments: [HwpTableFrame] = []
+            for index in await 0 ..< paginator.totalPages() {
+                let page = try await paginator.page(at: index)
+                fragments += page.map { Support.tables(on: $0).map(\.table) } ?? []
+            }
+            expect(fragments.count) == 1
+            let fragment = try XCTUnwrap(fragments.first)
+            expect(fragment.rows.flatMap(\.cells).contains { $0.rowSpan == 3 }) == true
+            for cell in fragment.rows.flatMap(\.cells) {
+                expect(cell.cellFrame.maxY) <= fragment.outerFrame.maxY + 0.01
+            }
+        }
+
+        /// 제목 행에서 본문까지 뻗은 병합 칸이 쪽보다 크면 제목 묶음을 옮길 자리가 없다 — 보통 행처럼 쪽 끝에서
+        /// 가르고 병합 칸도 함께 가른다.
+        func testHeaderSpanTallerThanAPageIsCutAtThePageEnd() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .topAndBottom] {
+                let host = try Support.host(
+                    rowHeights: [6000, 8000, 8000, 5000],
+                    cells: try Support.lines("행", 4).map { [$0] }, headerRowCount: 1, textWrap: wrap
+                ) { table in
+                    var span = table.cellArray[0]
+                    span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                        columnAddress: 1, rowAddress: 0, rowSpan: 4, width: 10000, height: 27000
+                    )
+                    table.cellArray.insert(span, at: 1)
+                    table.tableProperty.columnCount = 2
+                }
+                let pages = try await Support.pages(bodyParagraphs: [host])
+                let fragments = pages.flatMap { Support.tables(on: $0) }.map(\.table)
+                expect(fragments.count).to(equal(2), description: "\(wrap)")
+                for fragment in fragments {
+                    let cells = fragment.rows.flatMap(\.cells)
+                    expect(cells.contains { $0.rowSpan > 1 }).to(beTrue(), description: "\(wrap)")
+                    expect(cells.map(\.cellFrame.maxY).max()).to(
+                        beCloseTo(fragment.outerFrame.height, within: 0.01), description: "\(wrap)"
+                    )
+                }
+            }
+        }
+
+        /// 취소된 로드는 조각 수를 끝까지 세지 않고, 세다 만 자리를 표가 잘린 자리로 적지 않는다.
+        func testCancelledLoadStopsCountingFragments() async throws {
+            let host = try Support.host(rowCount: 60)
+            guard case let .table(table)? = host.ctrlHeaderArray?.first else {
+                return fail("표 컨트롤이 없다")
+            }
+            let frame = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                table: table, availableWidth: 400, index: HwpIndex(from: CoreHwp.HwpFile())
+            ).get()
+            let carry = HwpFloatingTableCarry(
+                table: table, frame: frame, originX: 0,
+                column: CGRect(x: 0, y: 0, width: 400, height: 200),
+                startPageIndex: 0, fragmentLimit: 3
+            )
+            for cancels in [false, true] {
+                let limit = await Task {
+                    if cancels {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    }
+                    return carry.drawnRowLimit(slots: [], laterSlots: 100, freshHeight: 200)
+                }.value
+                expect(limit).to(cancels ? beNil() : beGreaterThan(10))
+            }
+        }
+
         // MARK: 먼저 온 각주
 
         /// 앞 문단의 각주 때문에 뒤 단에 안 들어가는 행·제목 묶음은, 다음 쪽에 통째로 들어가면 자르지 않는다.

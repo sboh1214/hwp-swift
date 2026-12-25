@@ -90,6 +90,17 @@ extension HwpTableSplitter {
         return cutting(rows, at: boundary, pieces: cut, spans: spans, pageEnd: pageEnd)
     }
 
+    /// 빈 자리에서도 `fillToPageEnd`가 시작하지 못하는 행들을 `remaining`에서 강제로 자른 조각 (진행 보장).
+    ///
+    /// 묶어서 옮길 제목 행이 안 들어가는 것뿐이면 보통 행처럼 쪽 끝에서 가른다 — `fillSegment`는 들어가는
+    /// 행을 통째로 담아, 거기서 본문 행까지 뻗은 병합 칸이 조각 밖으로 넘친다.
+    static func forcedPageEndFill(
+        rows: ArraySlice<HwpTableRowFrame>, remaining: CGFloat
+    ) -> SegmentFill {
+        fillToPageEnd(rows: rows, remaining: remaining)
+            ?? fillSegment(rows: rows, remaining: remaining)
+    }
+
     /// 행들이 차지하는 바닥 — 뒤 행까지 뻗은 병합 칸을 함께 센다.
     static func extent(of rows: some Collection<HwpTableRowFrame>) -> CGFloat {
         rows.reduce(-CGFloat.greatestFiniteMagnitude) { partial, row in

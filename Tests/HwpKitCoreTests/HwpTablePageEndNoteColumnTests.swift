@@ -1,0 +1,144 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// '나눔' 표가 칸 각주 자리를 비우느라 단을 덜 채울 때 뒤 조각이 놓이는 자리.
+    final class HwpTablePageEndNoteColumnTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 각주와 함께 끝내려고 표의 끝을 남긴 단에는 다시 조각을 놓지 않는다 — 비워 둔 자리에 반복 제목과
+        /// 몇 줄이 한 번 더 놓였다.
+        func testHeldRestDoesNotRefillTheSameColumn() async throws {
+            for columns in [1, 2] {
+                var body = try Support.lines("줄", 9)
+                body[0] = try Support.noted(body[0], lineCount: 16)
+                let pages = try await Support.pages(columns: columns, bodyParagraphs: [
+                    try Support.host(
+                        rowHeights: [3000, 14500],
+                        cells: [[try HwpSynthetic.textParagraph("제목")], body], headerRowCount: 1
+                    ),
+                ])
+                for (index, page) in pages.enumerated() {
+                    let label = "\(columns)단 \(index)쪽"
+                    let places = Support.tables(on: page).map(\.frame.minX)
+                    expect(Set(places).count).to(equal(places.count), description: label)
+                    Self.expectNotesBelowTables(on: page, label)
+                }
+                expect(pages.flatMap { Support.cellTexts(on: $0) }.filter { $0.hasPrefix("줄") })
+                    .to(equal((0 ..< 9).map { "줄 \($0)" }), description: "\(columns)단")
+            }
+        }
+
+        /// 상한 때문에 각주 자리를 비웠는데 그 각주의 행까지 못 그리면 비운 자리가 남는다 — 거기에도 다음
+        /// 조각을 이어 놓지 않는다.
+        func testSpaceLeftByUnplacedNotesIsNotRefilled() async throws {
+            for noted in 4 ... 10 {
+                var rows = try Support.lines("행", 24).map { [$0] }
+                rows[noted][0] = try Support.noted(rows[noted][0], lineCount: 9)
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    columns: 2, pageHeight: 30000, bodyParagraphs: [try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 24), cells: rows
+                    )]
+                )
+                await paginator.overrideMaximumTableSegments(2)
+                let first = try await paginator.page(at: 0)
+                let page = try XCTUnwrap(first)
+                let places = Support.tables(on: page).map(\.frame.minX)
+                expect(places.count).to(equal(2), description: "각주 \(noted)행")
+                expect(Set(places).count).to(equal(2), description: "각주 \(noted)행")
+                Self.expectNotesBelowTables(on: page, "각주 \(noted)행")
+            }
+        }
+
+        /// 조각 상한이 뒤 단에서 걸려도, 거기까지 그릴 행의 각주 자리를 앞 단 조각부터 비운다 — 각주는 쪽
+        /// 전체 폭이라 마지막 조각과 함께 실리면 앞 단의 조각을 덮는다.
+        func testSegmentCapReservesNotesInEarlierColumns() async throws {
+            for (columns, cap) in [(3, 2), (3, 3), (2, 2)] {
+                for row in [0, 5] {
+                    var rows = try Support.lines("행", 24).map { [$0] }
+                    rows[row][0] = try Support.noted(rows[row][0], lineCount: 2)
+                    let paginator = FloatingTablePrecedesTextSupport.paginator(
+                        columns: columns, pageHeight: 30000, bodyParagraphs: [try Support.host(
+                            rowHeights: Array(repeating: 3000, count: 24), cells: rows
+                        )]
+                    )
+                    await paginator.overrideMaximumTableSegments(cap)
+                    let first = try await paginator.page(at: 0)
+                    let page = try XCTUnwrap(first)
+                    let label = "\(columns)단 상한 \(cap), 각주 \(row)행"
+                    expect(Support.tables(on: page).count).to(equal(cap), description: label)
+                    expect(Support.notes(on: page)).toNot(beEmpty(), description: label)
+                    Self.expectNotesBelowTables(on: page, label)
+                }
+            }
+        }
+
+        /// 각주 자리를 비우느라 제목 반복이 빠지면 조각에 행이 더 들어간다 — 늘어난 행의 각주 자리까지 비운다.
+        func testNotesOfRowsGainedByDroppingTheHeaderAreReserved() async throws {
+            var rows = try Support.lines("행", 8).map { [$0] }
+            for row in [4, 5] {
+                rows[row][0] = try Support.noted(rows[row][0], lineCount: 3)
+            }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [try Support.host(
+                    rowHeights: [10000, 3000, 3000, 2000, 9000, 3000, 3000, 3000], cells: rows,
+                    headerRowCount: 1
+                )]
+            )
+            // 둘째 조각이 상한이다 — 제목을 되풀이하면 4행까지, 빼면 5행까지 들어간다.
+            await paginator.overrideMaximumTableSegments(2)
+            var noted = 0
+            for index in await 0 ..< paginator.totalPages() {
+                guard let page = try await paginator.page(at: index) else { continue }
+                noted += Support.notes(on: page).count
+                Self.expectNotesBelowTables(on: page, "\(index)쪽")
+            }
+            expect(noted) > 0
+        }
+
+        /// 되풀이한 제목 아래에 병합 칸의 다음 줄이 안 들어가면 그 조각만 제목 없이 채운다 — 제목을 둔 채
+        /// 강제로 자르면 병합 칸이 조각 밖으로 넘친다.
+        func testHeaderIsDroppedWhenASpanCannotContinueBelowIt() async throws {
+            // 제목 아래에 남는 높이가 한 줄 안팎이 되도록 제목 높이를 바꿔 가며 본다.
+            for header in stride(from: CoreHwp.HWPUNIT(17000), through: 19400, by: 200) {
+                let host = try Support.host(
+                    rowHeights: [header, 1000, 1000, 1000, 16000],
+                    cells: try ["제목", "가", "나", "다", "라"].map {
+                        [try HwpSynthetic.textParagraph($0)]
+                    },
+                    headerRowCount: 1
+                ) { table in
+                    var span = table.cellArray[1]
+                    span.header.cellProperty = CoreHwp.HwpTableCellProperty(
+                        columnAddress: 1, rowAddress: 1, rowSpan: 4, width: 10000, height: 19000
+                    )
+                    span.paragraphArray = (try? Support.lines("줄", 10)) ?? []
+                    table.cellArray.insert(span, at: 2)
+                    table.tableProperty.columnCount = 2
+                }
+                let pages = try await Support.pages(bodyParagraphs: [host])
+                expect(pages.count).to(beLessThan(12), description: "제목 \(header)")
+                for (index, page) in pages.enumerated() {
+                    for (_, table) in Support.tables(on: page) {
+                        let bottom = table.rows.flatMap(\.cells).map(\.cellFrame.maxY).max() ?? 0
+                        expect(bottom).to(
+                            beLessThanOrEqualTo(table.outerFrame.height + 0.01),
+                            description: "제목 \(header), \(index)쪽"
+                        )
+                    }
+                }
+            }
+        }
+
+        private static func expectNotesBelowTables(on page: HwpPage, _ label: String) {
+            guard let top = Support.notes(on: page).map(\.frame.minY).min() else { return }
+            for table in Support.tables(on: page) {
+                expect(table.frame.maxY).to(beLessThanOrEqualTo(top + 0.01), description: label)
+            }
+        }
+    }
+#endif

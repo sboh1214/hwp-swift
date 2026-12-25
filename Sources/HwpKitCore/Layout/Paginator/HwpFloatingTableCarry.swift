@@ -77,20 +77,23 @@ struct HwpFloatingTableCarry {
         var nextPageHeight: CGFloat?
     }
 
-    /// 상한 안에 다 못 내는 표의 뒤 행을 버리고, 남긴 행 수를 돌려준다 (다 내면 nil). `slots`는 앵커가 놓인
-    /// 쪽의 자리들이고, `laterSlots`는 문서 쪽 상한까지 뒤 쪽들에 남은 자리 수(높이 `freshHeight`)다.
+    /// 상한 안에 다 못 내는 표가 그릴 앞쪽 행 수 (다 내면 nil). `slots`는 앵커가 놓인 쪽의 자리들이고,
+    /// `laterSlots`는 문서 쪽 상한까지 뒤 쪽들에 남은 자리 수(높이 `freshHeight`)다.
     ///
     /// 앵커 문단의 탐색 목록은 이 문단을 놓은 직후 만들어지므로, 뒤 쪽에서 나갈 조각까지 여기서 미리
     /// 세어야 그리지 않을 행의 책갈피가 목록에 남지 않는다. 뒤 쪽의 각주·단 구성은 아직 모르니 이 쪽의
-    /// 단으로 모의한 어림이다 — 조각 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`).
-    mutating func limitRows(slots: [Slot], laterSlots: Int, freshHeight: CGFloat) -> Int? {
+    /// 단으로 모의한 어림이다 — 조각 상한 자체는 실제로 낼 때 조각마다 센다(`nextFragment`). 그리지 않을
+    /// 행도 표에서 빼지 않는다: 빼면 거기까지 뻗은 병합 칸을 쪽 끝에서 가르지 않는다.
+    ///
+    /// 취소된 로드면 모의를 그만두고 nil이다 — 흐름 표의 조각 루프와 같다.
+    func drawnRowLimit(slots: [Slot], laterSlots: Int, freshHeight: CGFloat) -> Int? {
         // 높이로 조각 수를 어림하지 않는다 — 반복 제목과 칸 여백이 조각마다 다시 들어, 한 조각에 한 줄씩만
         // 나가는 표도 있다.
         var trial = self
         var lastRow = -1
         var count = 0
         func take(_ slot: Slot) -> Bool {
-            guard count < remainingFragments,
+            guard count < remainingFragments, !Task.isCancelled,
                   let taken = trial.takeFill(slot)
             else { return false }
             count += 1
@@ -104,9 +107,7 @@ struct HwpFloatingTableCarry {
         while laterSlots > 0, take(Slot(room: freshHeight)) {
             laterSlots -= 1
         }
-        guard !trial.rows.isEmpty else { return nil }
-        rows = rows.prefix(lastRow + 1)
-        return lastRow + 1
+        return trial.rows.isEmpty || Task.isCancelled ? nil : lastRow + 1
     }
 
     /// `top`(위 바깥 여백 앞)부터 `slot`에 놓을 다음 조각. 이 자리에 하나도 못 놓거나 조각 상한에 걸렸으면
@@ -180,7 +181,7 @@ struct HwpFloatingTableCarry {
         case .split:
             return HwpTableSplitter.fillToPageEnd(
                 rows: rows, remaining: room, headerRowCount: unplacedHeaderRows
-            ) ?? (forced ? HwpTableSplitter.fillSegment(rows: rows, remaining: room) : nil)
+            ) ?? (forced ? HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: room) : nil)
         default:
             return forced || HwpTableSplitter.unsplittableHeight(
                 rows, headerRowCount: unplacedHeaderRows

@@ -11,10 +11,13 @@ struct HwpTableCellPieces {
     let top: HwpTableCellFrame
     /// 아래로 가는 내용이 시작하는 자리 (정렬을 걷은 좌표). 없으면 nil.
     private let bottomStart: CGFloat?
+    /// 아래 조각 맨 위에 남길 문단 위 간격 — 통째로 옮긴 문단의 것이다 (한글 12.30 실측). 문단 안에서
+    /// 갈랐으면 0이다.
+    private let bottomLead: CGFloat
     private let bottomParagraphs: [HwpLaidOutParagraph]
     /// 정렬을 걷은 원래 칸 — 아래 조각의 개체를 여기서 고른다.
     private let topAligned: HwpTableCellFrame
-    /// 아래 내용의 높이 (마지막 줄 상자 아래까지)
+    /// 아래 내용의 높이 (문단 위 간격부터 마지막 줄 상자 아래까지)
     private let bottomContentHeight: CGFloat
     /// 첫 줄이 위 조각에 들어가고 잘린 자리에 걸친 개체가 없다 — 이 칸이 행을 자르게 두는가.
     let startsAboveCut: Bool
@@ -39,6 +42,7 @@ struct HwpTableCellPieces {
         let division = Self.divide(aligned, limit: limit)
         bottomStart = division.bottomStart
         bottomParagraphs = division.bottom
+        bottomLead = division.bottom.first.map(\.spacingBefore) ?? 0
         let split = division.bottomStart ?? .greatestFiniteMagnitude
         let topFrame = CGRect(
             x: cell.cellFrame.minX, y: cell.cellFrame.minY,
@@ -48,7 +52,7 @@ struct HwpTableCellPieces {
             .realigned(placement)
         bottomContentHeight = division.bottomStart.map { start in
             max(0, aligned.contentBottom(of: division.bottom) { $0 >= start - 0.5 } - start)
-        } ?? 0
+        }.map { [bottomLead] in $0 + bottomLead } ?? 0
         let straddles = aligned.objects.contains { object in
             object.anchor < split - 0.5
                 && object.bottom > (object.overlaps ? cutY : min(split, cutY)) + 0.5
@@ -76,7 +80,7 @@ struct HwpTableCellPieces {
             return topAligned.piece(frame: frame, paragraphs: []) { _ in false }
                 .realigned(source.contentPlacement)
         }
-        let shift = minY + source.contentPlacement.topMargin - bottomStart
+        let shift = minY + source.contentPlacement.topMargin + bottomLead - bottomStart
         return topAligned.piece(frame: frame, paragraphs: bottomParagraphs) {
             $0 >= bottomStart - 0.5
         }
@@ -111,7 +115,7 @@ struct HwpTableCellPieces {
                 guard blankLine <= limit else { return movingWhole }
                 continue
             }
-            let fitting = fittingLines(of: paragraph, limit: limit)
+            let fitting = paragraph.fittingLines(limit: limit)
             guard fitting.count < paragraph.frame.lines.count else { continue }
             guard fitting.count > 0 else { return movingWhole }
             let pieces = HwpTableSplitter.fragments(
@@ -124,27 +128,51 @@ struct HwpTableCellPieces {
         }
         return (paragraphs, [], nil)
     }
-
-    /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리.
-    private static func fittingLines(
-        of paragraph: HwpLaidOutParagraph, limit: CGFloat
-    ) -> (count: Int, bottom: CGFloat) {
-        var count = 0
-        var lineTop = paragraph.rect.minY
-        let advances = HwpTableSplitter.lineAdvances(of: paragraph)
-        for (line, advance) in zip(paragraph.frame.lines, advances) {
-            guard lineTop + line.boxHeight <= limit else { break }
-            lineTop += advance
-            count += 1
-        }
-        return (count, lineTop)
-    }
 }
 
 private extension HwpLaidOutParagraph {
     /// 줄 프레임을 비운 빈 문단이면 그 한 줄 상자의 아래 (`HwpParagraphFrame.blankLineTrailingGap`).
     var blankLineBottom: CGFloat? {
         frame.lines.isEmpty ? rect.maxY - (frame.blankLineTrailingGap ?? 0) : nil
+    }
+
+    /// `rect` 위에 비워 둔 문단 위 간격 — 측정 높이에는 들고 `rect`에는 안 든다. 문단을 가른 조각은 0이다.
+    var spacingBefore: CGFloat {
+        max(0, frame.totalHeight - rect.height)
+    }
+
+    /// 마지막 줄 상자의 아래 (빈 문단이면 그 한 줄).
+    ///
+    /// 저장본 줄 캐시로 잰 높이가 우리 줄들보다 낮으면(캐시 한 줄 ↔ CoreText 네 줄) 캐시가 정본이다 —
+    /// 문단 바닥에서 줄 아래 간격만 뺀다.
+    var textBottom: CGFloat {
+        guard let last = frame.lines.last, let first = frame.lines.first else {
+            return blankLineBottom ?? rect.maxY
+        }
+        let advances = HwpTableSplitter.lineAdvances(of: self)
+        let measured = rect.minY + advances.dropLast().reduce(0, +) + last.boxHeight
+        guard measured > rect.maxY else { return measured }
+        return rect.maxY - min(rect.height, max(0, (advances.first ?? 0) - first.boxHeight))
+    }
+
+    /// 줄 상자 아래가 `limit`을 넘지 않는 앞줄 수와 그 다음 줄이 시작하는 자리.
+    ///
+    /// 줄 전진량의 합이 캐시 높이보다 크면 자리는 그 비율로 줄인다 — 더한 값 그대로 자르면 문단 바닥을
+    /// 넘어 아래 조각의 높이가 음수가 된다.
+    func fittingLines(limit: CGFloat) -> (count: Int, bottom: CGFloat) {
+        guard textBottom > limit else { return (frame.lines.count, rect.maxY) }
+        let advances = HwpTableSplitter.lineAdvances(of: self)
+        var count = 0
+        var height: CGFloat = 0
+        for (line, advance) in zip(frame.lines, advances) {
+            guard count + 1 < frame.lines.count,
+                  rect.minY + height + line.boxHeight <= limit
+            else { break }
+            height += advance
+            count += 1
+        }
+        let total = advances.reduce(0, +)
+        return (count, rect.minY + (total > rect.height ? height * rect.height / total : height))
     }
 }
 
@@ -175,15 +203,8 @@ private extension HwpTableCellFrame {
     func contentBottom(
         of paragraphs: [HwpLaidOutParagraph], including: (CGFloat) -> Bool
     ) -> CGFloat {
-        let text = paragraphs.last.map { paragraph -> CGFloat in
-            guard let line = paragraph.frame.lines.last else {
-                return paragraph.blankLineBottom ?? paragraph.rect.maxY
-            }
-            let above = HwpTableSplitter.lineAdvances(of: paragraph).dropLast().reduce(0, +)
-            return paragraph.rect.minY + above + line.boxHeight
-        }
-        return (objects.filter { including($0.anchor) }.map(\.bottom) + [text].compactMap { $0 })
-            .max() ?? 0
+        (objects.filter { including($0.anchor) }.map(\.bottom)
+            + [paragraphs.last?.textBottom].compactMap { $0 }).max() ?? 0
     }
 
     /// 상자는 두고 내용만 옮긴 사본.
