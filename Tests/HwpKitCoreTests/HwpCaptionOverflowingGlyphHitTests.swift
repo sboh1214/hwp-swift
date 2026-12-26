@@ -168,6 +168,55 @@ import XCTest
             }
         }
 
+        /// 바탕을 칠한 칸에 든 캡션의 빈 자리로는 그 칸이 비친다. 칸이 가린 본문을 누르지 않는다.
+        func testBlankCaptionInAFilledCellHidesTheTextUnderIt() async throws {
+            // 단색, 배경색, 무늬색, 무늬 없음, 덧붙은 크기.
+            let index = HwpIndex(
+                charShapes: [:], paraShapes: [:], borderFills: [7: CoreHwp.HwpBorderFill(
+                    fillInfo: [1, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0]
+                )], tabDefs: [:], styles: [:], bullets: [:], numberings: [:], binData: [:],
+                faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
+                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+            let captioned = Support.host(HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .right, paragraphs: [HwpSynthetic.textParagraph("")], width: 6000, gap: 0
+            )), treatAsChar: false))
+            for (isFilled, depth) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+                var paragraph = captioned
+                for level in 1 ... depth {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[[paragraph]]]
+                    ), treatAsChar: false, textWrap: level == depth ? .inFrontOfText : .topAndBottom)
+                    table.cellArray[0].header.cellProperty?.borderFillId = isFilled && level == 1 ? 7 : 0
+                    paragraph = Support.host(table, suffix: "")
+                }
+                let laid = try await EditorFixture.lay(sections: [Support.section([
+                    paragraph, HwpSynthetic.textParagraph(String(repeating: "본문", count: 200)),
+                ])], index: index)
+                let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                let clicked = try HwpCaptionGlyphHitTests.clickedText(
+                    at: CGPoint(x: caption.midX, y: caption.midY), in: laid
+                )
+                expect(clicked == nil).to(equal(isFilled), description: "\(depth) \(clicked ?? "")")
+            }
+        }
+
+        /// 문단이 많은 칸을 눌러도 누른 자리 가까이의 문단만 조판한다.
+        func testCaretInALongCellLaysOutTheParagraphsNearby() async throws {
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [2000],
+                    cellParagraphs: [[(0 ..< 30).map { try HwpSynthetic.textParagraph("문단 \($0)") }]]
+                ), treatAsChar: false))])],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let geometry = laid.locator.geometry
+            let unit = try XCTUnwrap(geometry.units(forPage: 0).first { $0.attributedString.string == "문단 3" })
+            let point = CGPoint(x: unit.rect.minX + 5, y: unit.rect.midY)
+            expect(try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)) == "문단 3"
+            expect(geometry.lineCache.count) <= 3
+        }
+
         /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
         func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
             let laid = try await EditorFixture.lay(

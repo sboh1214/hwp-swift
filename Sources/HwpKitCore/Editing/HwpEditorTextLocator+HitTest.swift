@@ -14,13 +14,19 @@ extension HwpEditorTextLocator {
         guard geometry.document.pages.indices.contains(page) else { return nil }
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
-        var isInCell = false
+        // 칸에서는 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다.
+        var overhangs: [Int: CGSize] = [:]
         switch container(at: point, page: page) {
         case .notEditable, .caption:
             return nil
-        case let .cell(paths):
-            candidates = paths.flatMap { ordinals[$0] ?? [] }
-            isInCell = true
+        case let .cell(cell):
+            candidates = cell.paragraphs.flatMap { paragraph in
+                let ordinals = paragraph.path.flatMap { ordinals[$0] } ?? []
+                for ordinal in ordinals {
+                    overhangs[ordinal] = paragraph.linesOutsideRect
+                }
+                return ordinals
+            }
         case .body:
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
@@ -29,7 +35,7 @@ extension HwpEditorTextLocator {
         // 문단과 줄이다.
         for ordinal in candidates.reversed() {
             guard let line = paintedLine(
-                at: point, pageIndex: page, unitOrdinal: ordinal, beyondRect: isInCell
+                at: point, pageIndex: page, unitOrdinal: ordinal, overhang: overhangs[ordinal] ?? .zero
             ) else { continue }
             return caret(
                 LineLocation(pageIndex: page, unitOrdinal: ordinal, lineIndex: line), atX: point.x
@@ -46,14 +52,15 @@ extension HwpEditorTextLocator {
         )
     }
 
-    /// 단위에서 점에 글자를 칠한 마지막 줄. 끌어서 고르는 동안 거듭 불리므로 조판해 둔 줄을 쓴다. `beyondRect`면
-    /// 문단 자리 밖으로 멀리 나간 줄도 본다 — 칸에서는 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단까지 내려온다.
+    /// 단위에서 점에 글자를 칠한 마지막 줄. 끌어서 고르는 동안 거듭 불리므로 조판해 둔 줄을 쓰고, 글자가 닿을 수
+    /// 없는 단위는 조판하지 않는다.
     private func paintedLine(
-        at point: CGPoint, pageIndex page: Int, unitOrdinal: Int, beyondRect: Bool
+        at point: CGPoint, pageIndex page: Int, unitOrdinal: Int, overhang: CGSize
     ) -> Int? {
         let unit = geometry.units(forPage: page)[unitOrdinal]
-        guard beyondRect || HwpHitTester.textBounds(unit.rect, of: unit.attributedString).contains(point)
-        else { return nil }
+        guard HwpHitTester.textBounds(
+            unit.rect, of: unit.attributedString, overhang: overhang
+        ).contains(point) else { return nil }
         return HwpDrawnTextLayout.lineTextRegions(
             of: geometry.drawnLines(pageIndex: page, unitOrdinal: unitOrdinal),
             in: unit.attributedString
@@ -187,14 +194,10 @@ private struct HwpEditorContainerFinder {
 
     enum Container {
         case body
-        case cell([HwpParagraphPath])
+        case cell(HwpTableCellFrame)
         case notEditable
         /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.
         case caption(isPainted: Bool)
-
-        static func cell(_ cell: HwpTableCellFrame) -> Container {
-            .cell(cell.paragraphs.compactMap(\.path))
-        }
     }
 
     /// 본문 블록이 점을 덮었으면 그 컨테이너. 글·그림·도형은 덮지 않는다.
@@ -312,7 +315,11 @@ private struct HwpEditorContainerFinder {
         if isInCaption || isUnderCaption, let text = paintedText(in: table, origin: origin) {
             return text
         }
-        guard !isInCaption else { return .caption(isPainted: false) }
+        guard !isInCaption else {
+            // 칸이 바탕이나 테두리를 칠한 자리면 이 표 아래의 것은 비치지 않는다.
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            return .caption(isPainted: cells.contains { $0.paints(local) })
+        }
         return (textCell ?? cells.first { placed($0.cellFrame).contains(point) }).map(Container.cell)
     }
 

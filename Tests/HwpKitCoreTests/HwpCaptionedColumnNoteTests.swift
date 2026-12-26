@@ -113,6 +113,34 @@ import XCTest
             }.filter { !$0.isEmpty }) == [["0", "12"]]
         }
 
+        /// 뒤 단에 실을 행의 각주 자리는 그 단에 실제로 놓을 때와 같은 판단으로 잰다. 첫 단은 84pt, 뒤 단은 100pt고
+        /// 한 줄짜리 첫 각주는 24pt를 쓴다.
+        func testRoomForLaterNotesFollowsHowLaterColumnsArePlaced() async throws {
+            for (name, columns, heights, spacing, headerRows, noted, expected) in [
+                // 행 사이의 간격은 단을 넘기면 없어진다.
+                ("spacing", 4, [24, 10, 12, 75, 75], 50, 0, [4], [["0", "12", "3", "4"]]),
+                // 되풀이할 제목은 첫 행과 그 각주가 함께 안 들어가는 단에서는 버린다.
+                ("header", 3, [20, 28, 50], 0, 1, [1, 2], [["0", "01", "2"]]),
+            ] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: heights.map { UInt32($0 * 100) },
+                    property: 2 | (headerRows > 0 ? 1 << 2 : 0), headerRowCount: headerRows,
+                    cellSpacing: CoreHwp.HWPUNIT16(spacing * 100),
+                    cellParagraphs: try heights.indices.map { row in
+                        [[try noted.contains(row) ? Support.noted("\(row)", note: [HwpSynthetic.textParagraph("각주")])
+                                : HwpSynthetic.textParagraph("\(row)")]]
+                    }
+                ), treatAsChar: false)
+                table.caption = Support.caption(.right)
+                let pages = try await pages(
+                    [Support.host(table, suffix: "")], columns: columns, pageHeight: 19920
+                )
+                expect(pages.map { page in
+                    Support.placed(on: page).filter { $0.kind == .table }.map(\.text)
+                }.filter { !$0.isEmpty }).to(equal(expected), description: name)
+            }
+        }
+
         /// 앞 쪽에서 넘어온 각주 때문에만 모자란 옆 캡션 표는 나누지 않고 그 각주가 없는 쪽으로 넘긴다. 나누면 캡션이
         /// 첫 조각까지만 보인다.
         func testSideCaptionedTableSkipsThePageWithCarriedNotes() async throws {

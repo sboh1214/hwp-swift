@@ -399,9 +399,7 @@ extension HwpHitTester {
     func textPaints(
         _ attributed: NSAttributedString, in rect: CGRect, at point: CGPoint, overhang: CGSize = .zero
     ) -> Bool {
-        var bounds = Self.textBounds(rect, of: attributed).insetBy(dx: -overhang.width, dy: 0)
-        bounds.size.height += overhang.height
-        guard bounds.contains(point) else { return false }
+        guard Self.textBounds(rect, of: attributed, overhang: overhang).contains(point) else { return false }
         if let (lines, origin) = laidOutLines(attributed, rect.width) {
             let point = CGPoint(x: point.x - rect.minX + origin.x, y: point.y - rect.minY + origin.y)
             return HwpDrawnTextLayout.textRegions(of: lines, in: attributed).contains { $0.contains(point) }
@@ -432,7 +430,11 @@ extension HwpHitTester {
     /// 각각 캐시보다 짧아 합이 줄 높이를 넘는 문단과, 글자처럼 취급 개체가 정한 줄 상자가
     /// 앵커 위로 0.15 × 개체 높이만큼 나가는 줄 (그 자리엔 잉크가 없다). 둘 다 이 PR 이전의
     /// 격차다 (#200 리뷰 검증). 옮겨진 run의 잉크 오버행은 가로 여유가 글꼴 줄 높이로 덮는다.
-    static func textBounds(_ rect: CGRect, of attributed: NSAttributedString) -> CGRect {
+    ///
+    /// `overhang`은 줄이 rect 옆과 아래로 나가는 것을 재어 둔 만큼이다 (`HwpLaidOutParagraph.linesOutsideRect`).
+    static func textBounds(
+        _ rect: CGRect, of attributed: NSAttributedString, overhang: CGSize = .zero
+    ) -> CGRect {
         let horizontal = rect.width * (HwpRenderTuning.Text.slightOverflowWidthRatio - 1)
         // 세로 여유는 **폰트 메트릭**에서 온다 (R65). 폭에 비례시키면 넘침의 크기와
         // 아무 관계가 없어, 좁은 셀(폭 40pt → 2.4pt)에서 보이는 글자가 자격 밖으로
@@ -455,7 +457,7 @@ extension HwpHitTester {
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        let overhang = glyphOffset > 0 ? lineHeight : 0
+        let glyphOverhang = glyphOffset > 0 ? lineHeight : 0
         // 캡션의 줄은 여럿이 문단 자리 아래로, 좁은 캡션의 글자는 옆으로 나간다.
         func recorded(_ key: NSAttributedString.Key) -> CGFloat {
             guard attributed.length > 0,
@@ -464,10 +466,11 @@ extension HwpHitTester {
             return CGFloat(value.doubleValue)
         }
         var bounds = rect.insetBy(
-            dx: -max(horizontal, overhang) - recorded(HwpAttributedStringKey.linesBesideRect),
+            dx: -max(horizontal, glyphOverhang)
+                - max(overhang.width, recorded(HwpAttributedStringKey.linesBesideRect)),
             dy: -max(horizontal, lineHeight + glyphOffset)
         )
-        bounds.size.height += recorded(HwpAttributedStringKey.linesBelowRect)
+        bounds.size.height += max(overhang.height, recorded(HwpAttributedStringKey.linesBelowRect))
         return bounds
     }
 

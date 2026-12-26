@@ -14,11 +14,11 @@ final class HwpTableNotePlanTests: XCTestCase {
         }
     }
 
-    /// 높이가 `heights`인 행들.
-    private func rows(_ heights: [CGFloat]) -> [HwpTableRowFrame] {
+    /// 높이가 `heights`인 행들. 사이는 `spacing`만큼 벌어진다.
+    private func rows(_ heights: [CGFloat], spacing: CGFloat = 0) -> [HwpTableRowFrame] {
         var top: CGFloat = 0
         return heights.enumerated().map { index, height in
-            defer { top += height }
+            defer { top += height + spacing }
             let rect = CGRect(x: 0, y: top, width: 100, height: height)
             return HwpTableRowFrame(rowFrame: rect, cells: [HwpTableCellFrame(
                 cellFrame: rect, row: index, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: [],
@@ -27,73 +27,100 @@ final class HwpTableNotePlanTests: XCTestCase {
         }
     }
 
-    /// 단마다 끝을 하나씩 바꿔 가며 실어 본 가장 많은 행. `header`는 제목 행의 수와 되풀이할 높이다 — 제목을 다
-    /// 실은 뒤에 시작하는 뒤 단에 든다.
-    private func mostRows(
-        _ heights: [CGFloat], notes: [CGFloat], rooms: [CGFloat], header: (rows: Int, height: CGFloat),
-        from start: Int = 0, noteRoom: CGFloat = .infinity, minimum: Int = 1
-    ) -> Int {
-        guard var room = rooms.first, start < heights.count else { return start }
-        // 첫 단에서만 적어도 한 행을 싣는다.
-        if minimum == 0, start >= header.rows {
-            room -= header.height
+    /// 표 하나와 뒤 단의 규칙. 뒤 단은 100pt고, 제목 행 `headerRows`개를 다 실은 뒤에 시작하는 단은 제목을
+    /// 되풀이한다. 첫 행과 그 각주가 함께 안 들어가면 되풀이하지 않는다.
+    private struct Sample {
+        var heights: [CGFloat]
+        var notes: [CGFloat]
+        var spacing: CGFloat
+        var headerRows: Int
+        var headerHeight: CGFloat
+
+        /// 앞에서 센 행 `count`개의 각주.
+        func notes(through count: Int) -> CGFloat {
+            notes[..<count].reduce(0, +)
         }
-        var best = start
-        for end in start + minimum ..< heights.count + 1 {
-            let height = heights[start ..< end].reduce(0, +)
-            let used = notes[..<end].reduce(0, +)
-            guard height + used <= room, end == start || used <= noteRoom else { break }
-            best = max(best, mostRows(
-                heights, notes: notes, rooms: Array(rooms.dropFirst()), header: header, from: end,
-                noteRoom: min(noteRoom, room - height), minimum: 0
-            ))
+
+        func height(_ range: Range<Int>) -> CGFloat {
+            heights[range].reduce(0, +) + spacing * CGFloat(max(0, range.count - 1))
         }
-        return best
+
+        func laterHeight(from start: Int) -> CGFloat {
+            start >= headerRows && headerHeight + heights[start] + notes(through: start + 1) <= 100
+                ? 100 - headerHeight : 100
+        }
+
+        /// 단마다 끝을 하나씩 바꿔 가며 실어 본 가장 많은 행. `room`은 첫 단의 높이고, nil이면 뒤 단부터 싣는다.
+        func mostRows(
+            from start: Int = 0, room: CGFloat?, laterCount: Int, noteRoom: CGFloat = .infinity
+        ) -> Int {
+            guard start < heights.count, room != nil || laterCount > 0 else { return start }
+            let height = room ?? laterHeight(from: start)
+            var best = start
+            // 첫 단에서만 적어도 한 행을 싣는다.
+            for end in start + (room == nil ? 0 : 1) ..< heights.count + 1 {
+                let (used, notes) = (self.height(start ..< end), notes(through: end))
+                guard used + notes <= height, end == start || notes <= noteRoom else { break }
+                best = max(best, mostRows(
+                    from: end, room: nil, laterCount: room == nil ? laterCount - 1 : laterCount,
+                    noteRoom: min(noteRoom, height - used)
+                ))
+            }
+            return best
+        }
+
+        static func random(using random: inout Random, hasHeader: Bool, hasSpacing: Bool) -> Sample {
+            let heights = (0 ..< Int.random(in: 1 ... 9, using: &random)).map { _ in
+                CGFloat(Int.random(in: 1 ... 5, using: &random) * 10)
+            }
+            return Sample(
+                heights: heights,
+                notes: heights.map { _ in
+                    CGFloat(Int.random(in: 0 ... 3, using: &random) == 0
+                        ? Int.random(in: 1 ... 6, using: &random) * 10 : 0)
+                },
+                spacing: hasSpacing ? CGFloat(Int.random(in: 1 ... 6, using: &random) * 10) : 0,
+                headerRows: hasHeader ? Int.random(in: 0 ... 3, using: &random) : 0,
+                headerHeight: hasHeader ? CGFloat(Int.random(in: 1 ... 6, using: &random) * 10) : 0
+            )
+        }
     }
 
     func testFillsThePageAsMuchAsPossible() {
         var random = Random(state: 7)
         var reservedCounts = [0, 0, 0, 0]
-        for round in 0 ..< 6000 {
-            let heights = (0 ..< Int.random(in: 1 ... 9, using: &random)).map { _ in
-                CGFloat(Int.random(in: 1 ... 5, using: &random) * 10)
-            }
-            let notes = heights.map { _ in
-                CGFloat(Int.random(in: 0 ... 3, using: &random) == 0
-                    ? Int.random(in: 1 ... 6, using: &random) * 10 : 0)
-            }
+        for round in 0 ..< 8000 {
+            let laterCount = round % 4
+            let sample = Sample.random(using: &random, hasHeader: round % 8 > 3, hasSpacing: round % 16 > 7)
             let room = CGFloat(Int.random(in: 3 ... 10, using: &random) * 10)
-            let header = round % 8 < 4 ? (rows: 0, height: 0) : (
-                rows: Int.random(in: 0 ... 3, using: &random),
-                height: CGFloat(Int.random(in: 1 ... 6, using: &random) * 10)
-            )
-            let later = HwpTableNotePlan.LaterColumns(
-                count: round % 4, height: 100, repeatedHeight: header.height, headerRowsLeft: header.rows
-            )
-            let frames = rows(heights)
-            let plan = HwpTableNotePlan(
-                rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                columnHeight: 100, reach: room + CGFloat(later.count) * 100
-            ) { notes[..<$0].reduce(0, +) }
-            let name = "\(heights) \(notes) \(room) \(later)"
-            let longest = plan.segment(room: room, noteRoom: .infinity)
-            let chosen = plan.segment(room: room, noteRoom: .infinity, later: later)
+            let frames = rows(sample.heights, spacing: sample.spacing)
+            func plan(laterCount: Int) -> HwpTableNotePlan {
+                HwpTableNotePlan(
+                    rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
+                    columnHeight: 100, reach: room + CGFloat(laterCount) * 100,
+                    later: .init(count: laterCount) { start, notes in
+                        expect(notes) == sample.notes(through: start + 1)
+                        return sample.laterHeight(from: start)
+                    },
+                    notes: { $0.map(sample.notes(through:)) }
+                )
+            }
+            let name = "\(sample) \(room) \(laterCount)"
+            let longest = plan(laterCount: 0).segment(room: room, noteRoom: .infinity)
+            let chosen = plan(laterCount: laterCount).segment(room: room, noteRoom: .infinity)
             expect(chosen == nil).to(equal(longest == nil), description: name)
             guard let longest, let chosen else { continue }
             // 고른 조각을 싣고 뒤 단을 채우면 가장 많은 행이 실린다.
-            let height = heights[..<chosen.maximumRowCount].reduce(0, +)
+            let height = sample.height(0 ..< chosen.maximumRowCount)
             expect(chosen.height).to(equal(height), description: name)
-            let laterRooms = Array(repeating: CGFloat(100), count: later.count)
-            let reached = mostRows(
-                heights, notes: notes, rooms: laterRooms, header: header, from: chosen.maximumRowCount,
-                noteRoom: room - height, minimum: 0
+            let reached = sample.mostRows(
+                from: chosen.maximumRowCount, room: nil, laterCount: laterCount, noteRoom: room - height
             )
             expect(reached).to(
-                equal(mostRows(heights, notes: notes, rooms: [room] + laterRooms, header: header)),
-                description: name
+                equal(sample.mostRows(room: room, laterCount: laterCount)), description: name
             )
             expect(chosen.maximumRowCount) <= longest.maximumRowCount
-            reservedCounts[later.count] += chosen.maximumRowCount < longest.maximumRowCount ? 1 : 0
+            reservedCounts[laterCount] += chosen.maximumRowCount < longest.maximumRowCount ? 1 : 0
         }
         expect(reservedCounts[0]) == 0
         expect(reservedCounts[1...].min()) > 20
@@ -105,11 +132,10 @@ final class HwpTableNotePlanTests: XCTestCase {
         func segment(noteRoom: CGFloat) -> HwpTableNotePlan.Segment? {
             let plan = HwpTableNotePlan(
                 rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                columnHeight: 100, reach: 140
-            ) { $0 == 3 ? 30 : 0 }
-            return plan.segment(
-                room: 40, noteRoom: noteRoom, later: .init(count: 1, height: 120), skipsColumn: true
+                columnHeight: 100, reach: 160, later: .init(count: 1) { _, _ in 120 },
+                notes: { $0.map { $0 == 3 ? 30 : 0 } }
             )
+            return plan.segment(room: 40, noteRoom: noteRoom, skipsColumn: true)
         }
         // 20pt 행을 이 단에 실으면 각주 자리가 20pt만 남는다.
         expect(segment(noteRoom: 30)).to(beNil())
