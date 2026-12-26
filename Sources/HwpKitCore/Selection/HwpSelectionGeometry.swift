@@ -62,7 +62,7 @@ public final class HwpSelectionGeometry {
     // MARK: - 점 → 위치
 
     /// 페이지 로컬 점에서 가장 가까운 텍스트 위치 (PDF식 관대한 스냅):
-    /// 단위 rect 포함(겹치면 위에 그려진 것) → 줄 y 클램프 → 글리프 x 질의. 포함 단위가 없으면
+    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프 → 글리프 x 질의. 포함 단위가 없으면
     /// y가 겹치는 단위 중 수평 최근접 (다단), 그것도 없으면 y 최근접 단위.
     /// 페이지에 텍스트가 없으면 nil.
     public func position(nearest point: CGPoint, pageIndex: Int) -> HwpTextPosition? {
@@ -535,22 +535,5 @@ extension HwpSelectionGeometry {
             + ((UInt32(lead) - 0xD800) << 10)
             + (UInt32(trail) - 0xDC00)
         return UnicodeScalar(value) ?? " "
-    }
-}
-
-private extension HwpSelectionGeometry {
-    /// 점을 포함하는 단위 가운데 가장 위에 그려진 것. 블록 배열은 문서 순서라, 겹친 블록끼리는 누름 판정과 같은
-    /// 페인트 순서로 견준다 — 뒤에 놓인 본문이 글 앞으로 표에 가려져 있을 수 있다. 한 블록 안에서는 나중 단위가 위다.
-    func topmostUnitOrdinal(
-        at point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> Int? {
-        let contained = units.indices.filter { units[$0].rect.contains(point) }
-        guard let last = contained.last, let first = contained.first,
-              units[first].blockIndex != units[last].blockIndex
-        else { return contained.last }
-        let candidates = Set(contained.map { units[$0].blockIndex })
-        let topmost = AnyHwpBlock.paintOrdered(document.pages[pageIndex].blocks)
-            .last { candidates.contains($0.index) }
-        return contained.last { units[$0].blockIndex == topmost?.index }
     }
 }

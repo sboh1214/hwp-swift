@@ -134,7 +134,7 @@ import XCTest
         }
 
         /// 언제나 같은 수를 내는 난수
-        private struct SplitMix: RandomNumberGenerator {
+        struct SplitMix: RandomNumberGenerator {
             var state: UInt64
 
             mutating func next() -> UInt64 {
@@ -169,7 +169,7 @@ import XCTest
             return pieces
         }
 
-        private static func paragraph(
+        static func paragraph(
             _ index: Int, top: CGFloat, lineCount: Int
         ) -> HwpLaidOutParagraph {
             HwpLaidOutParagraph(

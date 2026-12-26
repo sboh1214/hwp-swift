@@ -47,6 +47,8 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
     private var extents: [HwpTableCellObjectExtent] = []
     /// 문단이 위에서부터 차례로 놓였는가. 한 번 재면 나머지도 물려받는다 (`HwpTableCellParagraphs.checkingOrder`).
     private(set) var isInOrder: Bool?
+    /// 차례대로 놓이지 않았으면, `base`의 각 자리부터 끝까지의 문단이 차지하는 범위
+    private var scatteredExtents: [HwpTableCellParagraphExtent] = []
 
     init(_ elements: [Element]) {
         base = elements
@@ -154,12 +156,45 @@ extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
     func checkingOrder() -> HwpTableCellParagraphs {
         guard isInOrder == nil else { return self }
         var bottom = -CGFloat.greatestFiniteMagnitude
-        var copy = self
-        copy.isInOrder = allSatisfy { paragraph in
+        let isInOrder = allSatisfy { paragraph in
             defer { bottom = Swift.max(bottom, paragraph.rect.maxY) }
             return paragraph.rect.minY >= bottom - 0.5
         }
+        var copy = isInOrder ? self : HwpTableCellParagraphs(array)
+        copy.isInOrder = isInOrder
+        if !isInOrder {
+            var extent = HwpTableCellParagraphExtent()
+            copy.scatteredExtents = copy.base.reversed().map { paragraph in
+                extent.add(paragraph)
+                return extent
+            }.reversed()
+        }
         return copy
+    }
+
+    /// 차례대로 놓이지 않은 칸의 남은 문단이 차지하는 범위. 차례대로거나 아직 재지 않았으면 nil — 첫 문단의 상단부터
+    /// 마지막 줄 상자까지다.
+    var scatteredExtent: HwpTableCellParagraphExtent? {
+        guard isInOrder == false, !isEmpty else { return nil }
+        var extent = HwpTableCellParagraphExtent()
+        if scatteredExtents.indices.contains(first) {
+            extent = scatteredExtents[first]
+            extent.top += offset
+            extent.bottom += offset
+        }
+        head.forEach { extent.add($0) }
+        return extent
+    }
+}
+
+/// 문단들이 차지하는 세로 범위 — 가장 높은 상단과 가장 낮은 마지막 줄 상자
+struct HwpTableCellParagraphExtent {
+    var top = CGFloat.greatestFiniteMagnitude
+    var bottom = -CGFloat.greatestFiniteMagnitude
+
+    mutating func add(_ paragraph: HwpLaidOutParagraph) {
+        top = min(top, paragraph.rect.minY)
+        bottom = max(bottom, paragraph.lastLineBottom)
     }
 }
 

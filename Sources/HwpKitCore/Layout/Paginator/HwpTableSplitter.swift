@@ -382,8 +382,8 @@ extension HwpTableSplitter {
         var candidates = cells.flatMap { $0.splittableParagraphs(above: cutY) }
             .map { (paragraph: $0, lines: HwpParagraphRemainder?.none) }
         // 겹쳐 그리는 표가 절단선에 걸치거나 그 아래면 앵커 문단 위에서 자른다. 아래 앵커부터 보아, 서로 걸친 표들이
-        // 한 번에 올라간다.
-        let overlays = cells.flatMap { $0.overlaySpans(above: cutY) }.sorted { $0.top > $1.top }
+        // 한 번에 올라간다. 겹쳐 놓인 칸의 한 줄 문단도 같다.
+        let spans = cells.flatMap { $0.uncutSpans(above: cutY) }.sorted { $0.top > $1.top }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
         // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
@@ -392,10 +392,8 @@ extension HwpTableSplitter {
             guard passes < Self.maxAlignmentPasses else { return cutY }
             passes += 1
             changed = false
-            for overlay in overlays
-                where overlay.top < aligned - 0.5 && overlay.bottom > aligned + 0.5
-            {
-                aligned = overlay.top
+            for span in spans where span.top < aligned - 0.5 && span.bottom > aligned + 0.5 {
+                aligned = span.top
                 changed = true
             }
             for index in candidates.indices {

@@ -232,7 +232,8 @@ public struct HwpPaintListBuilder: Sendable {
         return emitted
     }
 
-    private func paintCommands(for block: AnyHwpBlock) -> [HwpPaintCommand] {
+    /// 블록 하나의 그리기 명령 — 링크는 뺀다. 겹친 글에서 고르기(`HwpSelectionGeometry.topmostUnitOrdinal`)도 이것을 본다.
+    func paintCommands(for block: AnyHwpBlock) -> [HwpPaintCommand] {
         switch block.payload {
         case let .table(tableFrame):
             tableCommands(tableFrame, origin: block.frame.origin)

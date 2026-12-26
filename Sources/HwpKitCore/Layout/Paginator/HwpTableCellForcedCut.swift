@@ -37,9 +37,22 @@ struct HwpTableCellForcedCut {
         cell.paragraphList.isInOrder ?? false
     }
 
+    /// 절단선을 지나게 두지 않는 자리들 — 겹쳐 그리는 표와, 차례대로 놓이지 않은 칸의 한 줄 문단.
+    ///
+    /// 차례대로 놓인 한 줄 문단은 걸치면 위에 남는다(`share`). 겹쳐 놓인 칸은 아래 조각을 다시 놓을 때 문단 사이가
+    /// 벌어질 수 있어, 그대로 두면 한 줄이 통째로 조각 아래로 나간다. 칸의 맨 위에 선 것은 올릴 자리가 없어 뺀다.
+    func uncutSpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
+        let overlays = overlaySpans(above: cutY)
+        guard !isInOrder else { return overlays }
+        let contentTop = cell.cellFrame.minY + cell.contentPlacement.topMargin
+        return overlays + cell.paragraphList.filter {
+            $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5 && $0.rect.minY < cutY - 0.5
+        }.map { ($0.rect.minY, $0.lastLineBottom) }
+    }
+
     /// 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — `cutY` 위의 앵커 문단 상단과 그 표의 바닥. 앵커가 칸의 맨 위
     /// 문단이면 위에 남길 것이 없어 뺀다.
-    func overlaySpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
+    private func overlaySpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
         guard !objects.overlayTables.isEmpty, let first = isInOrder
             ? cell.paragraphList.first?.rect.minY : cell.paragraphList.map(\.rect.minY).min()
         else { return [] }

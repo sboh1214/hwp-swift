@@ -79,6 +79,101 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         }
     #endif
 
+    /// 단위의 상자는 단 폭 전체라, 위에 놓인 짧은 줄의 상자가 옆에 보이는 다른 글을 덮는다 — 그 자리에 보이는 글을 고른다
+    /// (PR 리뷰). 칠한 칸에 가려진 글은 보이지 않으므로 그 칸의 글이다.
+    func testTheVisibleTextIsPickedUnderAnEmptyPartOfAnotherParagraph() throws {
+        let short = Self.text("짧은 줄")
+        let long = Self.text(String(repeating: "옆으로 긴 줄 ", count: 4))
+        let overShort = CGPoint(x: 55, y: 106)
+        let overLong = CGPoint(x: 180, y: 106)
+        let blank = CGPoint(x: 345, y: 106)
+        let body = Self.block(short)
+        // 글 뒤로 표 위의 본문, 본문 위의 글 앞으로 표
+        try Self.expectPicks(
+            [body, Self.table(long, plane: .behind)],
+            [(overShort, 0), (overLong, 1), (blank, 0)]
+        )
+        try Self.expectPicks(
+            [Self.table(short, plane: .front), Self.block(long)],
+            [(overShort, 0), (overLong, 1), (blank, 0)]
+        )
+        let white = HwpRGBColor(red: 1, green: 1, blue: 1)
+        try Self.expectPicks(
+            [Self.table(short, plane: .front, fill: white), Self.block(long)],
+            [(overShort, 0), (overLong, 0), (blank, 0)]
+        )
+    }
+
+    /// 한 칸 안에서 겹친 문단도 보이는 글을 고른다.
+    func testTheVisibleTextOfOverlappingCellParagraphsIsPicked() throws {
+        let table = try Self.table(
+            Self.text(String(repeating: "옆으로 긴 줄 ", count: 4)), Self.text("짧은 줄"),
+            plane: .normal
+        )
+        let geometry = Self.geometry([Self.page([table])])
+        for (x, unit) in [(55, 1), (180, 0), (345, 1)] {
+            let picked = geometry.position(nearest: CGPoint(x: x, y: 106), pageIndex: 0)
+            expect(picked?.unitIndex).to(equal(unit), description: "\(x)")
+        }
+    }
+
+    private static func expectPicks(
+        _ blocks: [AnyHwpBlock], _ picks: [(point: CGPoint, block: Int)]
+    ) throws {
+        let geometry = geometry([page(blocks)])
+        expect(geometry.units(forPage: 0).map(\.blockIndex)) == [0, 1]
+        for pick in picks {
+            expect(geometry.position(nearest: pick.point, pageIndex: 0)?.blockIndex)
+                .to(equal(pick.block), description: "\(pick.point)")
+        }
+    }
+
+    private static let frame = CGRect(x: 50, y: 100, width: 300, height: 20)
+
+    private static func text(_ string: String) -> NSAttributedString {
+        NSAttributedString(string: string, attributes: [
+            kCTFontAttributeName as NSAttributedString.Key:
+                CTFontCreateWithName("Helvetica" as CFString, 12, nil),
+        ])
+    }
+
+    private static func block(_ text: NSAttributedString) -> AnyHwpBlock {
+        AnyHwpBlock(frame: frame, kind: .text, attributedString: text)
+    }
+
+    /// 겹쳐 놓인 문단들을 담은 한 칸 표
+    private static func table(
+        _ texts: NSAttributedString..., plane: HwpBlockPaintPlane, fill: HwpRGBColor? = nil
+    ) throws -> AnyHwpBlock {
+        let model = try XCTUnwrap(TablePageEndCutPerformanceTests.row(paragraphCount: 1).cells.first)
+        let bounds = CGRect(origin: .zero, size: frame.size)
+        let paragraph = try XCTUnwrap(model.paragraphs.first)
+        let cell = HwpTableCellFrame(
+            cellFrame: bounds, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+            paragraphs: texts.map {
+                HwpLaidOutParagraph(
+                    attributedString: $0, frame: paragraph.frame, rect: bounds, paragraphId: 0
+                )
+            },
+            borders: model.borders, fillColor: fill, nestedTables: [], images: [], shapes: [],
+            textboxes: []
+        )
+        return AnyHwpBlock(
+            frame: frame, kind: .table, payload: .table(HwpTableFrame(
+                outerFrame: bounds, rows: [HwpTableRowFrame(rowFrame: bounds, cells: [cell])],
+                borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: 0
+            )), paintPlane: plane
+        )
+    }
+
+    private static func page(_ blocks: [AnyHwpBlock]) -> HwpPage {
+        HwpPage(
+            size: CGSize(width: 595, height: 842),
+            margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0), blocks: blocks,
+            pageNumber: 1
+        )
+    }
+
     private static func geometry(_ pages: [HwpPage]) -> HwpSelectionGeometry {
         HwpSelectionGeometry(document: HwpDocument(
             pages: pages, metadata: HwpDocumentMetadata(pageCount: pages.count),
