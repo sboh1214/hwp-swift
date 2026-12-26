@@ -11,6 +11,8 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     /// 원래 행 대신 놓는 행 — 앞 조각에서 갈렸거나 병합 칸의 나머지를 얹은 첫 행
     private var head: (index: Int, row: HwpTableRowFrame, carriedCount: Int)?
     private var growth = HwpTableRowGrowth([:])
+    /// 여러 번 갈라 보려고 미리 갖춘 행들 (`preparingCuts(within:)`) — `first`행부터 원래 행 대신 쓴다.
+    private var prepared: (first: Int, rows: [HwpTableRowFrame]) = (0, [])
 
     init(_ rows: [HwpTableRowFrame]) {
         base = rows
@@ -35,7 +37,7 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         if let head, head.index == position {
             return head.row
         }
-        let row = base[position]
+        let row = preparedRow(at: position) ?? base[position]
         let raised = growth.lift(from: position)
         guard raised != 0 else { return row }
         return HwpTableRowFrame(
@@ -46,6 +48,29 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
                     .stretched(toBottom: cell.cellFrame.maxY - growth.lift(from: last + 1))
             }
         )
+    }
+
+    private func preparedRow(at position: Int) -> HwpTableRowFrame? {
+        let index = position - prepared.first
+        return prepared.rows.indices.contains(index) ? prepared.rows[index] : nil
+    }
+
+    /// 첫 행의 상단부터 `height` 안에서 시작하는 행들의 칸을 갈라 볼 준비를 마친 것 (`HwpTableCellFrame.preparedForCuts`).
+    /// 이어진 각주가 물러나기를 기다리는 표는 쪽마다 같은 행을 다시 갈라 본다 — 그때마다 칸의 내용을 모두 훑으면 쪽 수 ×
+    /// 칸 내용이 든다 (PR 리뷰).
+    func preparingCuts(within height: CGFloat) -> HwpTableRows {
+        guard let first = indices.first else { return self }
+        let bottom = rowFrame(at: first).minY + height
+        let reached = indices.prefix { rowFrame(at: $0).minY < bottom }
+        func prepared(_ row: HwpTableRowFrame) -> HwpTableRowFrame {
+            HwpTableRowFrame(rowFrame: row.rowFrame, cells: row.cells.map { $0.preparedForCuts() })
+        }
+        var copy = self
+        copy.prepared = (first, reached.map { prepared(preparedRow(at: $0) ?? base[$0]) })
+        if let head, head.index == first {
+            copy.head = (head.index, prepared(head.row), head.carriedCount)
+        }
+        return copy
     }
 
     /// `position`행의 자리 — 칸을 옮기지 않고 상자만 셈한다.

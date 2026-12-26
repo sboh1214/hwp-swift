@@ -32,7 +32,8 @@ extension HwpTableSplitter {
 
     static func lineAlignedCut(for row: HwpTableRowFrame, proposed cutY: CGFloat) -> CGFloat {
         lineAlignedCut(
-            for: row.cells.map(HwpTableCellForcedCut.init), rowTop: row.rowFrame.minY, proposed: cutY
+            for: row.cells.map(HwpTableCellForcedCut.init), contentTop: row.rowFrame.minY,
+            proposed: cutY
         )
     }
 }

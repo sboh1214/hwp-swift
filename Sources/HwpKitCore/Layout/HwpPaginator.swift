@@ -4991,6 +4991,8 @@ private extension HwpPaginator {
         }
         // 앞 내용이 있는 단에서 못 시작하면 다음 단으로, 빈 단에서도 못 시작하면 `freshColumnFill`이 정한다.
         refitContinuation(&fit, rows: rows)
+        var rows = rows
+        var isPrepared = false
         var plan = pageEndFill(rows, fit: fit, headerRowCount: headerRowCount)
         while plan == nil, !stopsAdvancing {
             if contentHeightUsed > 0 {
@@ -5002,6 +5004,11 @@ private extension HwpPaginator {
                 headerRowCount: headerRowCount, waitsForNextPage: !isOnBlankPage
             )
             if plan == nil {
+                // 이어진 각주가 물러날 때까지 쪽마다 다시 묻는다.
+                if !isPrepared {
+                    rows = rows.preparingCuts(within: currentPageGeometry.contentFrame.height)
+                    isPrepared = true
+                }
                 advanceColumn()
                 refitContinuation(&fit, rows: rows)
             }

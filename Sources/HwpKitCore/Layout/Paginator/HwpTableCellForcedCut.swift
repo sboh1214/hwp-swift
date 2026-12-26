@@ -12,10 +12,7 @@ struct HwpTableCellForcedCut {
     private var reader: HwpTableCellObjectReader
 
     init(_ cell: HwpTableCellFrame) {
-        // 조각을 나누기 **전에** 감싼 링크를 개체에 고정한다 — 나눈 뒤에는 마커 문단이 반대 조각에 있어 (문단, 서수)
-        // 조회가 실패한다 (R58). 아래 조각은 이미 고정했다.
-        let resolved = (cell.contentPlacement.isContinuation ? cell : cell.resolvingWrapperURLs())
-            .checkingParagraphOrder()
+        let resolved = cell.resolvedForCut()
         var reader = HwpTableCellObjectReader(resolved)
         objects = resolved.objects.indexed(by: &reader)
         self.cell = resolved
@@ -32,6 +29,11 @@ struct HwpTableCellForcedCut {
         return above.filter { $0.lineCount > 1 && $0.rect.height > 0 }
     }
 
+    /// 칸 내용이 시작하는 자리 — 이 위에는 칸 여백뿐이다.
+    var contentTop: CGFloat {
+        cell.cellFrame.minY + cell.contentPlacement.topMargin
+    }
+
     /// 문단이 위에서부터 차례로 놓였는가
     private var isInOrder: Bool {
         cell.paragraphList.isInOrder ?? false
@@ -44,7 +46,6 @@ struct HwpTableCellForcedCut {
     func uncutSpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
         let overlays = overlaySpans(above: cutY)
         guard !isInOrder else { return overlays }
-        let contentTop = cell.cellFrame.minY + cell.contentPlacement.topMargin
         return overlays + cell.paragraphList.filter {
             $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5 && $0.rect.minY < cutY - 0.5
         }.map { ($0.rect.minY, $0.lastLineBottom) }
@@ -160,15 +161,32 @@ struct HwpTableCellForcedCut {
     }
 
     /// 절단선에 걸친 문단은 줄 단위로 나눈다. 줄 정보가 없으면 통째로 위에 남긴다.
+    ///
+    /// 절단선 정렬(`HwpTableSplitter.lineAlignedCut`)을 포기하면 줄 하나가 절단선에 걸친다. 그 줄은 글이 놓인 조각에
+    /// 남긴다 — 고정 줄 간격이 단보다 크면 글은 줄 자리의 맨 위에 있어, 제자리 그대로 아래로 보내면 조각 위로 나가
+    /// 사라진다. 큰 개체가 든 줄은 글이 맨 아래에 있어 거꾸로다 (PR 리뷰).
     private func share(of paragraph: HwpLaidOutParagraph, at cutY: CGFloat) -> Share {
         let rect = paragraph.rect
         guard rect.maxY > cutY + 0.5 else { return .above }
         guard rect.minY < cutY - 0.5 else { return .below }
         // 줄별 실제 전진량으로 센다 — 등분(rect.height/개수)은 혼합 높이 라인에서 절단선을 넘는 라인을
         // "맞음"으로 오분류한다 (#5). 절단선 정렬과 같은 셈이라 절단선과 조각 경계가 일치한다 (R53 #2).
-        let lines = paragraph.lineCount > 1 ? paragraph.remainingLines : nil
-        let fitting = lines?.leading(within: cutY - rect.minY, height: rect.height)
-        guard let lines, let fitting, fitting.count < paragraph.lineCount else { return .above }
+        let lines = paragraph.lineCount > 0 ? paragraph.remainingLines : nil
+        guard let lines, !lines.frames.isEmpty else { return .above }
+        let isSingle = paragraph.lineCount == 1
+        var fitting = isSingle ? (count: 0, height: 0)
+            : lines.leading(within: cutY - rect.minY, height: rect.height)
+        guard fitting.count < paragraph.lineCount else { return .above }
+        let line = lines.frames[lines.frames.startIndex + fitting.count]
+        let top = rect.minY + fitting.height
+        // 개체 없는 한 줄 문단은 걸치면 위에 남는다.
+        if top < cutY - 0.5,
+           top + line.baseline <= cutY || isSingle && line.inlineAnchors.isEmpty
+        {
+            fitting.height += lines.advance(ofLine: fitting.count, height: rect.height)
+            fitting.count += 1
+        }
+        guard fitting.count < paragraph.lineCount else { return .above }
         guard fitting.count > 0 else { return .below }
         let pieces = HwpTableSplitter.fragments(
             of: paragraph, lines: lines, topLineCount: fitting.count,

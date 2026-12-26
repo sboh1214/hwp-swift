@@ -56,10 +56,7 @@ struct HwpTableCellPieces {
     init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false) {
         source = cell
         let placement = cell.contentPlacement
-        // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableCellForcedCut`과 같다, R58). 아래 조각은
-        // 이미 고정했다 — 다시 찾으면 쪽마다 남은 문단의 글자 속성을 모두 훑는다.
-        let resolved = placement.isContinuation ? cell : cell.resolvingWrapperURLs()
-        let aligned = resolved.checkingParagraphOrder().movingContents(by: -placement.alignmentOffset)
+        let aligned = cell.resolvedForCut().movingContents(by: -placement.alignmentOffset)
         let limit = cutY - placement.bottomMargin - HwpTableSplitter.rowCutSlack
         let topFrame = CGRect(
             x: cell.cellFrame.minX, y: cell.cellFrame.minY,
@@ -127,7 +124,7 @@ struct HwpTableCellPieces {
     ) -> (top: HwpTableCellFrame, bottom: Bottom?, continuedCount: Int)? {
         var cut = HwpTableCellForcedCut(cell)
         let cutY = HwpTableSplitter.lineAlignedCut(
-            for: [cut], rowTop: cell.cellFrame.minY + cell.contentPlacement.topMargin, proposed: limit
+            for: [cut], contentTop: cut.contentTop, proposed: limit
         )
         let pieces = cut.divided(at: cutY)
         guard !pieces.top.paragraphList.isEmpty || !pieces.top.objects.isEmpty else { return nil }

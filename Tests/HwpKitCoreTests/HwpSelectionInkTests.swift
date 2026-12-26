@@ -15,12 +15,13 @@ final class HwpSelectionInkTests: XCTestCase {
     /// 뒤의 긴 글 위에 `front`를 놓은 쪽 — 앞의 글이 0번이다.
     private static func geometry(
         front: NSAttributedString, above: [AnyHwpBlock] = [], below: [AnyHwpBlock] = [],
-        frame: CGRect = Order.frame
+        frame: CGRect = Order.frame, backgroundFrame: CGRect = Order.frame
     ) -> HwpSelectionGeometry {
         Order.geometry([Order.page([
             AnyHwpBlock(frame: frame, kind: .text, attributedString: front, paintPlane: .front),
             AnyHwpBlock(
-                frame: Order.frame, kind: .text, attributedString: background, paintPlane: .behind
+                frame: backgroundFrame, kind: .text, attributedString: background,
+                paintPlane: .behind
             ),
         ] + above + below)])
     }
@@ -105,6 +106,37 @@ final class HwpSelectionInkTests: XCTestCase {
         expect(overhang) > 3
         expect(Self.picked(advanceEnd + overhang / 2, in: geometry)) == 0
         expect(Self.picked(advanceEnd + overhang + 3, in: geometry)) == 1
+    }
+
+    /// 옮겨지지 않은 글자도 좁은 상자 밖으로 삐친 획까지 그 글자다 (PR 리뷰).
+    func testTheOverhangBeyondANarrowBoxIsPicked() throws {
+        let font = CTFontCreateWithName("Times-Italic" as CFString, 40, nil)
+        let front = NSAttributedString(string: "f", attributes: [
+            kCTFontAttributeName as NSAttributedString.Key: font,
+        ])
+        let width = CGFloat(CTLineGetTypographicBounds(
+            CTLineCreateWithAttributedString(front), nil, nil, nil
+        ))
+        let frame = CGRect(x: 120, y: 90, width: width.rounded(.up), height: 40)
+        // 뒤의 글 상자가 획을 모두 덮는다.
+        let geometry = Self.geometry(
+            front: front, frame: frame,
+            backgroundFrame: CGRect(x: 50, y: 60, width: 300, height: 100)
+        )
+        let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+        let run = try XCTUnwrap((CTLineGetGlyphRuns(line.line) as? [CTRun])?.first)
+        let ink = CTRunGetImageBounds(run, nil, CFRange(location: 0, length: 0))
+        for (edge, side) in [(ink.minX, CGFloat(-1)), (ink.maxX, 1)] {
+            let end = line.baselineOrigin.x + edge
+            // 상자 폭에 비례하는 여유보다 멀리 나간 획이다.
+            let overhang = side < 0 ? frame.minX - end : end - frame.maxX
+            expect(overhang).to(beGreaterThan(frame.width * 0.06 + 1), description: "\(side)")
+            let blockIndices = stride(from: CGFloat(80), through: 140, by: 1).map {
+                Self.picked(end - side * 0.7, y: $0, in: geometry)
+            }
+            expect(blockIndices).to(contain(0), description: "\(side)")
+            expect(Self.picked(end + side * 3, in: geometry)).to(equal(1), description: "\(side)")
+        }
     }
 
     /// 줄 안에서 한 글자만 옮겨지면 그 글자가 떠난 자리는 빈자리고, 옆 글자들은 제자리의 것이다.

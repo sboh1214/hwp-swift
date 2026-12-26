@@ -29,6 +29,8 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
 
     /// 앞 조각에서 이어진 아래 조각인가 — 첫 줄부터 안 들어가 두고 온 것이 없는 조각도 그렇다.
     private(set) var isContinuation = false
+    /// 감싼 링크를 개체에 고정했는가 (`HwpTableCellFrame.resolvedForCut`)
+    fileprivate var isResolved = false
 
     /// 칸 안의 줄 하나 — 몇 번째 문단의 몇 번째 줄인가.
     struct LinePosition: Sendable, Hashable, Comparable {
@@ -131,6 +133,29 @@ extension HwpTableCellFrame {
         var copy = self
         copy.contentPlacement = placement
         return copy
+    }
+
+    /// 조각을 나누기 **전에** 감싼 링크를 개체에 고정하고 문단이 차례대로 놓였는지 잰 사본 — 나눈 뒤에는 마커 문단이 반대
+    /// 조각에 있어 (문단, 서수) 조회가 실패한다 (R58). 아래 조각은 이미 고정했다 — 다시 찾으면 쪽마다 남은 문단의
+    /// 글자 속성을 모두 훑는다.
+    func resolvedForCut() -> HwpTableCellFrame {
+        guard !contentPlacement.isContinuation, !contentPlacement.isResolved else {
+            return checkingParagraphOrder()
+        }
+        var placement = contentPlacement
+        placement.isResolved = true
+        return resolvingWrapperURLs().checkingParagraphOrder().withContentPlacement(placement)
+    }
+
+    /// 여러 높이에서 갈라 볼 칸을 미리 갖춘 사본 — 칸의 내용을 모두 훑는 일(링크·문단 차례·개체 차례)을 한 번에 한다.
+    func preparedForCuts() -> HwpTableCellFrame {
+        let resolved = resolvedForCut()
+        var reader = HwpTableCellObjectReader(resolved)
+        return resolved.replacingContents(
+            frame: cellFrame, paragraphs: resolved.paragraphList,
+            objects: resolved.objects.indexed(by: &reader)
+        )
+        .withBorderContext(borderContext)
     }
 }
 

@@ -422,7 +422,12 @@ extension HwpHitTester {
     /// 각각 캐시보다 짧아 합이 줄 높이를 넘는 문단과, 글자처럼 취급 개체가 정한 줄 상자가
     /// 앵커 위로 0.15 × 개체 높이만큼 나가는 줄 (그 자리엔 잉크가 없다). 둘 다 이 PR 이전의
     /// 격차다 (#200 리뷰 검증). 옮겨진 run의 잉크 오버행은 가로 여유가 글꼴 줄 높이로 덮는다.
-    static func textBounds(_ rect: CGRect, of attributed: NSAttributedString) -> CGRect {
+    ///
+    /// `includingOverhang`은 옮겨지지 않은 글자의 잉크 오버행까지 덮는다 — 줄 상자가 아니라 칠해진 글자로 고르는 글
+    /// 선택(`HwpSelectionGeometry.topmostUnitOrdinal`)의 후보다.
+    static func textBounds(
+        _ rect: CGRect, of attributed: NSAttributedString, includingOverhang: Bool = false
+    ) -> CGRect {
         let horizontal = rect.width * (HwpRenderTuning.Text.slightOverflowWidthRatio - 1)
         // 세로 여유는 **폰트 메트릭**에서 온다 (R65). 폭에 비례시키면 넘침의 크기와
         // 아무 관계가 없어, 좁은 셀(폭 40pt → 2.4pt)에서 보이는 글자가 자격 밖으로
@@ -445,7 +450,7 @@ extension HwpHitTester {
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        let overhang = glyphOffset > 0 ? lineHeight : 0
+        let overhang = includingOverhang || glyphOffset > 0 ? lineHeight : 0
         return rect.insetBy(
             dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
         )

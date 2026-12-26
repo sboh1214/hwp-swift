@@ -54,19 +54,23 @@ struct HwpParagraphRemainder: @unchecked Sendable {
     /// 문단의 줄 경계 자체일 수 있어 좌표의 반올림 오차만큼 넉넉히 본다 — 안 그러면 한 줄이 절단선 위에 있으면서
     /// 아래 조각에 실린다.
     func leading(within limit: CGFloat, height: CGFloat) -> (count: Int, height: CGFloat) {
-        let lines = frames
         var count = 0
         var total: CGFloat = 0
-        while count < lines.count {
-            let advance = HwpTableSplitter.advance(
-                ofLine: lines.startIndex + count, in: lines, height: height,
-                isIncreasing: first >= whole.increasingStart
-            )
+        while count < frames.count {
+            let advance = advance(ofLine: count, height: height)
             guard total + advance <= limit + 0.001 else { break }
             total += advance
             count += 1
         }
         return (count, total)
+    }
+
+    /// 남은 줄 가운데 `index`번째의 전진량. `height`는 남은 줄들의 문단 높이다.
+    func advance(ofLine index: Int, height: CGFloat) -> CGFloat {
+        HwpTableSplitter.advance(
+            ofLine: first + index, in: frames, height: height,
+            isIncreasing: first >= whole.increasingStart
+        )
     }
 
     /// 마지막 줄을 뺀 줄들 가운데 가장 낮은 상자의 아래 (첫 줄 상단 기준). 한 줄뿐이면 음의 최댓값이다.

@@ -272,7 +272,11 @@ enum HwpTableSplitter {
         at cutY: CGFloat
     ) -> (top: HwpTableRowFrame, bottom: HwpTableRowFrame, carriedCount: Int) {
         var cells = row.cells.map(HwpTableCellForcedCut.init)
-        let alignedCut = lineAlignedCut(for: cells, rowTop: row.rowFrame.minY, proposed: cutY)
+        // 칸 여백만 담은 조각은 내지 않는다 — 첫 줄이 안 들어가면 그 자리에서 자른다.
+        let contentTop = cells.map(\.contentTop).min() ?? row.rowFrame.minY
+        let alignedCut = lineAlignedCut(
+            for: cells, contentTop: max(row.rowFrame.minY, contentTop), proposed: cutY
+        )
         let rowFrames = splitRect(row.rowFrame, at: alignedCut)
         let pieces = cells.indices.map { cells[$0].divided(at: alignedCut) }
         return (
@@ -374,7 +378,7 @@ extension HwpTableSplitter {
     /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
     static func lineAlignedCut(
         for cells: [HwpTableCellForcedCut],
-        rowTop: CGFloat,
+        contentTop: CGFloat,
         proposed cutY: CGFloat
     ) -> CGFloat {
         var aligned = cutY
@@ -413,6 +417,6 @@ extension HwpTableSplitter {
             }
         }
         // 첫 라인조차 안 들어가면 정렬을 포기하고 원래 절단선으로 진행을 보장한다.
-        return aligned > rowTop + 1 ? aligned : cutY
+        return aligned > contentTop + 1 ? aligned : cutY
     }
 }

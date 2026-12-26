@@ -153,7 +153,9 @@ extension HwpSelectionGeometry {
             self.blocks = blocks
             self.imageStore = imageStore
             self.units = units
-            reaches = units.map { HwpHitTester.textBounds($0.rect, of: $0.attributedString) }
+            reaches = units.map {
+                HwpHitTester.textBounds($0.rect, of: $0.attributedString, includingOverhang: true)
+            }
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
         }
 
