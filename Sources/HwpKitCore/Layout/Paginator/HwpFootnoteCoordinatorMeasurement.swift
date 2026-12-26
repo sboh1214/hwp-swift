@@ -291,18 +291,27 @@ extension HwpFootnoteCoordinator {
     /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
     ///
     /// `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다 (PR 리뷰) — 쪽의 첫 각주에는 구분선의 몫이 붙고, 이 쪽의
-    /// 각주가 갈려 더 못 싣는 것은 다음 쪽과 상관없다.
+    /// 각주가 갈려 더 못 싣는 것은 다음 쪽과 상관없다. 번호도 그 쪽의 것이다: 라벨의 폭이 다르면 줄 수가 갈린다.
+    ///
+    /// `earlierRows`는 `rows`보다 먼저 실려 번호를 가져갈 행들이다 — 높이는 세지 않는다.
     mutating func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil,
-        onFreshPage: Bool = false
+        onFreshPage: Bool = false, earlierRows: ClosedRange<Int>? = nil
     ) -> CGFloat {
+        let shape = environment.footnoteShape
         var state = PreflightState(
-            preview: footnoteCounter, stopped: !onFreshPage && reservationStopsAtSplit
+            preview: onFreshPage ? numberOnFreshPage(shape) : footnoteCounter,
+            stopped: !onFreshPage && reservationStopsAtSplit
         )
+        if let earlierRows, !(onFreshPage && Self.restartsOnEachPage(shape)) {
+            state.preview += Self.tableCellFootnoteCount(
+                cellsByRow: cellsByRow, rows: earlierRows, childParagraphs: childParagraphs
+            )
+        }
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
@@ -463,33 +472,6 @@ extension HwpFootnoteCoordinator {
             )
         }
         return total
-    }
-
-    /// 컨테이너 안의 각주 수 — 비최종 조각 예약의 번호 미리보기용. 수집(`collectFootnotes(depth:)`)과
-    /// 같은 순회다 (PR 리뷰 2): 깊이 `depth`의 컨테이너는 그 자식 문단(깊이 `depth + 1`)의 직접
-    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀 제외)로 내려가되 자식 문단의 깊이가
-    /// 3을 넘는 곳까지는 가지 않는다 — 각주 안 각주도 번호를 소비한다.
-    private static func nestedFootnoteCount(
-        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, depth: Int = 0
-    ) -> Int {
-        guard depth < 3 else { return 0 }
-        var count = 0
-        for (nested, _) in childParagraphs(ctrl) {
-            for child in nested.ctrlHeaderArray ?? [] {
-                if case let .footnote(list) = child,
-                   !list.listArray.flatMap(\.paragraphArray).isEmpty
-                {
-                    count += 1
-                }
-                if case .table = child {
-                    continue
-                }
-                count += nestedFootnoteCount(
-                    in: child, childParagraphs: childParagraphs, depth: depth + 1
-                )
-            }
-        }
-        return count
     }
 
     /// numbering: 이 각주 문단의 번호 열쇠 (#158) — 배치(`HwpFootnoteLayout.measure`)가

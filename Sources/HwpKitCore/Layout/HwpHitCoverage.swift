@@ -76,6 +76,11 @@ extension HwpHitTester {
         paintedRects(for: block, includingText: false).reduce(block.frame) { $0.union($1) }
     }
 
+    /// 블록 frame ∪ 글자와 테두리의 바깥 절반까지 — 이 블록이 무엇이든 칠할 수 있는 자리의 상위집합이다.
+    static func paintedBounds(of block: AnyHwpBlock) -> CGRect {
+        paintedRects(for: block, includingText: true).reduce(block.frame) { $0.union($1) }
+    }
+
     /// 페인트가 닿는 rect 모음 — `includingText`가 false면 문단 텍스트 (표 셀·각주·
     /// 글상자 안 문단)를 빼고 셀·그림·도형·글상자·중첩 표만 모은다.
     private static func paintedRects(for block: AnyHwpBlock, includingText: Bool) -> [CGRect] {

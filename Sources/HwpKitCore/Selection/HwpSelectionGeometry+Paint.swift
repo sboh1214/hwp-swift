@@ -57,9 +57,9 @@ extension HwpSelectionGeometry {
                     return (ordinal, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
-            case let .fill(command) where command.covers(point):
+            case let .cover(cover) where cover.contains(point):
                 isCovered = true
-            case .text, .fill:
+            case .text, .cover:
                 continue
             }
             if isCovered, boxed != nil {
@@ -96,7 +96,8 @@ extension HwpSelectionGeometry {
             return page
         }
         let page = PaintedPage(
-            pageIndex: pageIndex, blocks: document.pages[pageIndex].blocks, units: units
+            pageIndex: pageIndex, blocks: document.pages[pageIndex].blocks, units: units,
+            imageStore: document.imageStore
         )
         paintedPages = paintedPages.suffix(Self.paintedPageLimit - 1) + [page]
         return page
@@ -115,11 +116,12 @@ extension HwpSelectionGeometry {
         let reaches: [CGRect]
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
-        /// 블록마다 글이 아닌 것이 칠해질 수 있는 자리 — 표·글상자의 개체는 상자 밖에도 그려진다 (PR 리뷰)
-        private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedObjectBounds)
+        /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
+        private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedBounds)
         /// 단위마다 줄의 글자가 칠해진 자리
         var lineInks: [Int: [HwpDrawnLineInk]] = [:]
         private let blocks: [AnyHwpBlock]
+        private let imageStore: HwpImageStore
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
@@ -127,8 +129,8 @@ extension HwpSelectionGeometry {
         enum Item {
             /// 단위의 순번
             case text(Int)
-            /// 글이 아닌 칠
-            case fill(HwpPaintCommand)
+            /// 글이 아닌 것이 가리는 자리
+            case cover(HwpPaintCover)
         }
 
         /// `.drawText`가 그리는 단위의 열쇠
@@ -144,9 +146,12 @@ extension HwpSelectionGeometry {
             }
         }
 
-        init(pageIndex: Int, blocks: [AnyHwpBlock], units: [HwpTextUnit]) {
+        init(
+            pageIndex: Int, blocks: [AnyHwpBlock], units: [HwpTextUnit], imageStore: HwpImageStore
+        ) {
             self.pageIndex = pageIndex
             self.blocks = blocks
+            self.imageStore = imageStore
             self.units = units
             reaches = units.map { HwpHitTester.textBounds($0.rect, of: $0.attributedString) }
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
@@ -161,11 +166,11 @@ extension HwpSelectionGeometry {
             for ordinal in ordinals[blockIndex] ?? [] {
                 drawn[DrawKey(units[ordinal].attributedString, at: units[ordinal].rect.origin)] = ordinal
             }
-            // 가리는 자리만 보므로 글꼴 해석기도 그림 저장소도 주지 않는다 — 저장소에 없는 그림은 같은 자리의 빈 상자다.
-            let painted = HwpPaintListBuilder().paintCommands(for: blocks[blockIndex])
+            // 가리는 자리만 보므로 글꼴 해석기는 주지 않는다. 그림은 저장소에 있어야 테두리까지 나온다.
+            let painted = HwpPaintListBuilder(imageStore: imageStore).paintCommands(for: blocks[blockIndex])
                 .compactMap { command -> Item? in
                     guard case let .drawText(attributed, origin, _) = command else {
-                        return command.isFill ? .fill(command) : nil
+                        return HwpPaintCover(command).map { .cover($0) }
                     }
                     return drawn[DrawKey(attributed, at: origin)].map { .text($0) }
                 }
@@ -175,32 +180,39 @@ extension HwpSelectionGeometry {
     }
 }
 
-private extension HwpPaintCommand {
-    /// 아래에 그려진 것을 가리는 칠인가 — 비쳐 보이는 칠은 가리지 않는다
-    var isFill: Bool {
-        switch self {
-        case let .fillRect(_, color):
-            color.alpha >= 1
-        case let .drawPath(_, fill, _, _):
-            (fill?.alpha ?? 0) >= 1
-        case .drawImage, .drawPlaceholder, .drawImageReference:
-            true
-        case .strokeRect, .drawText, .hyperlink:
-            false
+/// 그리기 명령 하나가 아래에 그려진 것을 가리는 자리. 비쳐 보이는 칠과 선은 가리지 않고, 선만 두른 도형은 속이 비친다.
+struct HwpPaintCover {
+    private var rect: CGRect?
+    private var paths: [CGPath] = []
+
+    init?(_ command: HwpPaintCommand) {
+        switch command {
+        case let .fillRect(filled, color):
+            guard color.alpha >= 1 else { return nil }
+            rect = filled
+        case let .strokeRect(outline, color, width):
+            guard color.alpha >= 1 else { return nil }
+            paths = [HwpShapeGeometry.strokedPath(
+                of: CGPath(rect: outline, transform: nil), width: width
+            )]
+        case let .drawPath(path, fill, stroke, strokeWidth):
+            if let fill, fill.alpha >= 1 {
+                paths.append(path)
+            }
+            if let stroke, stroke.alpha >= 1 {
+                paths.append(HwpShapeGeometry.strokedPath(of: path, width: strokeWidth))
+            }
+            guard !paths.isEmpty else { return nil }
+        case let .drawImage(_, drawn), let .drawPlaceholder(drawn, _):
+            rect = drawn
+        case let .drawImageReference(_, drawn, _, clipRect):
+            rect = clipRect.map(drawn.intersection) ?? drawn
+        case .drawText, .hyperlink:
+            return nil
         }
     }
 
-    /// 가리는 칠(`isFill`)이 이 점을 덮는가
-    func covers(_ point: CGPoint) -> Bool {
-        switch self {
-        case let .fillRect(rect, _), let .drawImage(_, rect), let .drawPlaceholder(rect, _):
-            rect.contains(point)
-        case let .drawPath(path, _, _, _):
-            path.contains(point)
-        case let .drawImageReference(_, rect, _, clipRect):
-            rect.contains(point) && clipRect?.contains(point) ?? true
-        case .strokeRect, .drawText, .hyperlink:
-            false
-        }
+    func contains(_ point: CGPoint) -> Bool {
+        rect?.contains(point) ?? false || paths.contains { $0.contains(point) }
     }
 }

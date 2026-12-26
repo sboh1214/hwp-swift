@@ -4,9 +4,10 @@ import Foundation
 
 /// 한 줄에 칠해진 자리 (페이지 좌표). 줄 상자가 아니라 그린 것만 센다 — 줄의 빈자리에는 뒤에 놓인 글이 비쳐 보인다.
 ///
-/// 글자의 자리는 진행 폭 × 줄 상자 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리와 삐친 획까지다. 사이가 줄
-/// 높이 이하인 글자들은 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의
-/// 표식은 좁아도 잇지 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
+/// 글자의 자리는 (진행 폭 ∪ 획의 폭) × 줄 상자 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리다. 기울인 글자나
+/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 사이가 줄 높이 이하인 글자들은
+/// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
+/// 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
 struct HwpDrawnLineInk {
     private(set) var rects: [CGRect] = []
     /// 글자 위치·첨자로 옮겨진 글자가 있는가
@@ -81,12 +82,10 @@ struct HwpDrawnLineInk {
                 return nil
             }
             var extent = min(start, end) ... max(start, end)
-            if offset != 0 {
-                let ink = CTRunGetImageBounds(run, nil, CFRange(location: glyph, length: 1))
-                if !ink.isNull, ink.width > 0 {
-                    extent = min(extent.lowerBound, line.baselineOrigin.x + ink.minX)
-                        ... max(extent.upperBound, line.baselineOrigin.x + ink.maxX)
-                }
+            let ink = CTRunGetImageBounds(run, nil, CFRange(location: glyph, length: 1))
+            if !ink.isNull, ink.width > 0 {
+                extent = min(extent.lowerBound, line.baselineOrigin.x + ink.minX)
+                    ... max(extent.upperBound, line.baselineOrigin.x + ink.maxX)
             }
             return Mark(start: min(start, end), extent: extent, offset: offset)
         }

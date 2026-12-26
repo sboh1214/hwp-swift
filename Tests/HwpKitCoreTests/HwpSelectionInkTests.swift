@@ -166,6 +166,105 @@ final class HwpSelectionInkTests: XCTestCase {
         }
     }
 
+    /// 불투명한 선도 아래의 글을 가린다 (PR 리뷰) — 선만 두른 도형의 속과 비쳐 보이는 선은 가리지 않는다.
+    func testAnOpaqueStrokeCoversTheTextBehind() {
+        let size = Order.frame.size
+        let line = CGMutablePath()
+        line.move(to: CGPoint(x: 0, y: size.height / 2))
+        line.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+        let box = CGPath(
+            rect: CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: -20), transform: nil
+        )
+        func picked(behind path: CGPath, width: CGFloat, alpha: CGFloat = 1) -> Int? {
+            let shape = AnyHwpBlock(
+                frame: Order.frame, kind: .shape,
+                payload: .shape(HwpShapeGeometry(
+                    path: path, fillColor: nil,
+                    strokeColor: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: alpha),
+                    strokeWidth: width
+                )),
+                paintPlane: .normal
+            )
+            return Self.picked(200, in: Self.geometry(front: Order.text("앞"), above: [shape]))
+        }
+        expect(picked(behind: line, width: 12)) == 0
+        expect(picked(behind: line, width: 12, alpha: 0.5)) == 1
+        expect(picked(behind: line, width: 1)) == 1
+        expect(picked(behind: box, width: 12)) == 1
+        expect(picked(behind: box, width: 60)) == 0
+    }
+
+    /// 테두리는 상자 밖으로 폭의 절반이 나간다 — 거기 덮인 글도 보이지 않는다.
+    func testABorderCoversTheTextBehindOutsideItsBox() {
+        for (borderWidth, block) in [(16, 0), (2, 1), (0, 1)] as [(CGFloat, Int)] {
+            let frame = Order.frame.offsetBy(dx: 0, dy: 10)
+            let textbox = AnyHwpBlock(
+                frame: frame, kind: .textbox,
+                payload: .textbox(HwpTextboxFrame(
+                    outerFrame: CGRect(origin: .zero, size: frame.size), paragraphs: [],
+                    borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: borderWidth,
+                    fillColor: nil
+                )),
+                paintPlane: .normal
+            )
+            let geometry = Self.geometry(front: Order.text("앞"), above: [textbox])
+            expect(Self.picked(200, in: geometry)).to(equal(block), description: "\(borderWidth)")
+        }
+    }
+
+    /// 그림의 테두리도 그림 밖으로 폭의 절반이 나간다 — 테두리는 그림이 저장소에 있어야 그려진다.
+    func testAnImageBorderCoversTheTextBehindOutsideTheImage() {
+        let image = AnyHwpBlock(
+            frame: Order.frame.offsetBy(dx: 0, dy: 10), kind: .image,
+            payload: .image(HwpImageBlockInfo(
+                binItemId: 1, borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: 16
+            )),
+            paintPlane: .normal
+        )
+        for (data, block) in [([1: Data([0])], 0), ([:], 1)] as [([UInt32: Data], Int)] {
+            let page = Order.page([
+                AnyHwpBlock(
+                    frame: Order.frame, kind: .text, attributedString: Order.text("앞"),
+                    paintPlane: .front
+                ),
+                AnyHwpBlock(
+                    frame: Order.frame, kind: .text, attributedString: Self.background,
+                    paintPlane: .behind
+                ),
+                image,
+            ])
+            let geometry = HwpSelectionGeometry(document: HwpDocument(
+                pages: [page], metadata: HwpDocumentMetadata(pageCount: 1),
+                unsupportedElements: [], imageStore: HwpImageStore(dataByBinItemId: data)
+            ))
+            expect(Self.picked(200, in: geometry)).to(equal(block), description: "\(data.count)")
+        }
+    }
+
+    /// 자간이 좁으면 글자가 진행 폭 밖에 그려지고, 진행 폭이 0 이하인 글자는 온통 밖에 있다 (PR 리뷰) — 보이는 글자는 그
+    /// 글의 것이다.
+    func testTheInkBeyondATightAdvanceIsPicked() throws {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 40, nil)
+        for (text, isCollapsed) in [("i\u{0301}", true), ("i", true), ("WW", false)] {
+            let geometry = Self.geometry(front: NSAttributedString(string: text, attributes: [
+                kCTFontAttributeName as NSAttributedString.Key: font,
+                kCTKernAttributeName as NSAttributedString.Key: NSNumber(value: -12),
+            ]), frame: CGRect(x: 50, y: 90, width: 300, height: 40))
+            let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+            let run = try XCTUnwrap((CTLineGetGlyphRuns(line.line) as? [CTRun])?.first)
+            let everything = CFRange(location: 0, length: 0)
+            let advance = CGFloat(CTRunGetTypographicBounds(run, everything, nil, nil, nil))
+            expect(advance <= 0.01).to(equal(isCollapsed), description: text)
+            let ink = CTRunGetImageBounds(run, nil, everything)
+            let hidden = max(advance, ink.minX)
+            expect(ink.maxX - hidden).to(beGreaterThan(2), description: text)
+            expect(Self.picked(line.baselineOrigin.x + (hidden + ink.maxX) / 2, in: geometry))
+                .to(equal(0), description: text)
+            expect(Self.picked(line.baselineOrigin.x + ink.maxX + 3, in: geometry))
+                .to(equal(1), description: text)
+        }
+    }
+
     /// 쪽마다 만들어 둔 그리기 목록은 단위와 함께 덜어 내고, 덜어 내지 않는 뷰에서도 쌓이지 않는다 (PR 리뷰).
     func testPaintedPagesAreEvicted() {
         let count = 30

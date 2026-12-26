@@ -450,10 +450,10 @@ public actor HwpPaginator {
         currentPageGeometry = Self.initialGeometry(for: sections)
         currentSectionDef = Self.firstSectionDef(for: sections)
         // init에서는 계산 프로퍼티 (actor-isolated) 대신 저장소에 직접 쓴다.
-        footnoteCoordinator.footnoteCounter = Self.initialNoteNumber(
+        footnoteCoordinator.footnoteCounter = HwpFootnoteCoordinator.initialNumber(
             startingNumber: currentSectionDef?.footNoteShape.startingNumber
         )
-        footnoteCoordinator.endnoteCounter = Self.initialNoteNumber(
+        footnoteCoordinator.endnoteCounter = HwpFootnoteCoordinator.initialNumber(
             startingNumber: currentSectionDef?.endNoteShape.startingNumber
         )
     }
@@ -712,11 +712,6 @@ private extension HwpPaginator {
     static func initialGeometry(for sections: [CoreHwp.HwpSection]) -> HwpPageGeometry {
         let sectionDef = firstSectionDef(for: sections) ?? CoreHwp.HwpSectionDef()
         return HwpPageGeometry.compute(pageDef: sectionDef.pageDef, sectionDef: sectionDef)
-    }
-
-    static func initialNoteNumber(startingNumber: UInt16?) -> Int {
-        let starting = Int(startingNumber ?? 1)
-        return starting > 0 ? starting : 1
     }
 
     static func columnDef(in paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpColumn? {
@@ -2363,12 +2358,12 @@ private extension HwpPaginator {
         currentColumnDef = nil
         openColumnBand(top: currentPageGeometry.contentFrame.minY)
         if sectionDef.footNoteShape.numberingModeRawValue != 0 {
-            footnoteCounter = Self.initialNoteNumber(
+            footnoteCounter = HwpFootnoteCoordinator.initialNumber(
                 startingNumber: sectionDef.footNoteShape.startingNumber
             )
         }
         if sectionDef.endNoteShape.numberingModeRawValue != 0 {
-            endnoteCounter = Self.initialNoteNumber(
+            endnoteCounter = HwpFootnoteCoordinator.initialNumber(
                 startingNumber: sectionDef.endNoteShape.startingNumber
             )
         }
@@ -4818,6 +4813,8 @@ private extension HwpPaginator {
         let lastRow: Int
         /// 이미 실은 최상위 행 — 갈라진 행의 각주가 조각마다 되풀이되는 것을 막는다.
         var highestCollectedRow = -1
+        /// 재려는 행들보다 먼저 실려 각주 번호를 가져갈 행들 (`skipRows`)
+        private(set) var earlierRows: ClosedRange<Int>?
         /// 각주 자리가 모자라 표의 끝을 다음 쪽에 남긴 쪽 (`closingFill`) — 그 쪽의 뒤 단에서도 끝내지 않는다.
         var heldPage: Int?
         /// 표를 그칠 행 — 한도나 마지막 쪽 때문에 다 못 그리는 표가, 제 각주까지 이 쪽에 싣고 그릴 수 있는 가장 뒤 행이다
@@ -4864,6 +4861,12 @@ private extension HwpPaginator {
         func uncollectedRows(through last: Int) -> ClosedRange<Int>? {
             let last = min(last, lastRow)
             return highestCollectedRow < last ? highestCollectedRow + 1 ... last : nil
+        }
+
+        /// `first` 행부터 잰다 — 그 앞의 아직 싣지 않은 행들은 앞 조각에 실려 번호만 먼저 가져간다.
+        mutating func skipRows(before first: Int) {
+            earlierRows = uncollectedRows(through: first - 1)
+            highestCollectedRow = max(highestCollectedRow, first - 1)
         }
     }
 
@@ -4942,8 +4945,7 @@ private extension HwpPaginator {
             start.rowFrame.minY - first.rowFrame.minY + height, in: room
         ) else { return true }
         var notes = notes
-        let firstRow = start.cells.map(\.row).min() ?? 0
-        notes.highestCollectedRow = max(notes.highestCollectedRow, firstRow - 1)
+        notes.skipRows(before: start.cells.map(\.row).min() ?? 0)
         let own = anticipatedNotesForNextSegment(
             notes, remainingRows: group, remaining: height, onFreshPage: true
         )
@@ -5384,7 +5386,7 @@ private extension HwpPaginator {
         guard let rows = notes.uncollectedRows(through: last) else { return 0 }
         return anticipatedTableCellFootnoteHeight(
             cellsByRow: notes.cellsByRow, rows: rows, numbering: notes.numbering,
-            onFreshPage: onFreshPage
+            onFreshPage: onFreshPage, earlierRows: notes.earlierRows
         )
     }
 
@@ -6687,7 +6689,7 @@ private extension HwpPaginator {
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         numbering: HwpNumberingScope.TableCells? = nil,
-        onFreshPage: Bool = false
+        onFreshPage: Bool = false, earlierRows: ClosedRange<Int>? = nil
     ) -> CGFloat {
         guard !isCutShort else { return 0 }
         return footnoteCoordinator.anticipatedTableCellFootnoteHeight(
@@ -6696,7 +6698,7 @@ private extension HwpPaginator {
             environment: noteEnvironment,
             childParagraphs: Self.childParagraphs(of:),
             numbering: numbering,
-            onFreshPage: onFreshPage
+            onFreshPage: onFreshPage, earlierRows: earlierRows
         )
     }
 
@@ -6967,11 +6969,7 @@ private extension HwpPaginator {
         floatingCarryColumns = floatingTableCarries.isEmpty ? [] : columnFrames
         // 이월된 각주가 새 페이지에서 차지할 영역을 다시 예약한다.
         footnoteReservedHeight = reservedFootnoteHeight(for: pendingFootnotes)
-        if currentSectionDef?.footNoteShape.numberingModeRawValue == 2 {
-            footnoteCounter = Self.initialNoteNumber(
-                startingNumber: currentSectionDef?.footNoteShape.startingNumber
-            )
-        }
+        footnoteCounter = footnoteCoordinator.numberOnFreshPage(currentSectionDef?.footNoteShape)
     }
 
     /// 흐름 배치가 문단 높이로 줄 캐시를 쓸 수 있는가 — 캐시가 유효하고, 글자처럼 취급 표를 실은

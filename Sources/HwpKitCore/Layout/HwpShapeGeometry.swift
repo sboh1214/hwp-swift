@@ -90,8 +90,13 @@ public struct HwpShapeGeometry: @unchecked Sendable {
     /// 굵기 0은 hairline으로 그려지므로 판정에 최소 1pt를 준다.
     public var strokedPath: CGPath? {
         guard strokeColor != nil else { return nil }
-        return path.copy(
-            strokingWithWidth: max(strokeWidth, 1),
+        return Self.strokedPath(of: path, width: strokeWidth)
+    }
+
+    /// `path`를 `width` 굵기로 그은 선이 칠하는 자리 — 렌더러의 선 끝·이음새와 같다.
+    static func strokedPath(of path: CGPath, width: CGFloat) -> CGPath {
+        path.copy(
+            strokingWithWidth: max(width, 1),
             lineCap: .butt,
             lineJoin: .miter,
             miterLimit: 10
