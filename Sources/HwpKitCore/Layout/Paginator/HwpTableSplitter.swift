@@ -36,7 +36,8 @@ enum HwpTableSplitter {
     ///
     /// 위·아래 캡션이 있는 표는 단의 높이 `columnHeight`를 준다. 그러면 한 단에 들어가는, 걸친 행이 이어지는
     /// 합친 칸들을 한 덩어리로 싣고, 나누지 못하는 문단과 안쪽 표도 절단선에 걸치지 않게 한다 — 캡션이
-    /// 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다 — 덩어리는 가르지 않는다.
+    /// 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다. 제 각주와 한 단에 못 들어가는
+    /// 덩어리는 거기서 갈린다.
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
         remaining: CGFloat,
@@ -66,8 +67,8 @@ enum HwpTableSplitter {
             // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
                 && rowExtent <= groupBottom + fitTolerance
-            if segmentHeight > 0, !isInGroup,
-               drawnExtent - segmentStartY > limit || consumed >= maximumRowCount
+            if segmentHeight > 0,
+               !isInGroup && drawnExtent - segmentStartY > limit || consumed >= maximumRowCount
             {
                 break
             }

@@ -99,6 +99,8 @@ extension HwpTableSplitter {
         var height: CGFloat
         /// 행과 합친 칸의 아래 끝. 이 아래에서 시작하는 행은 묶음에 들지 않는다.
         var bottom: CGFloat
+        /// 합친 칸들의 묶음인가. 아니면 묶이지 않는 행 하나다.
+        var isMerged = false
     }
 
     /// 캡션이 있는 표에서 갈리지 않는 첫 행들 — 합친 칸들의 묶음이거나, 묶이지 않는 첫 행 하나.
@@ -108,16 +110,23 @@ extension HwpTableSplitter {
         )
     }
 
-    /// 첫 행에서 시작하는 합친 칸들이 걸친 행들. 그 행들에서 시작하는 합친 칸이 더 아래로 이어지면
-    /// 거기까지 한 덩어리다. 이어진 덩어리가 높이 `capacity`인 단에 안 들어가면 첫 행의 칸들이 걸친 행까지만
-    /// 보고, 그것도 안 들어가거나 합친 칸이 없으면 nil이다. 행 아래로 나간 줄은 높이에만 들고 행을 잇지 않는다.
+    /// 높이 `capacity`인 단에 들어가는 `mergedGroups` 가운데 가장 큰 것.
     static func mergedGroup(
         _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
     ) -> Group? {
-        guard let first = rows.first, first.cells.contains(where: { $0.rowSpan > 1 })
-        else { return nil }
-        return [true, false].lazy.map { group(rows, followingChain: $0, limit: capacity + fitTolerance) }
-            .first { $0.height <= capacity + fitTolerance }
+        mergedGroups(rows, capacity: capacity).first { _ in true }
+    }
+
+    /// 높이 `capacity`인 단에 들어가는, 첫 행에서 시작하는 합친 칸들이 걸친 행들. 큰 것부터 본다 — 그 행들에서
+    /// 시작하는 합친 칸이 더 아래로 이어지면 거기까지 한 덩어리로 보고, 다음은 첫 행의 칸들이 걸친 행까지만
+    /// 본다. 행 아래로 나간 줄은 높이에만 들고 행을 잇지 않는다.
+    static func mergedGroups(
+        _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
+    ) -> some Sequence<Group> {
+        let spans = rows.first?.cells.contains { $0.rowSpan > 1 } ?? false
+        return (spans ? [true, false] : []).lazy
+            .map { group(rows, followingChain: $0, limit: capacity + fitTolerance) }
+            .filter { $0.height <= capacity + fitTolerance }
     }
 
     /// 첫 행의 칸들이 걸친 행들. `followingChain`이면 거기서 시작하는 합친 칸이 내려간 데까지 잇고, 아니면 더
@@ -127,7 +136,9 @@ extension HwpTableSplitter {
         _ rows: ArraySlice<HwpTableRowFrame>, followingChain: Bool, limit: CGFloat
     ) -> Group {
         let top = rows.first?.rowFrame.minY ?? 0
-        var group = Group(count: 0, height: 1, bottom: rows.first.map(spannedBottom(of:)) ?? top)
+        var group = Group(
+            count: 0, height: 1, bottom: rows.first.map(spannedBottom(of:)) ?? top, isMerged: true
+        )
         for row in rows {
             // 높이가 거의 없는 첫 행도 묶음에 든다.
             guard group.count == 0 || row.rowFrame.minY < group.bottom - fitTolerance, group.height <= limit
@@ -141,12 +152,6 @@ extension HwpTableSplitter {
             group.height = max(group.height, drawnBottom(of: row) - top)
         }
         return group
-    }
-
-    static func mergedGroupHeight(
-        _ rows: ArraySlice<HwpTableRowFrame>, capacity: CGFloat
-    ) -> CGFloat? {
-        mergedGroup(rows, capacity: capacity)?.height
     }
 
     /// 표의 조각에서 행 아래로 나간 줄까지의 높이.

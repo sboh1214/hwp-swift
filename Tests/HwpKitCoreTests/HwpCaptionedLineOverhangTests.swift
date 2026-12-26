@@ -327,6 +327,19 @@ import XCTest
             }
         }
 
+        /// 합친 칸이 제 각주와 한 단에 못 들어가 행마다 나눌 때, 높은 줄 옆에 놓일 행의 각주가 그 줄을 덮지 않는다.
+        func testNoteOfASplitGroupDoesNotCoverTheLineAboveIt() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                var table = table([(30, [text, tall(80)]), (30, [text, try noted("뒤", lines: 1)])], caption: direction)
+                Self.mergeFirstColumn(of: &table, from: 0)
+                let pages = try await pages(table)
+                expect(self.checkNotes(on: pages, "\(direction)")) == 1
+                expect(pages.flatMap(Support.placed).filter { $0.kind == .table }.map(\.rowCount))
+                    .to(equal([1, 1]), description: "\(direction)")
+            }
+        }
+
         /// 한글이 표 앞에 비워 둔 자리는 행의 높이로 정한 것이다. 행 아래로 나간 줄이 있어도 그 자리에 놓는다.
         func testSavedRoomBeforeTheTextHoldsTheTableWithATallLine() async throws {
             func cached(_ text: String, at location: Int32) throws -> CoreHwp.HwpParagraph {

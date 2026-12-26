@@ -330,9 +330,10 @@ public struct HwpHitTester {
     /// 칸에 든 안쪽 표의 캡션이 점을 칠했는가.
     private func nestedCaptionPaints(in cell: HwpTableCellFrame, at point: CGPoint) -> Bool {
         cell.nestedTables.contains { nested in
-            if let caption = nested.caption, case .occluded = layerHit(
-                [.textbox(caption)], wrappedBy: cell.paragraphs, at: point
-            ) {
+            // 캡션의 링크를 칸의 글이 가렸을 수 있으므로, 링크가 열리는지가 아니라 칠했는지를 본다.
+            if let caption = nested.caption, paintsContent(of: caption.textbox, at: CGPoint(
+                x: point.x - caption.rect.minX, y: point.y - caption.rect.minY
+            )) {
                 return true
             }
             let local = CGPoint(x: point.x - nested.rect.minX, y: point.y - nested.rect.minY)
