@@ -314,5 +314,44 @@ import XCTest
                 }
             }
         }
+
+        /// 각주와 미주는 흐름에 개체를 놓지 않으므로, 그 안 표의 캡션이 직접 그리지 않는 표와 글상자는 사라진다.
+        /// 그것도 보고한다. 본문의 표와 캡션 속 도형은 그려지므로 보고하지 않는다.
+        func testCaptionObjectsInsideNotesAreReported() async throws {
+            typealias Support = TableCaptionSupport
+            var textbox = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            textbox.ctrlHeaderArray = [.genShapeObject(try HwpSynthetic.inlineTextboxObject(
+                width: 2000, height: 2000, text: "캡션 속"
+            ))]
+            var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "캡션 속", suffix: "")
+            shape.ctrlHeaderArray = [
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: 800, height: 800)),
+            ]
+            let table = Support.host(try HwpSynthetic.placed(
+                Support.table(text: "캡션 속", caption: nil), treatAsChar: false
+            ))
+            for (name, caption, isDrawn) in [("표", table, false), ("글상자", textbox, false), ("도형", shape, true)] {
+                let captioned = Support.host(try HwpSynthetic.placed(
+                    Support.table(caption: Support.caption(.bottom, paragraphs: [caption])), treatAsChar: false
+                ))
+                for id in [CoreHwp.HwpOtherCtrlId.footnote, .endnote] {
+                    var noted = HwpSynthetic.paragraphWithInlineControl(prefix: "본문", suffix: "")
+                    let note = HwpSynthetic.listControl(ctrlId: id, paragraphs: [captioned])
+                    noted.ctrlHeaderArray = [id == .footnote ? .footnote(note) : .endnote(note)]
+                    for (host, isDrawn): (CoreHwp.HwpParagraph, Bool) in [(noted, isDrawn), (captioned, true)] {
+                        let paginator = paginate(Support.section([host]))
+                        var pages: [HwpPage] = []
+                        while let page = try await paginator.page(at: pages.count) {
+                            pages.append(page)
+                        }
+                        expect(Support.texts(on: pages).contains { $0.hasPrefix("캡션 속") })
+                            .to(equal(isDrawn), description: "\(name) \(id)")
+                        let elements = await paginator.unsupportedElements()
+                        expect(elements.filter { $0.kind == .placeholder }.count)
+                            .to(equal(isDrawn ? 0 : 1), description: "\(name) \(id)")
+                    }
+                }
+            }
+        }
     }
 #endif

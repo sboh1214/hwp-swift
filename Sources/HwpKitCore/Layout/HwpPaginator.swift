@@ -3049,6 +3049,8 @@ private extension HwpPaginator {
         var placedPages: [Int: Int] = [:]
         /// 부모 컨테이너 문맥 (최상위는 `.none`).
         var parentContainer: HwpPaginator.ContainerContext = .none
+        /// 컨테이너가 그리지 않는 개체를 흐름이 놓는가. 각주와 미주 안은 아니다.
+        var hasFlowFallback = true
 
         /// `ordinal`번째 컨트롤이 실제로 그려진 쪽.
         func page(of ctrl: CoreHwp.HwpCtrlId, ordinal: Int) -> Int {
@@ -3059,13 +3061,20 @@ private extension HwpPaginator {
                 ? page : flowPage
         }
 
-        /// 컨트롤 안 문단을 훑을 때의 문맥 — 서수 공간이 바뀌므로 `placedPages`는 비운다.
-        func inside(_ container: HwpPaginator.ContainerContext, page: Int) -> Self {
-            Self(
+        /// `ctrl` 안 문단을 훑을 때의 문맥 — 서수 공간이 바뀌므로 `placedPages`는 비운다.
+        func inside(
+            _ ctrl: CoreHwp.HwpCtrlId, as container: HwpPaginator.ContainerContext, page: Int
+        ) -> Self {
+            let isNote = switch ctrl {
+            case .footnote, .endnote: true
+            default: false
+            }
+            return Self(
                 page: page,
                 flowPage: flowPage,
                 placedPages: [:],
-                parentContainer: container
+                parentContainer: container,
+                hasFlowFallback: hasFlowFallback && !isNote
             )
         }
     }
@@ -3091,12 +3100,15 @@ private extension HwpPaginator {
             let page = pages.page(of: ctrl, ordinal: controlIndex)
             if let element = unsupportedDetector.classify(ctrl: ctrl, page: page) {
                 collectedUnsupported.append(element)
-            } else if pages.parentContainer == .textbox, containerDepth > Self.maximumContainerDepth,
-                      Self.flowPlaces(ctrl, inside: .textbox)
+            } else if pages.parentContainer == .textbox, Self.flowPlaces(ctrl, inside: .textbox),
+                      !pages.hasFlowFallback || containerDepth > Self.maximumContainerDepth
             {
-                // 이 깊이의 글상자는 아래에서 보고하고 멈추므로 여기 오는 것은 표의 캡션뿐이다. 캡션이 직접
-                // 그리지 않는 개체는 흐름이 놓는데, 흐름은 이보다 앞에서 멈춘다.
-                collectedUnsupported.append(Self.containerDepthElement(page: page))
+                // 글상자와 표의 캡션이 직접 그리지 않는 개체는 흐름이 놓는다. 각주와 미주에는 흐름이 없고, 흐름은
+                // 깊이 한도에서 멈춘다. 그 깊이의 글상자는 아래에서 보고하고 멈추므로 그때 여기 오는 것은 캡션뿐이다.
+                collectedUnsupported.append(
+                    pages.hasFlowFallback ? Self.containerDepthElement(page: page)
+                        : HwpUnsupportedElement(kind: .placeholder, page: page, hint: "각주·미주 안 중첩 개체")
+                )
                 continue
             }
             let isTable = if case .table = ctrl {
@@ -3134,7 +3146,7 @@ private extension HwpPaginator {
                 guard let nestedCtrls = nested.ctrlHeaderArray else { continue }
                 walkUnsupported(
                     ctrls: nestedCtrls,
-                    pages: pages.inside(containers[childIndex], page: page),
+                    pages: pages.inside(ctrl, as: containers[childIndex], page: page),
                     // 캡션 속 표는 흐름에 새로 놓여 깊이를 처음부터 센다.
                     tableDepth: containers.isCaption(childIndex)
                         ? 0 : isTable ? tableDepth + 1 : tableDepth,
@@ -4245,10 +4257,11 @@ private extension HwpPaginator {
             for: controlIndex, margins: .init(table.commonCtrlProperty)
         ) else { return false }
         // 줄 예약(`inlineTableHeights`, #214)과 같은 높이 — 둘이 갈리면 표가 다음 줄을 덮는다.
-        numbering?.recordSideCaption(appendTable(
+        let caption = appendTable(
             frame, caption: frame.caption, height: frame.flowBlockHeight, boxOrigin: position,
             instanceId: table.commonCtrlProperty.instanceId
-        ))
+        )
+        numbering?.recordSideCaption(caption)
         return true
     }
 
@@ -4269,11 +4282,12 @@ private extension HwpPaginator {
             ofSize: frame.boxSize(tableHeight: frame.flowBlockHeight),
             commonProperty: table.commonCtrlProperty
         )
-        numbering?.recordSideCaption(appendTable(
+        let caption = appendTable(
             frame, caption: frame.caption, height: frame.flowBlockHeight, boxOrigin: box.origin,
             instanceId: table.commonCtrlProperty.instanceId,
             paintPlane: Self.floatingPaintPlane(info), zOrder: table.commonCtrlProperty.zOrder
-        ))
+        )
+        numbering?.recordSideCaption(caption)
         return true
     }
 
@@ -4459,12 +4473,13 @@ private extension HwpPaginator {
         // 선택·복사 순서).
         let resumed = contentHeightUsed
         contentHeightUsed = band.contentTop
-        numbering?.recordSideCaption(appendTableSegmentBlock(
+        appendTableSegmentBlock(
             rows: frame.rows,
             original: frame,
             instanceId: table.commonCtrlProperty.instanceId,
-            anchor: table.commonCtrlProperty
-        ))
+            anchor: table.commonCtrlProperty,
+            numbering: numbering
+        )
         paragraphEntryFlow?.bandUsed = contentHeightUsed + band.bottomMargin
         contentHeightUsed = max(resumed, contentHeightUsed + band.bottomMargin)
         markBandUsage()
@@ -4654,11 +4669,11 @@ private extension HwpPaginator {
             let placement = caption.placement(
                 isFirst: isFirstSegment, isLast: cursor >= rows.count, reservedRoom: fit.captionRoom
             )
-            numbering?.recordSideCaption(appendTableSegmentBlock(
+            appendTableSegmentBlock(
                 rows: segmentRows, original: frame, instanceId: instanceId,
                 repeatedHeaderRows: fit.drawsHeader ? repeated.rows : [], anchor: anchor,
-                hasCaption: placement == .attached
-            ))
+                hasCaption: placement == .attached, numbering: numbering
+            )
             if placement == .detached {
                 contentHeightUsed = max(contentHeightUsed, drawnTableBottom - currentColumnFrame.minY)
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
@@ -4948,10 +4963,10 @@ private extension HwpPaginator {
         let placement = caption.placement(
             isFirst: true, isLast: true, reservedRoom: caption.reservedRoom
         )
-        numbering?.recordSideCaption(appendTableSegmentBlock(
+        appendTableSegmentBlock(
             rows: frame.rows, original: frame, instanceId: instanceId, anchor: anchor,
-            hasCaption: placement == .attached
-        ))
+            hasCaption: placement == .attached, numbering: numbering
+        )
         if placement == .detached {
             contentHeightUsed = max(contentHeightUsed, drawnTableBottom - currentColumnFrame.minY)
             appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
@@ -5385,21 +5400,21 @@ private extension HwpPaginator {
 
     /// 세그먼트 표 프레임 산출 (제목 줄 반복 포함)은 HwpTableSplitter에 위임하고,
     /// 여기서는 페이지 좌표 블록 방출과 흐름 상태 갱신만 한다. `hasCaption`이면 `original`의
-    /// 캡션을 이 조각에 붙인다 — 아래 캡션은 마지막 조각에, 나머지는 첫 조각에 붙는다. 그린 캡션을
-    /// 돌려준다.
+    /// 캡션을 이 조각에 붙인다 — 아래 캡션은 마지막 조각에, 나머지는 첫 조각에 붙는다.
     func appendTableSegmentBlock(
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
         instanceId: UInt32,
         repeatedHeaderRows: [HwpTableRowFrame] = [],
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil,
-        hasCaption: Bool = true
-    ) -> HwpTableCaptionFrame? {
+        hasCaption: Bool = true,
+        numbering: HwpNumberingScope.Container?
+    ) {
         guard let segmentFrame = HwpTableSplitter.segmentFrame(
             rows: rows,
             original: original,
             repeatedHeaderRows: repeatedHeaderRows
-        ) else { return nil }
+        ) else { return }
         let segmentHeight = segmentFrame.outerFrame.height
         beginTableContent()
         let caption = appendTable(
@@ -5415,9 +5430,9 @@ private extension HwpPaginator {
             sideRoom: original.captionRooms.left,
             instanceId: instanceId
         )
+        numbering?.recordSideCaption(caption)
         contentHeightUsed += segmentHeight + (caption?.rooms.vertical ?? 0)
         markBandUsage()
-        return caption
     }
 
     // MARK: 개체 (글상자/도형/그림)

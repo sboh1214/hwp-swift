@@ -34,7 +34,9 @@ import XCTest
             return table
         }
 
-        private func pages(_ table: CoreHwp.HwpTable, columns: Int = 1) async throws -> [HwpPage] {
+        private func pages(
+            _ table: CoreHwp.HwpTable, columns: Int = 1, before: CoreHwp.HwpParagraph? = nil
+        ) async throws -> [HwpPage] {
             var shape = CoreHwp.HwpParaShape(
                 property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
             )
@@ -46,7 +48,7 @@ import XCTest
             return try await Support.pages(
                 in: [HwpSynthetic.section(
                     firstParagraphControls: Array(controls.prefix(columns)),
-                    bodyParagraphs: [Support.host(table, suffix: "")]
+                    bodyParagraphs: [before, Support.host(table, suffix: "")].compactMap { $0 }
                 )],
                 index: HwpSynthetic.outlineIndex(paraShapes: [0: shape])
             )
@@ -132,6 +134,32 @@ import XCTest
                 }
             }
             expect(noteCount) >= 30
+        }
+
+        /// 옆 캡션은 아무리 높아도 표가 놓일 쪽을 바꾸지 않는다. 한글은 표의 아래 끝에서 캡션을 자른다. 우리는 첫 줄을
+        /// 남기므로 그 줄이 표 아래의 글이나 각주와 겹칠 수 있다.
+        func testTallSideCaptionDoesNotMoveTheTable() async throws {
+            for direction in [Support.Direction.left, .right] {
+                for (property, rowHeights) in [(UInt32(0), [CGFloat(35)]), (2, [35]), (2, [35, 70, 20])] {
+                    for (columns, noteLines) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+                        let name = "\(direction) \(rowHeights) \(columns) \(noteLines)"
+                        let rows = rowHeights.map { ($0, [tall($0 - 20)]) }
+                        var table = table(rows, property: property, caption: direction)
+                        if noteLines > 0 {
+                            table.cellArray[rowHeights.count - 1].paragraphArray = [try noted("뒤", lines: noteLines)]
+                        }
+                        var placed: [[HwpBlockKind]] = []
+                        for height in [CGFloat(10), 40, 90, 140] {
+                            table.caption = Support.caption(direction, paragraphs: [tall(height)])
+                            let kinds = try await Self.kinds(
+                                pages(table, columns: columns, before: HwpSynthetic.textParagraph("앞"))
+                            )
+                            placed = placed.isEmpty ? kinds : placed
+                            expect(kinds).to(equal(placed), description: "\(name) \(height)")
+                        }
+                    }
+                }
+            }
         }
 
         /// 합친 칸이 걸치지 않은 행은, 위 행의 줄이 거기까지 내려와도 합친 칸과 한 덩어리가 아니다.
