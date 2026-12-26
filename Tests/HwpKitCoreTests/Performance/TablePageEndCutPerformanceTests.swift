@@ -339,12 +339,12 @@ import XCTest
         }
 
         /// 문단마다 하나씩 붙는 내용 — 없음, 문단 아래에 쌓인 중첩 표, 줄 안 그림, 떠 있는 그림.
-        private enum CellContent {
+        enum CellContent {
             case text, nestedTables, lineImages, floatingImages
         }
 
         /// 한 줄짜리 문단 `paragraphCount`개와, 문단마다 하나씩 붙은 `content`를 담은 한 칸 행.
-        private static func row(
+        static func row(
             paragraphCount: Int, content: CellContent = .nestedTables
         ) throws -> HwpTableRowFrame {
             let table = HwpSynthetic.table(

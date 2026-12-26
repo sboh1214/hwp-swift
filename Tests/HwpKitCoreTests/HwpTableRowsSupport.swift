@@ -29,6 +29,12 @@ extension HwpTableSplitter {
     ) -> CGFloat? {
         mergedGroupHeight(HwpTableRows(Array(rows)), limit: limit)
     }
+
+    static func lineAlignedCut(for row: HwpTableRowFrame, proposed cutY: CGFloat) -> CGFloat {
+        lineAlignedCut(
+            for: row.cells.map(HwpTableCellForcedCut.init), rowTop: row.rowFrame.minY, proposed: cutY
+        )
+    }
 }
 
 extension HwpTableSplitter.SegmentFill {

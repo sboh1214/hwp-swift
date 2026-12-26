@@ -100,7 +100,7 @@ import XCTest
                             expect(pieces.map(\.paragraphs.count))
                                 .to(equal([1 + flatCount, 1]), description: label)
                             // 강제로 자르면 절단선은 뒤 문단의 상단이다 — 그 아래에 그려진 표는 앵커가 위에 남아도
-                            // 조각 밖으로 나가지 않게 보낸다 (`HwpTableSplitter.splitCell`).
+                            // 조각 밖으로 나가지 않게 보낸다 (`HwpTableCellForcedCut`).
                             let stays = anchor <= flatCount && !(forced && name == "표" && offset == 0)
                             expect(pieces.map(Self.objectCount))
                                 .to(equal(stays ? [1, 1] : [0, 2]), description: label)

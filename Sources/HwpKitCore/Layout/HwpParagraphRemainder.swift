@@ -49,6 +49,26 @@ struct HwpParagraphRemainder: @unchecked Sendable {
         return (count, height)
     }
 
+    /// 앞에서부터 전진량의 합이 `limit`을 넘지 않는 줄 수와 그 합 — 마지막 줄까지 센다. `height`는 남은 줄들의
+    /// 문단 높이로, 전진량을 남은 줄만으로 잰 것(`HwpTableSplitter.lineAdvances(of:)`)과 같게 한다. `limit`이 이
+    /// 문단의 줄 경계 자체일 수 있어 좌표의 반올림 오차만큼 넉넉히 본다 — 안 그러면 한 줄이 절단선 위에 있으면서
+    /// 아래 조각에 실린다.
+    func leading(within limit: CGFloat, height: CGFloat) -> (count: Int, height: CGFloat) {
+        let lines = frames
+        var count = 0
+        var total: CGFloat = 0
+        while count < lines.count {
+            let advance = HwpTableSplitter.advance(
+                ofLine: lines.startIndex + count, in: lines, height: height,
+                isIncreasing: first >= whole.increasingStart
+            )
+            guard total + advance <= limit + 0.001 else { break }
+            total += advance
+            count += 1
+        }
+        return (count, total)
+    }
+
     /// 마지막 줄을 뺀 줄들 가운데 가장 낮은 상자의 아래 (첫 줄 상단 기준). 한 줄뿐이면 음의 최댓값이다.
     var upperBoxBottom: CGFloat {
         whole.lowestBoxes[first] - whole.tops[first]
@@ -70,6 +90,8 @@ private final class MeasuredLines {
     let tops: [CGFloat]
     /// 그 줄부터 마지막 앞 줄까지 가운데 가장 낮은 줄 상자의 아래
     let lowestBoxes: [CGFloat]
+    /// 이 줄부터는 끝까지 줄마다 앞 줄보다 아래에 있다.
+    let increasingStart: Int
 
     init(_ paragraph: HwpLaidOutParagraph) {
         self.paragraph = paragraph
@@ -90,5 +112,8 @@ private final class MeasuredLines {
         self.advances = advances
         self.tops = tops
         self.lowestBoxes = lowestBoxes
+        increasingStart = lines.indices.dropFirst().last {
+            lines[$0 - 1].origin.y >= lines[$0].origin.y
+        } ?? 0
     }
 }

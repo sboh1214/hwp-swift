@@ -71,13 +71,17 @@ struct HwpTableCellObjectList<Element: HwpTableCellObject>: @unchecked Sendable 
                 object.place.anchor.line.map { (line: $0, object: object) }
             }
             copy.lined = .init(
-                indexing: anchored.sorted { $0.line < $1.line }.map(\.object),
+                indexing: anchored.sorted {
+                    ($0.line, $0.object.place.cutTop) < ($1.line, $1.object.place.cutTop)
+                }.map(\.object),
                 placement: reader.placement
             )
         }
         copy.placed = .init(
             indexing: objects.filter { isIndexed || $0.place.anchor.line == nil }
-                .sorted { $0.place.anchor.top < $1.place.anchor.top },
+                .sorted {
+                    ($0.place.anchor.top, $0.place.cutTop) < ($1.place.anchor.top, $1.place.cutTop)
+                },
             placement: reader.placement
         )
         return copy
@@ -104,6 +108,8 @@ struct HwpTableCellObjectExtent {
         var drawnBottom: CGFloat
         /// 칸의 높이에 드는 가장 낮은 바닥 (`HwpUncutCellObject.bottom`)
         fileprivate var bottom: CGFloat
+        /// 가장 높은 `HwpUncutCellObject.cutTop`
+        fileprivate var cutTop: CGFloat
     }
 
     /// 줄에 딸리지 않은 것들의 가장 높은 상단
@@ -119,9 +125,21 @@ struct HwpTableCellObjectExtent {
     private(set) var bottom = -CGFloat.greatestFiniteMagnitude
     /// 앞 조각에서 잘라 이은 줄 안 그림이 있는가
     private(set) var holdsLineRemainder = false
+    /// 겹쳐 그리는 중첩 표들인가 (`HwpUncutCellObject.overlaps`)
+    private(set) var overlaps = false
+    /// 칸이 담지 않는 겹침 개체들의 가장 앞 앵커 문단 — 나누기 전 칸에서의 순번
+    private(set) var freeParagraph = Int.max
+    /// 나머지 가운데 칸이 담는 것들의 가장 높은 `HwpUncutCellObject.cutTop`
+    private var restCutTop = CGFloat.greatestFiniteMagnitude
+
+    /// 칸이 담는 것들의 가장 높은 `HwpUncutCellObject.cutTop`
+    var cutTop: CGFloat {
+        min(restCutTop, lines?.cutTop ?? .greatestFiniteMagnitude)
+    }
 
     mutating func add(_ object: HwpUncutCellObject, placement: HwpTableCellContentPlacement) {
         holdsLineRemainder = holdsLineRemainder || object.isLineRemainder
+        overlaps = overlaps || object.overlaps
         let owner = object.anchor.line.map(placement.undroppedPosition)
         if let owner {
             line = min(line ?? owner, owner)
@@ -130,18 +148,24 @@ struct HwpTableCellObjectExtent {
         }
         guard object.isInLine, let owner, owner.paragraph <= lines?.paragraph ?? .max else {
             bottom = max(bottom, object.bottom)
-            if !object.isFree {
+            if object.isFree {
+                freeParagraph = min(freeParagraph, owner?.paragraph ?? .min)
+            } else {
                 heldBottom = max(heldBottom, object.bottom)
+                restCutTop = min(restCutTop, object.cutTop)
             }
             return
         }
         var own = Lines(
-            paragraph: owner.paragraph, drawnBottom: object.drawnBottom, bottom: object.bottom
+            paragraph: owner.paragraph, drawnBottom: object.drawnBottom, bottom: object.bottom,
+            cutTop: object.cutTop
         )
         if let lines, lines.paragraph == owner.paragraph {
             own.drawnBottom = max(own.drawnBottom, lines.drawnBottom)
             own.bottom = max(own.bottom, lines.bottom)
+            own.cutTop = min(own.cutTop, lines.cutTop)
         } else if let lines {
+            restCutTop = min(restCutTop, lines.cutTop)
             bottom = max(bottom, lines.bottom)
             heldBottom = max(heldBottom, lines.bottom)
         }
@@ -154,10 +178,12 @@ struct HwpTableCellObjectExtent {
         copy.anchorTop += deltaY
         copy.heldBottom += deltaY
         copy.bottom += deltaY
+        copy.restCutTop += deltaY
         if let lines {
             let rise = lift?.line.paragraph == lines.paragraph ? lift?.distance ?? 0 : 0
             copy.lines?.drawnBottom += deltaY - rise
             copy.lines?.bottom += deltaY - rise
+            copy.lines?.cutTop += deltaY - rise
         }
         return copy
     }

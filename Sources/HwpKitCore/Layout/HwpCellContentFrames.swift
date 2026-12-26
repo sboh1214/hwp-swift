@@ -27,7 +27,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public private(set) var wrapperURL: String?
     /// 칸 문단에 **겹쳐 그리는** 표(`HwpTableLayout.NestedOverlay`)의 자리 — 문단 아래에 쌓는 표면 nil이다.
@@ -138,7 +138,7 @@ public struct HwpCellImage: Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 
@@ -279,7 +279,7 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 
@@ -372,7 +372,7 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 

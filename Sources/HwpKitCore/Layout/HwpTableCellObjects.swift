@@ -168,13 +168,16 @@ struct HwpUncutCellObject {
     var isFree = false
     /// 앞 조각에서 잘라 이은 줄 안 그림인가 (`HwpTableCellContentPlacement.isLineRemainder`)
     var isLineRemainder = false
+    /// 쪽보다 큰 행을 그 자리에서 자를 때(`HwpTableCellForcedCut`) 절단선과 견주는 자리 — 절단선이 여기거나 이보다
+    /// 위면 통째로 아래 조각에 간다. 그림은 보이는 상단, 잘라 그릴 수 없는 도형·글상자는 가운데다.
+    let cutTop: CGFloat
 }
 
 protocol HwpTableCellObject: HwpTableCellContent {
     var sourceOrder: Int { get }
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject
-    /// `cutY`에서 자른 두 몫. 잘라 그릴 수 없는 개체면 nil.
-    func sliced(at cutY: CGFloat) -> (top: Self, bottom: Self)?
+    /// `cutY`의 위와 아래에 보이는 몫 — 적어도 하나는 있다. 잘라 그릴 수 없는 개체면 nil.
+    func portions(at cutY: CGFloat) -> (top: Self?, bottom: Self?)?
     /// 앵커 문단을 두고 저만 옮길 사본 — 그려진 상단이 곧 딸린 자리다.
     var detached: Self { get }
 }
@@ -188,8 +191,14 @@ extension HwpTableCellObject {
         lift.applies(to: sourceOrder) ? lift.distance : 0
     }
 
-    func sliced(at _: CGFloat) -> (top: Self, bottom: Self)? {
+    func portions(at _: CGFloat) -> (top: Self?, bottom: Self?)? {
         nil
+    }
+
+    /// `cutY`에서 자른 두 몫. 자를 수 없거나 한쪽에만 보이면 nil.
+    func sliced(at cutY: CGFloat) -> (top: Self, bottom: Self)? {
+        guard case let (top?, bottom?)? = portions(at: cutY) else { return nil }
+        return (top, bottom)
     }
 }
 
@@ -204,7 +213,8 @@ extension HwpNestedTableFrame: HwpTableCellObject {
                 top: anchorTop,
                 line: overlay?.paragraph.map(reader.placement.firstLine(ofParagraph:))
             ),
-            bottom: contentBottom, drawnBottom: contentBottom, overlaps: isOverlay
+            bottom: contentBottom, drawnBottom: contentBottom, overlaps: isOverlay,
+            cutTop: rect.minY
         )
     }
 
@@ -222,15 +232,17 @@ extension HwpCellImage: HwpTableCellObject {
     }
 
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
-        reader.object(drawnIn: visibleRect, order: sourceOrder)
+        reader.object(drawnIn: visibleRect, order: sourceOrder, cutTop: visibleRect.minY)
     }
 
-    func sliced(at cutY: CGFloat) -> (top: HwpCellImage, bottom: HwpCellImage)? {
+    /// 0.5pt도 안 보이는 쪽에는 두지 않는다. 두 쪽 다 그렇게 얇으면 가운데가 있는 쪽에 통째로 둔다 — 버리면 그림이
+    /// 문서에서 사라진다 (PR 리뷰).
+    func portions(at cutY: CGFloat) -> (top: HwpCellImage?, bottom: HwpCellImage?)? {
         let bands = HwpTableSplitter.splitRect(visibleRect, at: cutY)
-        guard let top = HwpTableSplitter.clippedImage(self, band: bands.top),
-              let bottom = HwpTableSplitter.clippedImage(self, band: bands.bottom)
-        else { return nil }
-        return (top, bottom)
+        let top = HwpTableSplitter.clippedImage(self, band: bands.top)
+        let bottom = HwpTableSplitter.clippedImage(self, band: bands.bottom)
+        guard top == nil, bottom == nil else { return (top, bottom) }
+        return visibleRect.midY < cutY ? (self, nil) : (nil, self)
     }
 }
 
@@ -240,7 +252,7 @@ extension HwpCellShape: HwpTableCellObject {
     }
 
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
-        reader.object(drawnIn: rect, order: sourceOrder)
+        reader.object(drawnIn: rect, order: sourceOrder, cutTop: rect.midY)
     }
 }
 
@@ -250,7 +262,7 @@ extension HwpCellTextbox: HwpTableCellObject {
     }
 
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
-        reader.object(drawnIn: rect, order: sourceOrder)
+        reader.object(drawnIn: rect, order: sourceOrder, cutTop: rect.midY)
     }
 }
 
@@ -274,14 +286,16 @@ struct HwpTableCellObjectReader {
 
     /// 그려진 개체의 자리 — 줄 안 개체는 제 줄에, 칸이 담지 않는 겹침 개체는 앵커 문단에, 나머지는 그려진 상단에
     /// 딸린다.
-    mutating func object(drawnIn rect: CGRect, order: Int) -> HwpUncutCellObject {
+    mutating func object(
+        drawnIn rect: CGRect, order: Int, cutTop: CGFloat
+    ) -> HwpUncutCellObject {
         let overlay = placement.overlayPosition(of: order)
         let line = placement.linePosition(of: order)
         return HwpUncutCellObject(
             anchor: HwpTableCellObjectAnchor(top: rect.minY, line: line ?? overlay),
             bottom: min(rect.maxY, line.map { end(of: $0.paragraph) } ?? rect.maxY),
             drawnBottom: rect.maxY, isInLine: line != nil, isFree: overlay != nil,
-            isLineRemainder: line == nil && placement.isLineRemainder(order)
+            isLineRemainder: line == nil && placement.isLineRemainder(order), cutTop: cutTop
         )
     }
 
@@ -414,7 +428,7 @@ struct HwpTableCellCut {
 ///
 /// `sendsCrossing`이면 쪽 끝에 걸린 떠 있는 개체도 아래로 보낸다 — 한글 12.30 실측 (2026-12-26): 쪽보다 큰 개체가
 /// 붙은 병합 칸은 글을 위 조각에 두고 개체만 다음 단 조각의 맨 위에 놓는다. 이미 이어진 조각의 맨 위에 있는 개체는
-/// 다시 넘기지 않는다: 그림은 `HwpTableSplitter.splitCell`처럼 잘라 이어 그리고, 자를 수 없는 도형·글상자는 한글처럼
+/// 다시 넘기지 않는다: 그림은 `HwpTableCellForcedCut`처럼 잘라 이어 그리고, 자를 수 없는 도형·글상자는 한글처럼
 /// 넘치게 둔다. 조각의 첫 줄에 놓인 그림도 자르고, 뒤 글은 그 나머지 아래에 잇는다.
 struct HwpTableCellObjectDivider {
     /// 가른 자리. 글이 모두 위에 남아도 아래로 가는 개체가 있으면 그 개체의 상단에서 가른다.

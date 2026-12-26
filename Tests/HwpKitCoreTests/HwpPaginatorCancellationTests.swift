@@ -194,6 +194,50 @@ import XCTest
             }
         }
 
+        /// 문단에 단 글 앞·뒤로 표 사이에서도, 쪽을 확정하며 기다리는 표의 조각을 꺼내는 사이에서도 취소를 본다
+        /// (PR 리뷰) — 표마다 조판이라, 많이 달린 문단에서는 버려질 표를 모두 놓을 때까지 멈추지 못한다. 그렇게
+        /// 덜 놓은 쪽은 확정하지 않는다.
+        func testCancelBetweenFloatingTablesSkipsTheRest() async throws {
+            typealias Support = TablePageBreakSupport
+            let tableCount = 6
+            var host = try Support.host(rowCount: 26)
+            host.ctrlHeaderArray = Array(
+                repeating: try XCTUnwrap(host.ctrlHeaderArray?.first), count: tableCount
+            )
+            let bodyParagraphs = [host]
+            func paginator() -> HwpPaginator {
+                FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: bodyParagraphs
+                )
+            }
+            let whole = paginator()
+            _ = await whole.totalPages()
+            let pages = await whole.cachedPages
+            expect(pages.count) >= 3
+            var waiting: Set<Int> = []
+            var stopsInsidePage = false
+            for check in 1 ... 60 {
+                let cut = paginator()
+                let probe = CancellationProbe()
+                await cut.observeCancellationChecks { probe.check() }
+                await Self.cancelLayout(of: cut, atCheck: check, of: probe)
+                guard await cut.isCutShort else { continue }
+                let carries = await cut.floatingTableCarries
+                let confirmed = await cut.cachedPages
+                if confirmed.isEmpty {
+                    waiting.insert(carries.count)
+                } else {
+                    stopsInsidePage = stopsInsidePage || Set(carries.map(\.rowLimit)).count > 1
+                }
+                for (index, page) in confirmed {
+                    expect(page.blocks == pages[index]?.blocks)
+                        .to(beTrue(), description: "\(check)번째, \(index)쪽")
+                }
+            }
+            expect(waiting).to(contain(Array(1 ..< tableCount)))
+            expect(stopsInsidePage) == true
+        }
+
         /// 끊긴 조판을 다시 하는 동안에도 이미 낸 것은 줄지 않는다 (PR 리뷰) — 탐색 목록은 낸 목록의 뒤에 이어지고
         /// 진행률은 되돌아가지 않으며, 다시 하는 조판이 앞 조판을 넘어서면 그만큼 나아간다.
         func testRestartedLayoutNeverTakesBackWhatWasReported() async throws {

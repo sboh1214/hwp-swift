@@ -114,7 +114,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
 
     /// 분할 **전에** 감싼 링크를 개체에 고정한 사본 (R58).
     ///
-    /// `HwpTableSplitter.splitCell`은 문단과 개체를 각자 다른 규칙으로 조각에
+    /// 셀 단위 강제 절단은 문단과 개체를 각자 다른 규칙으로 조각에
     /// 배정한다 — 그림은 절단면에 걸치면 **양쪽에 복사**되고, 도형·글상자는 midY로,
     /// 중첩 표는 minY로 간다. U+FFFC run이 남지 않은 조각에서는 (문단, 서수) 조회가
     /// 실패하므로 짝이 온전한 지금 해석해 실어 보낸다. 이미 고정된 값은 덮지

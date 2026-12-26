@@ -80,6 +80,11 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
         return copy
     }
 
+    /// 앞에 따로 든 내용의 수 — 그 뒤는 `base`의 차례 그대로다.
+    var leadingCount: Int {
+        head.count
+    }
+
     /// 앞에 `elements`를 둔 목록
     func prepending(_ elements: [Element]) -> HwpTableCellContentList {
         var copy = self

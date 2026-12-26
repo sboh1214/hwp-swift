@@ -198,7 +198,7 @@ public actor HwpPaginator {
     /// 쪽 끝을 넘어 다음 쪽에 이을 조각이 남은 글 앞·뒤로 표 (문서 순). 본문 흐름과 따로 가므로
     /// 쪽이 확정될 때(`cacheCurrentPage`) 그 쪽 몫을 얹는다 — 흐름이 쓰는 `currentBlocks`에 미리
     /// 넣으면 빈 쪽 판정과 각주 자리 계산이 그 조각을 본문으로 센다.
-    private var floatingTableCarries: [HwpFloatingTableCarry] = []
+    private(set) var floatingTableCarries: [HwpFloatingTableCarry] = []
     /// 새 쪽이 열릴 때의 단 — 이어지는 조각이 설 자리다 (쪽 중간에 단이 바뀌어도 조각은 쪽 상단에서
     /// 시작한다). 이을 표가 없으면 비어 있다.
     private var floatingCarryColumns: [CGRect] = []
@@ -3494,8 +3494,9 @@ private extension HwpPaginator {
         skipping: [Int: Int] = [:]
     ) {
         guard let ctrls = paragraph.ctrlHeaderArray else { return }
-        // 앞 컨트롤의 표를 놓다가 끊겼으면 뒤 컨트롤도 놓지 않는다 (`stopsForCancellation`).
-        for (ctrlIndex, ctrl) in ctrls.enumerated() where !isCutShort {
+        // 앞 컨트롤의 표를 놓다가 끊겼거나 컨트롤 사이에서 취소됐으면 뒤 컨트롤도 놓지 않는다 — 글 앞·뒤로 표는
+        // 놓을 때 조판해서, 많이 달린 문단은 버려질 표를 모두 조판할 때까지 멈추지 못한다 (PR 리뷰).
+        for (ctrlIndex, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
             // 글줄 앞 표보다 앞선 쪽 장식은 표를 놓기 전에 등록됐다 (#190) — 되풀이하면
             // 쪽 감추기 마스크가 두 번 쌓인다.
             if depth == 0, chromeRegisteredBeforeText.contains(ctrlIndex) {
@@ -4378,6 +4379,8 @@ private extension HwpPaginator {
         for index in floatingTableCarries.indices
             where floatingTableCarries[index].startPageIndex < cachedPages.count
         {
+            // 기다리는 표가 많으면 쪽 하나에도 오래 걸린다. 끊긴 쪽은 확정하지 않는다 (`cacheCurrentPage`).
+            guard !stopsForCancellation() else { return fragments }
             // 세로 기준이 쪽인 표는 쪽마다 한 조각이다.
             for column in floatingTableCarries[index].isPageAnchored ? columns.prefix(1) : columns[...] {
                 let slot = HwpFloatingTableCarry.Slot(
@@ -6839,6 +6842,7 @@ private extension HwpPaginator {
         let carriedTables = takeCarriedTableFragments(
             bottom: footnotes?.paintedTop ?? currentPageGeometry.contentFrame.maxY
         )
+        guard !isCutShort else { return }
         // 변경 추적 문단의 이 페이지 조각마다 변경 막대를 방출한다 — 페이지 걸친
         // 문단의 앞 조각도 자기 페이지에서 막대를 받는다 (#7).
         emitTrackChangeBars(footnoteTop: footnotes?.paintedTop)

@@ -2,12 +2,12 @@ import CoreGraphics
 import CoreHwp
 import Foundation
 
-// 칸 문단을 줄 경계에서 나누기 — 셀 단위 강제 절단(`HwpTableSplitter.slicedParagraph`)과 쪽 끝 자르기
+// 칸 문단을 줄 경계에서 나누기 — 셀 단위 강제 절단(`HwpTableCellForcedCut`)과 쪽 끝 자르기
 // (`HwpTableCellPieces`)가 함께 쓴다.
 
 extension HwpTableSplitter {
     /// 문단을 위 `topLineCount`줄과 나머지로 나눈다 — `cutY`는 그 줄 경계다. 줄 수를 고르는 쪽
-    /// (`slicedParagraph`·쪽 끝 자르기 `fillToPageEnd`)이 0줄·전부인 경우를 걸러 부른다. `lines`는 이미 잰
+    /// (`HwpTableCellForcedCut`·`HwpTableCellPieces`)이 0줄·전부인 경우를 걸러 부른다. `lines`는 이미 잰
     /// `paragraph`의 줄들이다.
     ///
     /// 아래 조각은 다시 갈릴 수 있어 원래 문단에서 몇째 줄부터인지만 적는다 (`HwpParagraphRemainder`).
@@ -110,24 +110,24 @@ extension HwpTableSplitter {
     /// 문단의 라인별 실제 전진량(origin.y 델타). 마지막 라인은 잔여(간격 포함)를
     /// 흡수한다. origin이 비단조(캐시 열화)면 등분으로 폴백한다. 문단 높이가 0이어도(음수 문단 간격) 줄마다
     /// 하나씩 낸다. 절단선 정렬
-    /// (lineAlignedCut)과 조각 슬라이스(slicedParagraph)가 공유해 절단선과 실제
+    /// (lineAlignedCut)과 문단 나누기(`HwpTableCellForcedCut`)가 줄마다 같은 셈(`advance`)을 써 절단선과 실제
     /// 조각 경계가 정의상 일치한다 (R53 #2).
     static func lineAdvances(of paragraph: HwpLaidOutParagraph) -> [CGFloat] {
         let lines = paragraph.remainder?.frames ?? paragraph.frame.lines[...]
-        let height = paragraph.rect.height
-        guard lines.count > 1, let base = lines.first?.origin.y else {
-            return lines.isEmpty ? [] : [max(1, height)]
+        let isIncreasing = zip(lines, lines.dropFirst()).allSatisfy { $0.origin.y < $1.origin.y }
+        return lines.indices.map {
+            advance(ofLine: $0, in: lines, height: paragraph.rect.height, isIncreasing: isIncreasing)
         }
-        let strictlyIncreasing = zip(lines, lines.dropFirst())
-            .allSatisfy { $0.origin.y < $1.origin.y }
-        guard strictlyIncreasing else {
-            return Array(repeating: max(1, height / CGFloat(lines.count)), count: lines.count)
-        }
-        return lines.indices.map { index in
-            if index + 1 < lines.endIndex {
-                return max(1, lines[index + 1].origin.y - lines[index].origin.y)
-            }
-            return max(1, height - (lines[index].origin.y - base))
-        }
+    }
+
+    /// `lines`가 높이 `height`인 문단의 모든 줄일 때 `index`번째 줄의 전진량. `isIncreasing`은 줄마다 앞 줄보다
+    /// 아래에 있는가다.
+    static func advance(
+        ofLine index: Int, in lines: ArraySlice<HwpLineFrame>, height: CGFloat, isIncreasing: Bool
+    ) -> CGFloat {
+        guard isIncreasing else { return max(1, height / CGFloat(lines.count)) }
+        let top = lines[index].origin.y
+        return max(1, index + 1 < lines.endIndex
+            ? lines[index + 1].origin.y - top : height - (top - lines[lines.startIndex].origin.y))
     }
 }

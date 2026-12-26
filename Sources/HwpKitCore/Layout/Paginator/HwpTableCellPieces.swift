@@ -51,7 +51,7 @@ struct HwpTableCellPieces {
     init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false) {
         source = cell
         let placement = cell.contentPlacement
-        // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableSplitter.splitCell`과 같다, R58). 아래 조각은
+        // 조각을 나누기 전에 감싼 링크를 개체에 고정한다 (`HwpTableCellForcedCut`과 같다, R58). 아래 조각은
         // 이미 고정했다 — 다시 찾으면 쪽마다 남은 문단의 글자 속성을 모두 훑는다.
         let resolved = placement.isContinuation ? cell : cell.resolvingWrapperURLs()
         let aligned = resolved.movingContents(by: -placement.alignmentOffset)
