@@ -63,9 +63,10 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
 
     /// 이 글상자나 그 안의 개체가 칠하는 `rect`에서 배치가 비우는 만큼. `top`은 같은 좌표에서 글상자의 위 끝이다.
     func reservedPart(of rect: CGRect, top: CGFloat) -> CGRect {
-        guard let tableBottom else { return rect }
+        guard let tableBottom, rect.maxY > top + tableBottom else { return rect }
+        guard rect.minY < top + tableBottom else { return .null }
         var reserved = rect
-        reserved.size.height = max(0, min(rect.maxY, top + tableBottom) - rect.minY)
+        reserved.size.height = top + tableBottom - rect.minY
         return reserved
     }
 

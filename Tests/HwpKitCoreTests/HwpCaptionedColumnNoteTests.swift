@@ -255,15 +255,49 @@ import XCTest
             }
         }
 
-        /// 옆 캡션이 표 아래로 나간 자리는 각주를 밀지 않는다. 칸에 든 표의 캡션도 같다.
+        /// 칸이 거꾸로 저장된 큰 표에서도 칸을 거듭 훑지 않는다.
+        func testCellsAreVisitedOnceWhateverTheirOrder() throws {
+            let count = 400
+            var visits = 0
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: Array(repeating: 100, count: count),
+                cellParagraphs: try (0 ..< count).map { _ in [[try Support.bookmarked("칸")]] }
+            )
+            for isReversed in [false, true] {
+                visits = 0
+                var cells: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]] = [:]
+                for row in 0 ..< count {
+                    cells[row] = [(isReversed ? count - row : row, table.cellArray[row])]
+                }
+                var coordinator = HwpFootnoteCoordinator(
+                    index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                )
+                let heights = coordinator.anticipatedTableCellFootnoteHeights(
+                    cellsByRow: cells, rows: 0 ... count - 1,
+                    environment: .init(contentWidth: 400, footnoteShape: nil),
+                    childParagraphs: { _ in
+                        visits += 1
+                        return []
+                    }, numbering: nil
+                )
+                expect(heights) == Array(repeating: 0, count: count)
+                expect(visits).to(beLessThanOrEqualTo(count * 2), description: "\(isReversed)")
+            }
+        }
+
+        /// 옆 캡션이 표 아래로 나간 자리는 각주를 밀지 않는다. 칸에 든 표의 캡션과, 캡션에서 표 아래에 떠 있는
+        /// 개체도 같다.
         func testSideCaptionBelowItsTableDoesNotPushTheNotes() async throws {
             typealias Notes = FootnoteContinuationSupport
-            for isNested in [false, true] {
+            var floating = try HwpSynthetic.textParagraph("캡션")
+            floating.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.floatingShapeObject(
+                width: 4000, height: 5000, verticalOffset: 13000, textWrap: .inFrontOfText
+            ))]
+            let tall = try HwpSynthetic.lineSegParagraph("캡션", segments: [(location: 0, height: 18000)])
+            for (isNested, paragraph) in [(false, tall), (true, tall), (false, floating), (true, floating)] {
                 for direction in [Support.Direction.right, .left] {
                     var table = HwpSynthetic.placed(try Support.table(caption: nil), treatAsChar: true)
-                    table.caption = Support.caption(direction, paragraphs: [try HwpSynthetic.lineSegParagraph(
-                        "캡션", segments: [(location: 0, height: 18000)]
-                    )])
+                    table.caption = Support.caption(direction, paragraphs: [paragraph])
                     if isNested {
                         table = HwpSynthetic.placed(HwpSynthetic.table(
                             cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[[Support.host(table, suffix: "")]]]
@@ -282,8 +316,10 @@ import XCTest
                     let page = try await paginator.page(at: 0)
                     let name = "\(isNested) \(direction)"
                     let note = try XCTUnwrap(Notes.footnoteBlocks(on: page).first, name)
-                    let caption = try HwpCaptionGlyphHitTests.caption(on: XCTUnwrap(page)).rect
-                    expect(note.separatorLine.minY).to(beLessThan(caption.maxY), description: name)
+                    let caption = try HwpCaptionGlyphHitTests.caption(on: XCTUnwrap(page))
+                    let bottom = caption.rect.minY
+                        + (caption.textbox.shapes.first?.rect.maxY ?? caption.rect.height)
+                    expect(note.separatorLine.minY).to(beLessThan(bottom), description: name)
                 }
             }
         }

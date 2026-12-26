@@ -79,10 +79,12 @@ struct HwpTableNotePlan {
             return stride(from: last, through: skipsColumn ? 0 : 1, by: -1).first { finishes[$0] }
         }
         var best: (end: Int, notes: CGFloat)?
-        // 덜 실으면 각주도 줄어 더 쉽게 들어가므로 반씩 줄여 찾는다.
         var (count, limit) = (0, pieces.count)
+        // 덜 실으면 각주도 줄어 더 쉽게 들어가므로 반씩 줄여 찾는다. 먼저 저장된 뒤 행의 각주가 다음 쪽으로
+        // 이어지면 더 실을 때 각주가 줄기도 한다 — 그런 표는 많이 싣는 쪽부터 하나씩 본다.
+        let halves = zip(notes, notes.dropFirst()).allSatisfy { $0 <= $1 }
         while count < limit {
-            let middle = (count + limit + 1) / 2
+            let middle = halves ? (count + limit + 1) / 2 : limit
             let notes = notes[middle - 1]
             if let end = end(holding: middle, besides: notes, laterCount: later.count) {
                 best = (end, notes)

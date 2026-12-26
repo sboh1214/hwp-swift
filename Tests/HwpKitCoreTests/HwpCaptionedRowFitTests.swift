@@ -234,5 +234,48 @@ import XCTest
                 ["\(header)왼4오4오5"], ["\(header)왼6오6오7"],
             ]
         }
+
+        /// 한 단에 이어 놓은 조각 사이에도 칸 간격이 있다. 간격까지 들어가지 않는 행은 다음 단에 놓는다.
+        func testRowSpacingIsKeptBetweenFragmentsInAColumn() async throws {
+            for (direction, spacing) in [
+                (Support.Direction.bottom, CGFloat(5)), (.bottom, 20), (.top, 5), (.top, 20), (.right, 20),
+            ] {
+                for columns in [1, 2] {
+                    for (heights, noted) in [([40, 40, 40], []), ([20, 45, 70, 15, 30], []), ([20, 45, 30], [2])] {
+                        for pageHeight in stride(from: UInt32(17000), to: 27000, by: 500) {
+                            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                                cellWidth: 10000, rowHeights: heights.map { UInt32($0) * 100 },
+                                cellSpacing: CoreHwp.HWPUNIT16(spacing * 100),
+                                cellParagraphs: try heights.indices.map { row in
+                                    [[try noted.contains(row) ? Support.noted(
+                                        "\(row)", note: [HwpSynthetic.textParagraph("각주")]
+                                    ) : HwpSynthetic.textParagraph("\(row)")]]
+                                }
+                            ), treatAsChar: false)
+                            table.caption = Support.caption(direction)
+                            let pages = try await Support.pages(in: [HwpSynthetic.section(
+                                firstParagraphControls: [
+                                    .section(HwpSynthetic.sectionDef(pageHeight: pageHeight)),
+                                    .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                                ],
+                                bodyParagraphs: [Support.host(table, suffix: "")]
+                            )])
+                            for page in pages {
+                                let tables = Support.placed(on: page).filter { $0.kind == .table }
+                                for (upper, lower) in zip(tables, tables.dropFirst())
+                                    where upper.frame.minX == lower.frame.minX
+                                    && upper.text.last != lower.text.first
+                                {
+                                    expect(lower.frame.minY - upper.frame.maxY).to(
+                                        beGreaterThanOrEqualTo(spacing - 0.01),
+                                        description: "\(direction) \(spacing) \(columns) \(heights) \(pageHeight)"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 #endif

@@ -4709,8 +4709,8 @@ private extension HwpPaginator {
             }
             if fit.isCaptioned { record(&placed, drawsTable: true) }
             consumeTableBottomMargin(margins)
-            isFirstSegment = false
-            caption.awaitsTop = false
+            keepRowSpacing(after: segmentRows, before: rows[cursor...], isCaptioned: fit.isCaptioned)
+            (isFirstSegment, caption.awaitsTop) = (false, false)
             segmentCount += 1
         }
         // 세그먼트 상한(또는 취소)에 걸려 **방출되지 않은 행**이 남았다면 기록해
@@ -4721,6 +4721,15 @@ private extension HwpPaginator {
             truncatedTableRowLimits[instanceId, default: []].append((table, highestEmittedRow + 1))
         }
         return firstSegmentPage
+    }
+
+    /// 같은 단에 이어 놓을 다음 행 앞의 칸 간격을 비운다 — 조각은 첫 행 앞의 간격 없이 그려진다. 단을 넘기면
+    /// 없어진다. 캡션이 없는 표는 종전대로 비우지 않는다.
+    private func keepRowSpacing(
+        after segment: [HwpTableRowFrame], before rows: ArraySlice<HwpTableRowFrame>, isCaptioned: Bool
+    ) {
+        guard isCaptioned, let next = rows.first, let bottom = segment.last?.rowFrame.maxY else { return }
+        contentHeightUsed += max(0, next.rowFrame.minY - bottom)
     }
 
     private typealias SegmentRoom = HwpTableNotePlan.Segment
