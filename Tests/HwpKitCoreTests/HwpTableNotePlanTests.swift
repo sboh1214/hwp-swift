@@ -35,6 +35,8 @@ final class HwpTableNotePlanTests: XCTestCase {
         var spacing: CGFloat
         var headerRows: Int
         var headerHeight: CGFloat
+        /// 되풀이할 제목에서 행 아래로 나간 줄까지의 높이.
+        var headerExtent: CGFloat
 
         /// 앞에서 센 행 `count`개의 각주.
         func notes(through count: Int) -> CGFloat {
@@ -45,9 +47,12 @@ final class HwpTableNotePlanTests: XCTestCase {
             heights[range].reduce(0, +) + spacing * CGFloat(max(0, range.count - 1))
         }
 
-        func laterHeight(from start: Int) -> CGFloat {
-            start >= headerRows && headerHeight + heights[start] + notes(through: start + 1) <= 100
-                ? 100 - headerHeight : 100
+        /// `start`번째 행부터 싣는 뒤 단. 제목을 되풀이하면 그 줄이 각주를 막는다.
+        func laterColumn(from start: Int) -> HwpTableNotePlan.LaterColumn {
+            let notes = notes(through: start + 1)
+            guard start >= headerRows, headerHeight + heights[start] + notes <= 100, headerExtent + notes <= 100
+            else { return .init(height: 100) }
+            return .init(height: 100 - headerHeight, noteRoom: 100 - headerExtent)
         }
 
         /// 단마다 끝을 하나씩 바꿔 가며 실어 본 가장 많은 행. `room`은 첫 단의 높이고, nil이면 뒤 단부터 싣는다.
@@ -55,7 +60,9 @@ final class HwpTableNotePlanTests: XCTestCase {
             from start: Int = 0, room: CGFloat?, laterCount: Int, noteRoom: CGFloat = .infinity
         ) -> Int {
             guard start < heights.count, room != nil || laterCount > 0 else { return start }
-            let height = room ?? laterHeight(from: start)
+            let column = room.map { .init(height: $0) } ?? laterColumn(from: start)
+            let height = column.height
+            let noteRoom = min(noteRoom, column.noteRoom)
             var best = start
             // 첫 단에서만 적어도 한 행을 싣는다.
             for end in start + (room == nil ? 0 : 1) ..< heights.count + 1 {
@@ -73,6 +80,7 @@ final class HwpTableNotePlanTests: XCTestCase {
             let heights = (0 ..< Int.random(in: 1 ... 9, using: &random)).map { _ in
                 CGFloat(Int.random(in: 1 ... 5, using: &random) * 10)
             }
+            let headerHeight = hasHeader ? CGFloat(Int.random(in: 1 ... 6, using: &random) * 10) : 0
             return Sample(
                 heights: heights,
                 notes: heights.map { _ in
@@ -81,7 +89,8 @@ final class HwpTableNotePlanTests: XCTestCase {
                 },
                 spacing: hasSpacing ? CGFloat(Int.random(in: 1 ... 6, using: &random) * 10) : 0,
                 headerRows: hasHeader ? Int.random(in: 0 ... 3, using: &random) : 0,
-                headerHeight: hasHeader ? CGFloat(Int.random(in: 1 ... 6, using: &random) * 10) : 0
+                headerHeight: headerHeight,
+                headerExtent: hasHeader ? max(headerHeight, CGFloat(Int.random(in: 5 ... 9, using: &random) * 10)) : 0
             )
         }
     }
@@ -101,7 +110,7 @@ final class HwpTableNotePlanTests: XCTestCase {
                     reach: room + CGFloat(laterCount) * 100,
                     later: .init(count: laterCount) { start, notes in
                         expect(notes) == sample.notes(through: start + 1)
-                        return sample.laterHeight(from: start)
+                        return sample.laterColumn(from: start)
                     },
                     notes: { $0.map(sample.notes(through:)) }
                 )
@@ -133,6 +142,22 @@ final class HwpTableNotePlanTests: XCTestCase {
         expect(reservedCounts[1...].min()) > 20
     }
 
+    /// 뒤 단에 되풀이할 제목의 줄이 각주를 막는 자리에서 이 단을 끝내지 않는다.
+    func testEndsWhereTheHeaderOfTheNextColumnLeavesRoomForTheNotes() {
+        let frames = rows([150, 25, 20, 20])
+        let groups = HwpTableRowGroups(rows: frames, columnHeight: 200)
+        for (noteRoom, count) in [(CGFloat(20), 2), (.infinity, 1)] {
+            let plan = HwpTableNotePlan(
+                rows: frames[...], first: groups.first(at: 0), groups: groups, reach: 400,
+                later: .init(count: 1) { start, _ in
+                    start == 1 ? .init(height: 140, noteRoom: noteRoom) : .init(height: 200)
+                },
+                notes: { $0.map { [0, 0, 0, 24, 40][$0] } }
+            )
+            expect(plan.segment(room: 200, noteRoom: .infinity)?.maximumRowCount).to(equal(count))
+        }
+    }
+
     /// 이 단을 건너뛰어야 더 실리면 이 단에는 싣지 않는다.
     func testSkipsTheColumnWhenItHoldsMore() {
         let frames = rows([20, 30, 40])
@@ -140,7 +165,7 @@ final class HwpTableNotePlanTests: XCTestCase {
         func segment(noteRoom: CGFloat) -> HwpTableNotePlan.Segment? {
             let plan = HwpTableNotePlan(
                 rows: frames[...], first: groups.first(at: 0), groups: groups,
-                reach: 160, later: .init(count: 1) { _, _ in 120 },
+                reach: 160, later: .init(count: 1) { _, _ in .init(height: 120) },
                 notes: { $0.map { $0 == 3 ? 30 : 0 } }
             )
             return plan.segment(room: 40, noteRoom: noteRoom, skipsColumn: true)
@@ -160,7 +185,7 @@ final class HwpTableNotePlanTests: XCTestCase {
             _ = HwpTableNotePlan(
                 rows: frames[...], first: groups.first(at: 0), groups: groups,
                 reach: 100 + CGFloat(laterCount) * 100,
-                later: .init(count: laterCount) { _, _ in 100 },
+                later: .init(count: laterCount) { _, _ in .init(height: 100) },
                 notes: { measured in
                     counts = measured
                     return measured.map { _ in 0 }

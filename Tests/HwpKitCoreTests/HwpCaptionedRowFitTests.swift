@@ -54,6 +54,31 @@ import XCTest
             }
         }
 
+        /// 글자처럼 놓인 표는 캡션과 함께 한 쪽보다 길어도 한글처럼 캡션을 붙인 채 넘친다.
+        func testTableInALineKeepsItsCaptionWhenBothAreTallerThanAPage() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                for height in [UInt32(90), 98] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: [height * 50, height * 50],
+                        cellParagraphs: try (0 ..< 2).map { [[try HwpSynthetic.textParagraph("행\($0)")]] }
+                    ))
+                    table.caption = Support.caption(direction)
+                    // 한 단은 100pt이고, 캡션은 18pt를 쓴다.
+                    let placed = try await Support.pages(
+                        [Support.host(table)], sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+                    ).map(Support.placed).filter { $0.contains { $0.kind == .table } }
+                    let name = "\(direction) \(height)"
+                    expect(placed.count).to(equal(1), description: name)
+                    let blocks = placed.first ?? []
+                    let box = blocks.reduce(CGRect.null) { $0.union($1.frame) }
+                    expect(blocks.map(\.kind).filter { $0 == .table || $0 == .textbox }).to(
+                        equal(direction == .top ? [.textbox, .table] : [.table, .textbox]), description: name
+                    )
+                    expect(box.height).to(beCloseTo(CGFloat(height) + 18, within: 1), description: name)
+                }
+            }
+        }
+
         /// 캡션을 표에서 떼어야 하는 묶음은 앞 행과 한 조각에 놓는다 — 같은 단에서 갈라 제목을 두 번 그리지
         /// 않는다.
         func testMergedCellsThatDetachTheCaptionStayWithTheHeader() async throws {

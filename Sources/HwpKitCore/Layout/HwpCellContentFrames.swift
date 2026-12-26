@@ -15,7 +15,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 텍스트 앞에 나온다.
     public let paintsBehindText: Bool
     /// 셀 안에서 그림·도형과 한 차례(zOrder → 원본 순서)로 그리는가. 셀의 표는 보통 겹치지 않게 쌓여 모든
-    /// 개체 뒤에 그리지만, 자리를 쓰지 않고 다른 내용과 겹치는 표가 있는 셀에서는 표도 차례를 지킨다.
+    /// 개체 뒤에 그리지만, 줄에 놓인 표와 자리를 쓰지 않고 다른 내용과 겹치는 표가 있는 셀의 표는 차례를 지킨다.
     var sharesObjectOrder = false
     /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓여 칸의 높이에 안 든 표인가.
     var isOverlay = false

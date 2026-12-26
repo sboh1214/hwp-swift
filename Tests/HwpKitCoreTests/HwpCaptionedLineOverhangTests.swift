@@ -44,10 +44,11 @@ import XCTest
         }()
 
         private func pages(
-            _ table: CoreHwp.HwpTable, columns: Int = 1, before: CoreHwp.HwpParagraph? = nil
+            _ table: CoreHwp.HwpTable, columns: Int = 1, before: CoreHwp.HwpParagraph? = nil,
+            columnHeight: UInt32 = 100
         ) async throws -> [HwpPage] {
             let controls: [CoreHwp.HwpCtrlId] = [
-                .section(HwpSynthetic.sectionDef(pageHeight: 19920)),
+                .section(HwpSynthetic.sectionDef(pageHeight: 9920 + columnHeight * 100)),
                 .column(HwpSynthetic.column(count: columns, spacing: 1000)),
             ]
             return try await Support.pages(
@@ -364,6 +365,23 @@ import XCTest
                     beCloseTo(direction == .top ? 0 : 18, within: 0.01), description: "\(direction)"
                 )
             }
+        }
+
+        /// 뒤 단에 되풀이한 제목의 높은 줄이 각주를 막으면, 그 제목이 없어지는 행부터 뒤 단에 싣는다.
+        func testLaterColumnStartsWhereItsHeaderDoesNotBlockTheNotes() async throws {
+            // 200pt 단 둘. 각주가 달린 행부터 실으면 180pt까지 내려간 제목을 되풀이하지 않는다.
+            var table = try table([(60, [tall(180)])] + [CGFloat(150), 25, 20, 20].enumerated().map { row, height in
+                (height, [try row > 1 ? noted("\(row)", lines: 1) : HwpSynthetic.textParagraph("\(row)")])
+            }, property: 2 | 1 << 2, headerRowCount: 1, caption: .top)
+            table.commonCtrlProperty.marginArray = [0, 0, 0, 0]
+            let pages = try await pages(table, columns: 2, columnHeight: 200)
+            let heights = pages.map { page in
+                page.blocks.compactMap { block -> [CGFloat]? in
+                    guard case let .table(table) = block.payload else { return nil }
+                    return table.rows.map(\.rowFrame.height)
+                }
+            }
+            expect(heights) == [[[60]], [[150, 25], [20]], [[20]]]
         }
 
         /// 제목의 높은 줄이 각주 자리까지 내려오면 제목보다 바깥 여백을 먼저 버린다.

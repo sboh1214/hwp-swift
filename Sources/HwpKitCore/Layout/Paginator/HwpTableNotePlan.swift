@@ -12,13 +12,20 @@ struct HwpTableNotePlan {
         var maximumRowCount = Int.max
     }
 
+    /// 어느 행부터 싣는 뒤 단.
+    struct LaterColumn {
+        /// 행과 각주가 쓸 높이.
+        var height: CGFloat
+        /// 되풀이한 제목의 줄을 덮지 않고 이 쪽에 각주를 놓을 수 있는 높이.
+        var noteRoom = CGFloat.infinity
+    }
+
     /// 이 쪽의 뒤 단들.
     struct LaterColumns {
         var count = 0
-        /// 앞에서 `start`번째 행부터 싣는 단에서 행과 각주가 쓸 높이. `notes`는 그 단의 첫 덩어리까지의 각주
-        /// 예약이다 — 되풀이할 제목과 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다. 앞 덩어리부터 차례로
-        /// 한 번씩 묻는다.
-        var height: (_ start: Int, _ notes: CGFloat) -> CGFloat = { _, _ in 0 }
+        /// 앞에서 `start`번째 행부터 싣는 단. `notes`는 그 단의 첫 덩어리까지의 각주 예약이다 — 되풀이할 제목과
+        /// 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다. 앞 덩어리부터 차례로 한 번씩 묻는다.
+        var column: (_ start: Int, _ notes: CGFloat) -> LaterColumn = { _, _ in .init(height: 0) }
     }
 
     /// 갈리지 않는 행들의 덩어리.
@@ -33,8 +40,8 @@ struct HwpTableNotePlan {
     private let pieces: [Piece]
     /// 앞에서부터 덩어리 하나씩 더 실을 때의 각주 예약.
     private let notes: [CGFloat]
-    /// 덩어리마다, 거기서 시작하는 뒤 단에서 행과 각주가 쓸 높이. 각주가 없으면 이 단을 채우기만 하면 되므로 비었다.
-    private let laterHeights: [CGFloat]
+    /// 덩어리마다, 거기서 시작하는 뒤 단. 각주가 없으면 이 단을 채우기만 하면 되므로 비었다.
+    private let laterColumns: [LaterColumn]
     private let laterCount: Int
 
     /// `first`는 첫 덩어리고, 뒤의 덩어리는 `groups`를 따른다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이
@@ -65,7 +72,7 @@ struct HwpTableNotePlan {
         let ends = pieces.map(\.end)
         notes = pieces.isEmpty ? [] : measureNotes(ends)
         laterCount = notes.last ?? 0 > 0 ? later.count : 0
-        laterHeights = laterCount > 0 ? zip([0] + ends, notes).map(later.height) : []
+        laterColumns = laterCount > 0 ? zip([0] + ends, notes).map(later.column) : []
     }
 
     /// 이 쪽에 실릴 수 있는 행에 각주가 있는가.
@@ -80,9 +87,9 @@ struct HwpTableNotePlan {
         /// 앞의 덩어리 `count`개가 이 쪽에 다 실리게 이 단을 끝낼 가장 뒤의 자리.
         func end(holding count: Int, besides notes: CGFloat, laterCount: Int) -> Int? {
             guard notes <= noteRoom else { return nil }
-            let finishes = startsFinishing(
-                count, in: laterCount, heights: laterHeights.prefix(count).map { $0 - notes }
-            )
+            let finishes = startsFinishing(count, in: laterCount, heights: laterColumns.prefix(count).map {
+                notes <= $0.noteRoom ? $0.height - notes : 0
+            })
             let last = columnEnd(from: 0, height: room - notes, limit: count)
             return stride(from: last, through: skipsColumn ? 0 : 1, by: -1).first { finishes[$0] }
         }
@@ -102,7 +109,7 @@ struct HwpTableNotePlan {
         guard var best else { return nil }
         // 제 각주와 한 단에 못 들어가는 다음 덩어리는 빈 단에서부터 나눠 싣는다.
         if count < pieces.count, laterCount > 0 {
-            let (notes, piece, height) = (notes[count], pieces[count], laterHeights[count])
+            let (notes, piece, height) = (notes[count], pieces[count], laterColumns[count].height)
             if piece.bottom - piece.top + notes - best.notes > height + HwpTableSplitter.fitTolerance,
                height > notes,
                let end = end(holding: count, besides: notes, laterCount: laterCount - 1)

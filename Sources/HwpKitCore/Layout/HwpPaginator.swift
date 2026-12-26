@@ -5360,7 +5360,7 @@ private extension HwpPaginator {
                 later: .init(count: count) { start, room in
                     notes = notes.anticipating(rows.prefix(start).dropFirst(skipped))
                     skipped = start
-                    return self.laterColumnHeight(
+                    return self.laterColumn(
                         rows: rows.dropFirst(start), groups: groups, after: (start, fit), besides: room, notes: notes
                     )
                 },
@@ -5405,13 +5405,13 @@ private extension HwpPaginator {
         max(0, columnFrames.count - 1 - columnIndex)
     }
 
-    /// 이 쪽의 뒤 단에 `rows`부터 싣는 조각에서 행과 각주가 쓸 높이. `segment`는 지금 싣는 조각과 거기서
+    /// 이 쪽의 뒤 단에 `rows`부터 싣는 조각. `segment`는 지금 싣는 조각과 거기서
     /// `rows`까지의 행의 수다. 거기 갔을 때처럼 온전한 단에서 무엇을 버릴지 본 뒤 첫 덩어리까지의 각주 `room`만큼
-    /// 줄여 다시 본다. 줄인 단에서만 캡션 자리를 거두는 조각은 다음 쪽으로 넘어가므로(`advanceForSegment`) 0이다.
-    private func laterColumnHeight(
+    /// 줄여 다시 본다. 줄인 단에서만 캡션 자리를 거두는 조각은 다음 쪽으로 넘어가므로(`advanceForSegment`) 높이가 0이다.
+    private func laterColumn(
         rows: ArraySlice<HwpTableRowFrame>, groups: HwpTableRowGroups,
         after segment: (rowCount: Int, fit: ContinuationFit), besides room: CGFloat, notes: CellNotes
-    ) -> CGFloat {
+    ) -> HwpTableNotePlan.LaterColumn {
         var fresh = segment.fit.later(
             skipping: segment.rowCount, first: groups.first(at: rows.startIndex)
         )
@@ -5424,15 +5424,22 @@ private extension HwpPaginator {
             fresh.first = first.group
             refitContinuation(&fresh, rows: rows, capacity: freshColumnHeight - first.notes.fresh)
         }
-        return fit.captionRoom == fresh.captionRoom ? effectiveContentHeight - fit.headerAllowance : 0
+        guard fit.captionRoom == fresh.captionRoom else { return .init(height: 0) }
+        return .init(
+            height: effectiveContentHeight - fit.headerAllowance, noteRoom: noteRoom(besidesHeaderOf: fit, at: 0)
+        )
     }
 
     /// 앞 단에 놓은 이 표의 조각과 이 조각에 반복할 제목의 줄을 덮지 않고 각주를 더 놓을 수 있는 높이.
     private func noteRoom(besides fit: ContinuationFit) -> CGFloat {
-        let room = noteRoom(besides: fit.placed)
-        guard fit.drawsHeader, fit.isCaptioned else { return room }
-        let header = contentHeightUsed + fit.margins.top + fit.repeated.extent + fit.captionRoom
-        return min(room, max(0, effectiveContentHeight - header) + fit.tolerance)
+        min(noteRoom(besides: fit.placed), noteRoom(besidesHeaderOf: fit, at: contentHeightUsed))
+    }
+
+    /// 단의 `top`에서 시작하는 조각에 반복할 제목의 줄과 캡션 자리를 덮지 않고 각주를 더 놓을 수 있는 높이.
+    private func noteRoom(besidesHeaderOf fit: ContinuationFit, at top: CGFloat) -> CGFloat {
+        guard fit.drawsHeader, fit.isCaptioned else { return .infinity }
+        let header = top + fit.margins.top + fit.repeated.extent + fit.captionRoom
+        return max(0, effectiveContentHeight - header) + fit.tolerance
     }
 
     /// 앞 단에 놓은 조각을 덮지 않고 각주를 더 놓을 수 있는 높이.
