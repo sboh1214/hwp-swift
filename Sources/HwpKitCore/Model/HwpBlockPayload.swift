@@ -32,6 +32,8 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
     /// 나누기 전 표 칸에서 몇 번째 문단인가 — 쪽을 넘어 갈린 조각들이 같은 문단의 것인지 가린다 (`paragraphId`는 문단마다
     /// 고유하지 않다). 표 칸의 문단이 아니거나 손으로 만들었으면 nil이다. 조각과 사본이 물려받는다.
     var cellOrdinal: Int?
+    /// 여러 번 갈라 보려고 미리 잰 것 (`measuredForCuts`). 문단에서 나온 값이라 동등성에 들지 않는다.
+    private var cutMeasure: HwpParagraphCutMeasure?
 
     public init(
         attributedString: NSAttributedString,
@@ -92,9 +94,24 @@ extension HwpLaidOutParagraph {
         return remainder
     }
 
-    /// 이 문단의 줄들. 온전한 문단이면 줄 자리를 처음 재므로 줄 수만큼 든다.
+    /// 이 문단의 줄들. 온전한 문단이면 줄 자리를 처음 재므로 줄 수만큼 든다 (`measuredForCuts`).
     var remainingLines: HwpParagraphRemainder {
-        remainder ?? HwpParagraphRemainder(self)
+        remainder ?? cutMeasure?.lines ?? HwpParagraphRemainder(self)
+    }
+
+    /// 조각들이 물려받을 링크 (`HwpTableSplitter.fragmentHyperlinkURL(of:)`). 남은 줄들은 처음 나눌 때 이미 가렸다.
+    var fragmentHyperlinkURL: String? {
+        guard remainder == nil else { return hyperlinkURL }
+        return cutMeasure.map(\.hyperlinkURL) ?? HwpTableSplitter.fragmentHyperlinkURL(of: self)
+    }
+
+    /// 줄 자리와 조각의 링크를 미리 재어 둔 사본 — 같은 문단을 쪽마다 다시 갈라 볼 때 줄 수만큼 드는 일을 한 번만 한다
+    /// (PR 리뷰).
+    var measuredForCuts: HwpLaidOutParagraph {
+        guard remainder == nil, cutMeasure == nil, !frame.lines.isEmpty else { return self }
+        var copy = self
+        copy.cutMeasure = HwpParagraphCutMeasure(self)
+        return copy
     }
 
     /// `frame.lines.count` — 남은 줄들은 배열을 만들지 않고 센다.
@@ -108,9 +125,13 @@ extension HwpLaidOutParagraph {
         return heightIsMeasured ? nil : remainder.source.trailingGap
     }
 
-    /// 제 글자열과 줄 배열을 담은 사본 — 쪽에 실리는 조각이 나누기 전 문단을 붙들지 않게 한다.
+    /// 제 글자열과 줄 배열만 담은 사본 — 쪽에 실리는 조각이 나누기 전 문단이나 미리 잰 값을 붙들지 않게 한다.
     var settled: HwpLaidOutParagraph {
-        guard let remainder else { return self }
+        guard let remainder else {
+            var copy = self
+            copy.cutMeasure = nil
+            return copy
+        }
         return HwpTableSplitter.paragraphFragment(
             of: remainder.source, lines: remainder.frames, rect: rect,
             heightIsMeasured: heightIsMeasured, hyperlinkURL: hyperlinkURL

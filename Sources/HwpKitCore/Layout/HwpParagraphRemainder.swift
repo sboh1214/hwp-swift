@@ -84,6 +84,17 @@ struct HwpParagraphRemainder: @unchecked Sendable {
     }
 }
 
+/// 여러 번 갈라 볼 문단에서 미리 잰 줄 자리와 조각이 물려받을 링크 (`HwpLaidOutParagraph.measuredForCuts`).
+final class HwpParagraphCutMeasure: Sendable {
+    let lines: HwpParagraphRemainder
+    let hyperlinkURL: String?
+
+    init(_ paragraph: HwpLaidOutParagraph) {
+        lines = HwpParagraphRemainder(paragraph)
+        hyperlinkURL = HwpTableSplitter.fragmentHyperlinkURL(of: paragraph)
+    }
+}
+
 /// 문단 하나에서 한 번 잰 줄 자리.
 private final class MeasuredLines {
     let paragraph: HwpLaidOutParagraph

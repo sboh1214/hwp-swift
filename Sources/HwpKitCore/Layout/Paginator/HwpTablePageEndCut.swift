@@ -147,12 +147,15 @@ extension HwpTableCellFrame {
         return resolvingWrapperURLs().checkingParagraphOrder().withContentPlacement(placement)
     }
 
-    /// 여러 높이에서 갈라 볼 칸을 미리 갖춘 사본 — 칸의 내용을 모두 훑는 일(링크·문단 차례·개체 차례)을 한 번에 한다.
-    func preparedForCuts() -> HwpTableCellFrame {
+    /// `limit` 위의 여러 높이에서 갈라 볼 칸을 미리 갖춘 사본 — 칸의 내용을 모두 훑는 일(링크·문단 차례·개체 차례)과
+    /// 갈릴 수 있는 문단의 줄 자리를 재는 일을 한 번에 한다.
+    func preparedForCuts(above limit: CGFloat) -> HwpTableCellFrame {
         let resolved = resolvedForCut()
         var reader = HwpTableCellObjectReader(resolved)
         return resolved.replacingContents(
-            frame: cellFrame, paragraphs: resolved.paragraphList,
+            frame: cellFrame,
+            paragraphs: resolved.paragraphList
+                .measuringLines(above: limit + contentPlacement.alignmentOffset),
             objects: resolved.objects.indexed(by: &reader)
         )
         .withBorderContext(borderContext)

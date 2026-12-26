@@ -62,13 +62,18 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         guard let first = indices.first else { return self }
         let bottom = rowFrame(at: first).minY + height
         let reached = indices.prefix { rowFrame(at: $0).minY < bottom }
-        func prepared(_ row: HwpTableRowFrame) -> HwpTableRowFrame {
-            HwpTableRowFrame(rowFrame: row.rowFrame, cells: row.cells.map { $0.preparedForCuts() })
+        func prepared(_ row: HwpTableRowFrame, above limit: CGFloat) -> HwpTableRowFrame {
+            HwpTableRowFrame(
+                rowFrame: row.rowFrame, cells: row.cells.map { $0.preparedForCuts(above: limit) }
+            )
         }
         var copy = self
-        copy.prepared = (first, reached.map { prepared(preparedRow(at: $0) ?? base[$0]) })
+        copy.prepared = (first, reached.map {
+            // 원래 행은 늘어난 높이만큼 올리기 전의 자리에 있다.
+            prepared(preparedRow(at: $0) ?? base[$0], above: bottom + growth.lift(from: $0))
+        })
         if let head, head.index == first {
-            copy.head = (head.index, prepared(head.row), head.carriedCount)
+            copy.head = (head.index, prepared(head.row, above: bottom), head.carriedCount)
         }
         return copy
     }

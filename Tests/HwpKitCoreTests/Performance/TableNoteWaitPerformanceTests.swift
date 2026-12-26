@@ -14,32 +14,75 @@ import XCTest
         private static let isFull = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
 
         func testWaitingPagesDoNotRescanTheCell() async throws {
-            let paragraphs = Self.isFull ? 20000 : 8000
-            let pages = Self.isFull ? 500 : 200
-            let waiting = try await Self.elapsed(paragraphs: paragraphs, pages: pages)
-            let layout = try await Self.elapsed(paragraphs: paragraphs, pages: 5)
-            let notes = try await Self.elapsed(paragraphs: 1, pages: pages)
-            print("HWP_PERF note wait: waiting=\(waiting) layout=\(layout) notes=\(notes)")
-            // 칸을 놓는 비용과 각주를 놓는 비용의 합 언저리다 — 쪽마다 칸을 다시 훑으면 세 배가 넘는다.
-            expect(waiting) < (layout + notes) * 2
+            try await Self.expectOneScan(
+                of: Support.lines("줄", Self.isFull ? 20000 : 8000), pages: Self.isFull ? 500 : 200,
+                label: "문단 여럿"
+            )
+        }
+
+        /// 갈릴 문단이 아주 길어도 그 줄 자리와 조각의 링크는 한 번만 잰다.
+        func testWaitingPagesDoNotRemeasureALongParagraph() async throws {
+            let text = String(repeating: "가나다라마 ", count: Self.isFull ? 60000 : 20000)
+            try await Self.expectOneScan(
+                of: [HwpSynthetic.textParagraph(text)], pages: Self.isFull ? 500 : 300,
+                label: "긴 문단"
+            )
+        }
+
+        private static func expectOneScan(
+            of cell: [CoreHwp.HwpParagraph], pages pageCount: Int, label: String
+        ) async throws {
+            // 글 앞으로 표의 각주는 가벼워 쪽을 두 배로 둔다.
+            for (textWrap, pages) in [
+                (CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, pageCount),
+                (.inFrontOfText, pageCount * 2),
+            ] {
+                let label = "\(label), \(textWrap)"
+                let waiting = try await elapsed(cell: cell, pages: pages, textWrap: textWrap)
+                let layout = try await elapsed(cell: cell, pages: 5, textWrap: textWrap)
+                let notes = try await elapsed(cell: Support.lines("줄", 1), pages: pages, textWrap: textWrap)
+                print(
+                    "HWP_PERF note wait (\(label)): waiting=\(waiting) layout=\(layout) notes=\(notes)"
+                )
+                // 칸을 놓는 비용과 각주를 놓는 비용의 합 언저리다 — 쪽마다 칸을 다시 훑으면 세 배가 넘는다.
+                expect(waiting).to(beLessThan((layout + notes) * 2), description: label)
+            }
         }
 
         /// 긴 각주 뒤에 첫 줄이 큰 칸을 두고 `pages`쪽까지 조판한 시간 — 표는 그 안에 놓이지 못한다.
-        private static func elapsed(paragraphs: Int, pages: Int) async throws -> Duration {
-            var cell = try Support.lines("줄", paragraphs)
+        private static func elapsed(
+            cell: [CoreHwp.HwpParagraph], pages: Int, textWrap: CoreHwp.HwpCommonCtrlTextWrap
+        ) async throws -> Duration {
+            var cell = cell
+            var link = CoreHwp.HwpHyperlink()
+            link.url = "https://example.com"
+            cell[0].paraText?.charArray.insert(.init(type: .extended, value: 11), at: 0)
             cell[0].ctrlHeaderArray = [
                 .genShapeObject(HwpSynthetic.inlinePictureObject(
                     width: 3000, height: 14000, binItemId: 1
                 )),
+                .hyperLink(link),
             ]
-            let paginator = try FloatingTablePrecedesTextSupport.paginator(
-                pageHeight: 30000, bodyParagraphs: [
-                    Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 12 * pages),
-                    HwpSynthetic.pageBreakParagraph("새 쪽"),
-                    Support.host(
-                        rowHeights: [15000], cells: [cell], textWrap: .topAndBottom
-                    ),
+            let host = try Support.host(rowHeights: [15000], cells: [cell], textWrap: textWrap)
+            var body = try [
+                Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 12 * pages),
+                HwpSynthetic.pageBreakParagraph("새 쪽"), host,
+            ]
+            if textWrap == .inFrontOfText {
+                // 흐름 배치의 각주는 쪽의 절반에서 멈춰 글 앞으로 표가 기다리지 않는다 — 줄 캐시로 쪽을 채운 각주라야 기다린다.
+                let note = try FootnoteContinuationSupport.note(
+                    lines: Array(repeating: "줄", count: 9 * pages),
+                    locations: (0 ..< 9 * pages).map { Int32($0 % 9 * 1172) }
+                )
+                body = try [
+                    FootnoteContinuationSupport.host(at: 1600, notes: [[note]]),
+                    HwpSynthetic.lineSegParagraph("줄", segments: [(location: 3200, height: 1000)]),
                 ]
+                body[1].paraText = host.paraText
+                body[1].ctrlHeaderArray = host.ctrlHeaderArray
+            }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: body
             )
             await paginator.overrideMaximumPages(pages)
             let clock = ContinuousClock()

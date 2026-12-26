@@ -33,7 +33,7 @@ typealias HwpTableCellParagraphs = HwpTableCellContentList<HwpLaidOutParagraph>
 struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollection,
     @unchecked Sendable
 {
-    private let base: [Element]
+    private var base: [Element]
     /// `base`에서 남은 첫 자리
     private var first = 0
     /// `base`의 내용을 옮긴 거리
@@ -168,6 +168,16 @@ extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
                 extent.add(paragraph)
                 return extent
             }.reversed()
+        }
+        return copy
+    }
+
+    /// `limit`보다 위에서 시작하는 문단들의 줄 자리를 미리 잰 목록 (`HwpLaidOutParagraph.measuredForCuts`)
+    func measuringLines(above limit: CGFloat) -> HwpTableCellParagraphs {
+        var copy = self
+        copy.head = head.map { $0.rect.minY < limit ? $0.measuredForCuts : $0 }
+        for index in base.indices[first...] where base[index].rect.minY + offset < limit {
+            copy.base[index] = base[index].measuredForCuts
         }
         return copy
     }

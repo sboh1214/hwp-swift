@@ -103,12 +103,12 @@ struct HwpTableCellForcedCut {
         case scattered([(paragraph: Int, lines: Int)?])
     }
 
-    /// `cutY`의 위·아래 조각과, 이어진 칸으로서 문서에서 떼는 몫
+    /// `cutY`의 위·아래 조각과, 이어진 칸으로서 문서에서 떼는 몫. `columnHeight`는 `Divider.columnHeight`다.
     mutating func divided(
-        at cutY: CGFloat
+        at cutY: CGFloat, columnHeight: CGFloat? = nil
     ) -> (top: HwpTableCellFrame, bottom: HwpTableCellFrame, continuedCount: Int) {
         let division = isInOrder ? divideParagraphs(at: cutY) : scatterParagraphs(at: cutY)
-        let objects = divideObjects(at: cutY, division)
+        let objects = divideObjects(at: cutY, division, columnHeight: columnHeight)
         let frames = HwpTableSplitter.splitRect(cell.cellFrame, at: cutY)
         // 절단선이 내용 사이를 지나면 두 조각 모두 원래 정렬 몫이 남지 않는다. 내용이 통째로 한쪽에
         // 남으면 그 조각의 내용은 정렬로 내려간 자리 그대로다 — 다시 자를 때 걷을 수 있게 남긴다.
@@ -156,7 +156,8 @@ struct HwpTableCellForcedCut {
     /// 문단 하나의 두 몫
     private enum Share {
         case above
-        case below
+        /// 줄을 쟀으면 그 값을 갖춘 문단이다 — 단보다 큰 줄은 여러 쪽에서 다시 잰다.
+        case below(HwpLaidOutParagraph)
         case split(top: HwpLaidOutParagraph, bottom: HwpLaidOutParagraph, lineCount: Int)
     }
 
@@ -168,7 +169,8 @@ struct HwpTableCellForcedCut {
     private func share(of paragraph: HwpLaidOutParagraph, at cutY: CGFloat) -> Share {
         let rect = paragraph.rect
         guard rect.maxY > cutY + 0.5 else { return .above }
-        guard rect.minY < cutY - 0.5 else { return .below }
+        guard rect.minY < cutY - 0.5 else { return .below(paragraph) }
+        let paragraph = paragraph.measuredForCuts
         // 줄별 실제 전진량으로 센다 — 등분(rect.height/개수)은 혼합 높이 라인에서 절단선을 넘는 라인을
         // "맞음"으로 오분류한다 (#5). 절단선 정렬과 같은 셈이라 절단선과 조각 경계가 일치한다 (R53 #2).
         let lines = paragraph.lineCount > 0 ? paragraph.remainingLines : nil
@@ -187,7 +189,7 @@ struct HwpTableCellForcedCut {
             fitting.count += 1
         }
         guard fitting.count < paragraph.lineCount else { return .above }
-        guard fitting.count > 0 else { return .below }
+        guard fitting.count > 0 else { return .below(paragraph) }
         let pieces = HwpTableSplitter.fragments(
             of: paragraph, lines: lines, topLineCount: fitting.count,
             cutY: rect.minY + fitting.height
@@ -203,9 +205,9 @@ struct HwpTableCellForcedCut {
             switch share(of: paragraph, at: cutY) {
             case .above:
                 top.append(paragraph)
-            case .below:
+            case let .below(paragraph):
                 return Division(
-                    top: top, bottom: paragraphs.dropping(index),
+                    top: top, bottom: paragraphs.dropping(index, head: paragraph),
                     moved: .init(first: index, top: paragraph.rect.minY),
                     numbering: .suffix(.init(paragraph: index, line: 0))
                 )
@@ -241,7 +243,7 @@ struct HwpTableCellForcedCut {
             case .above:
                 top.append(paragraph)
                 places.append(nil)
-            case .below:
+            case let .below(paragraph):
                 places.append((bottom.count, 0))
                 bottom.append(paragraph)
                 scattered.insert(index)
@@ -267,7 +269,7 @@ struct HwpTableCellForcedCut {
     /// 겹침 개체는 그려진 자리와 상관없이 앵커 문단을 따라가고(`HwpTableCellContentPlacement.freeOverlays`), 겹쳐
     /// 그리는 표도 그렇다 — 절단선이 그 문단 위로 올라가 있다. 앵커를 앞 조각에 두고 온 표는 그려진 자리로 본다.
     private mutating func divideObjects(
-        at cutY: CGFloat, _ division: Division
+        at cutY: CGFloat, _ division: Division, columnHeight: CGFloat?
     ) -> (top: HwpTableCellObjects, bottom: HwpTableCellObjects, continuedCount: Int) {
         // 하나씩 아래로 옮긴 문단
         let movedParagraphs = division.moved.scattered == nil ? 0 : division.bottom.count
@@ -276,7 +278,9 @@ struct HwpTableCellForcedCut {
                 slicedImages: 0, movedContents: movedParagraphs
             ))
         }
-        var divider = Divider(cutY: cutY, moved: division.moved, reader: reader)
+        var divider = Divider(
+            cutY: cutY, columnHeight: columnHeight, moved: division.moved, reader: reader
+        )
         let stackedTables = divider.divided(objects.stackedTables)
         let overlayTables = divider.divided(objects.overlayTables)
         let images = divider.divided(objects.images)
@@ -302,6 +306,9 @@ struct HwpTableCellForcedCut {
 /// 칸의 개체를 절단선에서 위·아래로 나눈다.
 private struct Divider {
     let cutY: CGFloat
+    /// 단의 높이. 있으면 자를 수 없는 단보다 큰 개체를 가운데가 아니라 **더 많이 보이는** 조각에 둔다 — 가운데로 고르면
+    /// 단의 맨 위에서 시작한 개체가 다음 조각의 위로 반 넘게 나간다.
+    let columnHeight: CGFloat?
     let moved: HwpTableCellForcedCut.MovedParagraphs
     var reader: HwpTableCellObjectReader
     /// 두 조각에 모두 실린 그림의 수
@@ -354,7 +361,8 @@ private struct Divider {
         if place.isFree {
             return followsAnchor
         }
-        return place.cutTop >= cutY || place.overlaps && followsAnchor
+        let cutTop = min(place.cutTop, place.anchor.top + (columnHeight ?? .infinity) / 2)
+        return cutTop >= cutY || place.overlaps && followsAnchor
     }
 
     /// 한데 본 것들이 모두 온전히 아래로 가는 것이 확실한가 (`goesDown`).
@@ -366,6 +374,10 @@ private struct Divider {
             return rest.cutTop >= cutY
                 || rest.line?.paragraph ?? .max >= first && rest.anchorTop >= moved.top - 0.5
         }
-        return rest.cutTop >= cutY && rest.freeParagraph >= first
+        guard rest.cutTop >= cutY, rest.freeParagraph >= first else { return false }
+        // 단보다 큰 개체는 가운데가 절단선 아래여도 위에 남을 수 있다 — 첫 줄에 있거나 단 안에서 시작하는 것뿐이다.
+        let firstLine = reader.placement.undroppedPosition(.init(paragraph: 0, line: 0))
+        return columnHeight == nil
+            || rest.anchorTop >= cutY && rest.line.map { $0 > firstLine } ?? true
     }
 }

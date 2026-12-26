@@ -127,12 +127,20 @@ import XCTest
             return pieces
         }
 
-        /// 글이 차례대로 한 번씩 실리고, 줄마다 베이스라인이 제 조각 안에 있다.
         private static func expectLinesInside(
             _ pieces: [HwpTableRowFrame], column: Int = 0, text: String, label: String
         ) throws {
+            try expectLinesInside(
+                pieces.flatMap(\.cells).filter { $0.column == column }, text: text, label: label
+            )
+        }
+
+        /// 글이 차례대로 한 번씩 실리고, 글이 있는 줄마다 베이스라인이 제 조각 안에 있다.
+        static func expectLinesInside(
+            _ pieces: [HwpTableCellFrame], text: String, label: String
+        ) throws {
             var drawn = ""
-            for cell in pieces.flatMap(\.cells) where cell.column == column {
+            for cell in pieces {
                 for paragraph in cell.paragraphs {
                     var top = paragraph.rect.minY
                     for (line, advance) in zip(
@@ -141,14 +149,15 @@ import XCTest
                         let string = (paragraph.attributedString.string as NSString)
                             .substring(with: line.attributedRange)
                         let baseline = top + line.baseline
+                        drawn += string
+                        top += advance
+                        guard string != "\u{FFFC}" else { continue }
                         expect(baseline).to(
                             beGreaterThan(cell.cellFrame.minY), description: "\(label): \(string)"
                         )
                         expect(baseline).to(
                             beLessThan(cell.cellFrame.maxY + 0.5), description: "\(label): \(string)"
                         )
-                        drawn += string
-                        top += advance
                     }
                 }
             }

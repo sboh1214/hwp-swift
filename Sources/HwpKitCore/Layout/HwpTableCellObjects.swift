@@ -213,12 +213,6 @@ extension HwpTableCellObject {
     func portions(at _: CGFloat) -> (top: Self?, bottom: Self?)? {
         nil
     }
-
-    /// `cutY`에서 자른 두 몫. 자를 수 없거나 한쪽에만 보이면 nil.
-    func sliced(at cutY: CGFloat) -> (top: Self, bottom: Self)? {
-        guard case let (top?, bottom?)? = portions(at: cutY) else { return nil }
-        return (top, bottom)
-    }
 }
 
 extension HwpNestedTableFrame: HwpTableCellObject {
@@ -637,8 +631,9 @@ struct HwpTableCellObjectDivider {
                   detached.uncut(in: &reader).anchor.top <= reader.contentTop + 0.5
             else { return Share(sent: detached) }
         }
-        return object.sliced(at: cutY).map {
-            Share(kept: $0.top, sent: $0.bottom, isInLine: isInLine)
-        }
+        // 위 여백 때문에 온통 쪽 끝 아래에 있는 개체는 자를 수 없는 것이라도 보낸다 (PR 리뷰).
+        guard place.anchor.top < cutY else { return Share(sent: object, isInLine: isInLine) }
+        guard let portions = object.portions(at: cutY), let sent = portions.bottom else { return nil }
+        return Share(kept: portions.top, sent: sent, isInLine: isInLine)
     }
 }

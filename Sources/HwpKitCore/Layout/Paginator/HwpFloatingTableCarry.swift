@@ -39,6 +39,8 @@ struct HwpFloatingTableCarry {
     /// 앵커 문단의 왼쪽·오른쪽 여백 — 문단 기준의 폭에서 뺀다.
     private let paragraphMargins: (left: CGFloat, right: CGFloat)
     private var rows: HwpTableRows
+    /// `rows`를 여러 번 갈라 볼 준비를 마쳤는가 (`prepareToWait`)
+    private var isPrepared = false
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다. 묶음이 쪽보다
     /// 커도 앵커 단에서는 가르지 않는다: 한글은 그 단을 비우고 다음 단에서 시작한다 (12.30 실측 2026-12-26). 한글은
     /// 거기 통째로 두어 넘치게 하는데, 우리는 거기서 강제로 갈라 잇는다.
@@ -142,12 +144,17 @@ struct HwpFloatingTableCarry {
         top: CGFloat, in column: CGRect, slot: Slot, budget: inout HwpTableContinuationBudget
     ) -> AnyHwpBlock? {
         let before = rows
-        guard !isFinished, !isStopped(by: budget),
-              let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells),
-              let segment = HwpTableSplitter.segmentFrame(
-                  rows: taken.fill.segment, original: original, header: taken.header,
-                  headerGap: headerGap
-              )
+        guard !isFinished, !isStopped(by: budget) else { return nil }
+        guard let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells)
+        else {
+            prepareToWait(for: slot)
+            return nil
+        }
+        isPrepared = false
+        guard let segment = HwpTableSplitter.segmentFrame(
+            rows: taken.fill.segment, original: original, header: taken.header,
+            headerGap: headerGap
+        )
         else { return nil }
         if hasStarted {
             budget.floatingFragments -= 1
@@ -170,6 +177,16 @@ struct HwpFloatingTableCarry {
             paintPlane: property.propertyInfo.textWrap == .behindText ? .behind : .front,
             zOrder: property.zOrder
         )
+    }
+
+    /// 이 자리에 못 놓은 표는 각주가 물러날 때까지 쪽마다 같은 행을 다시 갈라 본다 — 갈라 볼 준비를 한 번만 한다
+    /// (`HwpTableRows.preparingCuts(within:)`).
+    private mutating func prepareToWait(for slot: Slot) {
+        guard !isPrepared else { return }
+        rows = rows.preparingCuts(
+            within: max(slot.room, slot.nextPageHeight ?? 0, slot.roomOverNotes ?? 0)
+        )
+        isPrepared = true
     }
 
     /// `column`에 놓는 조각의 가로 자리. 한글은 폭이 다른 단으로 가면 왼쪽·가운데·오른쪽 정렬을 그 단에서 다시

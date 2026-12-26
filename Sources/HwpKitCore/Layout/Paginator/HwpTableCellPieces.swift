@@ -75,6 +75,14 @@ struct HwpTableCellPieces {
         var reader = HwpTableCellObjectReader(aligned)
         let objects = aligned.objects.indexed(by: &reader)
         let mode: Mode = sendsCrossing ? (placement.isContinuation ? .advancing : .sending) : .fitting
+        if mode == .advancing, Self.startsBelow(limit, aligned.paragraphList, reader: reader) {
+            let split = Self.cutInPlace(aligned, at: limit, pullsUp: false)
+            startsAboveCut = false
+            top = topPiece(split.top.paragraphList, split.top.objects)
+            bottom = split.bottom
+            continuedCount = split.continuedCount
+            return
+        }
         let division = Self.divide(
             aligned.paragraphList, objects: objects, reader: reader, limit: limit, mode: mode
         )
@@ -86,11 +94,15 @@ struct HwpTableCellPieces {
                 || cell.paragraphList.isEmpty && division.cut == nil)
         let scattered = division.bottom.scatteredExtent
         let isStuck = mode == .advancing && division.top.isEmpty && divided.top.isEmpty
-        if isStuck, scattered != nil, let split = Self.scatter(aligned, at: limit) {
-            top = topPiece(split.top.paragraphList, split.top.objects)
-            bottom = split.bottom
-            continuedCount = split.continuedCount
-            return
+        if isStuck, scattered != nil {
+            // 겹쳐 놓인 문단의 첫 문단이 쪽 끝보다 아래에 있으면 내용 차례로는 아무것도 못 싣는다.
+            let split = Self.cutInPlace(aligned, at: limit, pullsUp: true)
+            if !split.top.paragraphList.isEmpty || !split.top.objects.isEmpty {
+                top = topPiece(split.top.paragraphList, split.top.objects)
+                bottom = split.bottom
+                continuedCount = split.continuedCount
+                return
+            }
         }
         top = topPiece(division.top, divided.top)
         continuedCount = HwpTableContinuationBudget.continuedCount(
@@ -117,32 +129,49 @@ struct HwpTableCellPieces {
         }
     }
 
-    /// 겹쳐 놓인 문단이 있는 이어진 칸에서 첫 문단이 쪽 끝보다 아래에 있을 때 — 내용 차례로는 아무것도 못 실으므로
-    /// 문단마다 제자리로 가른다 (`HwpTableCellForcedCut`). 그래도 실을 것이 없으면 nil.
-    private static func scatter(
-        _ cell: HwpTableCellFrame, at limit: CGFloat
-    ) -> (top: HwpTableCellFrame, bottom: Bottom?, continuedCount: Int)? {
+    /// 맨 위에 선 문단의 첫 줄에서 글이 `limit`보다 아래에 그려지는가 — 쪽보다 큰 줄 안 개체나 문단 위 간격이 글을 밀어
+    /// 내렸다. 그 줄을 통째로 위 조각에 두면 글이 쪽 밖으로 나가 사라진다 (PR 리뷰).
+    private static func startsBelow(
+        _ limit: CGFloat, _ paragraphs: HwpTableCellParagraphs, reader: HwpTableCellObjectReader
+    ) -> Bool {
+        guard let first = paragraphs.first, first.rect.minY <= reader.contentTop + 0.5,
+              let line = (first.remainder?.frames ?? first.frame.lines[...]).first,
+              first.rect.minY + line.baseline > limit
+        else { return false }
+        let text = (first.remainder?.source ?? first).attributedString.string as NSString
+        let ignored = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "\u{FFFC}"))
+        return text.substring(with: line.attributedRange)
+            .rangeOfCharacter(from: ignored.inverted) != nil
+    }
+
+    /// 문단마다 제자리로 가른다 (`HwpTableCellForcedCut`) — 줄의 글은 놓인 조각에, 그림은 잘라 양쪽에 간다.
+    /// `pullsUp`이면 아래로 가는 문단들을 다음 조각의 맨 위에서 시작하고, 아니면 절단선과의 거리를 지킨다.
+    private static func cutInPlace(
+        _ cell: HwpTableCellFrame, at limit: CGFloat, pullsUp: Bool
+    ) -> (top: HwpTableCellFrame, bottom: Bottom?, continuedCount: Int) {
         var cut = HwpTableCellForcedCut(cell)
         let cutY = HwpTableSplitter.lineAlignedCut(
             for: [cut], contentTop: cut.contentTop, proposed: limit
         )
-        let pieces = cut.divided(at: cutY)
-        guard !pieces.top.paragraphList.isEmpty || !pieces.top.objects.isEmpty else { return nil }
-        let paragraphs = pieces.bottom.paragraphList
+        let pieces = cut.divided(at: cutY, columnHeight: limit - cut.contentTop)
+        let paragraphs = pieces.bottom.paragraphList.checkingOrder()
         let objects = pieces.bottom.objects
         guard !paragraphs.isEmpty || !objects.isEmpty else {
             return (pieces.top, nil, pieces.continuedCount)
         }
-        var extent = HwpTableCellParagraphExtent()
-        paragraphs.forEach { extent.add($0) }
         var reader = HwpTableCellObjectReader(pieces.bottom)
         // 칸이 담지 않는 겹침 개체는 조각을 키우지 않는다.
         let held = objects.bottoms(by: &reader).held
-        let startsAtCut = paragraphs.isEmpty || held > -.greatestFiniteMagnitude
+        let extent = paragraphs.scatteredExtent
+        let bottom = extent?.bottom ?? paragraphs.last?.lastLineBottom ?? cutY
+        var start = cutY
+        if pullsUp, let top = extent?.top ?? paragraphs.first?.rect.minY {
+            start = held > -.greatestFiniteMagnitude ? min(top, cutY) : top
+        }
         return (pieces.top, Bottom(
-            paragraphs: paragraphs.checkingOrder(), objects: objects,
-            placement: pieces.bottom.contentPlacement,
-            start: startsAtCut ? min(extent.top, cutY) : extent.top, end: max(extent.bottom, held, cutY)
+            paragraphs: paragraphs, objects: objects, placement: pieces.bottom.contentPlacement,
+            start: start, end: max(bottom, held, cutY)
         ), pieces.continuedCount)
     }
 

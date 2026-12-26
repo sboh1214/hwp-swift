@@ -18,9 +18,7 @@ extension HwpTableSplitter {
         let lines = lines ?? paragraph.remainingLines
         let rect = paragraph.rect
         let topHeight = cutY - rect.minY
-        // 남은 줄들은 처음 나눌 때 이미 가렸다.
-        let hyperlinkURL = paragraph.remainder == nil
-            ? fragmentHyperlinkURL(of: paragraph) : paragraph.hyperlinkURL
+        let hyperlinkURL = paragraph.fragmentHyperlinkURL
         // 위 조각의 높이는 측정 줄 전진량 합이고, 아래 조각은 잔여를 흡수한 마지막 줄을
         // 담으므로 문단 높이의 출처(`heightIsMeasured`)를 물려받는다 (#166).
         let top = paragraphFragment(
@@ -100,7 +98,7 @@ extension HwpTableSplitter {
     /// 조각이 물려받을 문단 링크. 링크 스팬이 있던 문단은 조각마다 제 스팬만 링크다 — 문단 링크를 물려주면 스팬이
     /// 없는 조각이 통째로 링크가 된다 (스팬이 있으면 문단 링크를 쓰지 않는 규칙 —
     /// `HwpHitTester.spanAwareHyperlinkURL`).
-    private static func fragmentHyperlinkURL(of paragraph: HwpLaidOutParagraph) -> String? {
+    static func fragmentHyperlinkURL(of paragraph: HwpLaidOutParagraph) -> String? {
         paragraph.hyperlinkURL.flatMap { url in
             HwpDrawnTextLayout.hyperlinkRegions(
                 attributedString: paragraph.attributedString, origin: .zero,
