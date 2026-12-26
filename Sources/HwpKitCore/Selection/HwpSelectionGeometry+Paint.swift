@@ -77,12 +77,16 @@ extension HwpSelectionGeometry {
             return inks
         }
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
-        let bands = HwpDrawnTextLayout.glyphOffsetBands(
-            ofLines: lines, in: page.units[unitOrdinal].attributedString
-        )
-        let inks = zip(lines, bands).map { line, bands in
-            LineInk(box: line.selectionRect, shifted: Array(line.paintedRects(bands: bands).dropFirst()))
-        }
+        let text = page.units[unitOrdinal].attributedString
+        let inks = zip(lines, HwpDrawnTextLayout.glyphOffsetBands(ofLines: lines, in: text))
+            .map { line, bands in
+                LineInk(
+                    rows: line.baselineOrigin.y - line.ascent ..< line.baselineOrigin.y + line.descent,
+                    spans: line.paintedSpans(in: text, joining: line.ascent + line.descent),
+                    shaded: bands.isEmpty ? [] : line.shadedSpans,
+                    shifted: Array(line.paintedRects(bands: bands).dropFirst())
+                )
+            }
         page.lineInks[unitOrdinal] = inks
         return inks
     }
@@ -98,15 +102,24 @@ extension HwpSelectionGeometry {
 
     /// 한 줄의 글자가 칠해진 자리
     struct LineInk {
-        /// 줄 상자
-        let box: CGRect
+        /// 줄 상자의 상단부터 바닥까지
+        let rows: Range<CGFloat>
+        /// 글자나 장식이 있는 가로 범위들 — 채움 없는 탭과 길게 늘어놓은 빈칸은 빠진다 (PR 리뷰).
+        let spans: [ClosedRange<CGFloat>]
+        /// 옮겨진 글자가 있는 줄에서, 제자리에 남는 음영의 가로 범위들
+        let shaded: [ClosedRange<CGFloat>]
         /// 글자 위치·첨자로 옮겨진 글자들이 그려진 자리
         let shifted: [CGRect]
 
-        /// 옮겨진 글자가 떠난 자리는 비어 있다.
+        /// 옮겨진 글자가 떠난 자리는 음영이 없으면 비어 있다.
         func contains(_ point: CGPoint) -> Bool {
-            shifted.contains { $0.contains(point) }
-                || box.contains(point) && !shifted.contains { $0.minX <= point.x && point.x < $0.maxX }
+            guard spans.contains(where: { $0.contains(point.x) }) else { return false }
+            if shifted.contains(where: { $0.contains(point) }) {
+                return true
+            }
+            return rows.contains(point.y)
+                && (shaded.contains { $0.contains(point.x) }
+                    || !shifted.contains { $0.minX <= point.x && point.x < $0.maxX })
         }
     }
 

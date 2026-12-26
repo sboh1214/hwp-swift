@@ -145,6 +145,33 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         }
     }
 
+    /// 글자가 옮겨져도 음영은 제자리에 칠해진다 — 글자가 떠난 자리도 그 글의 것이다.
+    func testTheShadeOfShiftedGlyphsStaysTheirs() {
+        for isShaded in [false, true] {
+            let shifted = NSMutableAttributedString(attributedString: Self.text("내린 글"))
+            let range = NSRange(location: 0, length: shifted.length)
+            shifted.addAttribute(
+                HwpAttributedStringKey.glyphBaselineOffset, value: NSNumber(value: -26), range: range
+            )
+            if isShaded {
+                shifted.addAttribute(
+                    HwpAttributedStringKey.shadeColor, value: CGColor(gray: 0.8, alpha: 1), range: range
+                )
+            }
+            let geometry = Self.geometry([Self.page([
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 60), kind: .text,
+                    attributedString: shifted, paintPlane: .front
+                ),
+                Self.block(Self.text(String(repeating: "옆으로 긴 줄 ", count: 4))),
+            ])])
+            for (x, block) in [(55, isShaded ? 0 : 1), (180, 1)] {
+                let picked = geometry.position(nearest: CGPoint(x: x, y: 106), pageIndex: 0)
+                expect(picked?.blockIndex).to(equal(block), description: "\(isShaded) \(x)")
+            }
+        }
+    }
+
     /// 옮겨진 글자를 누르면 그 글자의 줄에서 고른다 (PR 리뷰) — 옮겨 간 자리에 있는 다음 줄의 끝이 아니다. 줄이 통째로 옮겨져
     /// 다음 줄이 비운 자리에 있어도 같다.
     func testShiftedGlyphsArePickedOnTheirOwnLine() {
@@ -189,6 +216,49 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         for (x, block) in [(55, 0), (180, 1)] {
             let picked = geometry.position(nearest: CGPoint(x: x, y: 109), pageIndex: 0)
             expect(picked?.blockIndex).to(equal(block), description: "\(x)")
+        }
+    }
+
+    /// 리더 없는 탭이나 길게 늘어놓은 빈칸은 아무것도 그리지 않는다 (PR 리뷰) — 그 자리에 비쳐 보이는 뒤의 글을 고른다.
+    /// 밑줄·음영처럼 빈칸에도 칠해지는 장식은 그린 것이고, 낱말 사이의 빈칸은 그 줄의 것이다.
+    func testTheTextBehindAWideGapIsPicked() throws {
+        let spaces = String(repeating: " ", count: 40)
+        let underline = [HwpAttributedStringKey.underlineStyle: NSNumber(value: 1)]
+        let leader = [HwpAttributedStringKey.tabLeader: NSNumber(value: 1)]
+        let cases: [(gap: String, attributes: [NSAttributedString.Key: Any], isBlank: Bool)] = [
+            ("\t\t\t", [:], true), (spaces, [:], true), (spaces, underline, false),
+            ("\t\t\t", leader, false),
+        ]
+        for (gap, attributes, isBlank) in cases {
+            for leads in [true, false] {
+                let text = NSMutableAttributedString(attributedString: Self.text(
+                    leads ? gap + "앞 글" : "앞 글" + gap + "뒤"
+                ))
+                let range = (text.string as NSString).range(of: gap)
+                text.addAttributes(attributes, range: range)
+                let geometry = Self.geometry([Self.page([
+                    Self.block(Self.text(String(repeating: "옆으로 긴 줄 ", count: 4))),
+                    try Self.table(text, plane: .front),
+                ])])
+                let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 1).first)
+                let ends = [range.location, range.upperBound].map {
+                    line.baselineOrigin.x + CTLineGetOffsetForStringIndex(line.line, $0, nil)
+                }
+                let label = "\(gap.count)자 \(attributes.keys) \(leads)"
+                expect(ends[1] - ends[0]).to(beGreaterThan(50), description: label)
+                func pick(_ x: CGFloat) -> Int? {
+                    geometry.position(nearest: CGPoint(x: x, y: 106), pageIndex: 0)?.blockIndex
+                }
+                expect(pick((ends[0] + ends[1]) / 2)).to(equal(isBlank ? 0 : 1), description: label)
+                // 글자와 낱말 사이 빈칸
+                let word = (text.string as NSString).range(of: "앞 글").location
+                for offset in 0 ..< 3 {
+                    let x = [word + offset, word + offset + 1].map {
+                        CTLineGetOffsetForStringIndex(line.line, $0, nil)
+                    }.reduce(0, +) / 2
+                    expect(pick(line.baselineOrigin.x + x)).to(equal(1), description: label)
+                }
+            }
         }
     }
 

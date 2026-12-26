@@ -53,6 +53,41 @@ import XCTest
             }
         }
 
+        /// 문단 위 간격이 여러 쪽에 걸친 긴 문단은 첫 줄이 들어갈 쪽까지 줄을 재지 않는다 (PR 리뷰) — 쪽마다 재면 간격이
+        /// 걸친 쪽 수 × 줄 수가 된다.
+        func testCutsAboveALongParagraphDoNotMeasureItsLines() throws {
+            let row = try Self.longParagraphRow(
+                characters: Self.isFull ? 400_000 : 200_000, hasImages: false
+            )
+            let cell = try XCTUnwrap(row.cells.first)
+            let gap: CGFloat = 80000
+            func lowered(_ frame: CGRect) -> CGRect {
+                CGRect(x: 0, y: frame.minY, width: frame.width, height: frame.height + gap)
+            }
+            var rows = HwpTableRows([HwpTableRowFrame(
+                rowFrame: lowered(row.rowFrame), cells: [HwpTableCellFrame(
+                    cellFrame: lowered(cell.cellFrame), row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                    paragraphs: cell.paragraphs.map { $0.offsetBy(deltaY: gap) },
+                    borders: cell.borders, fillColor: nil, nestedTables: [], images: [], shapes: [],
+                    textboxes: []
+                )]
+            )])
+            var fragments = 0
+            let clock = ContinuousClock()
+            let elapsed = clock.measure {
+                while !rows.isEmpty, fragments < 2000 {
+                    let fill = HwpTableSplitter.fillToPageEnd(rows: rows, remaining: 100)
+                        ?? HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: 100)
+                    guard fill.segment.flatMap(\.cells).allSatisfy(\.paragraphList.isEmpty) else { break }
+                    fragments += 1
+                    fill.advance(&rows)
+                }
+            }
+            print("HWP_PERF cuts above a long paragraph: fragments=\(fragments) time=\(elapsed)")
+            expect(fragments) >= Int(gap / 100) - 5
+            expect(elapsed) < .seconds(Self.isFull ? 2 : 1)
+        }
+
         /// 칸 하나인 `row`를 끝까지 강제로 가른 조각들과 걸린 시간
         private static func carry(
             _ row: HwpTableRowFrame, remaining: CGFloat, label: String

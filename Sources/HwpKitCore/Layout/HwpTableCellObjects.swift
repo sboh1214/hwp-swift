@@ -147,14 +147,17 @@ struct HwpTableCellObjects: Sendable, Hashable {
         )
     }
 
-    /// 개체들의 가장 낮은 바닥 — 칸이 담지 않는 겹침 개체까지 센다.
-    func bottom(by reader: inout HwpTableCellObjectReader) -> CGFloat {
-        guard let lists else { return -.greatestFiniteMagnitude }
-        return max(
-            reader.bottoms(of: lists.stackedTables).all, reader.bottoms(of: lists.overlayTables).all,
-            reader.bottoms(of: lists.images).all, reader.bottoms(of: lists.shapes).all,
-            reader.bottoms(of: lists.textboxes).all
-        )
+    /// 개체들의 가장 낮은 바닥 — 칸이 담는 것들(`held`)과 담지 않는 겹침 개체까지(`all`).
+    func bottoms(by reader: inout HwpTableCellObjectReader) -> (held: CGFloat, all: CGFloat) {
+        guard let lists else { return (-.greatestFiniteMagnitude, -.greatestFiniteMagnitude) }
+        let bottoms = [
+            reader.bottoms(of: lists.stackedTables), reader.bottoms(of: lists.overlayTables),
+            reader.bottoms(of: lists.images), reader.bottoms(of: lists.shapes),
+            reader.bottoms(of: lists.textboxes),
+        ]
+        return bottoms.dropFirst().reduce(bottoms[0]) {
+            (max($0.held, $1.held), max($0.all, $1.all))
+        }
     }
 }
 

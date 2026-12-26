@@ -139,11 +139,13 @@ struct HwpTableCellPieces {
         var extent = HwpTableCellParagraphExtent()
         paragraphs.forEach { extent.add($0) }
         var reader = HwpTableCellObjectReader(pieces.bottom)
-        let end = max(extent.bottom, objects.bottom(by: &reader), cutY)
+        // 칸이 담지 않는 겹침 개체는 조각을 키우지 않는다.
+        let held = objects.bottoms(by: &reader).held
+        let startsAtCut = paragraphs.isEmpty || held > -.greatestFiniteMagnitude
         return (pieces.top, Bottom(
             paragraphs: paragraphs.checkingOrder(), objects: objects,
             placement: pieces.bottom.contentPlacement,
-            start: objects.isEmpty ? extent.top : min(extent.top, cutY), end: end
+            start: startsAtCut ? min(extent.top, cutY) : extent.top, end: max(extent.bottom, held, cutY)
         ), pieces.continuedCount)
     }
 
@@ -241,6 +243,8 @@ struct HwpTableCellPieces {
             guard !isBlocked || keepsFirstLine || (isFirst && mode == .sending) else {
                 return movingWhole
             }
+            // 상단이 쪽 끝 아래면 줄을 볼 것 없이 넘긴다 — 위 간격이 여러 쪽에 걸친 긴 문단의 줄을 쪽마다 모두 재게 된다.
+            guard keepsFirstLine || paragraph.rect.minY <= limit else { return movingWhole }
             if let blankLine = paragraph.blankLineBottom {
                 guard blankLine <= limit || keepsFirstLine else { return movingWhole }
             } else {
@@ -416,7 +420,7 @@ private extension HwpTableCellFrame {
             let bottom = max(
                 paragraphList.scatteredExtent?.bottom ?? paragraphList.last?.lastLineBottom
                     ?? cellFrame.minY,
-                objects.bottom(by: &reader)
+                objects.bottoms(by: &reader).all
             )
             let slack = cellFrame.maxY - placement.bottomMargin - bottom
             if slack > 0.5 {

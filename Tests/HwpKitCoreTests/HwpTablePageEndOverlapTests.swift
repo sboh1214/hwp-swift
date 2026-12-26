@@ -100,18 +100,53 @@ import XCTest
             }
         }
 
+        /// 칸이 담지 않는 겹침 개체는 이어진 칸을 키우지 않는다 (PR 리뷰) — 문단에서 아주 멀리 내려 놓아도 조각들의 높이가
+        /// 그 개체가 없을 때와 같다.
+        func testFreeOverlaysDoNotGrowTheContinuedPieces() throws {
+            var generator = Overlap.SplitMix(state: 35)
+            for seed in 0 ..< 400 {
+                let count = Int.random(in: 2 ... 8, using: &generator)
+                let paragraphs = (0 ..< count).map { index in
+                    Overlap.paragraph(
+                        index,
+                        top: index == 0
+                            ? 0 : CGFloat(Int.random(in: 0 ... 15, using: &generator) * 16),
+                        lineCount: Int.random(in: 1 ... 6, using: &generator)
+                    )
+                }
+                let segment = CGFloat(Int.random(in: 40 ... 200, using: &generator))
+                let isMerged = seed % 2 == 1
+                let anchor = Int.random(in: 0 ..< count, using: &generator)
+                func pieces(hasOverlay: Bool) throws -> [HwpTableCellFrame] {
+                    var placement = HwpTableCellContentPlacement()
+                    placement.freeOverlays = hasOverlay ? [0: anchor] : [:]
+                    return try Self.pieces(of: Self.rows(
+                        paragraphs, isMerged: isMerged, placement: placement,
+                        shapes: hasOverlay ? [CGRect(x: 0, y: 5000, width: 5, height: 5)] : []
+                    ), segment: segment)
+                }
+                let plain = try pieces(hasOverlay: false)
+                let overlaid = try pieces(hasOverlay: true)
+                let label = "\(seed)번 배치, \(segment)pt, 앵커 \(anchor)"
+                expect(overlaid.map(\.cellFrame.height))
+                    .to(equal(plain.map(\.cellFrame.height)), description: label)
+                expect(overlaid.map(\.shapes.count).reduce(0, +)).to(equal(1), description: label)
+            }
+        }
+
         private typealias VerticalAlignment = CoreHwp.HwpListHeaderVerticalAlignment
 
         /// `paragraphs`를 담은 칸 — `isMerged`면 두 행을 덮는다.
         private static func rows(
             _ paragraphs: [HwpLaidOutParagraph], isMerged: Bool,
-            placement: HwpTableCellContentPlacement
+            placement: HwpTableCellContentPlacement, shapes: [CGRect] = []
         ) throws -> HwpTableRows {
             let height = placement.topMargin + placement.bottomMargin
                 + (paragraphs.map(\.rect.maxY).max() ?? 0)
             let row = try HwpTableForcedSplitTests.row(
                 height: height,
-                paragraphs: paragraphs.map { $0.offsetBy(deltaY: placement.topMargin) }
+                paragraphs: paragraphs.map { $0.offsetBy(deltaY: placement.topMargin) },
+                shapes: shapes
             )
             let cell = try XCTUnwrap(row.cells.first).withContentPlacement(placement)
             guard isMerged else {
@@ -124,7 +159,7 @@ import XCTest
                 HwpTableRowFrame(rowFrame: frames[0], cells: [HwpTableCellFrame(
                     cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 2, columnSpan: 1,
                     paragraphs: cell.paragraphs, borders: cell.borders, fillColor: nil,
-                    nestedTables: [], images: [], shapes: [], textboxes: []
+                    nestedTables: [], images: [], shapes: cell.shapes, textboxes: []
                 ).withContentPlacement(placement)]),
                 HwpTableRowFrame(rowFrame: frames[1], cells: []),
             ])
