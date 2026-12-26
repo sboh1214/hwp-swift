@@ -197,15 +197,29 @@ extension HwpParagraphLayout {
     /// 보정·각주 측정(`HwpFootnoteLayout.measureNote`)이 같은 술어를 쓴다. 위치를 못 푸는 문단은
     /// 가장 높은 캐시 줄과 견준다. `tableHeights`는 표 높이(바깥 여백 제외, pt)다. 우리 레이아웃
     /// 높이를 믿을 수 없는 표(`rowsHaveOwnCells`가 거짓)는 견주지 않는다.
+    ///
+    /// `lines`는 지금 조판한 줄이다. 캡션이 있는 표가 저장된 줄보다 뒤의 줄로 넘어갔어도 낡았다 — 줄이 옆 캡션의
+    /// 폭까지 비우므로 글꼴이 조금만 달라도 넘어가고, 한 줄로 저장된 높이로는 표가 뒤 문단을 덮는다. 캡션이 없는
+    /// 표는 종전대로 보지 않는다.
     static func lineCacheIsStale(
         _ paragraph: CoreHwp.HwpParagraph,
-        inlineTableHeights tableHeights: [Int: CGFloat]
+        inlineTableHeights tableHeights: [Int: CGFloat],
+        lines: [HwpLineFrame] = []
     ) -> Bool {
         let segments = paragraph.paraLineSeg.paraLineSegInternalArray
         guard !tableHeights.isEmpty, !segments.isEmpty, let ctrls = paragraph.ctrlHeaderArray
         else { return false }
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
+        for (number, line) in lines.enumerated() {
+            for anchor in line.inlineAnchors where ctrls.indices.contains(anchor.controlIndex) {
+                if case let .table(table) = ctrls[anchor.controlIndex], table.caption != nil,
+                   number > hosts?[anchor.controlIndex] ?? segments.count - 1
+                {
+                    return true
+                }
+            }
+        }
         for (ordinal, height) in tableHeights where ctrls.indices.contains(ordinal) {
             guard case let .table(table) = ctrls[ordinal], rowsHaveOwnCells(table) else { continue }
             let margins = HwpObjectAnchorGeometry.OuterMargins(table.commonCtrlProperty)

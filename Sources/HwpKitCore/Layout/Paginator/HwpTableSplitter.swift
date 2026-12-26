@@ -43,7 +43,7 @@ enum HwpTableSplitter {
         remaining: CGFloat,
         maximumRowCount: Int = .max,
         groups: HwpTableRowGroups? = nil,
-        first: HwpTableRowGroups.Group? = nil
+        chosen: [Int: HwpTableRowGroups.Group] = [:]
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
         let allowsRounding = groups != nil || rows.first?.holdsCaptionedTable == true
         let limit = remaining + (allowsRounding ? fitTolerance : 0)
@@ -75,8 +75,8 @@ enum HwpTableSplitter {
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
             if row.rowFrame.minY >= filledBottom - fitTolerance,
-               let group = index == rows.startIndex
-               ? first : groups?.merged(at: index).first(where: { _ in true })
+               let group = chosen[index - rows.startIndex]
+               ?? groups?.merged(at: index).first(where: { _ in true })
             {
                 if row.rowFrame.minY + group.height - segmentStartY <= limit {
                     groupBottom = group.bottom

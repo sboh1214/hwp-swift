@@ -1207,14 +1207,15 @@ private extension HwpPaginator {
             )
             : paragraphFrame
         var paragraphHeight = suppressedGap > 0
-            ? max(1, height(for: paragraph, fallback: paragraphFrame.totalHeight + suppressedGap)
-                - suppressedGap)
-            : height(for: paragraph, fallback: paragraphFrame.totalHeight)
+            ? max(1, height(
+                for: paragraph, fallback: paragraphFrame.totalHeight + suppressedGap, lines: paragraphFrame.lines
+            ) - suppressedGap)
+            : height(for: paragraph, fallback: paragraphFrame.totalHeight, lines: paragraphFrame.lines)
         // 높이 출처가 캐시인지는 수치 일치가 아니라 **선택**으로 기록한다 — 캐시 총높이와 CT
         // 총높이가 우연히 같아도 마지막 줄 간격은 다르다 (단 구분선 바닥, PR 리뷰). 글자처럼 취급
         // 표보다 낮은 캐시는 쓰지 않는다 (`lineCacheHeightIsUsable`, #214 PR 리뷰).
         var cacheHeightUsed = lineCacheHeightIsUsable(
-            paragraph, measuredHeight: paragraphFrame.totalHeight + suppressedGap
+            paragraph, measuredHeight: paragraphFrame.totalHeight + suppressedGap, lines: paragraphFrame.lines
         )
         // 캐시 높이가 페이지를 넘는데 CT 라인도 하나뿐이면 (표/개체 앵커가 캐시
         // 높이를 지배하는 문단) 캐시 높이를 그대로 쓸 수 없다 — 개체는 별도
@@ -1686,7 +1687,8 @@ private extension HwpPaginator {
               // 리뷰) — run 높이를 믿으면 뒤 문단이 표를 덮으므로 줄 단위 배분으로 떨어진다.
               !HwpParagraphLayout.lineCacheIsStale(
                   paragraph,
-                  inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs)
+                  inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs),
+                  lines: paragraphFrame.lines
               ),
               let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
                   runs: runs,
@@ -2130,7 +2132,7 @@ private extension HwpPaginator {
         guard runs.count == 1,
               HwpAbsoluteCachePlacer.cacheIsStale(run: runs[0], attributedString: slice)
               || HwpParagraphLayout.lineCacheIsStale(
-                  paragraph, inlineTableHeights: inlineTableHeights(for: paragraph)
+                  paragraph, inlineTableHeights: inlineTableHeights(for: paragraph), lines: frame.lines
               )
         else { return nil }
         let lineExtent = frame.totalHeight - authoredBeforeGap(of: paragraph)
@@ -4737,7 +4739,7 @@ private extension HwpPaginator {
     ) -> [HwpTableRowFrame]? {
         let fill = HwpTableSplitter.fillSegment(
             rows: rows[cursor...], remaining: room.height, maximumRowCount: room.maximumRowCount,
-            groups: groups, first: groups == nil ? nil : fit.first
+            groups: groups, chosen: groups == nil ? [:] : room.groups.merging([0: fit.first]) { $1 }
         )
         let next = cursor + fill.consumed
         let cut = fill.replacement.map { replacement in
@@ -4922,15 +4924,22 @@ private extension HwpPaginator {
             let height = HwpTableSplitter.minimumRowHeight(rows, isCaptioned: false)
             return (.init(height: height, bottom: rows.first?.rowFrame.maxY ?? 0), .init())
         }
+        return firstMergedPiece(of: rows, groups: groups, notes: notes) ?? (
+            groups.single(at: rows.startIndex), anticipatedNotes(of: rows.prefix(1), notes: notes, isCaptioned: true)
+        )
+    }
+
+    /// `firstPiece` 가운데 합친 칸의 묶음. 첫 행이 묶이지 않으면 nil이다.
+    private func firstMergedPiece(
+        of rows: ArraySlice<HwpTableRowFrame>, groups: HwpTableRowGroups, notes: CellNotes
+    ) -> (group: HwpTableRowGroups.Group, notes: HwpFootnoteCoordinator.TableNoteRoom)? {
         for group in groups.merged(at: rows.startIndex) {
             let room = anticipatedNotes(of: rows.prefix(group.count), notes: notes, isCaptioned: true)
             if group.height + room.fresh <= freshColumnHeight + HwpTableSplitter.fitTolerance {
                 return (group, room)
             }
         }
-        return (
-            groups.single(at: rows.startIndex), anticipatedNotes(of: rows.prefix(1), notes: notes, isCaptioned: true)
-        )
+        return nil
     }
 
     /// 통째로 놓는 표의 높이 (캡션 자리 제외).
@@ -5362,16 +5371,24 @@ private extension HwpPaginator {
         func pagePlan(_ remaining: CGFloat) -> HwpTableNotePlan? {
             guard let groups else { return nil }
             let (count, fit) = (laterColumnCount, fit)
+            // 앞의 행을 싣고 난 뒤의 각주. 덩어리마다 차례로 한 번 센다.
             var (skipped, notes) = (0, cellNotes)
+            var notesAhead: [Int: CellNotes] = [:]
             return HwpTableNotePlan(
-                rows: rows, first: first, groups: groups,
-                reach: remaining + CGFloat(count) * effectiveContentHeight,
-                later: .init(count: count) { start, room in
-                    notes = notes.anticipating(rows.prefix(start).dropFirst(skipped))
-                    skipped = start
-                    return self.laterColumn(
-                        rows: rows.dropFirst(start), groups: groups, after: (start, fit), besides: room, notes: notes
+                rows: rows, reach: remaining + CGFloat(count) * effectiveContentHeight,
+                later: .init(count: count) { start, first, room in
+                    self.laterColumn(
+                        rows: rows.dropFirst(start), first: first, after: (start, fit), besides: room,
+                        notes: notesAhead[start] ?? cellNotes
                     )
+                },
+                group: { start in
+                    guard start > 0 else { return first }
+                    notes = notes.anticipating(rows.prefix(start).dropFirst(skipped))
+                    (skipped, notesAhead[start]) = (start, notes)
+                    let rows = rows.dropFirst(start)
+                    return self.firstMergedPiece(of: rows, groups: groups, notes: notes)?.group
+                        ?? groups.single(at: rows.startIndex)
                 },
                 notes: { self.anticipatedNotes(through: $0, of: rows, notes: cellNotes) }
             )
@@ -5414,24 +5431,21 @@ private extension HwpPaginator {
         max(0, columnFrames.count - 1 - columnIndex)
     }
 
-    /// 이 쪽의 뒤 단에 `rows`부터 싣는 조각. `segment`는 지금 싣는 조각과 거기서
+    /// 이 쪽의 뒤 단에 `rows`의 첫 덩어리 `first`부터 싣는 조각. `segment`는 지금 싣는 조각과 거기서
     /// `rows`까지의 행의 수다. 거기 갔을 때처럼 온전한 단에서 무엇을 버릴지 본 뒤 첫 덩어리까지의 각주 `room`만큼
     /// 줄여 다시 본다. 줄인 단에서만 캡션 자리를 거두는 조각은 다음 쪽으로 넘어가므로(`advanceForSegment`) 높이가 0이다.
     private func laterColumn(
-        rows: ArraySlice<HwpTableRowFrame>, groups: HwpTableRowGroups,
+        rows: ArraySlice<HwpTableRowFrame>, first: HwpTableRowGroups.Group,
         after segment: (rowCount: Int, fit: ContinuationFit), besides room: CGFloat, notes: CellNotes
     ) -> HwpTableNotePlan.LaterColumn {
-        var fresh = segment.fit.later(
-            skipping: segment.rowCount, first: groups.first(at: rows.startIndex)
-        )
+        var fresh = segment.fit.later(skipping: segment.rowCount, first: first)
         refitContinuation(&fresh, rows: rows, capacity: freshColumnHeight)
         var fit = fresh
         refitContinuation(&fit, rows: rows, capacity: effectiveContentHeight - room)
         if fit.captionRoom < fresh.captionRoom {
             // 제 각주만으로도 거둘 자리인지 본다. 각주를 재는 것은 느리므로 갈릴 때만 잰다.
-            let first = firstPiece(of: rows, groups: groups, notes: notes)
-            fresh.first = first.group
-            refitContinuation(&fresh, rows: rows, capacity: freshColumnHeight - first.notes.fresh)
+            let notes = anticipatedNotes(of: rows.prefix(first.count), notes: notes, isCaptioned: true)
+            refitContinuation(&fresh, rows: rows, capacity: freshColumnHeight - notes.fresh)
         }
         guard fit.captionRoom == fresh.captionRoom else { return .init(height: 0) }
         return .init(
@@ -6390,7 +6404,8 @@ private extension HwpPaginator {
     private func anticipatedNotes(
         of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
-        guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows)
+        guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows),
+              notes.counts.isEmpty || uncollected.contains(where: { notes.counts[$0] ?? 0 > 0 })
         else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
@@ -6662,17 +6677,20 @@ private extension HwpPaginator {
     /// 커진다.
     func lineCacheHeightIsUsable(
         _ paragraph: CoreHwp.HwpParagraph,
-        measuredHeight: CGFloat
+        measuredHeight: CGFloat,
+        lines: [HwpLineFrame]
     ) -> Bool {
         guard let cached = cachedParagraphHeight(paragraph) else { return false }
         return cached >= measuredHeight
             || !HwpParagraphLayout.lineCacheIsStale(
-                paragraph, inlineTableHeights: inlineTableHeights(for: paragraph)
+                paragraph, inlineTableHeights: inlineTableHeights(for: paragraph), lines: lines
             )
     }
 
-    func height(for paragraph: CoreHwp.HwpParagraph, fallback: CGFloat) -> CGFloat {
-        guard lineCacheHeightIsUsable(paragraph, measuredHeight: fallback),
+    func height(
+        for paragraph: CoreHwp.HwpParagraph, fallback: CGFloat, lines: [HwpLineFrame]
+    ) -> CGFloat {
+        guard lineCacheHeightIsUsable(paragraph, measuredHeight: fallback, lines: lines),
               let cached = cachedParagraphHeight(paragraph)
         else { return fallback }
         return cached

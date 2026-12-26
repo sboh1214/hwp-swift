@@ -124,6 +124,44 @@ import XCTest
             }
         }
 
+        /// 끝의 세 행이 합친 칸 둘로 이어지고, 그 첫 행과 끝 행에 각주가 달린 표. 각주까지는 한 단에 못 들어간다.
+        private func chainedTable(_ heights: [CGFloat]) throws -> CoreHwp.HwpTable {
+            let first = heights.count - 3
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 5000, rowHeights: heights.map { UInt32($0 * 100) },
+                cellParagraphs: try heights.indices.map { row in
+                    [[try HwpSynthetic.textParagraph("\(row)")], [
+                        try row == first || row == first + 2
+                            ? Support.noted("", note: [HwpSynthetic.textParagraph("각주")])
+                            : HwpSynthetic.textParagraph(""),
+                    ], [try HwpSynthetic.textParagraph("")]]
+                }
+            ), treatAsChar: false)
+            for (cell, row) in [(first * 3, first), (first * 3 + 5, first + 1)] {
+                table.cellArray[cell].header.cellProperty?.rowSpan = 2
+                table.cellArray[cell].header.cellProperty?.height = UInt32((heights[row] + heights[row + 1]) * 100)
+            }
+            for cell in [first * 3 + 8, first * 3 + 3] {
+                table.cellArray.remove(at: cell)
+            }
+            table.caption = Support.caption(.top, gap: 0)
+            return table
+        }
+
+        /// 제 각주와 한 단에 못 들어가 작은 묶음으로 갈릴 행도 뒤 단에 실릴 수 있다고 본다.
+        func testLaterColumnHoldsTheSmallerGroupChosenForItsNote() async throws {
+            let table = try chainedTable([35, 35, 30, 20, 20, 50])
+            let placed = try await Self.placed(on: pages(table, columns: 3))
+            // 첫 단을 한 행에서 끝내야 3행의 각주 자리가 남는다.
+            expect(placed.first) == ["캡션", "1", "2", "1"]
+        }
+
+        /// 그런 작은 묶음은 앞 행 아래에도 이어 싣는다.
+        func testSmallerGroupChosenForItsNoteFollowsTheRowAboveIt() async throws {
+            let placed = try await Self.placed(on: pages(chainedTable([12, 18, 18, 50])))
+            expect(placed.first) == ["캡션", "2"]
+        }
+
         /// 각주 때문에 이어진 묶음을 다 못 실으면, 첫 칸이 걸친 행까지의 묶음을 그대로 싣는다.
         func testSmallerGroupChosenForItsNoteIsNotSplit() async throws {
             for direction in [Support.Direction.right, .bottom] {

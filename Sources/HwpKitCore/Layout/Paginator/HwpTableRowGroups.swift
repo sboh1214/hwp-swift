@@ -14,6 +14,13 @@ struct HwpTableRowGroups {
         var bottom: CGFloat
         /// 합친 칸들의 묶음인가. 아니면 묶이지 않는 행 하나다.
         var isMerged = false
+        /// 묶이지 않은 행에서 시작하는 합친 칸까지의 높이.
+        var overhang: CGFloat = 0
+
+        /// 다른 행 아래에 실을 때의 높이. 묶이지 않은 합친 칸은 단의 맨 위에서만 조각 밖으로 나간다.
+        var stackedHeight: CGFloat {
+            max(height, overhang)
+        }
     }
 
     /// 행 하나.
@@ -34,7 +41,7 @@ struct HwpTableRowGroups {
             drawnBottom = HwpTableSplitter.drawnBottom(of: row)
             single = Group(
                 height: HwpTableSplitter.minimumRowHeight([row], isCaptioned: true), bottom: row.rowFrame.maxY,
-                isMerged: false
+                overhang: max(bottom, drawnBottom) - top
             )
             chain = (index + 1, bottom, drawnBottom)
         }

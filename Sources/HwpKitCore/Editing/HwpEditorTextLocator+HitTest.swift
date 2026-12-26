@@ -218,15 +218,16 @@ private struct HwpEditorContainerFinder {
                 : caption(textbox, frame: block.frame)
         case let .footnote(footnote):
             block.frame.contains(point) ? .notEditable
-                : caption(of: footnote.nestedTables, origin: block.frame.origin)
+                : container(of: footnote.nestedTables, origin: block.frame.origin, isUnderCaption: isUnderCaption)
         case .shape, .image, .chart, nil:
             nil
         }
     }
 
-    /// 점에 놓인, 각주에 든 표의 캡션이나 그 칸에 든 캡션. 캡션은 각주의 자리 밖으로 나갈 수 있다.
-    func caption(
-        of tables: [HwpNestedTableFrame], origin: CGPoint
+    /// 점에 놓인, 각주에 든 표의 캡션이나 그 칸에 든 캡션. 캡션은 각주의 자리 밖으로 나갈 수 있다. 그런 캡션이나
+    /// 각주 위에 놓인 캡션(`isUnderCaption`)의 빈 자리로는 각주의 표도 비친다.
+    private func container(
+        of tables: [HwpNestedTableFrame], origin: CGPoint, isUnderCaption: Bool
     ) -> Container? {
         var isInCaption = false
         var isInTable = false
@@ -253,13 +254,14 @@ private struct HwpEditorContainerFinder {
                 }
             }
         }
-        guard isInCaption else { return nil }
+        guard isInCaption || isUnderCaption else { return nil }
         // 나란히 놓인 다른 표의 칸이나 칸 밖으로 나간 글자가 캡션의 빈 자리에 보여도 각주의 것이다.
         let isOnFootnote = isInTable || tables.contains { nested in
             paintedText(in: nested.table, origin: CGPoint(
                 x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
             )) != nil
         }
+        guard isInCaption else { return isOnFootnote ? .notEditable : nil }
         return isOnFootnote ? .throughCaption(.notEditable) : .caption(isPainted: false)
     }
 

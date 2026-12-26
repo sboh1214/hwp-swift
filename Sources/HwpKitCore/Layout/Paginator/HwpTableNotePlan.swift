@@ -10,6 +10,8 @@ struct HwpTableNotePlan {
     struct Segment: Equatable {
         var height: CGFloat
         var maximumRowCount = Int.max
+        /// 앞에서 센 행의 수마다, 거기서 시작하는 덩어리.
+        var groups: [Int: HwpTableRowGroups.Group] = [:]
     }
 
     /// 어느 행부터 싣는 뒤 단.
@@ -23,18 +25,33 @@ struct HwpTableNotePlan {
     /// 이 쪽의 뒤 단들.
     struct LaterColumns {
         var count = 0
-        /// 앞에서 `start`번째 행부터 싣는 단. `notes`는 그 단의 첫 덩어리까지의 각주 예약이다 — 되풀이할 제목과
-        /// 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다. 앞 덩어리부터 차례로 한 번씩 묻는다.
-        var column: (_ start: Int, _ notes: CGFloat) -> LaterColumn = { _, _ in .init(height: 0) }
+        /// 앞에서 `start`번째 행의 덩어리 `first`부터 싣는 단. `notes`는 그 덩어리까지의 각주 예약이다 — 되풀이할
+        /// 제목과 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다. 앞 덩어리부터 차례로 한 번씩 묻는다.
+        var column: (_ start: Int, _ first: HwpTableRowGroups.Group, _ notes: CGFloat) -> LaterColumn
+            = { _, _, _ in .init(height: 0) }
     }
 
     /// 갈리지 않는 행들의 덩어리.
     private struct Piece {
-        /// 이 덩어리까지의 행의 수.
-        let end: Int
+        /// 첫 행의 앞에 놓인 행의 수.
+        let start: Int
+        let group: HwpTableRowGroups.Group
         let top: CGFloat
-        /// 행 아래로 나간 줄까지의 아래 끝.
-        let bottom: CGFloat
+
+        /// 이 덩어리까지의 행의 수.
+        var end: Int {
+            start + group.count
+        }
+
+        /// 단의 맨 위에 실을 때 행 아래로 나간 줄까지의 아래 끝.
+        var bottom: CGFloat {
+            top + max(1, group.height)
+        }
+
+        /// 다른 덩어리 아래에 실을 때의 아래 끝. 묶이지 않은 합친 칸이 다 들어가야 싣는다.
+        var stackedBottom: CGFloat {
+            top + max(1, group.stackedHeight)
+        }
     }
 
     private let pieces: [Piece]
@@ -44,12 +61,13 @@ struct HwpTableNotePlan {
     private let laterColumns: [LaterColumn]
     private let laterCount: Int
 
-    /// `first`는 첫 덩어리고, 뒤의 덩어리는 `groups`를 따른다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이
-    /// 쪽에 실리지 않는다. 행 사이의 간격은 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는
-    /// 앞에서부터 센 행의 수마다의 각주 예약이다. 각주만으로 단을 넘기면 거기까지만 주어도 된다.
+    /// `group`은 앞에서 센 행의 수마다 거기서 시작하는 덩어리다. 놓을 때와 같은 덩어리여야 하고, 앞 덩어리부터
+    /// 차례로 한 번씩 묻는다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이 쪽에 실리지 않는다. 행 사이의 간격은
+    /// 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는 앞에서부터 센 행의 수마다의 각주
+    /// 예약이다. 각주만으로 단을 넘기면 거기까지만 주어도 된다.
     init(
-        rows: ArraySlice<HwpTableRowFrame>, first: HwpTableRowGroups.Group, groups: HwpTableRowGroups,
-        reach: CGFloat, later: LaterColumns = .init(), notes measureNotes: ([Int]) -> [CGFloat]
+        rows: ArraySlice<HwpTableRowFrame>, reach: CGFloat, later: LaterColumns = .init(),
+        group: (Int) -> HwpTableRowGroups.Group, notes measureNotes: ([Int]) -> [CGFloat]
     ) {
         var pieces: [Piece] = []
         let tableTop = rows.first?.rowFrame.minY ?? 0
@@ -58,21 +76,20 @@ struct HwpTableNotePlan {
         while let top = rest.first?.rowFrame.minY,
               top - tableTop - CGFloat(later.count) * widestGap <= reach
         {
-            let group = pieces.isEmpty ? first : groups.first(at: rest.startIndex)
-            pieces.append(Piece(
-                end: (pieces.last?.end ?? 0) + group.count, top: top, bottom: top + max(1, group.height)
-            ))
+            let start = pieces.last?.end ?? 0
+            let group = group(start)
+            pieces.append(Piece(start: start, group: group, top: top))
             let last = rest.prefix(group.count).last
             rest = rest.dropFirst(group.count)
             if let last, let next = rest.first {
                 widestGap = max(widestGap, next.rowFrame.minY - last.rowFrame.maxY)
             }
         }
-        let ends = pieces.map(\.end)
-        notes = pieces.isEmpty ? [] : measureNotes(ends)
+        notes = pieces.isEmpty ? [] : measureNotes(pieces.map(\.end))
         self.pieces = Array(pieces.prefix(notes.count))
         laterCount = notes.last ?? 0 > 0 ? later.count : 0
-        laterColumns = laterCount > 0 ? zip([0] + ends, notes).map(later.column) : []
+        laterColumns = laterCount > 0
+            ? zip(pieces, notes).map { later.column($0.start, $0.group, $1) } : []
     }
 
     /// 이 쪽에 실릴 수 있는 행에 각주가 있는가.
@@ -120,8 +137,9 @@ struct HwpTableNotePlan {
         guard best.end > 0 else { return nil }
         let column = pieces[..<best.end]
         return Segment(
-            height: column.reduce(0) { max($0, $1.bottom - pieces[0].top) },
-            maximumRowCount: pieces[best.end - 1].end
+            height: column.dropFirst().reduce(pieces[0].bottom) { max($0, $1.stackedBottom) } - pieces[0].top,
+            maximumRowCount: pieces[best.end - 1].end,
+            groups: Dictionary(uniqueKeysWithValues: column.map { ($0.start, $0.group) })
         )
     }
 
@@ -154,8 +172,9 @@ struct HwpTableNotePlan {
     /// 높이가 `height`인 단에 `start`번째 덩어리부터 실을 때 안 들어가는 첫 덩어리. `known` 앞까지는 들어간다.
     private func columnEnd(from start: Int, height: CGFloat, limit: Int, known: Int = 0) -> Int {
         let bottom = pieces[start].top + height + HwpTableSplitter.fitTolerance
-        var end = max(start, known)
-        while end < limit, pieces[end].bottom <= bottom {
+        guard start < limit, known > start || pieces[start].bottom <= bottom else { return start }
+        var end = max(start + 1, known)
+        while end < limit, pieces[end].stackedBottom <= bottom {
             end += 1
         }
         return end
