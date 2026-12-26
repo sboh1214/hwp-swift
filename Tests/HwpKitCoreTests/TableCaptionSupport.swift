@@ -261,6 +261,16 @@ import XCTest
             return await paginator.outline().map(\.title)
         }
 
+        /// 그려지지 않는다고 알린 개체의 수.
+        static func unsupported(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> Int {
+            let paginator = HwpPaginator(
+                sections: [section(paragraphs)],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            _ = try await paginator.totalPages()
+            return await paginator.unsupportedElements().filter { $0.kind == .placeholder }.count
+        }
+
         /// 문서 순서로 모은 캡션 글.
         static func captionTexts(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> [String] {
             try await pages(paragraphs).flatMap(placed).filter { $0.kind == .textbox }.map(\.text)

@@ -170,7 +170,9 @@ import XCTest
                 let isDrawn = try await Support.texts(on: Support.pages([paragraph])).contains("캡션")
                 let listed = try await Support.bookmarks([paragraph])
                 expect(listed).to(equal(isDrawn ? ["캡션"] : []), description: "\(levels)")
-                expect(isDrawn).to(equal(levels < 4), description: "\(levels)")
+                expect(isDrawn).to(beTrue(), description: "\(levels)")
+                let reported = try await Support.unsupported([paragraph])
+                expect(reported).to(equal(isDrawn ? 0 : 1), description: "\(levels)")
             }
         }
 

@@ -72,6 +72,38 @@ import XCTest
             }
         }
 
+        /// 칸의 위 안쪽 여백이 얼마든, 첫 줄이 들어가는 자리면 캡션을 떼지 않는다. 뺄셈의 소수점 오차로 줄이 빠지면
+        /// 여백만 남은 빈 조각이 된다.
+        func testCellPaddingDoesNotPushTheFirstLineOut() async throws {
+            var shape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 3200, tabDefId: 0, lineSpacing2: 3200
+            )
+            shape.property3 = 1
+            for padding in stride(from: CoreHwp.HWPUNIT16(103), through: 1000, by: 20) {
+                var table = HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [7000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("첫\n둘\n끝")]]]
+                )
+                table.cellArray[0].header.cellProperty?.marginArray = [0, 0, padding, 0]
+                table.cellArray[0].header.cellPropertyInfo.appliesInnerMargin = true
+                for room in [CoreHwp.HWPUNIT16(1600), 2400] {
+                    let pages = try await pages(table, leaving: padding + room, paraShapes: [0: shape])
+                        .filter { !Support.placed(on: $0).isEmpty }
+                    let drawn = pages.map { page in
+                        page.blocks.compactMap { block -> Int? in
+                            guard case let .table(table) = block.payload else { return nil }
+                            return table.rows.flatMap(\.cells).flatMap(\.paragraphs)
+                                .map(\.frame.lines.count).reduce(0, +)
+                        }
+                    }
+                    let name = "\(padding) \(room)"
+                    expect(drawn).to(equal([[1], [2]]), description: name)
+                    expect(try XCTUnwrap(pages.first.map(Support.placed)).map(\.kind))
+                        .to(equal([.textbox, .table]), description: name)
+                }
+            }
+        }
+
         /// 행보다 아래로 나간 줄까지 들어가야 그 자리에 놓는다. 한글 12.30은 26pt 행에 50pt 글자가 든 표를 캡션
         /// 자리를 빼고 50pt가 남은 쪽에만 놓는다. 높은 줄이 가운데면 그 앞에서 행을 나눈다.
         func testRowMovesWithTheLineBelowIt() async throws {

@@ -94,6 +94,32 @@ import XCTest
             ), treatAsChar: false))], under: "윗칸", name: "nested")
         }
 
+        /// 떠 있는 캡션의 빈 자리로 비치는 표의 칸에 표가 또 든 것. 안쪽 칸의 글자가 바깥 칸 문단의 빈 자리에 걸치면,
+        /// 안쪽 표가 글 뒤에 있어도 그 글자를 누른 것이다. 아무 글자도 없는 자리면 종전대로 바깥 칸이다.
+        func testRaisedGlyphOverABlankParagraphUnderACaptionIsText() async throws {
+            var captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .top, paragraphs: Array(repeating: HwpSynthetic.textParagraph("위"), count: 5), gap: 0
+            )), treatAsChar: false, textWrap: .inFrontOfText)
+            captioned.commonCtrlProperty.zOrder = 1
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.behindText, .inFrontOfText, .topAndBottom] {
+                let inner = HwpSynthetic.placed(
+                    try Support.table(caption: nil, cell: [HwpSynthetic.textParagraph(text)]),
+                    treatAsChar: false, textWrap: wrap
+                )
+                // 캡션이 있는 표가 든 칸에서만 떠 있는 표가 글과 겹친다.
+                let last = HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)), treatAsChar: false)
+                let outer = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: [4000],
+                    cellParagraphs: [[[Support.host(inner, suffix: ""), Support.host(last)]]]
+                ), treatAsChar: false), suffix: "")
+                let paragraphs = [Support.host(captioned, suffix: ""), outer]
+                try await expectClicks(paragraphs, under: "\u{FFFC}", name: "page \(wrap)")
+                try await expectClicks([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[paragraphs]]
+                ), treatAsChar: false))], under: "\u{FFFC}", name: "nested \(wrap)")
+            }
+        }
+
         /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
         func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
             let laid = try await EditorFixture.lay(

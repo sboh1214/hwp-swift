@@ -287,10 +287,14 @@ private struct HwpEditorContainerFinder {
                 case .caption(isPainted: true)?:
                     return paintedAbove() ?? .caption(isPainted: true)
                 case let found?:
-                    if isInCaption || isUnderCaption, let text = paintedAbove() {
-                        return text
+                    if isInCaption || isUnderCaption {
+                        if let text = paintedAbove() {
+                            return text
+                        }
+                        // 문단의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
+                        guard !isInCaption, paintedText(in: [layer], of: cell, origin: origin) == nil
+                        else { return found }
                     }
-                    guard !isInCaption else { return found }
                     if let textCell {
                         return .cell(textCell)
                     }

@@ -417,7 +417,7 @@ extension HwpTableSplitter {
         let cutLocal = cutY - rect.minY
         var topCount = 0
         var accumulated: CGFloat = 0
-        while topCount < lines.count, accumulated + advances[topCount] <= cutLocal {
+        while topCount < lines.count, accumulated + advances[topCount] <= cutLocal + fitTolerance {
             accumulated += advances[topCount]
             topCount += 1
         }
@@ -629,7 +629,8 @@ extension HwpTableSplitter {
                     var accumulated: CGFloat = 0
                     var boundaryLocal: CGFloat = 0
                     for (index, advance) in advances.enumerated() {
-                        guard accumulated + advance <= cutLocal,
+                        // 문단의 위 끝을 뺀 자리라 소수점 오차가 있다.
+                        guard accumulated + advance <= cutLocal + fitTolerance,
                               rect.minY + (tallLines[index] ?? 0) <= cutY + fitTolerance
                         else { break }
                         accumulated += advance

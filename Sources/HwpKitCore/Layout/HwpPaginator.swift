@@ -3065,16 +3065,12 @@ private extension HwpPaginator {
         func inside(
             _ ctrl: CoreHwp.HwpCtrlId, as container: HwpPaginator.ContainerContext, page: Int
         ) -> Self {
-            let isNote = switch ctrl {
-            case .footnote, .endnote: true
-            default: false
-            }
-            return Self(
+            Self(
                 page: page,
                 flowPage: flowPage,
                 placedPages: [:],
                 parentContainer: container,
-                hasFlowFallback: hasFlowFallback && !isNote
+                hasFlowFallback: hasFlowFallback && !HwpPaginator.isNote(ctrl)
             )
         }
     }
@@ -3147,13 +3143,20 @@ private extension HwpPaginator {
                 walkUnsupported(
                     ctrls: nestedCtrls,
                     pages: pages.inside(ctrl, as: containers[childIndex], page: page),
-                    // 캡션 속 표는 흐름에 새로 놓여 깊이를 처음부터 센다.
-                    tableDepth: containers.isCaption(childIndex)
+                    // 캡션 속 표는 흐름에 새로 놓이고 각주는 따로 조판되어, 표의 깊이를 처음부터 센다.
+                    tableDepth: containers.isCaption(childIndex) || Self.isNote(ctrl)
                         ? 0 : isTable ? tableDepth + 1 : tableDepth,
                     containerDepth: containerDepth + 1,
                     numbering: scope
                 )
             }
+        }
+    }
+
+    private static func isNote(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
+        switch ctrl {
+        case .footnote, .endnote: true
+        default: false
         }
     }
 
