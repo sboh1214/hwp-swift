@@ -147,6 +147,27 @@ import XCTest
             }
         }
 
+        /// 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단의 빈 자리까지 내려오면, 보이는 글자의 문단에 캐럿이 선다.
+        func testLineBelowItsParagraphIsThatParagraph() async throws {
+            let text = text
+            let long = try HwpSynthetic.lineSegParagraph(text, segments: [(0, 1000)])
+            let blanks = try (0 ..< 3).map { _ in try HwpSynthetic.textParagraph("") }
+            let table = HwpSynthetic.table(
+                cellWidth: 5000, rowHeights: [8000], cellParagraphs: [[[long] + blanks]]
+            )
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([Support.host(HwpSynthetic.placed(table, treatAsChar: false))])],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let units = laid.locator.geometry.units(forPage: 0)
+            let ordinal = try XCTUnwrap(units.firstIndex { $0.attributedString.string == text })
+            for line in [CGFloat(1), 2] {
+                let point = CGPoint(x: units[ordinal].rect.minX + 5, y: units[ordinal].rect.minY + 5 + 16 * line)
+                let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
+                expect(clicked == text).to(beTrue(), description: "\(line) \(clicked ?? "")")
+            }
+        }
+
         /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
         func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
             let laid = try await EditorFixture.lay(

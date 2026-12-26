@@ -14,11 +14,13 @@ extension HwpEditorTextLocator {
         guard geometry.document.pages.indices.contains(page) else { return nil }
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
+        var isInCell = false
         switch container(at: point, page: page) {
         case .notEditable, .caption:
             return nil
         case let .cell(paths):
             candidates = paths.flatMap { ordinals[$0] ?? [] }
+            isInCell = true
         case .body:
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
@@ -26,7 +28,9 @@ extension HwpEditorTextLocator {
         // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
         // 문단과 줄이다.
         for ordinal in candidates.reversed() {
-            guard let line = paintedLine(at: point, pageIndex: page, unitOrdinal: ordinal) else { continue }
+            guard let line = paintedLine(
+                at: point, pageIndex: page, unitOrdinal: ordinal, beyondRect: isInCell
+            ) else { continue }
             return caret(
                 LineLocation(pageIndex: page, unitOrdinal: ordinal, lineIndex: line), atX: point.x
             )
@@ -42,12 +46,14 @@ extension HwpEditorTextLocator {
         )
     }
 
-    /// 단위에서 점에 글자를 칠한 마지막 줄. 끌어서 고르는 동안 거듭 불리므로 조판해 둔 줄을 쓴다.
-    private func paintedLine(at point: CGPoint, pageIndex page: Int, unitOrdinal: Int) -> Int? {
+    /// 단위에서 점에 글자를 칠한 마지막 줄. 끌어서 고르는 동안 거듭 불리므로 조판해 둔 줄을 쓴다. `beyondRect`면
+    /// 문단 자리 밖으로 멀리 나간 줄도 본다 — 칸에서는 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단까지 내려온다.
+    private func paintedLine(
+        at point: CGPoint, pageIndex page: Int, unitOrdinal: Int, beyondRect: Bool
+    ) -> Int? {
         let unit = geometry.units(forPage: page)[unitOrdinal]
-        guard HwpHitTester.textBounds(unit.rect, of: unit.attributedString).contains(point) else {
-            return nil
-        }
+        guard beyondRect || HwpHitTester.textBounds(unit.rect, of: unit.attributedString).contains(point)
+        else { return nil }
         return HwpDrawnTextLayout.lineTextRegions(
             of: geometry.drawnLines(pageIndex: page, unitOrdinal: unitOrdinal),
             in: unit.attributedString

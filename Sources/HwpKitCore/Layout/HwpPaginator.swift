@@ -158,7 +158,7 @@ public actor HwpPaginator {
         /// 띠로 되감으면 뒤 표가 앞 표보다 위에 그려져 문서 순서가 뒤집힌다.
         var bandClosed = false
         /// 캡션이 있는 표를 감싼 링크 (컨트롤 서수 → URL).
-        var captionLinks: [Int: String] = [:]
+        let captionLinks: [Int: String]
     }
 
     private var paragraphEntryFlow: ParagraphEntryFlow?
@@ -655,11 +655,11 @@ private extension HwpPaginator {
         currentPageGeometry.contentFrame.height
     }
 
-    /// 단이나 쪽을 넘기면 더 넓은 자리가 나올 수 있는가 — 새 쪽의 첫 단 맨 위가 아니다. 쪽 수 상한에
-    /// 걸려 조판이 끝났으면 넘겨도 자리가 그대로라 거짓이다.
+    /// 단이나 쪽을 넘기면 더 넓은 자리가 나올 수 있는가 — 새 쪽의 첫 단 맨 위가 아니거나, 앞 쪽에서 넘어온
+    /// 각주가 그 단을 줄였다. 쪽 수 상한에 걸려 조판이 끝났으면 넘겨도 자리가 그대로라 거짓이다.
     private var hasFresherColumn: Bool {
         !didFinishPagination && (
-            contentHeightUsed > 0 || band.columnIndex > 0
+            contentHeightUsed > 0 || band.columnIndex > 0 || footnoteReservedHeight > 0
                 || currentColumnFrame.minY > currentPageGeometry.contentFrame.minY + 0.5
         )
     }
@@ -3479,6 +3479,7 @@ private extension HwpPaginator {
         skipping: [Int: Int] = [:]
     ) {
         guard let ctrls = paragraph.ctrlHeaderArray else { return }
+        let nestedLinks = depth > 0 && container != .tableCell ? captionLinks(in: paragraph) : [:]
         for (ctrlIndex, ctrl) in ctrls.enumerated() {
             // 글줄 앞 표보다 앞선 쪽 장식은 표를 놓기 전에 등록됐다 (#190) — 되풀이하면
             // 쪽 감추기 마스크가 두 번 쌓인다.
@@ -3504,6 +3505,7 @@ private extension HwpPaginator {
             appendControlBlock(
                 ctrl,
                 anchorIndex: anchorIndex,
+                captionLink: depth == 0 ? captionLink(of: ctrlIndex) : nestedLinks[ctrlIndex],
                 depth: depth,
                 container: container,
                 numbering: children
@@ -3798,6 +3800,7 @@ private extension HwpPaginator {
     private func appendControlBlock(
         _ ctrl: CoreHwp.HwpCtrlId,
         anchorIndex: Int?,
+        captionLink: String?,
         depth: Int,
         container: ContainerContext,
         numbering: HwpNumberingScope.Container?
@@ -3805,7 +3808,9 @@ private extension HwpPaginator {
         switch ctrl {
         case let .table(table):
             if container != .tableCell {
-                appendTableBlocks(table, controlIndex: anchorIndex, numbering: numbering)
+                appendTableBlocks(
+                    table, controlIndex: anchorIndex, captionLink: captionLink, numbering: numbering
+                )
             }
             appendNestedControlBlocks(of: ctrl, depth: depth, numbering: numbering)
         case let .genShapeObject(genShape):
@@ -3888,6 +3893,7 @@ private extension HwpPaginator {
     func appendTableBlocks(
         _ table: CoreHwp.HwpTable,
         controlIndex: Int? = nil,
+        captionLink: String? = nil,
         numbering: HwpNumberingScope.Container? = nil
     ) {
         switch layoutTable(table, numbering: numbering) {
@@ -3899,7 +3905,7 @@ private extension HwpPaginator {
             ))
             appendPlaceholderBlock(hint: element.hint)
         case let .success(laidOut):
-            let frame = laidOut.linkingCaption(to: captionLink(of: controlIndex))
+            let frame = laidOut.linkingCaption(to: captionLink)
             // 글자처럼 취급 표 (표 70): FFFC 앵커 라인 위치에 인라인 배치.
             // 줄 공간은 run delegate가 표 크기로 예약했으므로 흐름을 추가
             // 소비하지 않는다 (noori 실측: 캐시 줄 높이 = 표 높이).
@@ -4365,22 +4371,24 @@ private extension HwpPaginator {
             top: currentColumnFrame.minY + contentHeightUsed,
             pageIndex: cachedPages.count,
             columnFrame: currentColumnFrame,
-            precedingSpacingBottom: lastPlacedSpacingBottom
+            precedingSpacingBottom: lastPlacedSpacingBottom,
+            captionLinks: captionLinks(in: paragraph)
         )
+    }
+
+    /// 문단에서 캡션이 있는 표를 감싼 링크 (컨트롤 서수 → URL).
+    private func captionLinks(in paragraph: CoreHwp.HwpParagraph) -> [Int: String] {
         let holdsCaption = paragraph.ctrlHeaderArray?.contains {
             guard case let .table(table) = $0 else { return false }
             return table.caption != nil
         }
-        if holdsCaption == true, paragraph.hyperlinkURL != nil {
-            paragraphEntryFlow?.captionLinks = HwpDrawnTextLayout.wrapperHyperlinks(
-                in: textRunBuilder().build(paragraph: paragraph)
-            )
-        }
+        guard holdsCaption == true, paragraph.hyperlinkURL != nil else { return [:] }
+        return HwpDrawnTextLayout.wrapperHyperlinks(in: textRunBuilder().build(paragraph: paragraph))
     }
 
-    /// 지금 놓는 문단에서 표를 감싼 링크. 캡션에 옮긴다.
-    private func captionLink(of controlIndex: Int?) -> String? {
-        controlIndex.flatMap { paragraphEntryFlow?.captionLinks[$0] }
+    /// 지금 놓는 본문 문단에서 표를 감싼 링크.
+    private func captionLink(of controlIndex: Int) -> String? {
+        paragraphEntryFlow?.captionLinks[controlIndex]
     }
 
     /// 다음 문단의 띠 계산에 넘길 저작 아래 간격 — **이 문단을 캐시로 배치했을 때만**

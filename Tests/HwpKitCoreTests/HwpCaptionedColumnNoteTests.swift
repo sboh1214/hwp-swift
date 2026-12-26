@@ -113,6 +113,30 @@ import XCTest
             }.filter { !$0.isEmpty }) == [["0", "12"]]
         }
 
+        /// 앞 쪽에서 넘어온 각주 때문에만 모자란 옆 캡션 표는 나누지 않고 그 각주가 없는 쪽으로 넘긴다. 나누면 캡션이
+        /// 첫 조각까지만 보인다.
+        func testSideCaptionedTableSkipsThePageWithCarriedNotes() async throws {
+            let (lineCount, captionCount) = (Int(content.height * 1.4 / 16), Int(content.height / 16) - 8)
+            for property in [UInt32(0), 1, 2] {
+                let table = HwpSynthetic.placed(try Support.table(
+                    rows: Int(content.height / 20) - 4, property: property,
+                    caption: Support.caption(.left, paragraphs: (0 ..< captionCount).map {
+                        try HwpSynthetic.textParagraph("줄\($0)")
+                    })
+                ), treatAsChar: false)
+                let pages = try await pages([
+                    try Support.noted("앞", note: (0 ..< lineCount).map { try HwpSynthetic.textParagraph("각주 \($0)") }),
+                    Support.host(table, suffix: ""),
+                ], columns: 1)
+                let captions = pages.map { page in Support.placed(on: page).filter { $0.kind == .textbox } }
+                expect(captions.joined().count).to(equal(1), description: "\(property)")
+                expect(captions.joined().first?.text.hasSuffix("줄\(captionCount - 1)")) == true
+                // 표가 놓인 쪽의 앞 쪽에는 넘어온 각주만 있다.
+                let index = try XCTUnwrap(captions.firstIndex { !$0.isEmpty })
+                expect(Set(pages[index - 1].blocks.map(\.kind))).to(equal([.footnote]), description: "\(property)")
+            }
+        }
+
         /// 고정 줄 간격에서 행보다 아래로 나간 높은 줄.
         func testNoteOfALaterRowDoesNotCoverALineBelowItsRow() async throws {
             var shape = CoreHwp.HwpParaShape(

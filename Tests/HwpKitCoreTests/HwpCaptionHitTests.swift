@@ -152,6 +152,35 @@ import XCTest
             }
         }
 
+        /// 글상자와 캡션 안에서 링크가 감싼 표는 본문 블록으로 놓인다. 그 캡션도 링크다.
+        func testLinkAroundATableInATextboxOpensFromItsCaption() async throws {
+            var host = try Support.linked("앞", link: "")
+            host.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 2)
+            host.ctrlHeaderArray?.append(.table(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: [HwpSynthetic.textParagraph("안")])),
+                treatAsChar: false
+            )))
+            var box = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            var object = try HwpSynthetic.inlineTextboxObject(width: 30000, height: 10000, text: "")
+            object.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [host]
+            box.ctrlHeaderArray = [.genShapeObject(object)]
+            let outer = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.top, paragraphs: [host])), treatAsChar: false
+            )
+            for (name, paragraph) in [("textbox", box), ("caption", Support.host(outer))] {
+                let pages = try await Support.pages([paragraph])
+                let page = try XCTUnwrap(pages.first)
+                let caption = try XCTUnwrap(
+                    Support.placed(on: page).first { $0.kind == .textbox && $0.text == "안" }, name
+                ).frame
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: caption.minX + 5, y: caption.minY + 5))
+                guard case .hyperlink("https://example.com/link", _)? = hit else {
+                    fail("\(name) \(String(describing: hit))")
+                    continue
+                }
+            }
+        }
+
         /// 문단의 글이 없는 자리에 보이는 캡션을 누르면 캐럿이 서지 않는다. 글자는 그 위에 그려져 눌린다.
         func testCaretDoesNotEnterTheBlankOfAParagraphOverACaption() async throws {
             // 앞 칸에서 넘친 그림이 뒤 칸의 짧은 문단 뒤로 지난다.
