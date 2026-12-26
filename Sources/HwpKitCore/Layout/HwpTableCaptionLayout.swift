@@ -27,6 +27,8 @@ struct HwpTableCaptionFrame: Hashable {
     let inlineObjects: [Int: InlineMarker]
     /// 마지막 문단에서 가려진 줄에 놓인 컨트롤 서수.
     var hiddenControls: Set<Int> = []
+    /// 본문 표를 감싼 링크. 캡션 전체가 그 링크다. 칸에 든 표의 것은 `HwpNestedTableFrame.wrapperURL`이다.
+    var wrapperURL: String?
 
     struct InlineMarker: Hashable {
         /// 문단의 서수.
@@ -123,7 +125,8 @@ struct HwpTableCaptionFrame: Hashable {
             lines: Array(keptLines),
             inlineObjects: inlineObjects,
             hiddenControls: visible == nil
-                ? [] : alreadyHidden.union(Self.controls(in: paragraph)).subtracting(visibleControls)
+                ? [] : alreadyHidden.union(Self.controls(in: paragraph)).subtracting(visibleControls),
+            wrapperURL: wrapperURL
         )
     }
 
@@ -320,19 +323,26 @@ private extension HwpParagraphMeasurer {
     }
 }
 
-private extension HwpLaidOutParagraph {
-    /// 우리 줄이 `rect` 아래와 옆으로 나가는 만큼을 글에 적는다 (`HwpAttributedStringKey.linesBelowRect`,
-    /// `linesBesideRect`). `rect`는 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더 많거나 큰 개체가 든 줄이
-    /// 있으면 글자가 그 아래에 그려진다. 들여 쓰고 남은 폭보다 넓은 글자는 옆으로 나간다.
-    func recordingLinesOutsideRect() -> HwpLaidOutParagraph {
+extension HwpLaidOutParagraph {
+    /// 우리 줄이 `rect` 옆과 아래로 나가는 만큼. `rect`는 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더
+    /// 많거나 큰 개체가 든 줄이 있으면 글자가 그 아래에 그려진다. 들여 쓰고 남은 폭보다 넓은 글자는 옆으로 나간다.
+    var linesOutsideRect: CGSize {
         let top = frame.lines.first?.origin.y ?? 0
         let bottom = frame.lines.map {
             $0.origin.y - top + HwpContainerContentExtent.lineBoxHeight(of: $0)
         }.max() ?? 0
         let beside = frame.lines.map { max($0.origin.x + $0.width - rect.width, -$0.origin.x) }.max() ?? 0
+        return CGSize(width: max(0, beside), height: max(0, bottom - rect.height))
+    }
+}
+
+private extension HwpLaidOutParagraph {
+    /// `linesOutsideRect`를 글에 적는다 (`HwpAttributedStringKey.linesBelowRect`, `linesBesideRect`).
+    func recordingLinesOutsideRect() -> HwpLaidOutParagraph {
+        let outside = linesOutsideRect
         let overhangs = [
-            (HwpAttributedStringKey.linesBelowRect, bottom - rect.height),
-            (HwpAttributedStringKey.linesBesideRect, beside),
+            (HwpAttributedStringKey.linesBelowRect, outside.height),
+            (HwpAttributedStringKey.linesBesideRect, outside.width),
         ]
         let whole = NSRange(location: 0, length: attributedString.length)
         guard whole.length > 0, overhangs.contains(where: { key, overhang in
@@ -340,7 +350,7 @@ private extension HwpLaidOutParagraph {
         }) else { return self }
         let marked = NSMutableAttributedString(attributedString: attributedString)
         for (key, overhang) in overhangs {
-            marked.addAttribute(key, value: NSNumber(value: Double(max(0, overhang))), range: whole)
+            marked.addAttribute(key, value: NSNumber(value: Double(overhang)), range: whole)
         }
         return HwpLaidOutParagraph(
             attributedString: marked, frame: frame, rect: rect, paragraphId: paragraphId,
@@ -444,6 +454,14 @@ extension HwpTableFrame {
             width: outerFrame.width + captionRooms.horizontal,
             height: tableHeight + captionRooms.vertical
         )
+    }
+
+    /// 캡션을 `url`로 감싼 표.
+    func linkingCaption(to url: String?) -> HwpTableFrame {
+        guard let url, caption != nil else { return self }
+        var copy = self
+        copy.caption?.wrapperURL = url
+        return copy
     }
 
     /// 캡션을 뺀 표 — 캡션은 표 옆의 다른 블록으로 그린다.

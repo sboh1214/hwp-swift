@@ -63,26 +63,34 @@ extension HwpDrawnTextLayout {
     ) -> [HwpWrapperLinkKey: String] {
         var index: [HwpWrapperLinkKey: String] = [:]
         for paragraph in paragraphs {
-            let attributed = paragraph.attributedString
-            var seen: Set<Int> = []
-            attributed.enumerateAttribute(
-                HwpAttributedStringKey.controlIndex,
-                in: NSRange(location: 0, length: attributed.length)
-            ) { value, range, _ in
-                guard let controlIndex = value as? Int, controlIndex >= 0,
-                      seen.insert(controlIndex).inserted
-                else { return }
+            for (controlIndex, url) in wrapperHyperlinks(in: paragraph.attributedString) {
                 let key = HwpWrapperLinkKey(
                     paragraphId: paragraph.paragraphId, controlIndex: controlIndex
                 )
-                guard index[key] == nil, let url = attributed.attribute(
-                    HwpAttributedStringKey.hyperlink, at: range.location, effectiveRange: nil
-                ) as? String
-                else { return }
-                index[key] = url
+                if index[key] == nil {
+                    index[key] = url
+                }
             }
         }
         return index
+    }
+
+    /// 한 문단에서 링크가 감싼 컨트롤의 서수마다 그 링크.
+    static func wrapperHyperlinks(in attributed: NSAttributedString) -> [Int: String] {
+        var links: [Int: String] = [:]
+        var seen: Set<Int> = []
+        attributed.enumerateAttribute(
+            HwpAttributedStringKey.controlIndex,
+            in: NSRange(location: 0, length: attributed.length)
+        ) { value, range, _ in
+            guard let controlIndex = value as? Int, controlIndex >= 0,
+                  seen.insert(controlIndex).inserted
+            else { return }
+            links[controlIndex] = attributed.attribute(
+                HwpAttributedStringKey.hyperlink, at: range.location, effectiveRange: nil
+            ) as? String
+        }
+        return links
     }
 }
 

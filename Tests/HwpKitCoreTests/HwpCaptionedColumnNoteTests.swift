@@ -97,6 +97,22 @@ import XCTest
             }
         }
 
+        /// 제목이 두 단에 걸치면 뒤 단은 제목을 되풀이하지 않는다. 그 자리에 각주가 달린 행까지 싣는다.
+        func testRoomForLaterNotesCountsTheHeaderOnlyWhereItRepeats() async throws {
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 10000, rowHeights: [3000, 3000, 2000], property: 2 | 1 << 2, headerRowCount: 2,
+                cellParagraphs: [
+                    [[try HwpSynthetic.textParagraph("0")]], [[try HwpSynthetic.textParagraph("1")]],
+                    [[try Support.noted("2", note: [HwpSynthetic.textParagraph("각주")])]],
+                ]
+            ), treatAsChar: false)
+            table.caption = Support.caption(.top)
+            let pages = try await pages([Support.host(table, suffix: "")], columns: 2, pageHeight: 19920)
+            expect(pages.map { page in
+                Support.placed(on: page).filter { $0.kind == .table }.map(\.text)
+            }.filter { !$0.isEmpty }) == [["0", "12"]]
+        }
+
         /// 고정 줄 간격에서 행보다 아래로 나간 높은 줄.
         func testNoteOfALaterRowDoesNotCoverALineBelowItsRow() async throws {
             var shape = CoreHwp.HwpParaShape(

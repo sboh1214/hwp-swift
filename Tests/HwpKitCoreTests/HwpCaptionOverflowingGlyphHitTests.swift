@@ -120,6 +120,33 @@ import XCTest
             }
         }
 
+        /// 좁은 칸의 넓은 글자가 옆 캡션의 빈 자리로 비치면 그 글자를 누른 것이다.
+        func testWideGlyphOfANarrowCellBesideACaptionIsText() async throws {
+            var table = HwpSynthetic.table(
+                cellWidth: 1500, rowHeights: [6000], cellParagraphs: [[[try HwpSynthetic.textParagraph("글")]]]
+            )
+            table.caption = Support.caption(
+                .right, paragraphs: [try HwpSynthetic.textParagraph("")], width: 6000, gap: 0
+            )
+            let host = Support.host(HwpSynthetic.placed(table, treatAsChar: false))
+            let nested = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[[host]]]
+            ), treatAsChar: false))
+            for (name, paragraph) in [("page", host), ("nested", nested)] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([paragraph])], index: HwpCaptionGlyphHitTests.index(size: 6000)
+                )
+                // 15pt 칸의 60pt 글자가 캡션의 35pt 안팎까지 덮는다.
+                let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                for (x, expected) in [(CGFloat(20), "글"), (30, "글"), (52, nil)] {
+                    let clicked = try HwpCaptionGlyphHitTests.clickedText(
+                        at: CGPoint(x: caption.minX + x, y: caption.minY + 30), in: laid
+                    )
+                    expect(clicked == expected).to(beTrue(), description: "\(name) \(x) \(clicked ?? "")")
+                }
+            }
+        }
+
         /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
         func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
             let laid = try await EditorFixture.lay(

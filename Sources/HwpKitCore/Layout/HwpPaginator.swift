@@ -157,6 +157,8 @@ public actor HwpPaginator {
         /// 이 문단의 앞선 표가 **글줄 자리**(흐름 분할·줄 안 앵커)로 갔는지 — 그 뒤 표를
         /// 띠로 되감으면 뒤 표가 앞 표보다 위에 그려져 문서 순서가 뒤집힌다.
         var bandClosed = false
+        /// 캡션이 있는 표를 감싼 링크 (컨트롤 서수 → URL).
+        var captionLinks: [Int: String] = [:]
     }
 
     private var paragraphEntryFlow: ParagraphEntryFlow?
@@ -3631,7 +3633,8 @@ private extension HwpPaginator {
     ) -> Bool {
         guard case let .success(frame) = layoutTable(table, numbering: numbering),
               appendInlineAnchoredTable(
-                  frame, table: table, controlIndex: controlIndex, numbering: numbering
+                  frame.linkingCaption(to: captionLink(of: controlIndex)),
+                  table: table, controlIndex: controlIndex, numbering: numbering
               )
         else { return false }
         // 줄 안에 놓인 표 뒤의 표를 띠로 되감으면 문서 순서가 뒤집힌다 (#161).
@@ -3895,7 +3898,8 @@ private extension HwpPaginator {
                 hint: element.hint
             ))
             appendPlaceholderBlock(hint: element.hint)
-        case let .success(frame):
+        case let .success(laidOut):
+            let frame = laidOut.linkingCaption(to: captionLink(of: controlIndex))
             // 글자처럼 취급 표 (표 70): FFFC 앵커 라인 위치에 인라인 배치.
             // 줄 공간은 run delegate가 표 크기로 예약했으므로 흐름을 추가
             // 소비하지 않는다 (noori 실측: 캐시 줄 높이 = 표 높이).
@@ -4018,7 +4022,7 @@ private extension HwpPaginator {
             // 진단이 보고할 쪽은 표의 첫 조각이 **실제로 놓인** 쪽이다 — 조각을 내기 전에
             // 단·쪽을 넘길 수 있으므로 놓기 전 값이 아니라 방출이 돌려준 값을 쓴다 (PR 리뷰).
             let firstSegmentPage = appendFlowTableSegments(
-                frame,
+                frame.linkingCaption(to: captionLink(of: ordinal)),
                 table: table,
                 numbering: numbering.container(controlIndex: ordinal),
                 margins: TableFlowMargins(outerMargins: table.commonCtrlProperty.marginArray),
@@ -4346,6 +4350,7 @@ private extension HwpPaginator {
         AnyHwpBlock(
             frame: caption.rect(beside: tableRect),
             kind: .textbox,
+            hyperlinkURL: caption.wrapperURL,
             payload: .textbox(caption.textbox),
             source: HwpBlockSource(controlInstanceId: instanceId),
             paintPlane: paintPlane,
@@ -4355,13 +4360,27 @@ private extension HwpPaginator {
 
     /// 문단 진입 시점의 흐름 위치·페이지·단을 잡아 둔다 — 자리 차지 표의 띠 판정
     /// 기준점이다 (#161). 구역·단 정의를 반영한 **뒤**에 불러야 한다.
-    func beginParagraphEntryFlow(for _: CoreHwp.HwpParagraph) {
+    func beginParagraphEntryFlow(for paragraph: CoreHwp.HwpParagraph) {
         paragraphEntryFlow = ParagraphEntryFlow(
             top: currentColumnFrame.minY + contentHeightUsed,
             pageIndex: cachedPages.count,
             columnFrame: currentColumnFrame,
             precedingSpacingBottom: lastPlacedSpacingBottom
         )
+        let holdsCaption = paragraph.ctrlHeaderArray?.contains {
+            guard case let .table(table) = $0 else { return false }
+            return table.caption != nil
+        }
+        if holdsCaption == true, paragraph.hyperlinkURL != nil {
+            paragraphEntryFlow?.captionLinks = HwpDrawnTextLayout.wrapperHyperlinks(
+                in: textRunBuilder().build(paragraph: paragraph)
+            )
+        }
+    }
+
+    /// 지금 놓는 문단에서 표를 감싼 링크. 캡션에 옮긴다.
+    private func captionLink(of controlIndex: Int?) -> String? {
+        controlIndex.flatMap { paragraphEntryFlow?.captionLinks[$0] }
     }
 
     /// 다음 문단의 띠 계산에 넘길 저작 아래 간격 — **이 문단을 캐시로 배치했을 때만**
@@ -4618,9 +4637,8 @@ private extension HwpPaginator {
             // 여백도 조각마다 든다 (#190) — 위 여백은 조각 앞에서 커서로 소비한다.
             var fit = ContinuationFit(
                 margins: margins,
-                // 제목 행 사이에서 쪽을 넘겼으면 나머지 제목을 마저 싣고, 그 뒤부터 반복한다.
-                repeatsHeader: !repeated.rows.isEmpty && cursor >= repeated.rows.count,
                 repeated: repeated,
+                cursor: cursor,
                 caption: caption,
                 captionRoom: releasesCaptionRoom ? 0 : caption.segmentRoom,
                 startsColumn: contentHeightUsed == 0,
@@ -4984,6 +5002,8 @@ private extension HwpPaginator {
         let initial: (margins: TableFlowMargins, repeatsHeader: Bool)
         let repeatedHeight: CGFloat
         let repeatedExtent: CGFloat
+        /// 이 조각의 첫 행부터 아직 싣지 않은 제목 행의 수.
+        let headerRowsLeft: Int
         /// 캡션이 있는 표인가.
         let isCaptioned: Bool
         /// 이 조각에서 비워 둘 캡션 자리. 위 캡션은 첫 조각에만 들고, 아래 캡션은 어느 조각이
@@ -5004,12 +5024,13 @@ private extension HwpPaginator {
         }
 
         init(
-            margins: TableFlowMargins, repeatsHeader: Bool,
-            repeated: RepeatedHeader,
+            margins: TableFlowMargins, repeated: RepeatedHeader, cursor: Int,
             caption: HwpTableSegmentCaption, captionRoom: CGFloat, startsColumn: Bool, placed: Placed
         ) {
             self.margins = margins
-            self.repeatsHeader = repeatsHeader
+            headerRowsLeft = max(0, repeated.rows.count - cursor)
+            // 제목 행 사이에서 쪽을 넘겼으면 나머지 제목을 마저 싣고, 그 뒤부터 반복한다.
+            repeatsHeader = !repeated.rows.isEmpty && headerRowsLeft == 0
             initial = (margins, repeatsHeader)
             repeatedHeight = repeated.height
             repeatedExtent = repeated.extent
@@ -5239,7 +5260,8 @@ private extension HwpPaginator {
         func room(skipsColumn: Bool = false) -> SegmentRoom? {
             let later = HwpTableNotePlan.LaterColumns(
                 count: laterColumnCount,
-                height: effectiveContentHeight - fit.repeatedHeight - fit.margins.total - fit.laterCaptionRoom
+                height: effectiveContentHeight - fit.margins.total - fit.laterCaptionRoom,
+                repeatedHeight: fit.repeatedHeight, headerRowsLeft: fit.headerRowsLeft
             )
             let plan = HwpTableNotePlan(
                 rows: rows, first: needed(besides: decisive(remaining).fresh), columnHeight: freshColumnHeight,

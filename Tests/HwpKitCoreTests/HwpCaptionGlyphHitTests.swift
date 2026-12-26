@@ -355,12 +355,14 @@ import XCTest
         }
 
         /// 장평과 글자 위치(글자 크기에 대한 백분율, 아래가 양수)를 정한 10pt 글자 모양 하나를 담은 색인.
-        static func index(scaleX: UInt8 = 100, position: Int8 = 0) throws -> HwpIndex {
+        static func index(
+            scaleX: UInt8 = 100, position: Int8 = 0, size: Int32 = 1000
+        ) throws -> HwpIndex {
             var data = Data(count: 14) // faceId
             for value in [scaleX, 0, 100, UInt8(bitPattern: position)] { // 장평, 자간, 상대 크기, 글자 위치
                 data.append(contentsOf: [UInt8](repeating: value, count: 7))
             }
-            withUnsafeBytes(of: Int32(1000).littleEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: size.littleEndian) { data.append(contentsOf: $0) }
             data.append(Data(count: 4 + 2 + 16)) // 속성, 그림자 간격, 색
             let shape = try CoreHwp.HwpCharShape.load(data, CoreHwp.HwpVersion(5, 0, 1, 0))
             return HwpIndex(

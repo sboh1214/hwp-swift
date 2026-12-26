@@ -67,6 +67,10 @@ public struct HwpPaintListBuilder: Sendable {
         if appendContainerParagraphHyperlinks(for: block, to: &commands) {
             emitted = true
         }
+        // 표 캡션을 감싼 링크는 안의 링크와 함께 낸다.
+        if case let .textbox(textbox) = block.payload, !textbox.paintsBackground {
+            emitted = false
+        }
         if !emitted, let url = block.hyperlinkURL {
             commands.append(.hyperlink(rect: block.frame, url: url))
         }

@@ -111,6 +111,47 @@ import XCTest
             expect(opensLink(CGPoint(x: shape.maxX + 10, y: shape.midY))) == false
         }
 
+        /// 본문의 표를 감싼 링크는 캡션의 글자 위에서도, 글자 사이에서도 열린다. 캡션의 글에 링크가 따로 있으면
+        /// 그 글은 그 링크다.
+        func testLinkAroundATableOpensFromItsCaption() async throws {
+            let url = "https://example.com/table"
+            for (name, text) in [
+                ("plain", try HwpSynthetic.textParagraph("가 나")), ("linked", try Support.linked("가 나 ", link: "다라")),
+            ] {
+                for (treatAsChar, wrap) in [
+                    (true, CoreHwp.HwpCommonCtrlTextWrap.topAndBottom), (false, .topAndBottom), (false, .inFrontOfText),
+                ] {
+                    let table = HwpSynthetic.placed(try Support.table(
+                        rows: 2, caption: Support.caption(.left, paragraphs: [text])
+                    ), treatAsChar: treatAsChar, textWrap: wrap)
+                    var host = try Support.linked("앞", link: "", url: url)
+                    host.paraText?.charArray.insert(CoreHwp.HwpChar(type: .extended, value: 11), at: 2)
+                    host.ctrlHeaderArray?.append(.table(table))
+                    let pages = try await Support.pages([host])
+                    let page = try XCTUnwrap(pages.first { $0.blocks.contains { $0.kind == .textbox } })
+                    let rect = try captionRect(on: page)
+                    let name = "\(name) \(treatAsChar) \(wrap)"
+                    expect(Support.linkRects(on: page, url: url)).to(contain(rect), description: name)
+                    for x in [CGFloat(5), 12, 18, rect.width - 1] {
+                        let point = CGPoint(x: rect.minX + x, y: rect.minY + 5)
+                        guard case .hyperlink(url, _)? = HwpHitTester().hit(page: page, point: point) else {
+                            fail("\(name) \(x)")
+                            continue
+                        }
+                    }
+                    let inner = Support.linkRects(on: page)
+                    expect(inner.isEmpty) == (text.ctrlHeaderArray == nil)
+                    for link in inner {
+                        let hit = HwpHitTester().hit(page: page, point: CGPoint(x: link.midX, y: link.midY))
+                        guard case .hyperlink("https://example.com/link", _)? = hit else {
+                            fail("\(name) \(link)")
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+
         /// 문단의 글이 없는 자리에 보이는 캡션을 누르면 캐럿이 서지 않는다. 글자는 그 위에 그려져 눌린다.
         func testCaretDoesNotEnterTheBlankOfAParagraphOverACaption() async throws {
             // 앞 칸에서 넘친 그림이 뒤 칸의 짧은 문단 뒤로 지난다.

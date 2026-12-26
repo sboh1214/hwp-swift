@@ -12,10 +12,19 @@ struct HwpTableNotePlan {
         var maximumRowCount = Int.max
     }
 
-    /// 이 쪽의 뒤 단들. `height`는 되풀이할 제목과 여백과 캡션 자리를 뺀 한 단의 높이다.
+    /// 이 쪽의 뒤 단들. `height`는 여백과 캡션 자리를 뺀 한 단의 높이다. 제목은 원래의 제목 행을 다 실은 뒤에
+    /// 시작하는 단에만 되풀이한다.
     struct LaterColumns {
         var count = 0
         var height: CGFloat = 0
+        var repeatedHeight: CGFloat = 0
+        /// 첫 행부터 아직 싣지 않은 제목 행의 수.
+        var headerRowsLeft = 0
+
+        /// 앞에서 `start`번째 행부터 싣는 단의 높이.
+        func height(from start: Int) -> CGFloat {
+            start < headerRowsLeft ? height : height - repeatedHeight
+        }
     }
 
     /// 갈리지 않는 행들의 덩어리.
@@ -63,12 +72,15 @@ struct HwpTableNotePlan {
     func segment(
         room: CGFloat, noteRoom: CGFloat, later: LaterColumns = .init(), skipsColumn: Bool = false
     ) -> Segment? {
-        let rooms = [room] + Array(repeating: later.height, count: later.count)
+        // 제목의 마지막 덩어리. 그 앞에서 단을 넘기면 다음 단은 제목을 되풀이하지 않는다. 앞 단부터 다 채워서 안
+        // 들어가도 그렇게 넘기면 들어갈 수 있다.
+        let headerEnd = later.repeatedHeight > 0
+            ? pieces.indices.last { start(of: $0) < later.headerRowsLeft } : nil
         func columns(holding count: Int, besides notes: CGFloat) -> [Column]? {
-            guard notes <= noteRoom, let columns = fill(count, into: rooms.map { $0 - notes }),
-                  skipsColumn || columns[0].end > 0
-            else { return nil }
-            return columns
+            guard notes <= noteRoom else { return nil }
+            return [nil, headerEnd].lazy.compactMap {
+                fill(count, room: room, later: later, besides: notes, breakingBefore: $0)
+            }.first { skipsColumn || $0[0].end > 0 }
         }
         var best: (columns: [Column], notes: CGFloat)?
         // 덜 실으면 각주도 줄어 더 쉽게 들어가므로 반씩 줄여 찾는다.
@@ -88,8 +100,9 @@ struct HwpTableNotePlan {
         if count < pieces.count {
             let notes = notes(through: count + 1)
             let own = notes - best.notes
-            if pieces[count].height + own > later.height + HwpTableSplitter.fitTolerance, later.height > notes,
-               let columns = columns(holding: count, besides: notes), columns.count < rooms.count
+            let height = later.height(from: start(of: count))
+            if pieces[count].height + own > height + HwpTableSplitter.fitTolerance, height > notes,
+               let columns = columns(holding: count, besides: notes), columns.count <= later.count
             {
                 best.columns = columns
             }
@@ -99,25 +112,36 @@ struct HwpTableNotePlan {
         return Segment(height: column.height, maximumRowCount: pieces[column.end - 1].end)
     }
 
-    /// 덩어리 `count`개를 높이가 `rooms`인 단에 차례로 채운다. 다 들어가지 않으면 nil이다. 쓰지 않은 뒤 단은
-    /// 돌려주지 않는다.
-    private func fill(_ count: Int, into rooms: [CGFloat]) -> [Column]? {
+    /// 덩어리 `count`개를 각주 자리를 뺀 단에 차례로 채운다. `pause`번째 덩어리 앞에서는 자리가 남아도 단을
+    /// 넘긴다. 다 들어가지 않으면 nil이다. 쓰지 않은 뒤 단은 돌려주지 않는다.
+    private func fill(
+        _ count: Int, room: CGFloat, later: LaterColumns, besides notes: CGFloat, breakingBefore pause: Int?
+    ) -> [Column]? {
         var columns = [Column(end: 0)]
-        var start = 0
+        var first = 0
+        var capacity = room - notes
         for (index, piece) in pieces.prefix(count).enumerated() {
+            var pauses = index == pause && (columns.count == 1 || index > first)
             while true {
                 let column = columns[columns.count - 1]
-                let height = max(column.height, piece.top - pieces[start].top + piece.height)
-                if height <= rooms[columns.count - 1] + HwpTableSplitter.fitTolerance {
+                let height = max(column.height, piece.top - pieces[first].top + piece.height)
+                if !pauses, height <= capacity + HwpTableSplitter.fitTolerance {
                     columns[columns.count - 1] = Column(end: index + 1, height: height)
                     break
                 }
-                guard columns.count < rooms.count else { return nil }
+                guard columns.count <= later.count else { return nil }
                 columns.append(Column(end: index))
-                start = index
+                first = index
+                capacity = later.height(from: start(of: index)) - notes
+                pauses = false
             }
         }
         return columns
+    }
+
+    /// `index`번째 덩어리의 첫 행.
+    private func start(of index: Int) -> Int {
+        index == 0 ? 0 : pieces[index - 1].end
     }
 
     /// 앞에서부터 덩어리 `count`개의 각주 예약.

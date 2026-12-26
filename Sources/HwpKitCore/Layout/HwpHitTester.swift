@@ -277,7 +277,8 @@ public struct HwpHitTester {
         switch block.payload {
         case let .footnote(footnote): hasInnerLink = footnote.hasHyperlink
         case let .table(table): hasInnerLink = table.hasHyperlink
-        case let .textbox(textbox): hasInnerLink = textbox.hasHyperlink
+        // 표 캡션을 감싼 링크는 안의 링크와 함께 낸다 — 칸에 든 표의 캡션과 같다.
+        case let .textbox(textbox): hasInnerLink = textbox.paintsBackground && textbox.hasHyperlink
         default: return nonContainerBlockLevelURL(for: block, at: point)
         }
         guard block.frame.contains(point) else { return nil }

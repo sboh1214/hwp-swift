@@ -227,11 +227,17 @@ extension HwpHitTester {
             || paragraphsPaint(textbox.paragraphs, at: point)
     }
 
-    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준.
+    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준. `beyondRects`면 문단 자리 밖으로 멀리 나간 줄도
+    /// 본다 — 좁은 칸의 넓은 글자가 그렇다.
     func paragraphsPaint(
-        _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint
+        _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint, beyondRects: Bool = false
     ) -> Bool {
-        paragraphs.contains { textPaints($0.attributedString, in: $0.rect, at: point) }
+        paragraphs.contains {
+            textPaints(
+                $0.attributedString, in: $0.rect, at: point,
+                overhang: beyondRects ? $0.linesOutsideRect : .zero
+            )
+        }
     }
 
     /// 링크 없는 텍스트 블록이 이 지점에 글자를 그렸을 **가능성**이 있는가 — framesetting 없이
@@ -388,10 +394,14 @@ extension HwpHitTester {
     /// 이 게이트가 없으면 탭 한 번이 셀·문단 수만큼 framesetting을 돌린다 — `tableHit`은
     /// 셀 프레임으로 미리 거르지 않으므로 (R44 #2) 큰 표에서 동기 탭 핸들러가 멈춘다
     /// (R55 실측: 600셀 표 탭당 29.16ms).
+    ///
+    /// `overhang`은 줄이 `rect` 옆과 아래로 더 나간 만큼이다.
     func textPaints(
-        _ attributed: NSAttributedString, in rect: CGRect, at point: CGPoint
+        _ attributed: NSAttributedString, in rect: CGRect, at point: CGPoint, overhang: CGSize = .zero
     ) -> Bool {
-        guard Self.textBounds(rect, of: attributed).contains(point) else { return false }
+        var bounds = Self.textBounds(rect, of: attributed).insetBy(dx: -overhang.width, dy: 0)
+        bounds.size.height += overhang.height
+        guard bounds.contains(point) else { return false }
         if let (lines, origin) = laidOutLines(attributed, rect.width) {
             let point = CGPoint(x: point.x - rect.minX + origin.x, y: point.y - rect.minY + origin.y)
             return HwpDrawnTextLayout.textRegions(of: lines, in: attributed).contains { $0.contains(point) }

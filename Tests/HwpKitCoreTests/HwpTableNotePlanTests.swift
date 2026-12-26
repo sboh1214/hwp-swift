@@ -27,19 +27,24 @@ final class HwpTableNotePlanTests: XCTestCase {
         }
     }
 
-    /// 단마다 끝을 하나씩 바꿔 가며 실어 본 가장 많은 행.
+    /// 단마다 끝을 하나씩 바꿔 가며 실어 본 가장 많은 행. `header`는 제목 행의 수와 되풀이할 높이다 — 제목을 다
+    /// 실은 뒤에 시작하는 뒤 단에 든다.
     private func mostRows(
-        _ heights: [CGFloat], notes: [CGFloat], rooms: [CGFloat], from start: Int = 0,
-        noteRoom: CGFloat = .infinity, minimum: Int = 1
+        _ heights: [CGFloat], notes: [CGFloat], rooms: [CGFloat], header: (rows: Int, height: CGFloat),
+        from start: Int = 0, noteRoom: CGFloat = .infinity, minimum: Int = 1
     ) -> Int {
-        guard let room = rooms.first, start < heights.count else { return start }
+        guard var room = rooms.first, start < heights.count else { return start }
+        // 첫 단에서만 적어도 한 행을 싣는다.
+        if minimum == 0, start >= header.rows {
+            room -= header.height
+        }
         var best = start
         for end in start + minimum ..< heights.count + 1 {
             let height = heights[start ..< end].reduce(0, +)
             let used = notes[..<end].reduce(0, +)
             guard height + used <= room, end == start || used <= noteRoom else { break }
             best = max(best, mostRows(
-                heights, notes: notes, rooms: Array(rooms.dropFirst()), from: end,
+                heights, notes: notes, rooms: Array(rooms.dropFirst()), header: header, from: end,
                 noteRoom: min(noteRoom, room - height), minimum: 0
             ))
         }
@@ -58,13 +63,19 @@ final class HwpTableNotePlanTests: XCTestCase {
                     ? Int.random(in: 1 ... 6, using: &random) * 10 : 0)
             }
             let room = CGFloat(Int.random(in: 3 ... 10, using: &random) * 10)
-            let later = HwpTableNotePlan.LaterColumns(count: round % 4, height: 100)
+            let header = round % 8 < 4 ? (rows: 0, height: 0) : (
+                rows: Int.random(in: 0 ... 3, using: &random),
+                height: CGFloat(Int.random(in: 1 ... 6, using: &random) * 10)
+            )
+            let later = HwpTableNotePlan.LaterColumns(
+                count: round % 4, height: 100, repeatedHeight: header.height, headerRowsLeft: header.rows
+            )
             let frames = rows(heights)
             let plan = HwpTableNotePlan(
                 rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
                 columnHeight: 100, reach: room + CGFloat(later.count) * 100
             ) { notes[..<$0].reduce(0, +) }
-            let name = "\(heights) \(notes) \(room) \(later.count)"
+            let name = "\(heights) \(notes) \(room) \(later)"
             let longest = plan.segment(room: room, noteRoom: .infinity)
             let chosen = plan.segment(room: room, noteRoom: .infinity, later: later)
             expect(chosen == nil).to(equal(longest == nil), description: name)
@@ -74,11 +85,12 @@ final class HwpTableNotePlanTests: XCTestCase {
             expect(chosen.height).to(equal(height), description: name)
             let laterRooms = Array(repeating: CGFloat(100), count: later.count)
             let reached = mostRows(
-                heights, notes: notes, rooms: laterRooms, from: chosen.maximumRowCount, noteRoom: room - height,
-                minimum: 0
+                heights, notes: notes, rooms: laterRooms, header: header, from: chosen.maximumRowCount,
+                noteRoom: room - height, minimum: 0
             )
             expect(reached).to(
-                equal(mostRows(heights, notes: notes, rooms: [room] + laterRooms)), description: name
+                equal(mostRows(heights, notes: notes, rooms: [room] + laterRooms, header: header)),
+                description: name
             )
             expect(chosen.maximumRowCount) <= longest.maximumRowCount
             reservedCounts[later.count] += chosen.maximumRowCount < longest.maximumRowCount ? 1 : 0
