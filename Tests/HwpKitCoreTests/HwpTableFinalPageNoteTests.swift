@@ -35,6 +35,35 @@ import XCTest
             }
         }
 
+        /// 빈 단의 제목이 제 각주까지는 안 들어가도 마지막 쪽이면 그 단에서 가른다 (PR 리뷰) — 뒤 단만 쓰면 다 그릴 수 있던
+        /// 행이 문서에서 사라진다.
+        func testEmptyColumnsOfTheFinalPageAreNotSkippedForTheNotes() async throws {
+            for noteLines in 3 ... 5 {
+                var header = try Support.lines("제목", 10)
+                header[9] = try Support.noted(header[9], "칸", lineCount: noteLines)
+                let host = try Support.host(
+                    rowHeights: [16000, 1600, 1600], cells: [header] + Support.lines("행", 2).map { [$0] },
+                    headerRowCount: 1
+                )
+                var start = try HwpSynthetic.pageBreakParagraph("앵커")
+                start.paraText = host.paraText
+                start.ctrlHeaderArray = host.ctrlHeaderArray
+                let pages = try await Self.pages(
+                    columns: 2, bodyParagraphs: [HwpSynthetic.textParagraph("앞"), start], cap: 2
+                )
+                let label = "각주 \(noteLines)줄"
+                expect(pages.count).to(equal(2), description: label)
+                guard pages.count == 2 else { continue }
+                expect(Support.tables(on: pages[1]).count).to(equal(2), description: label)
+                expect(Support.cellTexts(on: pages[1])).to(equal(
+                    (0 ..< 10).map { "제목 \($0)" } + ["행 0", "행 1"]
+                ), description: label)
+                let top = Support.notes(on: pages[1]).map(\.frame.minY).min() ?? 0
+                expect(Support.tables(on: pages[1]).map(\.frame.maxY).max() ?? .infinity)
+                    .to(beLessThanOrEqualTo(top + 0.5), description: label)
+            }
+        }
+
         private static func pages(
             columns: Int, noteLines: Int, cap: Int
         ) async throws -> [HwpPage] {
@@ -46,10 +75,16 @@ import XCTest
                 [Support.noted(HwpSynthetic.textParagraph("행 0"), "칸")], [tall],
                 Support.lines("끝", 1),
             ])
-            let paginator = try FloatingTablePrecedesTextSupport.paginator(
-                columns: columns, pageHeight: 30000, bodyParagraphs: [
-                    Support.noted(HwpSynthetic.textParagraph("본문"), "앞", lineCount: noteLines), host,
-                ]
+            return try await pages(columns: columns, bodyParagraphs: [
+                Support.noted(HwpSynthetic.textParagraph("본문"), "앞", lineCount: noteLines), host,
+            ], cap: cap)
+        }
+
+        private static func pages(
+            columns: Int, bodyParagraphs: [CoreHwp.HwpParagraph], cap: Int
+        ) async throws -> [HwpPage] {
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                columns: columns, pageHeight: 30000, bodyParagraphs: bodyParagraphs
             )
             await paginator.overrideMaximumPages(cap)
             var pages: [HwpPage] = []

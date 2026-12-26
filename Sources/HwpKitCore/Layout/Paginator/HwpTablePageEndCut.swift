@@ -211,6 +211,12 @@ extension HwpTableSplitter {
     ) -> SegmentFill? {
         guard let first = rows.first, remaining > 0 else { return nil }
         let pageEnd = first.rowFrame.minY + remaining
+        guard !headerOverflows(rows.prefix(headerRowCount), at: pageEnd) else { return nil }
+        if !cutsBlockedSpans, let index = rows.blockingCell, first.cells.indices.contains(index),
+           blocksStart(first.cells[index], of: first, at: pageEnd)
+        {
+            return nil
+        }
         guard let overflowing = rows.indices.first(where: {
             rows.rowFrame(at: $0).maxY > pageEnd + roundingTolerance
         }) else {
@@ -245,6 +251,44 @@ extension HwpTableSplitter {
             return endingBefore(boundary, of: rows, spans: spans, pageEnd: pageEnd)
         }
         return cutting(rows, at: boundary, pieces: cut, spans: spans, pageEnd: pageEnd)
+    }
+
+    /// 묶어서 옮길 제목 행들이 `pageEnd`에서 끝나는 조각에 다 들어갈 수 없는가 — 칸을 가르기 전에 높이로만 본다.
+    private static func headerOverflows(_ header: HwpTableRows, at pageEnd: CGFloat) -> Bool {
+        guard let last = header.indices.last else { return false }
+        let bottom = pageEnd + edgeTolerance + roundingTolerance
+        return header.rowFrame(at: last).maxY > bottom || extent(of: header) > bottom
+    }
+
+    /// 첫 행의 칸 하나만으로 표가 `pageEnd` 위에서 시작하지 못하는가 — 쪽 끝을 넘는데 거기서 가를 수도 없다.
+    private static func blocksStart(
+        _ cell: HwpTableCellFrame, of row: HwpTableRowFrame, at pageEnd: CGFloat
+    ) -> Bool {
+        (cell.rowSpan > 1 || row.rowFrame.maxY > pageEnd + roundingTolerance)
+            && cell.cellFrame.maxY > pageEnd + edgeTolerance + roundingTolerance
+            && !HwpTableCellPieces(cell, cutAt: pageEnd).startsAboveCut
+    }
+
+    /// `remaining` 높이에서 시작하지 못한 행들에, 첫 행의 어느 칸이 막았는지 적은 것.
+    ///
+    /// 이어진 각주가 물러나기를 기다리는 표는 쪽마다 다시 묻는다. 막은 칸이 행의 뒤쪽에 있으면 그때마다 앞 칸들을 모두
+    /// 갈라 두 조각을 만들고 버리므로, 다음번에는 막았던 칸부터 본다 (PR 리뷰).
+    static func notingBlockingCell(
+        in rows: HwpTableRows, remaining: CGFloat, headerRowCount: Int
+    ) -> HwpTableRows {
+        guard let first = rows.first, remaining > 0 else { return rows }
+        let pageEnd = first.rowFrame.minY + remaining
+        guard !headerOverflows(rows.prefix(headerRowCount), at: pageEnd) else { return rows }
+        if let index = rows.blockingCell, first.cells.indices.contains(index),
+           blocksStart(first.cells[index], of: first, at: pageEnd)
+        {
+            return rows
+        }
+        var noted = rows
+        noted.blockingCell = first.cells.firstIndex {
+            blocksStart($0, of: first, at: pageEnd)
+        }
+        return noted
     }
 
     /// 빈 자리에서도 `fillToPageEnd`가 시작하지 못하는 행들을 `remaining`에서 강제로 자른 조각 (진행 보장).

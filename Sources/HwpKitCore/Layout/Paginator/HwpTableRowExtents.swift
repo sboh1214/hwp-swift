@@ -31,7 +31,12 @@ extension HwpTableSplitter {
 
     /// 조각에 실린 가장 아래 행 번호 — 갈라진 행도 센다.
     static func lastRow(of fill: SegmentFill) -> Int? {
-        fill.segment.lazy.flatMap(\.cells).map(\.row).max()
+        lastRow(of: fill.segment)
+    }
+
+    /// `rows`의 칸이 시작하는 가장 아래 행 번호
+    static func lastRow(of rows: [HwpTableRowFrame]) -> Int? {
+        rows.lazy.flatMap(\.cells).map(\.row).max()
     }
 
     static func minimumRowHeight(_ rows: HwpTableRows) -> CGFloat {

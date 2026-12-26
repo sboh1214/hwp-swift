@@ -240,6 +240,21 @@ import XCTest
             }
         }
 
+        /// 점 하나 들어갈 폭도 없는 탭의 점선은 그려지지 않는다 (PR 리뷰) — 점의 간격은 글자 크기를 따라 넓어진다.
+        func testTabTooNarrowForOneLeaderDotIsBlank() async throws {
+            for (size, covers) in [(Int32(1000), false), (3000, true)] {
+                // 탭 자리는 5pt다.
+                var reader = DataReader(Data(
+                    [0, 0, 0, 0, 1, 0, 0, 0, UInt8(1000 & 0xFF), UInt8(1000 >> 8), 0, 0, 0, 3, 0, 0]
+                ))
+                let isCovered = try await Self.coversAnchorLine(
+                    of: [CoreHwp.HwpChar(type: .inline, value: 9)], tabDef: CoreHwp.HwpTabDef(&reader),
+                    charShape: Self.charShape(baseSize: size)
+                )
+                expect(isCovered).to(equal(covers), description: "\(size / 100)pt")
+            }
+        }
+
         /// 빈칸에 씌운 음영·밑줄·취소선도 그려지므로 그 줄을 덮지 않는다. 장식 없는 빈칸과, 장식이 있어도 폭이 없는
         /// 줄은 빈 줄이다.
         func testDecoratedBlanksOfTheAnchorLineAreNotCovered() async throws {
@@ -255,17 +270,7 @@ import XCTest
                 (below, white, false), (above, white, false), (through, white, false),
             ]
             for (index, (property, shade, covers)) in shades.enumerated() {
-                let shape = CoreHwp.HwpCharShape(
-                    hwpxFaceId: Array(repeating: 0, count: 7),
-                    faceScaleX: Array(repeating: 100, count: 7),
-                    faceSpacing: Array(repeating: 0, count: 7),
-                    faceRelativeSize: Array(repeating: 100, count: 7),
-                    faceLocation: Array(repeating: 0, count: 7),
-                    baseSize: 1000, property: property, shadowIntervalX: 0, shadowIntervalY: 0,
-                    faceColor: CoreHwp.HwpColor(), underlineColor: CoreHwp.HwpColor(),
-                    shadeColor: shade, shadowColor: CoreHwp.HwpColor(),
-                    borderFillId: nil, strikethroughColor: nil
-                )
+                let shape = Self.charShape(property: property, shade: shade)
                 for text in ["   ", "\u{3000}", ""] {
                     let isCovered = try await Self.coversAnchorLine(
                         of: text.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }, charShape: shape
@@ -275,6 +280,27 @@ import XCTest
                     )
                 }
             }
+        }
+
+        /// 따로 주지 않으면 장식이 없는 글자 모양
+        private static func charShape(
+            baseSize: Int32 = 1000, property: CoreHwp.HwpCharShapeProperty? = nil,
+            shade: CoreHwp.HwpColor = CoreHwp.HwpColor(255, 255, 255)
+        ) -> CoreHwp.HwpCharShape {
+            var plain = CoreHwp.HwpCharShapeProperty()
+            plain.strikethrough = 0
+            return CoreHwp.HwpCharShape(
+                hwpxFaceId: Array(repeating: 0, count: 7),
+                faceScaleX: Array(repeating: 100, count: 7),
+                faceSpacing: Array(repeating: 0, count: 7),
+                faceRelativeSize: Array(repeating: 100, count: 7),
+                faceLocation: Array(repeating: 0, count: 7),
+                baseSize: baseSize, property: property ?? plain,
+                shadowIntervalX: 0, shadowIntervalY: 0,
+                faceColor: CoreHwp.HwpColor(), underlineColor: CoreHwp.HwpColor(),
+                shadeColor: shade, shadowColor: CoreHwp.HwpColor(),
+                borderFillId: nil, strikethroughColor: nil
+            )
         }
 
         /// 글자 대신 `characters`가 든 앵커 줄에 자리 차지 표가 겹쳐 놓이는가.
@@ -308,7 +334,9 @@ import XCTest
             let rendered = try await paginator.page(at: 0)
             let page = try XCTUnwrap(rendered)
             let top = Support.tables(on: page).first?.frame.minY ?? .infinity
-            return top < Support.bodyTop(of: page) + 32
+            // 앵커 줄 위에는 구역 정의를 실은 같은 높이의 빈 줄이 하나 있다.
+            return try top < Support.bodyTop(of: page)
+                + 2 * XCTUnwrap(page.blocks.first).frame.height
         }
 
         /// 나누지 않는 표와 위로 올린 표는 종전대로 둔다.

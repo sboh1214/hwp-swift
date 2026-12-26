@@ -41,6 +41,8 @@ struct HwpFloatingTableCarry {
     private var rows: HwpTableRows
     /// `rows`를 여러 번 갈라 볼 준비를 마친 높이 (`prepareToWait`)
     private var preparedHeight: CGFloat = 0
+    /// 다음 쪽의 높이마다, 남은 행이 거기서는 시작하는가 (`starts(in:)`)
+    private var startsByRoom: [CGFloat: Bool] = [:]
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다. 묶음이 쪽보다
     /// 커도 앵커 단에서는 가르지 않는다: 한글은 그 단을 비우고 다음 단에서 시작한다 (12.30 실측 2026-12-26). 한글은
     /// 거기 통째로 두어 넘치게 하는데, 우리는 거기서 강제로 갈라 잇는다.
@@ -151,6 +153,7 @@ struct HwpFloatingTableCarry {
             return nil
         }
         preparedHeight = 0
+        startsByRoom = [:]
         guard let segment = HwpTableSplitter.segmentFrame(
             rows: taken.fill.segment, original: original, header: taken.header,
             headerGap: headerGap
@@ -185,9 +188,25 @@ struct HwpFloatingTableCarry {
         let height = max(
             column.height, slot.room, slot.nextPageHeight ?? 0, slot.roomOverNotes ?? 0
         )
-        guard height > preparedHeight else { return }
-        rows = rows.preparingCuts(within: height)
-        preparedHeight = height
+        if height > preparedHeight {
+            rows = rows.preparingCuts(within: height)
+            preparedHeight = height
+        }
+        guard table.tableProperty.pageBreakMode == .split else { return }
+        rows = HwpTableSplitter.notingBlockingCell(
+            in: rows, remaining: slot.room, headerRowCount: unplacedHeaderRows
+        )
+    }
+
+    /// 다음 쪽의 `room` 높이에서는 남은 행을 자르지 않고 시작하는가. 기다리는 쪽마다 같은 높이를 묻고, 시작하는 자리면 그
+    /// 조각을 다 만들어 보므로 한 번만 채워 본다 (PR 리뷰).
+    private mutating func starts(in room: CGFloat) -> Bool {
+        if let starts = startsByRoom[room] {
+            return starts
+        }
+        let starts = nextFill(room: room, forced: false) != nil
+        startsByRoom[room] = starts
+        return starts
     }
 
     /// `column`에 놓는 조각의 가로 자리. 한글은 폭이 다른 단으로 가면 왼쪽·가운데·오른쪽 정렬을 그 단에서 다시
@@ -230,7 +249,7 @@ struct HwpFloatingTableCarry {
 
     /// `slot`에 놓을 조각과, 바깥 여백을 지키는가. 여백 안에 안 들어가는 묶음은 여백을 버려 보고, 그래도 안 들어가면
     /// 이 쪽의 각주에 겹쳐 보고, 마지막에 가른다.
-    private func placement(
+    private mutating func placement(
         in slot: Slot, repeatsHeader: Bool
     ) -> (piece: Piece, keepsMargins: Bool)? {
         // 여백이 단을 거의 다 차지하면 버린다 — 자투리마다 자른 조각만 내면 쪽이 폭주한다. 그 자투리에 통째로
@@ -247,15 +266,14 @@ struct HwpFloatingTableCarry {
         // 실측 2026-12-26).
         let dropsMargins = table.tableProperty.pageBreakMode != .none
         if dropsMargins,
-           slot.nextPageHeight.map({ nextFill(room: $0 - margin, forced: false) == nil }) ?? true,
+           slot.nextPageHeight.map({ !starts(in: $0 - margin) }) ?? true,
            let piece = piece(in: slot.room, repeatsHeader: repeatsHeader)
         {
             return (piece, false)
         }
         guard slot.nextPageHeight.map({
             let next = $0 - (dropsMargins ? 0 : margin)
-            return nextFill(room: next, forced: false) == nil
-                && !keepsFirstRow(from: slot.room, in: next)
+            return !starts(in: next) && !keepsFirstRow(from: slot.room, in: next)
         }) ?? true else { return nil }
         let overNotes = slot.roomOverNotes ?? slot.room
         if let piece = piece(in: overNotes - margin, repeatsHeader: repeatsHeader) {

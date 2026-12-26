@@ -175,6 +175,22 @@ public struct HwpShapeGeometry: @unchecked Sendable {
     }
 }
 
+extension HwpShapeGeometry {
+    /// 경로에 저장된 점 수 (제어점까지)
+    var pathPointCount: Int {
+        var count = 0
+        path.applyWithBlock { element in
+            switch element.pointee.type {
+            case .moveToPoint, .addLineToPoint: count += 1
+            case .addQuadCurveToPoint: count += 2
+            case .addCurveToPoint: count += 3
+            default: break
+            }
+        }
+        return count
+    }
+}
+
 extension HwpShapeGeometry: Hashable {
     public static func == (lhs: HwpShapeGeometry, rhs: HwpShapeGeometry) -> Bool {
         lhs.path == rhs.path

@@ -307,6 +307,7 @@ extension HwpFootnoteCoordinator {
             preview: onFreshPage ? numberOnFreshPage(shape) : footnoteCounter,
             stopped: !onFreshPage && reservationStopsAtSplit
         )
+        guard !state.stopped else { return 0 }
         if let earlierRows, !(onFreshPage && Self.restartsOnEachPage(shape)) {
             state.preview += Self.tableCellFootnoteCount(
                 cellsByRow: cellsByRow, rows: earlierRows, childParagraphs: childParagraphs
@@ -314,7 +315,9 @@ extension HwpFootnoteCoordinator {
         }
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
-            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
+            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated()
+                where !state.stopped
+            {
                 // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,

@@ -18,6 +18,9 @@ struct HwpTableContinuationBudget {
     /// (10,000쪽)까지 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
 
+    /// 칸 하나로 치는 작은 것의 수 — 하나씩 옮긴 개체와 문단, 도형 경로의 점
+    private static let partsPerCell = 16
+
     /// 이어진 칸 하나의 몫. 잘려 두 조각에 모두 실린 그림은 하나마다 새로 만드니 칸처럼 세고, 하나씩 옮긴 개체와 문단은
     /// 열여섯을 칸 하나로 친다 (PR 리뷰).
     ///
@@ -25,7 +28,7 @@ struct HwpTableContinuationBudget {
     /// 쪽보다 큰 개체나 앞 문단에 걸고 멀리 내려 놓은 개체가 섞이면 그 차례가 막히고, 음수 간격으로 겹쳐 놓인 문단들은
     /// 처음부터 하나씩 본다. 어떻게 섞여도 다시 보는 일이 이 몫을 넘지 않는다.
     static func continuedCount(slicedImages: Int, movedContents: Int) -> Int {
-        1 + slicedImages + movedContents / 16
+        1 + slicedImages + movedContents / partsPerCell
     }
 
     /// 앞 조각에 이어 `rows`를 더 낼 수 있는가 — 행 사이에서 나뉘었으면 겹치는 칸이 없어 몫과 상관없다.
@@ -41,19 +44,25 @@ struct HwpTableContinuationBudget {
 
     /// `rows`를 그대로 다시 그릴 때의 칸 수 — 칸 안의 표도 되풀이마다 칸마다 테두리와 글을 새로 그리므로 그 칸까지 센다
     /// (PR 리뷰 — 바깥 칸만 세면 큰 표 하나를 품은 제목 한 칸이 쪽마다 한 칸이다). 칸 안의 개체와 둘째부터의 문단도 하나씩이고,
-    /// 글에 건 링크는 줄에 걸친 조각마다 하나다.
+    /// 글에 건 링크는 줄에 걸친 조각마다, 도형은 경로의 점 열여섯마다 하나씩 더한다.
     static func cellCount(of rows: some Sequence<HwpTableRowFrame>) -> Int {
         rows.reduce(0) { count, row in
             row.cells.reduce(count) { count, cell in
                 let textboxes = cell.textboxes.reduce(0) {
                     $0 + 1 + $1.textbox.paragraphs.count + linkCount(of: $1.textbox.paragraphs)
-                        + $1.textbox.images.count + $1.textbox.shapes.count
+                        + $1.textbox.images.count + shapeCount(of: $1.textbox.shapes)
                 }
                 let nested = cell.nestedTables.reduce(0) { $0 + cellCount(of: $1.table.rows) }
                 return count + max(1, cell.paragraphs.count) + linkCount(of: cell.paragraphs)
-                    + cell.images.count + cell.shapes.count + textboxes + nested
+                    + cell.images.count + shapeCount(of: cell.shapes) + textboxes + nested
             }
         }
+    }
+
+    /// 쪽마다 경로를 새로 만드는 도형들의 몫 (`HwpPaintListBuilder.shapeCommands`) — 점 수만 개짜리 다각형 하나가 칸
+    /// 수백 개만큼 쓴다 (PR 리뷰).
+    private static func shapeCount(of shapes: [HwpCellShape]) -> Int {
+        shapes.reduce(0) { $0 + 1 + $1.geometry.pathPointCount / partsPerCell }
     }
 
     /// 쪽마다 새로 만드는 링크 영역 수 (`HwpPaintListBuilder`) — 문단 하나에도 수백 개가 들어간다 (PR 리뷰).

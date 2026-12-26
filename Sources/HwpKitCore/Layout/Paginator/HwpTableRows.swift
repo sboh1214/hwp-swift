@@ -13,6 +13,8 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     private var growth = HwpTableRowGrowth([:])
     /// 여러 번 갈라 보려고 미리 갖춘 행들 (`preparingCuts(within:)`) — `first`행부터 원래 행 대신 쓴다.
     private var prepared: (first: Int, rows: [HwpTableRowFrame]) = (0, [])
+    /// 지난번에 첫 행이 시작하지 못하게 막은 칸 — 다시 물을 때 그 칸부터 본다 (`HwpTableSplitter.notingBlockingCell`).
+    private var blocking: (row: Int, cell: Int)?
 
     init(_ rows: [HwpTableRowFrame]) {
         base = rows
@@ -78,6 +80,12 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         return copy
     }
 
+    /// 첫 행을 막은 칸의 순번
+    var blockingCell: Int? {
+        get { blocking.flatMap { $0.row == startIndex ? $0.cell : nil } }
+        set { blocking = newValue.map { (startIndex, $0) } }
+    }
+
     /// `position`행의 자리 — 칸을 옮기지 않고 상자만 셈한다.
     func rowFrame(at position: Int) -> CGRect {
         if let head, head.index == position {
@@ -123,6 +131,7 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         var copy = self
         copy.head = (startIndex, row, carriedCount)
         copy.growth = growth.adding(grown, after: startIndex)
+        copy.blocking = nil
         return copy
     }
 

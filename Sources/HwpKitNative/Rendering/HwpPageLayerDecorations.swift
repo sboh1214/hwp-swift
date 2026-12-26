@@ -216,14 +216,11 @@ extension HwpPageLayer {
         guard let span = HwpTabLeader.span(of: run, attributes: attributes) else { return }
         let minX = lineOrigin.x + span.start
         let maxX = minX + span.width
-        let size = runFont(attributes).map(CTFontGetSize) ?? 10
         let color = attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
         setDecorationFillColor(color, in: ctx)
-        // 실물 리더 실측 (legacy 목차): 점 지름 ~0.08em, 중심 간격 ~0.3em,
-        // x-height 중간 높이
-        let dotY = lineOrigin.y + size * 0.16
-        let radius = max(0.4, size * 0.04)
-        let spacing = max(2.5, size * 0.3)
+        // 실물 리더 실측 (legacy 목차): x-height 중간 높이
+        let dotY = lineOrigin.y + span.fontSize * 0.16
+        let (radius, spacing) = (span.radius, span.spacing)
         var x = minX + spacing / 2
         while x < maxX - radius {
             ctx.fillEllipse(in: CGRect(
