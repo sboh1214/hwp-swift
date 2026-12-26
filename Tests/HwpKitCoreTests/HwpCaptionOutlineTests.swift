@@ -152,6 +152,28 @@ import XCTest
             }
         }
 
+        /// 칸에 달린 각주 안의 표는 그 칸의 깊이와 무관하게 조판된다.
+        func testCaptionOfADeepTableInANoteOfACellIsListed() async throws {
+            func nested(_ paragraph: CoreHwp.HwpParagraph, levels: Int) throws -> CoreHwp.HwpParagraph {
+                try (0 ..< levels).reduce(paragraph) { paragraph, _ in
+                    Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: nil, cell: [paragraph]), treatAsChar: false
+                    ))
+                }
+            }
+            for levels in 0 ... 3 {
+                let captioned = Support.host(HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.top, paragraphs: [Support.bookmarked("캡션")])
+                ), treatAsChar: false))
+                let noted = try Support.noted("칸", note: [nested(captioned, levels: levels)])
+                let paragraph = try nested(noted, levels: 1)
+                let isDrawn = try await Support.texts(on: Support.pages([paragraph])).contains("캡션")
+                let listed = try await Support.bookmarks([paragraph])
+                expect(listed).to(equal(isDrawn ? ["캡션"] : []), description: "\(levels)")
+                expect(isDrawn).to(equal(levels < 4), description: "\(levels)")
+            }
+        }
+
         /// 캡션이 똑같은 두 표도 저마다의 높이를 따른다.
         func testEqualCaptionsFollowTheirOwnTables() async throws {
             let caption = try Support.caption(

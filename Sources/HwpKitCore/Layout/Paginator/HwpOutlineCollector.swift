@@ -71,11 +71,16 @@ struct HwpOutlineCollector {
         /// 흐름 (`appendNestedControlBlocks`) — 표와 컨테이너를 가리지 않는다.
         var flow = 0
 
-        func descending(intoTable isTable: Bool) -> Depth {
-            Depth(
-                container: isTable ? container : container + 1,
-                table: isTable ? table + 1 : table, flow: flow + 1
-            )
+        /// 각주와 미주는 어느 칸에 달려도 따로 조판되어, 그 안의 표는 깊이를 처음부터 센다.
+        func descending(into ctrl: CoreHwp.HwpCtrlId) -> Depth {
+            switch ctrl {
+            case .table:
+                Depth(container: container, table: table + 1, flow: flow + 1)
+            case .footnote, .endnote:
+                Depth(container: container + 1, table: 0, flow: flow + 1)
+            default:
+                Depth(container: container + 1, table: table, flow: flow + 1)
+            }
         }
     }
 
@@ -373,7 +378,7 @@ private extension HwpOutlineCollector {
                 collectBookmarks(
                     ctrls: nestedCtrls,
                     page: page,
-                    depth: depth.descending(intoTable: isTable),
+                    depth: depth.descending(into: ctrl),
                     context: context,
                     scope: child.scope,
                     rendersText: child.rendersText,

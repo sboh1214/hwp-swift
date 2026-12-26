@@ -25,7 +25,7 @@ import XCTest
         }
 
         private func expectClicks(
-            _ paragraphs: [CoreHwp.HwpParagraph], name: String
+            _ paragraphs: [CoreHwp.HwpParagraph], under: String? = nil, name: String
         ) async throws {
             let text = text
             for raise in [Int8(-100), 0] {
@@ -42,7 +42,7 @@ import XCTest
                 let name = "\(name) \(raise)"
                 expect(caption.contains(point)).to(beTrue(), description: "\(name) \(caption) \(unit.rect)")
                 let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
-                expect(clicked == (raise == 0 ? nil : text)).to(beTrue(), description: name)
+                expect(clicked == (raise == 0 ? under : text)).to(beTrue(), description: "\(name) \(clicked ?? "")")
             }
         }
 
@@ -75,6 +75,47 @@ import XCTest
                     cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[[Support.host(table)]]]
                 ), treatAsChar: false))], name: "nested \(name)")
             }
+        }
+
+        /// 떠 있는 캡션의 빈 자리로 비치는 다른 표. 윗칸의 빈 자리에 걸친 아랫칸의 글자다.
+        func testRaisedGlyphOfATableUnderACaptionIsText() async throws {
+            var captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .top, paragraphs: Array(repeating: HwpSynthetic.textParagraph("위"), count: 5), gap: 0
+            )), treatAsChar: false, textWrap: .inFrontOfText)
+            captioned.commonCtrlProperty.zOrder = 1
+            let table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000, 2000],
+                cellParagraphs: [[[try HwpSynthetic.textParagraph("윗칸")]], [[try HwpSynthetic.textParagraph(text)]]]
+            ), treatAsChar: false)
+            let paragraphs = [Support.host(captioned, suffix: ""), Support.host(table, suffix: "")]
+            try await expectClicks(paragraphs, under: "윗칸", name: "page")
+            try await expectClicks([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[paragraphs]]
+            ), treatAsChar: false))], under: "윗칸", name: "nested")
+        }
+
+        /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
+        func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 400, rowHeights: Array(repeating: 1200, count: 40),
+                    cellParagraphs: Array(
+                        repeating: Array(repeating: [HwpSynthetic.textParagraph("칸")], count: 60), count: 40
+                    )
+                ), treatAsChar: false))])],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table })
+            guard case let .table(table)? = block.payload else { return fail("표가 없다") }
+            let cells = table.rows.flatMap(\.cells)
+            let cell = try XCTUnwrap(cells.last)
+            let point = CGPoint(x: block.frame.minX + cell.cellFrame.midX, y: block.frame.minY + cell.cellFrame.midY)
+            expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+            expect(Self.fastest { _ = laid.locator.caret(at: point, pageIndex: 0) }).to(beLessThan(Self.fastest {
+                for cell in cells {
+                    _ = HwpBlockContentWalker.cellLayersInPaintOrder(cell)
+                }
+            }))
         }
 
         /// 끌어서 고르는 동안 캐럿을 거듭 찾아도 문단을 다시 조판하지 않는다. 캡션과 겹친 자리도 같다.
