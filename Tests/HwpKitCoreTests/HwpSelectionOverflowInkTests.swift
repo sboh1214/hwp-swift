@@ -142,4 +142,42 @@ final class HwpSelectionOverflowInkTests: XCTestCase {
                 .to(equal(0), description: label)
         }
     }
+
+    /// 줄 안 개체의 자리에 칠한 음영도 앞의 글이다 (PR 리뷰) — 렌더러는 표식의 폭을 다른 글자처럼 칠한다. 음영은 글자
+    /// 크기만큼이라 개체가 더 높으면 그 위로는 뒤의 글이 비친다.
+    func testTheShadeUnderAnInlineObjectIsPicked() throws {
+        let attributes = Order.text("앞").attributes(at: 0, effectiveRange: nil)
+        for isShaded in [true, false] {
+            var marker = attributes
+            if isShaded {
+                marker[HwpAttributedStringKey.shadeColor] = CGColor(gray: 0.8, alpha: 1)
+            }
+            let front = NSMutableAttributedString(string: "앞", attributes: attributes)
+            front.append(LineBoxFixtures.objectMarker(width: 80, height: 60, attributes: marker))
+            front.append(NSAttributedString(string: "글", attributes: attributes))
+            let geometry = Order.geometry([Order.page([
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 70), kind: .text,
+                    attributedString: front, paintPlane: .front
+                ),
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 70), kind: .text,
+                    attributedString: Order.text(String(repeating: "H", count: 150)), paintPlane: .behind
+                ),
+            ])])
+            let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+            let start = line.baselineOrigin.x + CTLineGetOffsetForStringIndex(line.line, 1, nil)
+            for part in [0.05, 0.5, 0.95] as [CGFloat] {
+                for (rise, isPainted) in [(4, isShaded), (9, isShaded), (30, false)]
+                    as [(CGFloat, Bool)]
+                {
+                    let point = CGPoint(x: start + 80 * part, y: line.baselineOrigin.y - rise)
+                    expect(geometry.position(nearest: point, pageIndex: 0)?.blockIndex).to(
+                        equal(isPainted ? 0 : 1),
+                        description: "음영 \(isShaded), 폭의 \(part), 위로 \(rise)pt"
+                    )
+                }
+            }
+        }
+    }
 }

@@ -52,15 +52,15 @@ struct HwpDrawnLineInk {
         for run in runs {
             let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             guard let extent = line.advance(of: run) else { continue }
+            // 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
+            if HwpDrawnLine.paintsBlanks(run) {
+                append(extent, band: Self.decorationBand(of: run, attributes, largest), line: line)
+            }
             guard HwpDrawnTextLayout.drawsGlyphs(run) else {
                 if extent.lowerBound < extent.upperBound {
                     marks.append(Mark(start: extent.lowerBound, extent: nil, band: largest))
                 }
                 continue
-            }
-            // 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸에도 칠해진다.
-            if HwpDrawnLine.paintsBlanks(run) {
-                append(extent, band: Self.decorationBand(of: run, attributes, largest), line: line)
             }
             var band = Self.band(of: run)
             band.offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
@@ -82,11 +82,19 @@ struct HwpDrawnLineInk {
         return Band(ascent: ascent, descent: descent)
     }
 
-    /// 음영·취소선·점선은 제 글꼴의 높이에, 밑줄은 줄에서 가장 큰 글자 상자의 바닥(위 밑줄은 상단)에 그려진다.
+    /// 음영·취소선·점선은 제 글꼴의 높이에, 밑줄은 줄에서 가장 큰 글자 상자의 바닥(위 밑줄은 상단)에 그려진다. 줄 안
+    /// 개체의 표식도 개체의 높이가 아니라 글꼴의 높이다 (`HwpPageLayer.shadeBounds`).
     private static func decorationBand(
         of run: CTRun, _ attributes: [NSAttributedString.Key: Any], _ largest: Band
     ) -> Band {
         var band = band(of: run)
+        if !HwpDrawnTextLayout.drawsGlyphs(run),
+           let font = attributes[kCTFontAttributeName as NSAttributedString.Key],
+           CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID()
+        {
+            let font = unsafeBitCast(font as CFTypeRef, to: CTFont.self)
+            band = Band(ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
+        }
         if attributes[HwpAttributedStringKey.underlineStyle] != nil
             || attributes[HwpAttributedStringKey.trackInsertUnderline] != nil
         {

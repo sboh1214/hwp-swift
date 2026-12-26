@@ -80,9 +80,9 @@ struct HwpParagraphRemainder: @unchecked Sendable {
         return total > height ? advance * height / total : advance
     }
 
-    /// 마지막 줄을 뺀 줄들 가운데 가장 낮은 상자의 아래 (첫 줄 상단 기준). 한 줄뿐이면 음의 최댓값이다.
-    var upperBoxBottom: CGFloat {
-        whole.lowestBoxes[first] - whole.tops[first]
+    /// `index`번째부터 마지막 앞 줄까지 가운데 가장 낮은 상자의 아래 (첫 줄 상단 기준). 그런 줄이 없으면 음의 최댓값이다.
+    func upperBoxBottom(from index: Int) -> CGFloat {
+        whole.lowestBoxes[min(first + index, whole.lines.count - 1)] - whole.tops[first]
     }
 
     /// 마지막 줄 앞까지의 전진량 합

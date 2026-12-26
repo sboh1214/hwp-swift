@@ -94,27 +94,30 @@ extension HwpTableSplitter {
     /// `proposed`에 걸친 줄의 글자가 두 조각에 걸치지 않게 조금 올린 자리.
     ///
     /// 조각보다 큰 줄이나 칸마다 어긋난 줄은 줄 사이에서 자를 수 없다. 그래도 줄은 베이스라인이 있는 조각에 통째로
-    /// 실리므로(`HwpTableCellForcedCut.share`) 글자의 위나 베이스라인에서 자르면 글이 조각 밖으로 거의 나가지 않는다
+    /// 실리므로(`HwpTableForcedCutLines`) 글자의 위나 베이스라인에서 자르면 글이 조각 밖으로 거의 나가지 않는다
     /// (PR 리뷰). 가까운 자리부터 보고, 다 걸치면 가장 적게 나가는 자리를 고른다.
     private static func leastCrossingCut(
         for cells: [HwpTableCellForcedCut], overlays: [HwpTableCellForcedCut.UncutSpan],
         contentTop: CGFloat, proposed cutY: CGFloat
     ) -> CGFloat {
         let crossing = cells.flatMap { $0.textLines(from: cutY, to: cutY) }
-        guard crossing.contains(where: { $0.overflow(at: cutY) > 0 }) else { return cutY }
+        guard crossing.contains(where: { $0.loss(at: cutY).isLosing }) else { return cutY }
+        let textTop = crossing.compactMap { $0.crossedTextTop(at: cutY) }.min() ?? cutY
         // 걸친 글자의 위까지, 적어도 네 줄 남짓을 본다. 그보다 위의 줄은 모으지 않았으므로 자리로도 삼지 않는다.
-        let highest = max(contentTop + 1, min(cutY - 64, crossing.map(\.textTop).min() ?? cutY))
+        let highest = max(contentTop + 1, min(cutY - 64, textTop))
         let lines = cells.flatMap { $0.textLines(from: highest, to: cutY) }
-        let places = Set(lines.flatMap { [$0.top, $0.textTop, $0.baseline + 0.1] })
-            .filter { $0 >= highest && $0 < cutY }.sorted(by: >).prefix(maxCrossingPlaces)
+        let places = Set(lines.flatMap { $0.places(from: highest, to: cutY) })
+            .sorted(by: >).prefix(maxCrossingPlaces)
             .filter { place in !overlays.contains { $0.crosses(place) } }
-        var best = (cut: cutY, overflow: CGFloat.greatestFiniteMagnitude)
-        for cut in [cutY] + places {
-            let overflow = lines.reduce(0) { max($0, $1.overflow(at: cut)) }
-            if overflow < best.overflow - 0.5 {
-                best = (cut, overflow)
+        func loss(at cut: CGFloat) -> HwpTableForcedCutLines.Loss {
+            lines.reduce(.init()) { $0 + $1.loss(at: cut) }
+        }
+        var best = (cut: cutY, loss: loss(at: cutY))
+        for cut in places where best.loss.hanging > 0 || best.loss.crossing > 0.5 {
+            let loss = loss(at: cut)
+            if loss.isLess(than: best.loss) {
+                best = (cut, loss)
             }
-            if overflow <= 0.5 { break }
         }
         return best.cut
     }

@@ -124,10 +124,11 @@ import XCTest
 
         /// 200pt 단마다 가른 한 행의 조각들
         static func pieces(
-            of cells: [[CoreHwp.HwpParagraph]], margin: CoreHwp.HWPUNIT16 = 0, index: HwpIndex
+            of cells: [[CoreHwp.HwpParagraph]], rowHeight: CoreHwp.HWPUNIT = 1000,
+            margin: CoreHwp.HWPUNIT16 = 0, index: HwpIndex
         ) throws -> [HwpTableRowFrame] {
             var table = HwpSynthetic.table(
-                cellWidth: 5000, rowHeights: [1000], cellParagraphs: [cells]
+                cellWidth: 5000, rowHeights: [rowHeight], cellParagraphs: [cells]
             )
             table.tableProperty.topInnerMargin = margin
             var rows = try HwpTableRows(HwpTableLayout(fontResolver: .testDeterministic).layout(

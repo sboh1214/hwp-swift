@@ -110,10 +110,10 @@ import XCTest
         /// 글자처럼 취급 개체 마커 — 개체 높이만큼 줄 공간을 예약하는 run delegate를 단 U+FFFC
         /// (`HwpInlineObjectReservation`). 마커도 자기 글자 모양(`attributes`)을 싣는다.
         static func objectMarker(
-            height: CGFloat, attributes: [NSAttributedString.Key: Any]
+            width: CGFloat = 20, height: CGFloat, attributes: [NSAttributedString.Key: Any]
         ) -> NSAttributedString {
             var marker = attributes
-            if let delegate = HwpInlineObjectReservation.runDelegate(width: 20, height: height) {
+            if let delegate = HwpInlineObjectReservation.runDelegate(width: width, height: height) {
                 marker[kCTRunDelegateAttributeName as NSAttributedString.Key] = delegate
             }
             // 측정 경로(`inlineAnchors`)가 개체 앵커를 내려면 컨트롤 서수가 있어야 한다.

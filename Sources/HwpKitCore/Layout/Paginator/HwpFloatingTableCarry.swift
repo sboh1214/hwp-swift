@@ -43,6 +43,8 @@ struct HwpFloatingTableCarry {
     private var preparedHeight: CGFloat = 0
     /// 다음 쪽의 높이마다, 남은 행이 거기서는 시작하는가 (`starts(in:)`)
     private var startsByRoom: [CGFloat: Bool] = [:]
+    /// 이 자리에서 채워 보다 시작하지 못한 가장 큰 높이 (`nextFill`)
+    private var blockedRoom: CGFloat = 0
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다. 묶음이 쪽보다
     /// 커도 앵커 단에서는 가르지 않는다: 한글은 그 단을 비우고 다음 단에서 시작한다 (12.30 실측 2026-12-26). 한글은
     /// 거기 통째로 두어 넘치게 하는데, 우리는 거기서 강제로 갈라 잇는다.
@@ -147,6 +149,7 @@ struct HwpFloatingTableCarry {
     ) -> AnyHwpBlock? {
         let before = rows
         guard !isFinished, !isStopped(by: budget) else { return nil }
+        blockedRoom = 0
         guard let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells)
         else {
             prepareToWait(for: slot, in: column)
@@ -186,6 +189,8 @@ struct HwpFloatingTableCarry {
 
     /// 이 자리에 못 놓은 표는 각주가 물러날 때까지 쪽마다 같은 행을 다시 갈라 본다 — 갈라 볼 준비를 한 번만 한다
     /// (`HwpTableRows.preparingCuts(within:)`). 이 자리가 좁아도 뒤 쪽의 자리는 넓을 수 있어 단 높이까지 갖춘다 (PR 리뷰).
+    /// 막은 칸은 자리가 아니라 채워 본 높이에서 찾는다 — 바깥 여백 때문에만 안 들어가는 칸은 자리의 높이로는 막지 않아, 쪽마다
+    /// 모든 칸을 다시 가른다 (PR 리뷰).
     private mutating func prepareToWait(for slot: Slot, in column: CGRect) {
         let height = max(
             column.height, slot.room, slot.nextPageHeight ?? 0, slot.roomOverNotes ?? 0
@@ -194,9 +199,9 @@ struct HwpFloatingTableCarry {
             rows = rows.preparingCuts(within: height)
             preparedHeight = height
         }
-        guard table.tableProperty.pageBreakMode == .split else { return }
+        guard table.tableProperty.pageBreakMode == .split, blockedRoom > 0 else { return }
         rows = HwpTableSplitter.notingBlockingCell(
-            in: rows, remaining: slot.room, headerRowCount: unplacedHeaderRows
+            in: rows, remaining: blockedRoom, headerRowCount: unplacedHeaderRows
         )
     }
 
@@ -298,7 +303,7 @@ struct HwpFloatingTableCarry {
 
     /// `room` 높이에 놓을 조각. 한글은 이어지는 조각마다 언제나 제목을 되풀이한다 — 각주에 겹치거나 단을 넘쳐도 그렇다
     /// (12.30 실측 2026-12-26). 우리는 제목과 함께 들어가면 되풀이하고, 제목 때문에 안 들어가면 그 조각만 뺀다.
-    private func piece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
+    private mutating func piece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
         if repeatsHeader, let fill = nextFill(room: room - repeatedHeight, forced: false),
            Self.advances(fill, room: room - repeatedHeight)
         {
@@ -309,7 +314,7 @@ struct HwpFloatingTableCarry {
 
     /// 어디에도 안 들어가는 묶음을 `room`에서 가른 조각 (진행 보장). 제목을 빼면 통째로 놓이는 첫 행은 제목 때문에
     /// 자르지 않는다.
-    private func forcedPiece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
+    private mutating func forcedPiece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
         let height = HwpTableSplitter.minimumRowHeight(rows)
         let body = room - repeatedHeight
         let cutsForHeader = table.tableProperty.pageBreakMode == .byCell
@@ -331,7 +336,7 @@ struct HwpFloatingTableCarry {
     }
 
     /// `keepsFirstRow`인 첫 행만 `room` 높이에 놓은 조각 — 제목은 함께 들어갈 때만 되풀이한다.
-    private func firstRowPiece(over room: CGFloat, repeatsHeader: Bool) -> Piece? {
+    private mutating func firstRowPiece(over room: CGFloat, repeatsHeader: Bool) -> Piece? {
         let height = HwpTableSplitter.minimumRowHeight(rows)
         let repeats = repeatsHeader && HwpTableSplitter.fits(repeatedHeight + height, in: room)
         return nextFill(room: height, forced: true).map { Piece(fill: $0, repeatsHeader: repeats) }
@@ -345,8 +350,16 @@ struct HwpFloatingTableCarry {
             || fill.segment.contains { $0.cells.contains { !$0.paragraphs.isEmpty } }
     }
 
-    /// `room` 높이에 담을 행들 — 표의 쪽 경계 나눔 방식대로.
-    private func nextFill(room: CGFloat, forced: Bool) -> HwpTableSplitter.SegmentFill? {
+    /// `room` 높이에 담을 행들 — 표의 쪽 경계 나눔 방식대로. 못 담으면 그 높이를 적어 둔다.
+    private mutating func nextFill(room: CGFloat, forced: Bool) -> HwpTableSplitter.SegmentFill? {
+        let fill = fill(room: room, forced: forced)
+        if fill == nil {
+            blockedRoom = max(blockedRoom, room)
+        }
+        return fill
+    }
+
+    private func fill(room: CGFloat, forced: Bool) -> HwpTableSplitter.SegmentFill? {
         switch table.tableProperty.pageBreakMode {
         case .none:
             let height = (rows.last?.rowFrame.maxY ?? 0) - (rows.first?.rowFrame.minY ?? 0)

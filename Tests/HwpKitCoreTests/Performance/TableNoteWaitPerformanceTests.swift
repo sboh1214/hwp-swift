@@ -41,6 +41,24 @@ import XCTest
             )
         }
 
+        /// 마지막 칸이 바깥 여백 때문에만 안 들어가도 같다 (PR 리뷰).
+        func testWaitingPagesRememberTheCellBlockedByTheMargins() async throws {
+            try await Self.expectOneScan(
+                pages: Self.isFull ? 500 : 200, wraps: [.inFrontOfText],
+                label: "여백에 막힌 칸", holding: { holdsCells, textWrap in
+                    // 각주 위에는 84pt가 남는다.
+                    var host = try Self.wideRow(
+                        cells: holdsCells ? (Self.isFull ? 12000 : 4000) : 1, blocks: true,
+                        textWrap: textWrap, pictureHeight: 6500
+                    )
+                    guard case var .table(table)? = host.ctrlHeaderArray?.first else { return host }
+                    table.commonCtrlProperty.marginArray = [0, 0, 1500, 1500]
+                    host.ctrlHeaderArray?[0] = .table(table)
+                    return host
+                }
+            )
+        }
+
         /// 각주를 더 실을 자리가 없는 쪽에서는 제 각주를 재지 않는다 (PR 리뷰) — 재려면 표의 행을 모두 다시 담아 본다.
         func testWaitingWholeRowsDoNotMeasureTheirNotes() async throws {
             for (mode, notes) in [(UInt32(0), 0), (0, 1)] {
@@ -59,10 +77,11 @@ import XCTest
         /// 한 글자짜리 칸 `count`개가 나란한 행. `blocks`면 마지막 칸의 첫 줄에 큰 그림이 있다.
         private static func wideRow(
             cells count: Int, blocks: Bool, textWrap: CoreHwp.HwpCommonCtrlTextWrap,
-            pageBreakProperty: UInt32 = 2, noteCount: Int = 0
+            pageBreakProperty: UInt32 = 2, noteCount: Int = 0,
+            pictureHeight: CoreHwp.HWPUNIT = 14000
         ) throws -> CoreHwp.HwpParagraph {
             let line = try Support.lines("줄", 1)
-            var last = blocks ? blocking(line) : line
+            var last = blocks ? blocking(line, pictureHeight: pictureHeight) : line
             if noteCount > 0 {
                 last[0] = try Support.noted(last[0], "칸", lineCount: noteCount)
             }
@@ -81,14 +100,16 @@ import XCTest
         }
 
         /// 첫 줄에 이어진 각주 옆의 자리보다 큰 그림을 둔 문단들
-        private static func blocking(_ cell: [CoreHwp.HwpParagraph]) -> [CoreHwp.HwpParagraph] {
+        private static func blocking(
+            _ cell: [CoreHwp.HwpParagraph], pictureHeight: CoreHwp.HWPUNIT = 14000
+        ) -> [CoreHwp.HwpParagraph] {
             var cell = cell
             var link = CoreHwp.HwpHyperlink()
             link.url = "https://example.com"
             cell[0].paraText?.charArray.insert(.init(type: .extended, value: 11), at: 0)
             cell[0].ctrlHeaderArray = [
                 .genShapeObject(HwpSynthetic.inlinePictureObject(
-                    width: 3000, height: 14000, binItemId: 1
+                    width: 3000, height: pictureHeight, binItemId: 1
                 )),
                 .hyperLink(link),
             ]

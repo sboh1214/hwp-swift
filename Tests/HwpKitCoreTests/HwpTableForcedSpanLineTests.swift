@@ -167,7 +167,7 @@ import XCTest
         }
 
         /// 첫 열이 네 행을 병합한 표를 쪽마다 강제로 가른, 그 칸의 조각들
-        private static func pieces(
+        static func pieces(
             span: [CoreHwp.HwpParagraph],
             alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top,
             margins: (top: CoreHwp.HWPUNIT16, bottom: CoreHwp.HWPUNIT16, isShared: Bool)? = nil,

@@ -134,6 +134,9 @@ struct HwpTableCellPieces {
                 $0.rect.minY <= cut.start + 0.5 ? $0.spacingBefore : 0
             } ?? 0
             let start = cut.start - lead
+            // 음수 문단 간격으로 첫 문단보다 위에 놓인 뒤 문단도, 줄 간격이 좁아 쪽 끝에서 자른 그림 옆에 놓인 문단도 조각
+            // 안에 둔다 (PR 리뷰).
+            let highest = scattered?.top ?? division.bottom.first.map { $0.rect.minY - lead } ?? start
             let text = scattered?.bottom ?? division.bottom.last?.lastLineBottom
                 ?? -CGFloat.greatestFiniteMagnitude
             return Bottom(
@@ -141,9 +144,8 @@ struct HwpTableCellPieces {
                 placement: placement.dropping(
                     paragraphs: cut.line.paragraph, lines: cut.line.line
                 ),
-                // 음수 문단 간격으로 첫 문단보다 위에 놓인 뒤 문단도 조각 안에 둔다. 아무것도 못 싣고 넘어가면 첫 문단이
-                // 맨 위에 와야 다음 조각이 나아간다.
-                start: isStuck ? start : min(start, scattered?.top ?? start),
+                // 아무것도 못 싣고 넘어가면 첫 문단이 맨 위에 와야 다음 조각이 나아간다.
+                start: isStuck ? start : min(start, highest),
                 end: max(text, divided.bottomExtent, cut.start)
             ).withMargins(of: cell)
         }
@@ -158,7 +160,7 @@ struct HwpTableCellPieces {
               let line = (first.remainder?.frames ?? first.frame.lines[...]).first,
               first.rect.minY + line.baseline > limit
         else { return false }
-        return HwpTableCellForcedCut.visibleTextSize(
+        return HwpTableForcedCutLines.visibleTextSize(
             in: line.attributedRange, of: (first.remainder?.source ?? first).attributedString
         ) != nil
     }
@@ -443,6 +445,23 @@ extension HwpLaidOutParagraph {
         return rect.maxY - top < (bottom - top) / 2 ? bottom : rect.maxY
     }
 
+    /// 제자리로 자를 때 이 문단의 줄이나 글자가 `cutY` 아래로 나가는가 — 줄 간격보다 큰 개체가 든 줄의 글은 문단
+    /// 바닥보다 아래에 그려진다 (PR 리뷰). 저장본 줄 캐시보다 줄이 많아 문단 아래로 넘친 줄은 보지 않는다 — 그 줄은 가르지
+    /// 않아도 뒤 내용과 겹쳐 있어, 아래로 보내면 다음 조각의 첫 내용을 덮는다.
+    func reaches(below cutY: CGFloat) -> Bool {
+        let bottom = cutBottom
+        guard bottom <= cutY + 0.5 else { return true }
+        guard (remainder?.frames ?? frame.lines[...]).contains(where: { bottom + $0.baseline > cutY })
+        else { return false }
+        let lines = remainingLines
+        guard rect.minY + lines.lastLineTop < bottom else { return false }
+        var top = rect.minY
+        return lines.frames.enumerated().contains { index, line in
+            defer { top += lines.advance(ofLine: index, height: bottom - rect.minY) }
+            return top + line.baseline > cutY
+        }
+    }
+
     /// 우리 줄들이 저장본 줄 캐시의 마지막 줄 상자보다 아래까지 그려지는가 — 캐시와 줄 수가 다른 문단이다.
     ///
     /// 문단 바닥이 아니라 **캐시의 마지막 줄 상자**로 가린다 — 문단 높이에는 문단 아래 간격이 들어 있어, 간격이
@@ -465,13 +484,16 @@ extension HwpLaidOutParagraph {
     /// 아니라 그 위 큰 글자 줄의 상자다. 한글도 그 줄이 안 들어가면 행을 가르지 않는다 (12.30 실측). 줄들이
     /// 캐시를 넘으면 앞 줄의 자리도 캐시와 달라 캐시의 마지막 줄 상자만 본다.
     ///
+    /// `minimum`줄은 안 들어가도 위에 두므로 견주지 않는다 — 쪽보다 큰 개체 옆에 좁게 놓인 뒤 줄들이 다 들어가면 마지막
+    /// 줄도 위다 (PR 리뷰).
+    ///
     /// 줄 전진량의 합이 캐시 높이보다 크면 자리는 그 비율로 줄인다 — 더한 값 그대로 자르면 문단 바닥을
     /// 넘어 아래 조각의 높이가 음수가 된다.
     fileprivate func fittingLines(
         _ lines: HwpParagraphRemainder, limit: CGFloat, minimum: Int
     ) -> (count: Int, bottom: CGFloat, drawnBottom: CGFloat)? {
         let lowest = overrunsCache
-            ? lastLineBottom : max(lastLineBottom, rect.minY + lines.upperBoxBottom)
+            ? lastLineBottom : max(lastLineBottom, rect.minY + lines.upperBoxBottom(from: minimum))
         guard lowest > limit else { return nil }
         let fitting = lines.fitting(limit: limit - rect.minY, minimum: minimum)
         return (
