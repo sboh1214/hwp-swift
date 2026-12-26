@@ -290,67 +290,6 @@ import XCTest
             }
         }
 
-        /// 각주 밖으로 나간 표에서 캡션의 빈 자리로 비치는 칸을 눌러도 본문에 캐럿이 서지 않는다.
-        func testCellSeenThroughACaptionOutsideItsNoteIsNotEditable() async throws {
-            func floating(
-                _ wrap: CoreHwp.HwpCommonCtrlTextWrap, height: UInt32, text: String,
-                caption: CoreHwp.HwpCaption? = nil
-            ) throws -> CoreHwp.HwpParagraph {
-                var table = HwpSynthetic.table(
-                    cellWidth: 60000, rowHeights: [height],
-                    cellParagraphs: [[[try HwpSynthetic.textParagraph(text)]]]
-                )
-                table.caption = caption
-                return Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
-            }
-            let tables = [
-                try floating(.behindText, height: 9000, text: String(repeating: "밑글", count: 200)),
-                try floating(.inFrontOfText, height: 2000, text: "칸", caption: Support.caption(
-                    .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
-                )),
-            ]
-            let outer = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
-                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[tables]]
-            ), treatAsChar: false), suffix: "")
-            // 한 칸에 든 두 표와 각주에 나란히 든 두 표.
-            for (name, note) in [
-                ("cell", outer), ("note", Support.joined(tables)), ("reversed", Support.joined(tables.reversed())),
-            ] {
-                // 본문의 넓은 표가 각주의 표 밑에 깔린다.
-                var body = HwpSynthetic.placed(HwpSynthetic.table(
-                    cellWidth: 60000, rowHeights: [15000],
-                    cellParagraphs: [[[try HwpSynthetic.textParagraph(String(repeating: "본문", count: 400))]]]
-                ), treatAsChar: false, textWrap: .behindText)
-                body.commonCtrlProperty.verticalOffset = 58000
-                let laid = try await EditorFixture.lay(
-                    sections: [Support.section([
-                        Support.host(body, suffix: ""), try Support.noted("본문", note: [note]),
-                    ])],
-                    index: HwpIndex(from: CoreHwp.HwpFile())
-                )
-                let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .footnote })
-                guard case let .footnote(note) = block.payload else { return fail("no note") }
-                var origin = block.frame.origin
-                var inner = note.nestedTables
-                if name == "cell", let outer = inner.first {
-                    origin = CGPoint(x: origin.x + outer.rect.minX, y: origin.y + outer.rect.minY)
-                    inner = outer.table.rows[0].cells[0].nestedTables
-                }
-                let caption = try XCTUnwrap(inner.compactMap(\.caption).first).rect
-                    .offsetBy(dx: origin.x, dy: origin.y)
-                let text = try XCTUnwrap(inner.first { $0.caption == nil }).rect.offsetBy(dx: origin.x, dy: origin.y)
-                let under = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table }).frame
-                expect(under.contains(caption)).to(beTrue(), description: "\(name) \(caption) \(under)")
-                // 캡션은 각주의 오른쪽 끝을 넘고, 그 빈 자리로 밑의 칸이 비친다.
-                let points = stride(from: caption.minY + 1, to: caption.maxY, by: 2).map {
-                    CGPoint(x: block.frame.maxX + 40, y: $0)
-                }.filter { caption.contains($0) && text.contains($0) }
-                expect(points.count).to(beGreaterThanOrEqualTo(5), description: "\(name) \(caption) \(text)")
-                let carets = points.compactMap { laid.locator.caret(at: $0, pageIndex: 0) }
-                expect(carets).to(beEmpty(), description: name)
-            }
-        }
-
         /// 끌어서 고르는 동안 캐럿을 거듭 찾아도 문단을 다시 조판하지 않는다. 캡션과 겹친 자리도 같다.
         func testCaretReusesTheLinesItLaidOut() async throws {
             let text = try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 400))

@@ -254,8 +254,13 @@ private struct HwpEditorContainerFinder {
             }
         }
         guard isInCaption else { return nil }
-        // 나란히 놓인 다른 표의 칸이 캡션의 빈 자리로 비쳐도 각주의 칸이다.
-        return isInTable ? .throughCaption(.notEditable) : .caption(isPainted: false)
+        // 나란히 놓인 다른 표의 칸이나 칸 밖으로 나간 글자가 캡션의 빈 자리에 보여도 각주의 것이다.
+        let isOnFootnote = isInTable || tables.contains { nested in
+            paintedText(in: nested.table, origin: CGPoint(
+                x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
+            )) != nil
+        }
+        return isOnFootnote ? .throughCaption(.notEditable) : .caption(isPainted: false)
     }
 
     /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다. 링크가

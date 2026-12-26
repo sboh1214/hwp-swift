@@ -130,6 +130,31 @@ import XCTest
             }
         }
 
+        /// 글 앞에 놓여 행보다 아래로 나간 표가 저작 높이로 남은 행을 없애지 않는다.
+        func testFloatingTableDoesNotEndTheRow() async throws {
+            var saved = try HwpSynthetic.lineSegParagraph("", segments: [(0, 1000)])
+            for (direction, hasSavedLines) in [(Support.Direction.bottom, false), (.bottom, true), (.right, true)] {
+                for height in [UInt32(500), 690, 1000] {
+                    var floating = HwpSynthetic.placed(
+                        try inner(height: height), treatAsChar: false, textWrap: .inFrontOfText
+                    )
+                    floating.caption = Support.caption(
+                        direction, paragraphs: [try HwpSynthetic.textParagraph("캡션")]
+                    )
+                    var host = Support.host(floating, suffix: "")
+                    if hasSavedLines {
+                        saved.paraText = host.paraText
+                        saved.ctrlHeaderArray = host.ctrlHeaderArray
+                        host = saved
+                    }
+                    let fragments = try await fragments([[host]], rowHeight: 100_000)
+                    expect(fragments.map(\.frame.height).reduce(0, +)).to(
+                        beCloseTo(1000, within: 0.5), description: "\(direction) \(hasSavedLines) \(height)"
+                    )
+                }
+            }
+        }
+
         /// 안쪽 여백을 더하면 단을 조금 넘는 표도 빈 띠를 앞세우지 않는다.
         func testTableAsTallAsAColumnDoesNotFollowAnEmptyStrip() async throws {
             var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")

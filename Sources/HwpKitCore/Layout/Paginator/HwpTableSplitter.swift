@@ -34,15 +34,16 @@ enum HwpTableSplitter {
     /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
     ///
-    /// 캡션이 있는 표는 갈리지 않는 행들 `groups`를 준다. 그러면 한 단에 들어가는, 걸친 행이 이어지는
-    /// 합친 칸들을 한 덩어리로 싣고, 나누지 못하는 문단과 안쪽 표도 절단선에 걸치지 않게 한다 — 캡션이
-    /// 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다. 제 각주와 한 단에 못 들어가는
-    /// 덩어리는 거기서 갈린다.
+    /// 캡션이 있는 표는 갈리지 않는 행들 `groups`와, 그 가운데 제 각주까지 보고 고른 첫 묶음 `first`를 준다. 그러면
+    /// 한 단에 들어가는, 걸친 행이 이어지는 합친 칸들을 한 덩어리로 싣고, 나누지 못하는 문단과 안쪽 표도 절단선에
+    /// 걸치지 않게 한다 — 캡션이 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다. 제 각주와
+    /// 한 단에 못 들어가는 덩어리는 거기서 갈린다.
     static func fillSegment(
         rows: ArraySlice<HwpTableRowFrame>,
         remaining: CGFloat,
         maximumRowCount: Int = .max,
-        groups: HwpTableRowGroups? = nil
+        groups: HwpTableRowGroups? = nil,
+        first: HwpTableRowGroups.Group? = nil
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
         let allowsRounding = groups != nil || rows.first?.holdsCaptionedTable == true
         let limit = remaining + (allowsRounding ? fitTolerance : 0)
@@ -74,7 +75,8 @@ enum HwpTableSplitter {
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
             if row.rowFrame.minY >= filledBottom - fitTolerance,
-               let group = groups?.merged(at: index).first(where: { _ in true })
+               let group = index == rows.startIndex
+               ? first : groups?.merged(at: index).first(where: { _ in true })
             {
                 if row.rowFrame.minY + group.height - segmentStartY <= limit {
                     groupBottom = group.bottom

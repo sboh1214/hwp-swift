@@ -143,7 +143,8 @@ extension HwpTableSplitter {
             cell.rowSpan <= 1 && cell.paragraphs.isEmpty && cell.nestedTables.isEmpty
                 && cell.images.isEmpty && cell.shapes.isEmpty && cell.textboxes.isEmpty
         }) else { return false }
-        let bottom = fragments.top.cells.flatMap(\.nestedTables).map(\.boxRect.maxY)
+        // 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 행보다 아래로 나가도 행의 높이와 무관하다.
+        let bottom = fragments.top.cells.flatMap(\.nestedTables).filter { !$0.isOverlay }.map(\.boxRect.maxY)
             .reduce(fragments.top.rowFrame.maxY, max)
         return row.rowFrame.maxY - bottom < Self.lowestLineHeight
     }

@@ -4742,7 +4742,7 @@ private extension HwpPaginator {
     ) -> [HwpTableRowFrame]? {
         let fill = HwpTableSplitter.fillSegment(
             rows: rows[cursor...], remaining: room.height, maximumRowCount: room.maximumRowCount,
-            groups: groups
+            groups: groups, first: groups == nil ? nil : fit.first
         )
         let next = cursor + fill.consumed
         let cut = fill.replacement.map { replacement in
@@ -4793,7 +4793,9 @@ private extension HwpPaginator {
         rows: ArraySlice<HwpTableRowFrame>, fit: inout ContinuationFit
     ) -> CGFloat {
         // 앞 단에 놓은 행의 각주 때문에 좁아진 단에서는 제목의 줄이 그 각주를 덮을 수 있다.
-        if fit.headerOverflows(effectiveContentHeight - contentHeightUsed - fit.captionRoom) {
+        let headerRoom = effectiveContentHeight - contentHeightUsed - fit.captionRoom
+        fit.dropMarginsForHeader(within: headerRoom)
+        if fit.headerOverflows(headerRoom) {
             fit.repeatsHeader = false
         }
         let room = effectiveContentHeight - contentHeightUsed - fit.headerAllowance
@@ -5165,6 +5167,16 @@ private extension HwpPaginator {
             drawsHeader && isCaptioned && margins.top + repeated.extent > capacity + tolerance
         }
 
+        /// 바깥 여백을 버려야 제목의 줄이 `capacity` 안에 들면 버린다. 제목보다 여백을 먼저 버린다.
+        mutating func dropMarginsForHeader(within capacity: CGFloat) {
+            guard headerOverflows(capacity) else { return }
+            var bare = self
+            bare.margins = .none
+            if !bare.headerOverflows(capacity) {
+                self = bare
+            }
+        }
+
         /// 앞 조각과 같은 단이라 그리지 않는 제목 행의 높이. 제목까지 들어갈 자리가 없으면 이 단에 잇지 않고
         /// 다음 단에서 제목과 함께 싣는다.
         var omittedHeaderHeight: CGFloat {
@@ -5194,6 +5206,7 @@ private extension HwpPaginator {
         fit.margins = fittingTableMargins(
             margins, rows: rows, capacity: capacity - header, isCaptioned: fit.isCaptioned
         )
+        fit.dropMarginsForHeader(within: capacity - fit.tolerance)
         if fit.repeatsHeader,
            header + fit.margins.total
            + HwpTableSplitter.minimumRowHeight(rows, isCaptioned: fit.isCaptioned) > capacity

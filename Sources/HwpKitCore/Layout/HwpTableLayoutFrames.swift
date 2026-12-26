@@ -643,6 +643,7 @@ extension HwpTableLayout {
                 )
                 // 자리를 쓰지 않는 표는 뒤 내용과 겹친다. 쌓기만 하는 칸의 표는 종전대로 맨 나중에 그린다.
                 placed.sharesObjectOrder = stack.overlaysFloat
+                placed.isOverlay = !nested.growsCell && (stack.overlaysFloat || cell.cachedCellHeight != nil)
                 nestedTables.append(placed.resolvingCaptionLink(in: links))
             }
         }

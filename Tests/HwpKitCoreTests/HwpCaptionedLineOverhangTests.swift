@@ -365,5 +365,26 @@ import XCTest
                 )
             }
         }
+
+        /// 제목의 높은 줄이 각주 자리까지 내려오면 제목보다 바깥 여백을 먼저 버린다.
+        func testMarginsAreDroppedBeforeTheHeaderThatOverflows() async throws {
+            for (margin, height, repeats) in [
+                (CoreHwp.HWPUNIT16(0), CGFloat(55), true), (1000, 55, true), (1000, 62, false),
+            ] {
+                // 다음 쪽의 첫 행이 각주 한 줄(24pt)을 달고, 캡션이 18pt를 쓴다.
+                var table = try table([(26, [tall(height)])] + (1 ..< 6).map { row in
+                    (15, [try row == 3 ? noted("\(row)", lines: 1) : HwpSynthetic.textParagraph("\(row)")])
+                }, property: 2 | 1 << 2, headerRowCount: 1, caption: .bottom)
+                table.commonCtrlProperty.marginArray = [0, 0, margin, 0]
+                let pages = try await pages(table)
+                let heights = pages.flatMap(\.blocks).compactMap { block -> [CGFloat]? in
+                    guard case let .table(table) = block.payload else { return nil }
+                    return table.rows.map(\.rowFrame.height)
+                }
+                let name = "\(margin) \(height) \(heights)"
+                expect(heights.first).to(equal([26, 15, 15]), description: name)
+                expect(heights.dropFirst().first?.first == 26).to(equal(repeats), description: name)
+            }
+        }
     }
 #endif

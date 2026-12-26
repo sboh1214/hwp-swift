@@ -123,5 +123,33 @@ import XCTest
                 )
             }
         }
+
+        /// 각주 때문에 이어진 묶음을 다 못 실으면, 첫 칸이 걸친 행까지의 묶음을 그대로 싣는다.
+        func testSmallerGroupChosenForItsNoteIsNotSplit() async throws {
+            for direction in [Support.Direction.right, .bottom] {
+                for notedRow in [1, 3] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: Array(repeating: 2000, count: 4),
+                        cellParagraphs: try (0 ..< 4).map { row in
+                            [[try HwpSynthetic.textParagraph("\(row)")], [
+                                try row == notedRow ? Support.noted("", note: [HwpSynthetic.textParagraph("각주")])
+                                    : HwpSynthetic.textParagraph(""),
+                            ], [try HwpSynthetic.textParagraph("")]]
+                        }
+                    ), treatAsChar: false)
+                    // 첫 칸은 0~2행, 끝 칸은 2~3행에 걸친다.
+                    for (cell, span) in [(0, 3), (8, 2)] {
+                        table.cellArray[cell].header.cellProperty?.rowSpan = UInt16(span)
+                        table.cellArray[cell].header.cellProperty?.height = UInt32(span * 2000)
+                    }
+                    for cell in [11, 6, 3] {
+                        table.cellArray.remove(at: cell)
+                    }
+                    table.caption = Support.caption(direction, gap: 0)
+                    let placed = try await Self.placed(on: pages(table)).filter { !$0.isEmpty }
+                    expect(placed.first?.first).to(equal("2"), description: "\(direction) \(notedRow) \(placed)")
+                }
+            }
+        }
     }
 #endif
