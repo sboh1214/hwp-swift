@@ -154,7 +154,8 @@ import XCTest
                         .left, paragraphs: [saved], width: 2000, gap: 2000
                     )), treatAsChar: false, textWrap: .inFrontOfText
                 )
-                let body = [Support.host(table, suffix: ""), try Support.linked(link: text)]
+                // 링크는 캡션보다 아래까지 이어진다.
+                let body = [Support.host(table, suffix: ""), try Support.linked(link: text + text)]
                 let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
                     cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[body]]
                 ), treatAsChar: false))

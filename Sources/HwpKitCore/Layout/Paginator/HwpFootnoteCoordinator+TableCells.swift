@@ -57,10 +57,12 @@ extension HwpFootnoteCoordinator {
         )
     }
 
-    /// 캡션이 있는 표의 행 `rows`를 앞에서부터 한 행씩 더 실을 때마다 셀 각주가 지금 쪽에서 예약할 높이.
+    /// 캡션이 있는 표의 행 `rows`를 앞에서부터 한 행씩 더 실을 때마다 셀 각주가 지금 쪽에서 예약할 높이. 처음으로
+    /// `limit`을 넘은 행까지만 잰다.
     mutating func anticipatedTableCellFootnoteHeights(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
+        limit: CGFloat,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells?
@@ -69,17 +71,19 @@ extension HwpFootnoteCoordinator {
         let metrics = footnoteReservationMetrics(environment: environment)
         var state = PreflightState(preview: footnoteCounter, stopped: false, walksTables: true)
         var body: CGFloat = 0
-        return rows.map { row in
+        var heights: [CGFloat] = []
+        for row in rows where heights.last ?? 0 <= limit {
             for cell in Self.cellsInRows(cellsByRow, rows: row ... row, isCaptioned: true) {
                 body += cellFootnoteBody(
                     of: cell, state: &state, isCaptioned: true, environment: environment,
                     childParagraphs: childParagraphs, numbering: numbering
                 )
             }
-            return Self.preflightTotal(
+            heights.append(Self.preflightTotal(
                 body: body, landed: state.landed, metrics: metrics, firstOnPage: pendingFootnotes.isEmpty
-            )
+            ))
         }
+        return heights
     }
 
     /// 행마다의 셀 각주 수. 수집처럼 안쪽 표의 각주도 센다.

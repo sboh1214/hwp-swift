@@ -1,4 +1,5 @@
-/// 옆 캡션에서 실제로 보인 몫 — 탐색 목록이 가려진 책갈피를 빼는 데 쓴다.
+/// 옆 캡션에서 실제로 보인 몫 — 탐색 목록이 가려진 책갈피를 빼는 데 쓴다. 표를 끝까지 못 놓아 그리지 않은 아래
+/// 캡션도 적는다.
 ///
 /// 옆 캡션은 표보다 길면 잘리는데, 그 높이는 칸의 폭·쪽 나눔·셀 간격을 거친 조판의 결과다. 다시
 /// 셈하면 조건 하나가 어긋날 때마다 목록이 그림과 갈리므로 조판한 자리에서 적는다. 같은 표를 다시
@@ -41,9 +42,16 @@ final class HwpSideCaptionLog {
     }
 
     func record(_ frame: HwpTableCaptionFrame, of table: HwpCaptionNumbers.Owner) {
-        let part = Visible(
+        record(Visible(
             paragraphCount: frame.textbox.paragraphs.count, hiddenControls: frame.hiddenControls
-        )
+        ), of: table)
+    }
+
+    func recordMissing(of table: HwpCaptionNumbers.Owner) {
+        record(Visible(paragraphCount: 0, hiddenControls: []), of: table)
+    }
+
+    private func record(_ part: Visible, of table: HwpCaptionNumbers.Owner) {
         visible[table.host.paragraph, default: [:]][table] = part
         captured?[table] = part
     }

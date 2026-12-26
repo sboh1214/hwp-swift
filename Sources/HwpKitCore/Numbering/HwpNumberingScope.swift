@@ -73,14 +73,20 @@ struct HwpNumberingScope {
             numbering.captions.numbers[owner]
         }
 
-        /// 이 컨트롤이 옆 캡션이 있는 표일 때 캡션에서 보인 몫. 조판하기 전에는 nil이다.
-        var visibleSideCaption: HwpSideCaptionLog.Visible? {
+        /// 이 컨트롤이 표일 때 캡션에서 보인 몫. 다 보였거나 아직 조판하지 않았으면 nil이다.
+        var visibleCaption: HwpSideCaptionLog.Visible? {
             sideCaptions?[owner]
         }
 
         func recordSideCaption(_ frame: HwpTableCaptionFrame?) {
             guard let frame, frame.isBesideTable else { return }
             sideCaptions?.record(frame, of: owner)
+        }
+
+        /// 표를 끝까지 못 놓았다. 아래 캡션은 그려지지 않았다.
+        func recordMissingCaption(of frame: HwpTableFrame) {
+            guard frame.caption?.direction == .bottom else { return }
+            sideCaptions?.recordMissing(of: owner)
         }
 
         /// 표 하나의 셀 문단 열쇠.

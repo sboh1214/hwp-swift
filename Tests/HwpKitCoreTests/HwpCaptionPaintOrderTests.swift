@@ -61,9 +61,11 @@ import XCTest
                 faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
                 faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
             )
-            // 앞 칸의 표는 두 칸을 다 지나 바깥 표의 오른쪽으로 나간다.
-            func floating(column: Int, height: UInt32, isCaptioned: Bool) throws -> [CoreHwp.HwpParagraph] {
-                let width: UInt32 = column == 0 ? 45000 : 20000
+            // 표마다 뒤 칸을 다 지나 바깥 표의 오른쪽으로 나간다.
+            func floating(
+                column: Int, columnCount: Int, height: UInt32, isCaptioned: Bool
+            ) throws -> [CoreHwp.HwpParagraph] {
+                let width = UInt32(columnCount - column) * 15000 + 5000
                 var table = HwpSynthetic.table(
                     cellWidth: width, rowHeights: [height], cellParagraphs: [[[try HwpSynthetic.textParagraph("")]]]
                 )
@@ -79,26 +81,26 @@ import XCTest
                     table, treatAsChar: false, textWrap: .inFrontOfText
                 ), suffix: "")]
             }
-            for captionedColumn in [1, 0] {
-                let placed = try await block((0 ... 1).map { column in
+            for (columnCount, captionedColumn) in [(2, 1), (2, 0), (3, 0), (3, 1), (3, 2)] {
+                let placed = try await block((0 ..< columnCount).map { column in
                     try floating(
-                        column: column, height: column == captionedColumn ? 3000 : 12000,
-                        isCaptioned: column == captionedColumn
+                        column: column, columnCount: columnCount,
+                        height: column == captionedColumn ? 3000 : 12000, isCaptioned: column == captionedColumn
                     )
                 }, index: index)
                 let block = placed.block
                 let boxes = placed.cells.compactMap(\.nestedTables.first)
                 let caption = try XCTUnwrap(boxes.compactMap(\.caption).first).rect
-                let other = try XCTUnwrap(boxes.first { $0.caption == nil }).rect
+                let others = boxes.filter { $0.caption == nil }.map(\.rect)
                 let point = CGPoint(x: block.frame.maxX + 20, y: block.frame.minY + caption.midY)
                 let local = CGPoint(x: point.x - block.frame.minX, y: caption.midY)
-                expect(caption.contains(local) && other.contains(local))
-                    .to(beTrue(), description: "\(caption) \(other) \(block.frame)")
+                expect(caption.contains(local) && others.allSatisfy { $0.contains(local) })
+                    .to(beTrue(), description: "\(caption) \(others) \(block.frame)")
                 guard case let .table(_, _, column) = HwpHitTester().hit(page: placed.page, point: point) else {
-                    fail("\(captionedColumn)")
+                    fail("\(columnCount) \(captionedColumn)")
                     continue
                 }
-                expect(column).to(equal(1), description: "\(captionedColumn)")
+                expect(column).to(equal(columnCount - 1), description: "\(columnCount) \(captionedColumn)")
             }
         }
     }

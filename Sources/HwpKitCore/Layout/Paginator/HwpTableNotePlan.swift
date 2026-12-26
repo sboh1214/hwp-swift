@@ -46,7 +46,7 @@ struct HwpTableNotePlan {
 
     /// `first`는 첫 덩어리고, 뒤의 덩어리는 `groups`를 따른다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이
     /// 쪽에 실리지 않는다. 행 사이의 간격은 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는
-    /// 앞에서부터 센 행의 수마다의 각주 예약이다.
+    /// 앞에서부터 센 행의 수마다의 각주 예약이다. 각주만으로 단을 넘기면 거기까지만 주어도 된다.
     init(
         rows: ArraySlice<HwpTableRowFrame>, first: HwpTableRowGroups.Group, groups: HwpTableRowGroups,
         reach: CGFloat, later: LaterColumns = .init(), notes measureNotes: ([Int]) -> [CGFloat]
@@ -68,9 +68,9 @@ struct HwpTableNotePlan {
                 widestGap = max(widestGap, next.rowFrame.minY - last.rowFrame.maxY)
             }
         }
-        self.pieces = pieces
         let ends = pieces.map(\.end)
         notes = pieces.isEmpty ? [] : measureNotes(ends)
+        self.pieces = Array(pieces.prefix(notes.count))
         laterCount = notes.last ?? 0 > 0 ? later.count : 0
         laterColumns = laterCount > 0 ? zip([0] + ends, notes).map(later.column) : []
     }

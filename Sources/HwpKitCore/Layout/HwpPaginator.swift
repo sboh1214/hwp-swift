@@ -3306,7 +3306,7 @@ private extension HwpPaginator {
         (paragraph.ctrlHeaderArray ?? []).enumerated().contains { controlIndex, control in
             guard case let .table(table) = control else { return false }
             let container = scope.container(controlIndex: controlIndex)
-            if HwpTableLayout.hasSideCaption(table), container.visibleSideCaption == nil {
+            if HwpTableLayout.hasSideCaption(table), container.visibleCaption == nil {
                 return true
             }
             let cells = container.tableCells(of: table)
@@ -3337,7 +3337,7 @@ private extension HwpPaginator {
             }
         }
         guard let caption = table.caption else { return cells }
-        let visible = visiblePart(of: caption, table: table, rowLimit: rowLimit, container: container)
+        let visible = visiblePart(of: caption, table: table, container: container)
         let firstChildIndex = HwpNumberingScope.captionChildOffset(of: table)
         return cells + caption.paragraphArray.enumerated().map { index, paragraph in
             HwpOutlineCollector.ChildParagraph(
@@ -3353,13 +3353,10 @@ private extension HwpPaginator {
     /// 캡션에서 보이는 몫. 조판하지 못한 표의 캡션과 행이 잘린 표의 아래 캡션은 그려지지 않고, 옆
     /// 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
     private func visiblePart(
-        of caption: CoreHwp.HwpCaption, table: CoreHwp.HwpTable, rowLimit: Int?,
-        container: HwpNumberingScope.Container?
+        of caption: CoreHwp.HwpCaption, table: CoreHwp.HwpTable, container: HwpNumberingScope.Container?
     ) -> HwpSideCaptionLog.Visible {
-        let isDrawn = HwpTableLayout.grid(of: table) != nil
-            && (caption.header.captionProperty.direction != .bottom || rowLimit == nil)
-        guard isDrawn else { return .init(paragraphCount: 0, hiddenControls: []) }
-        return container?.visibleSideCaption
+        guard HwpTableLayout.grid(of: table) != nil else { return .init(paragraphCount: 0, hiddenControls: []) }
+        return container?.visibleCaption
             ?? .init(paragraphCount: caption.paragraphArray.count, hiddenControls: [])
     }
 
@@ -4627,10 +4624,7 @@ private extension HwpPaginator {
         // 표 하나가 만드는 세그먼트 수를 상한한다 (병적 행 페이지 증폭 방어, #5)
         var segmentCount = 0
         var cellNotes = CellNotes(
-            cellsByRow: cellsByRow, numbering: cellNumbering,
-            counts: caption.isPresent ? HwpFootnoteCoordinator.tableCellFootnoteCounts(
-                cellsByRow, childParagraphs: Self.noteParagraphs(of:)
-            ) : [:]
+            cellsByRow: cellsByRow, numbering: cellNumbering, isCounted: caption.isPresent
         )
         var groups = caption.isPresent
             ? HwpTableRowGroups(rows: rows, columnHeight: freshColumnHeight) : nil
@@ -4719,6 +4713,7 @@ private extension HwpPaginator {
         // `truncatedRowLimit(of:)`가 표 값으로 확정한다 (id는 유일하지 않다).
         if cursor < rows.count, let table {
             truncatedTableRowLimits[instanceId, default: []].append((table, highestEmittedRow + 1))
+            numbering?.recordMissingCaption(of: frame)
         }
         return firstSegmentPage
     }
@@ -4859,12 +4854,26 @@ private extension HwpPaginator {
     private struct CellNotes {
         let cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]]
         let numbering: HwpNumberingScope.TableCells?
-        /// 행마다의 셀 각주 수. 캡션이 있는 표만 센다.
-        var counts: [Int: Int] = [:]
+        /// 행마다의 셀 각주 수. 나눠 놓을 캡션 있는 표만 센다.
+        let counts: [Int: Int]
+        /// 셀 각주가 없다고 아는가. 세지 않은 표는 모른다.
+        let isEmpty: Bool
         /// 셀 각주를 걷은 마지막 행 — 나뉜 행이 다음 조각에서 다시 걷혀 각주가 겹치지 않게 한다.
         var highestCollectedRow = Int.min
         /// 걷은 것으로 치고 아직 번호는 매기지 않은 각주의 수.
         var unnumberedCount = 0
+
+        init(
+            cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+            numbering: HwpNumberingScope.TableCells?, isCounted: Bool = false
+        ) {
+            self.cellsByRow = cellsByRow
+            self.numbering = numbering
+            counts = isCounted ? HwpFootnoteCoordinator.tableCellFootnoteCounts(
+                cellsByRow, childParagraphs: HwpPaginator.noteParagraphs(of:)
+            ) : [:]
+            isEmpty = cellsByRow.isEmpty || isCounted && counts.values.allSatisfy { $0 == 0 }
+        }
 
         /// `rows`에서 아직 각주를 안 걷은 행.
         func uncollected(in rows: ArraySlice<HwpTableRowFrame>) -> ClosedRange<Int>? {
@@ -5340,7 +5349,7 @@ private extension HwpPaginator {
         fit: inout ContinuationFit,
         notes cellNotes: CellNotes
     ) -> SegmentRoom {
-        guard !cellNotes.cellsByRow.isEmpty else { return SegmentRoom(height: remaining) }
+        guard !cellNotes.isEmpty else { return SegmentRoom(height: remaining) }
         let isCaptioned = fit.isCaptioned
         let first = fit.first
         // 넘길지 정할 때 볼 각주 — 캡션이 있는 표는 첫 덩어리의 각주만 본다.
@@ -6381,7 +6390,7 @@ private extension HwpPaginator {
     private func anticipatedNotes(
         of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
-        guard !notes.cellsByRow.isEmpty, let uncollected = notes.uncollected(in: rows)
+        guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows)
         else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
@@ -6389,7 +6398,8 @@ private extension HwpPaginator {
         )
     }
 
-    /// `rows`의 앞에서부터 센 행의 수마다, 그 행들의 셀 각주가 이 쪽에서 예약할 높이. 캡션이 있는 표가 쓴다.
+    /// `rows`의 앞에서부터 센 행의 수마다, 그 행들의 셀 각주가 이 쪽에서 예약할 높이. 캡션이 있는 표가 쓴다. 각주만으로
+    /// 단을 넘기는 데까지만 잰다 — 그 뒤의 행은 이 쪽에 실리지 않는데 쪽마다 다시 재면 느리다.
     private func anticipatedNotes(
         through counts: [Int], of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes
     ) -> [CGFloat] {
@@ -6403,10 +6413,15 @@ private extension HwpPaginator {
         let first = max(rows.first?.cells.map(\.row).min() ?? 0, notes.highestCollectedRow + 1)
         guard first <= last else { return counts.map { _ in 0 } }
         let heights = footnoteCoordinator.anticipatedTableCellFootnoteHeights(
-            cellsByRow: notes.cellsByRow, rows: first ... last, environment: noteEnvironment,
-            childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
+            cellsByRow: notes.cellsByRow, rows: first ... last, limit: effectiveContentHeight,
+            environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
         )
-        return counts.map { lasts[$0 - 1] < first ? 0 : heights[lasts[$0 - 1] - first] }
+        var measured: [CGFloat] = []
+        for count in counts where measured.last ?? 0 <= effectiveContentHeight {
+            let row = lasts[count - 1] - first
+            measured.append(row < 0 ? 0 : heights[min(row, heights.count - 1)])
+        }
+        return measured
     }
 
     // MARK: 미주 (문서/구역 끝)

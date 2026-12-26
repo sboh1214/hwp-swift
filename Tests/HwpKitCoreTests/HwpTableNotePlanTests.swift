@@ -104,7 +104,8 @@ final class HwpTableNotePlanTests: XCTestCase {
             let room = CGFloat(Int.random(in: 3 ... 10, using: &random) * 10)
             let frames = rows(sample.heights, spacing: sample.spacing)
             let groups = HwpTableRowGroups(rows: frames, columnHeight: 100)
-            func plan(laterCount: Int) -> HwpTableNotePlan {
+            // `limit`이 있으면 각주를 그만큼 넘기는 데까지만 준다.
+            func plan(laterCount: Int, limit: CGFloat = .infinity) -> HwpTableNotePlan {
                 HwpTableNotePlan(
                     rows: frames[...], first: groups.first(at: 0), groups: groups,
                     reach: room + CGFloat(laterCount) * 100,
@@ -112,13 +113,18 @@ final class HwpTableNotePlanTests: XCTestCase {
                         expect(notes) == sample.notes(through: start + 1)
                         return sample.laterColumn(from: start)
                     },
-                    notes: { $0.map(sample.notes(through:)) }
+                    notes: { counts in
+                        let notes = counts.map(sample.notes(through:))
+                        return Array(notes.prefix((notes.firstIndex { $0 > limit } ?? notes.count) + 1))
+                    }
                 )
             }
             let name = "\(sample) \(room) \(laterCount)"
             let longest = plan(laterCount: 0).segment(room: room, noteRoom: .infinity)
-            let plan = plan(laterCount: laterCount)
+            let (plan, brief) = (plan(laterCount: laterCount), plan(laterCount: laterCount, limit: 100))
             let chosen = plan.segment(room: room, noteRoom: .infinity)
+            expect(brief.segment(room: room, noteRoom: .infinity) == chosen).to(beTrue(), description: name)
+            expect(brief.holdsNotes).to(equal(plan.holdsNotes), description: name)
             expect(chosen == nil).to(equal(longest == nil), description: name)
             guard let longest, let chosen else { continue }
             // 이 쪽에 실릴 각주가 없으면 이 단을 채우기만 한다.

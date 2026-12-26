@@ -295,7 +295,7 @@ import XCTest
                     index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
                 )
                 let heights = coordinator.anticipatedTableCellFootnoteHeights(
-                    cellsByRow: cells, rows: 0 ... count - 1,
+                    cellsByRow: cells, rows: 0 ... count - 1, limit: 0,
                     environment: .init(contentWidth: 400, footnoteShape: nil),
                     childParagraphs: { _ in
                         visits += 1
@@ -305,6 +305,33 @@ import XCTest
                 expect(heights) == Array(repeating: 0, count: count)
                 expect(visits).to(equal(count), description: "\(isReversed)")
             }
+        }
+
+        /// 각주만으로 단을 넘긴 뒤의 행은 재지 않는다.
+        func testNotesAreMeasuredOnlyUntilTheyOverflowTheColumn() throws {
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: Array(repeating: 100, count: 50),
+                cellParagraphs: try (0 ..< 50).map { row in
+                    [[try Support.noted("", note: [HwpSynthetic.textParagraph("각주 \(row)")])]]
+                }
+            )
+            var coordinator = HwpFootnoteCoordinator(
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            let cells = HwpTableLayout.cellRowIndex(for: table)
+            func heights(limit: CGFloat) -> [CGFloat] {
+                coordinator.anticipatedTableCellFootnoteHeights(
+                    cellsByRow: cells, rows: 0 ... 49, limit: limit,
+                    environment: .init(contentWidth: 400, footnoteShape: nil),
+                    childParagraphs: { _ in [] }, numbering: nil
+                )
+            }
+            let measured = heights(limit: 100)
+            expect(measured.count) < 10
+            expect(measured.dropLast().last) <= 100
+            expect(measured.last) > 100
+            expect(coordinator.footnoteHeightCache.count) == measured.count
+            expect(Array(heights(limit: .infinity).prefix(measured.count))) == measured
         }
 
         /// 옆 캡션이 표 아래로 나간 자리는 각주를 밀지 않는다. 칸에 든 표의 캡션과, 캡션에서 표 아래에 떠 있는

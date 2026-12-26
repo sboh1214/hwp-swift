@@ -232,9 +232,9 @@ extension HwpTableLayout {
 
     /// 셀 문단과 그 아래에 쌓는 표의 세로 자리 — 셀 높이를 재는 곳과 내용을 놓는 곳이 함께 쓴다.
     ///
-    /// 위·아래 캡션이 있는 표를 쌓는 칸에서는 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지
-    /// 않는다(`growsCell`) — 겹치는 것이 설계라 칸을 키우거나 뒤 내용을 밀면 안 된다. 그런 캡션이 없는 칸은
-    /// 종전대로 모두 쌓는다.
+    /// 캡션이 있는 표를 쌓는 칸에서는 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는다
+    /// (`growsCell`) — 겹치는 것이 설계라 칸을 키우거나 뒤 내용을 밀면 안 된다. 캡션이 없는 칸은 종전대로 모두
+    /// 쌓는다.
     struct CellContentStack {
         struct Entry {
             /// 위 간격을 포함한 문단의 위.
@@ -248,14 +248,15 @@ extension HwpTableLayout {
         private(set) var bottom: CGFloat
         /// 위·아래 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
         private(set) var captionedBottom: CGFloat?
-        /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가.
+        /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가. 캡션이 있는 표를 쌓는 칸이 그렇다.
         let overlaysFloat: Bool
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
+            /// 위나 아래에 캡션이 있는가.
             func isCaptioned(_ table: PlacedNestedTable) -> Bool {
                 table.frame.captionRooms.vertical > 0
             }
-            let overlaysFloat = contents.contains { $0.stackedTables.contains(where: isCaptioned) }
+            let overlaysFloat = contents.contains { $0.stackedTables.contains { $0.frame.caption != nil } }
             self.overlaysFloat = overlaysFloat
             bottom = top
             var cursorY = top

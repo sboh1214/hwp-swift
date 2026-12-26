@@ -288,6 +288,25 @@ import XCTest
             }
         }
 
+        /// 옆 캡션이 있는 표도 글 앞·뒤로 놓이면 칸을 키우거나 뒤 글을 밀지 않는다.
+        func testOverlaidTableWithASideCaptionDoesNotPushTheText() async throws {
+            for direction in [Support.Direction.left, .right] {
+                for wrap in [CoreHwp.HwpCommonCtrlTextWrap.behindText, .inFrontOfText] {
+                    let floating = Support.host(HwpSynthetic.placed(
+                        try Support.table(rows: 8, caption: Support.caption(direction)),
+                        treatAsChar: false, textWrap: wrap
+                    ))
+                    let cell = try await cell([floating, HwpSynthetic.textParagraph("끝")])
+                    let name = "\(direction) \(wrap)"
+                    let nested = try XCTUnwrap(cell.nestedTables.first)
+                    expect(cell.paragraphs[1].rect.minY)
+                        .to(beCloseTo(cell.paragraphs[0].rect.maxY, within: 0.01), description: name)
+                    expect(nested.boxRect.maxY).to(beGreaterThan(cell.cellFrame.maxY), description: name)
+                    expect(nested.paintsBehindText).to(equal(wrap == .behindText), description: name)
+                }
+            }
+        }
+
         /// 글 뒤에서 겹치는 표와 그림은 저장된 차례로 그린다.
         func testOverlaidTablesKeepTheOrderOfTheirControls() async throws {
             let captioned = CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(
