@@ -35,21 +35,28 @@ struct HwpTableNotePlan {
     private let later: LaterColumns
 
     /// `first`는 첫 덩어리다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이 쪽에 실리지 않는다. 행 사이의
-    /// 간격은 단을 넘기면 없어지므로 세지 않는다. `notes`는 앞에서부터 센 행의 수마다의 각주 예약이다.
+    /// 간격은 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는 앞에서부터 센 행의 수마다의
+    /// 각주 예약이다.
     init(
         rows: ArraySlice<HwpTableRowFrame>, first: HwpTableSplitter.Group, columnHeight: CGFloat,
         reach: CGFloat, later: LaterColumns = .init(), notes measureNotes: ([Int]) -> [CGFloat]
     ) {
         var pieces: [Piece] = []
-        var filled: CGFloat = 0
+        let tableTop = rows.first?.rowFrame.minY ?? 0
+        var widestGap: CGFloat = 0
         var group = first
         var rest = rows
-        while let top = rest.first?.rowFrame.minY, filled <= reach {
+        while let top = rest.first?.rowFrame.minY,
+              top - tableTop - CGFloat(later.count) * widestGap <= reach
+        {
             pieces.append(Piece(
                 end: (pieces.last?.end ?? 0) + group.count, top: top, bottom: top + max(1, group.height)
             ))
-            filled += rest.prefix(group.count).reduce(0) { $0 + $1.rowFrame.height }
+            let last = rest.prefix(group.count).last
             rest = rest.dropFirst(group.count)
+            if let last, let next = rest.first {
+                widestGap = max(widestGap, next.rowFrame.minY - last.rowFrame.maxY)
+            }
             group = HwpTableSplitter.firstGroup(rest, capacity: columnHeight)
         }
         self.pieces = pieces

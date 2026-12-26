@@ -201,7 +201,6 @@ extension HwpParagraphLayout {
             guard let number = attributes[HwpAttributedStringKey.controlIndex] as? NSNumber
             else { continue }
             let range = CTRunGetStringRange(run)
-            let xOffset = CTLineGetOffsetForStringIndex(line, range.location, nil)
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             let width = CGFloat(CTRunGetTypographicBounds(
@@ -211,6 +210,9 @@ extension HwpParagraphLayout {
                 &descent,
                 nil
             ))
+            // 오른쪽에서 왼쪽으로 쓰는 글에서는 첫 글자의 자리가 run의 오른쪽 끝이다.
+            let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
+            let xOffset = CTRunGetStatus(run).contains(.rightToLeft) ? start - width : start
             anchors.append(HwpInlineAnchor(
                 controlIndex: number.intValue,
                 xOffset: xOffset,

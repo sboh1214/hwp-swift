@@ -142,4 +142,24 @@ final class HwpTableNotePlanTests: XCTestCase {
         // 앞 단에 놓은 조각이 각주를 막으면 건너뛰어도 끝 행이 안 실린다.
         expect(segment(noteRoom: 10)) == .init(height: 20, maximumRowCount: 1)
     }
+
+    /// 낮은 행 사이가 넓게 벌어진 큰 표에서도 이 쪽에 실릴 수 있는 행까지만 각주를 잰다.
+    func testMeasuresOnlyTheRowsThatCanFit() {
+        let frames = rows(Array(repeating: 0.01, count: 5000), spacing: 30)
+        for laterCount in 0 ... 3 {
+            var counts: [Int] = []
+            _ = HwpTableNotePlan(
+                rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
+                columnHeight: 100, reach: 100 + CGFloat(laterCount) * 100,
+                later: .init(count: laterCount) { _, _ in 100 },
+                notes: { measured in
+                    counts = measured
+                    return measured.map { _ in 0 }
+                }
+            )
+            // 한 단에 네 행이 실린다.
+            expect(counts.count).to(beGreaterThanOrEqualTo((laterCount + 1) * 4), description: "\(laterCount)")
+            expect(counts.count).to(beLessThanOrEqualTo((laterCount + 1) * 5 + 1), description: "\(laterCount)")
+        }
+    }
 }

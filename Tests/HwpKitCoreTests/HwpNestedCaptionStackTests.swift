@@ -322,5 +322,68 @@ import XCTest
                 expect(painted) == behind + behind
             }
         }
+
+        /// 오른쪽에서 왼쪽으로 쓰는 글 사이에 놓인 표도 줄이 비운 자리에 놓여 앞뒤의 글을 덮지 않는다.
+        func testTableBetweenRightToLeftTextKeepsItsPlace() async throws {
+            for (prefix, suffix) in [("ab", "cde"), ("אב", "גדה")] {
+                for direction in [Support.Direction.top, .left] {
+                    var host = HwpSynthetic.paragraphWithInlineControl(prefix: prefix, suffix: suffix)
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 5000, rowHeights: [2000],
+                        cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                    )))]
+                    if case var .table(table)? = host.ctrlHeaderArray?.first {
+                        table.caption = Support.caption(direction)
+                        host.ctrlHeaderArray = [.table(table)]
+                    }
+                    let cell = try await cell([host])
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let text = cell.paragraphs[0]
+                    let regions = HwpDrawnTextLayout.textRegions(
+                        of: HwpDrawnTextLayout.lines(
+                            attributedString: text.attributedString, origin: text.rect.origin,
+                            lineWidth: text.rect.width
+                        ), in: text.attributedString
+                    )
+                    let name = "\(prefix) \(direction) \(box) \(regions)"
+                    expect(regions.count).to(equal(2), description: name)
+                    expect(regions.first?.maxX).to(beCloseTo(box.minX, within: 0.01), description: name)
+                    expect(regions.last?.minX).to(beCloseTo(box.maxX, within: 0.01), description: name)
+                }
+            }
+        }
+
+        /// 저장된 줄의 높이가 0이고 줄 간격만 있어도 표가 그 줄의 글을 덮지 않는다.
+        func testTableOnASavedLineWithoutHeightDoesNotCoverTheText() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                for prefix in ["", "앞글"] {
+                    var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                        .init(textIndex: 0, location: 0, height: 0, width: 40000, spacing: 6000),
+                    ])
+                    host.paraText?.charArray = prefix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                        + [CoreHwp.HwpChar(type: .extended, value: 11)]
+                        + "뒤글".utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                    var table = HwpSynthetic.table(
+                        cellWidth: 5000, rowHeights: [2000],
+                        cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                    )
+                    table.caption = Support.caption(direction)
+                    host.ctrlHeaderArray = [.table(HwpSynthetic.placed(table))]
+                    let cell = try await cell([host])
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    let text = cell.paragraphs[0]
+                    for region in HwpDrawnTextLayout.textRegions(
+                        of: HwpDrawnTextLayout.lines(
+                            attributedString: text.attributedString, origin: text.rect.origin,
+                            lineWidth: text.rect.width
+                        ), in: text.attributedString
+                    ) {
+                        expect(region.insetBy(dx: 0.01, dy: 0.01).intersects(box)).to(
+                            beFalse(), description: "\(direction) \(prefix) \(region) \(box)"
+                        )
+                    }
+                }
+            }
+        }
     }
 #endif

@@ -284,6 +284,50 @@ import XCTest
             }
         }
 
+        /// 각주 밖으로 나간 표에서 캡션의 빈 자리로 비치는 칸을 눌러도 본문에 캐럿이 서지 않는다.
+        func testCellSeenThroughACaptionOutsideItsNoteIsNotEditable() async throws {
+            func floating(
+                _ wrap: CoreHwp.HwpCommonCtrlTextWrap, height: UInt32, text: String,
+                caption: CoreHwp.HwpCaption? = nil
+            ) throws -> CoreHwp.HwpParagraph {
+                var table = HwpSynthetic.table(
+                    cellWidth: 60000, rowHeights: [height],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph(text)]]]
+                )
+                table.caption = caption
+                return Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
+            }
+            let table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[[
+                    try floating(.behindText, height: 9000, text: String(repeating: "밑글", count: 200)),
+                    try floating(.inFrontOfText, height: 2000, text: "칸", caption: Support.caption(
+                        .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
+                    )),
+                ]]]
+            ), treatAsChar: false)
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([
+                    try Support.noted("본문", note: [Support.host(table, suffix: "")]),
+                ])],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .footnote })
+            guard case let .footnote(note) = block.payload else { return fail("no note") }
+            let outer = try XCTUnwrap(note.nestedTables.first)
+            let origin = CGPoint(x: block.frame.minX + outer.rect.minX, y: block.frame.minY + outer.rect.minY)
+            let inner = outer.table.rows[0].cells[0].nestedTables
+            let caption = try XCTUnwrap(inner.compactMap(\.caption).first).rect
+                .offsetBy(dx: origin.x, dy: origin.y)
+            let text = try XCTUnwrap(inner.first { $0.caption == nil }).rect.offsetBy(dx: origin.x, dy: origin.y)
+            // 캡션은 각주의 오른쪽 끝을 넘고, 그 빈 자리로 밑의 칸이 비친다.
+            let points = stride(from: caption.minY + 1, to: caption.maxY, by: 2).map {
+                CGPoint(x: block.frame.maxX + 40, y: $0)
+            }
+            expect(points.allSatisfy { caption.contains($0) && text.contains($0) })
+                .to(beTrue(), description: "\(caption) \(text)")
+            expect(points.compactMap { laid.locator.caret(at: $0, pageIndex: 0) }).to(beEmpty())
+        }
+
         /// 끌어서 고르는 동안 캐럿을 거듭 찾아도 문단을 다시 조판하지 않는다. 캡션과 겹친 자리도 같다.
         func testCaretReusesTheLinesItLaidOut() async throws {
             let text = try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 400))

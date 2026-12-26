@@ -29,7 +29,7 @@ extension HwpTableLayout {
         /// 줄에 놓는 표의 컨트롤 서수 → 표와 캡션의 왼쪽 위 (문단 글 상자의 왼쪽 위 기준).
         let lineOrigins: [Int: CGPoint]
         /// 저장된 줄에 놓은 표와 우리 글줄이 저장된 높이에 함께 안 들어가는가. 그러면 저장된 줄을 버리고 우리가
-        /// 조판한 줄로 문단을 다시 잰다.
+        /// 조판한 줄로 문단을 다시 잰다. 높이가 0인 줄에는 표의 자리를 비울 수 없으므로 그때도 그렇다.
         let outgrowsSavedLines: Bool
 
         init(
@@ -61,9 +61,10 @@ extension HwpTableLayout {
                 lineOrigins = Self.savedOrigins(
                     of: nestedTables, anchors: anchors, height: height, trailingGap: trailingGap
                 )
-                outgrowsSavedLines = Self.outgrowsSavedLines(
-                    nestedTables, at: lineOrigins, measured: measured, height: height
-                )
+                outgrowsSavedLines = nestedTables.contains { $0.isHeldByLine && $0.savedLineHeight <= 0 }
+                    || Self.outgrowsSavedLines(
+                        nestedTables, at: lineOrigins, measured: measured, height: height
+                    )
             }
             for nested in nestedTables {
                 guard let origin = lineOrigins[nested.controlIndex] else { continue }

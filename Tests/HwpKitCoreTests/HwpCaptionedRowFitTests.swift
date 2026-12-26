@@ -277,5 +277,33 @@ import XCTest
                 }
             }
         }
+
+        /// 이어진 합친 칸들이 한 단보다 길어 첫 칸만 묶을 때, 묶음 밖으로 내려가는 칸이 시작하는 행의 각주는 그
+        /// 묶음을 다음 쪽으로 넘기지 않는다.
+        func testNoteOfTheRowLeavingTheMergedGroupDoesNotMoveIt() async throws {
+            for noted in [false, true] {
+                // 첫 열은 2~3행, 둘째 열은 3~4행을 합친다. 한 단에는 앞의 합친 칸까지 꼭 맞게 들어간다.
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [2000, 8000, 8000, 8000],
+                    cellParagraphs: try (0 ..< 4).map { row in
+                        try ["왼", "오"].map { side in
+                            [try noted && row == 2 && side == "오" ? Support.noted(
+                                "\(side)\(row)", note: [HwpSynthetic.textParagraph("각주")]
+                            ) : HwpSynthetic.textParagraph("\(side)\(row)")]
+                        }
+                    }
+                ), treatAsChar: false, margins: [0, 0, 1000, 1000])
+                for (cell, merged) in [(5, 7), (2, 4)] {
+                    table.cellArray[cell].header.cellProperty?.rowSpan = 2
+                    table.cellArray[cell].header.cellProperty?.height = 16000
+                    table.cellArray.remove(at: merged)
+                }
+                table.caption = Support.caption(.bottom, gap: 1000)
+                let pages = try await Support.pages(
+                    [Support.host(table, suffix: "")], sectionDef: HwpSynthetic.sectionDef(pageHeight: 33750)
+                ).map { Support.placed(on: $0).filter { $0.kind == .table }.map(\.text) }
+                expect(pages).to(equal([["왼0오0왼1오1"], ["오2왼3"]]), description: "\(noted)")
+            }
+        }
     }
 #endif

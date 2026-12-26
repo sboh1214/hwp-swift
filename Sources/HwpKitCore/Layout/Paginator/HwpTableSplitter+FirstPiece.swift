@@ -121,8 +121,8 @@ extension HwpTableSplitter {
     }
 
     /// 첫 행의 칸들이 걸친 행들. `followingChain`이면 거기서 시작하는 합친 칸이 내려간 데까지 잇고, 아니면 더
-    /// 내려가는 칸이 시작하는 행의 높이를 세지 않는다 — 그 행은 여느 행처럼 남은 자리와 견준다(`fillSegment`).
-    /// 높이가 `limit`을 넘으면 더 보지 않는다.
+    /// 내려가는 칸이 시작하는 행 앞에서 끝낸다 — 그 행은 여느 행처럼 남은 자리와 견주고(`fillSegment`), 안
+    /// 들어가면 제 각주와 함께 다음 조각에 남는다. 높이가 `limit`을 넘으면 더 보지 않는다.
     private static func group(
         _ rows: ArraySlice<HwpTableRowFrame>, followingChain: Bool, limit: CGFloat
     ) -> Group {
@@ -132,12 +132,12 @@ extension HwpTableSplitter {
             // 높이가 거의 없는 첫 행도 묶음에 든다.
             guard group.count == 0 || row.rowFrame.minY < group.bottom - fitTolerance, group.height <= limit
             else { break }
-            group.count += 1
             let bottom = spannedBottom(of: row)
             if followingChain {
                 group.bottom = max(group.bottom, bottom)
             }
-            guard bottom <= group.bottom + fitTolerance else { continue }
+            guard bottom <= group.bottom + fitTolerance else { break }
+            group.count += 1
             group.height = max(group.height, drawnBottom(of: row) - top)
         }
         return group

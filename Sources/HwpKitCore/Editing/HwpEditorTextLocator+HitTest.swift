@@ -236,9 +236,18 @@ private struct HwpEditorContainerFinder {
             let inner = cell(in: nested.table, origin: CGPoint(
                 x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
             ))
-            for case let .caption(isPainted)? in [own, inner] {
-                guard !isPainted else { return .caption(isPainted: true) }
-                blank = .caption(isPainted: false)
+            for found in [own, inner] {
+                switch found {
+                case .caption(isPainted: true)?:
+                    return .caption(isPainted: true)
+                case .caption(isPainted: false)?:
+                    blank = .caption(isPainted: false)
+                case .throughCaption?:
+                    // 비친 것이 각주의 칸이다.
+                    return .throughCaption(.notEditable)
+                default:
+                    break
+                }
             }
         }
         return blank
