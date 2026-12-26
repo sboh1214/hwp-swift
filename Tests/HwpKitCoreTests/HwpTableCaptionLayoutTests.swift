@@ -199,23 +199,42 @@ import XCTest
                 (UInt32(26000), Support.Direction?.none, 1), (26000, .left, 2), (26000, .right, 2),
                 (30000, .left, 1), (30000, .right, 1),
             ] {
-                var box = try HwpSynthetic.inlineTextboxObject(width: width, height: 8000, text: "")
                 // 글상자의 줄은 표의 저장된 크기를 비운다.
                 var table = HwpSynthetic.placed(
                     try Support.table(caption: direction.map { Support.caption($0) })
                 )
                 table.commonCtrlProperty.width = 20000
                 table.commonCtrlProperty.height = 2000
-                box.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [Support.host(table)]
-                var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
-                paragraph.ctrlHeaderArray = [.genShapeObject(box)]
-                let blocks = try await Support.pages([paragraph]).flatMap(\.blocks)
+                let blocks = try await Support.pages([boxed(Support.host(table), width: width)]).flatMap(\.blocks)
                 let counts = blocks.compactMap { block -> Int? in
                     guard case let .textbox(textbox) = block.payload else { return nil }
                     return textbox.paragraphs.first { Support.text(of: $0) == "뒤" }?.frame.lines.count
                 }
                 expect(counts).to(equal([lines]), description: "\(width) \(String(describing: direction))")
             }
+        }
+
+        /// 글상자에서는 표를 조판해 크기를 재지 않는다 — 글상자와 표가 거듭 중첩되면 겹마다 몇 배씩 느려진다.
+        func testNestedTextboxesWithUnsizedTablesStayFast() async throws {
+            var paragraph = try HwpSynthetic.textParagraph("속")
+            for _ in 0 ..< 12 {
+                let table = HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.right), cell: [paragraph])
+                )
+                expect(table.commonCtrlProperty.height) == 0
+                paragraph = try boxed(Support.host(table), width: 30000)
+            }
+            let start = Date()
+            _ = try await Support.pages([paragraph])
+            expect(Date().timeIntervalSince(start)) < 5
+        }
+
+        private func boxed(_ content: CoreHwp.HwpParagraph, width: UInt32) throws -> CoreHwp.HwpParagraph {
+            var box = try HwpSynthetic.inlineTextboxObject(width: width, height: 8000, text: "")
+            box.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [content]
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            paragraph.ctrlHeaderArray = [.genShapeObject(box)]
+            return paragraph
         }
 
         /// 떠 있는 표는 캡션과 함께 한 겹으로 그려진다.

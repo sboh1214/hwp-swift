@@ -342,10 +342,10 @@ public struct HwpHitTester {
         }
     }
 
-    /// 점이 든 셀의 (행, 열) — 셀 안이 아니면 그 점을 제 변으로 칠한 셀(테두리 띠, 그 셀 안 중첩 표의
+    /// 점이 든 셀의 (행, 열) — 칸 밖으로 넘친 안쪽 캡션이 점을 칠했으면 거기에 내용을 마지막에 그린 셀이다. 셀 안이 아니면 그 점을 제 변으로 칠한 셀(테두리 띠, 그 셀 안 중첩 표의
     /// 칠 포함 — `paintsWithOwnEdges`; 이은 실선의 사슬 띠로 고르면 바깥 테두리 위 점이 사슬 첫 칸으로
     /// 간다, #246), 그것도 없으면 칠한 셀(claim 판정 `HwpTableFrame.paints`와 같은 분해), 그것도 없으면
-    /// (0, 0). 표 밖으로 넘친 안쪽 캡션이 점을 칠했으면 거기에 내용을 마지막에 그린 셀이다.
+    /// (0, 0).
     func tableGridPosition(block: AnyHwpBlock, point: CGPoint) -> (row: Int, col: Int) {
         guard case let .table(tableFrame) = block.payload else { return (0, 0) }
         let localPoint = CGPoint(
@@ -353,12 +353,12 @@ public struct HwpHitTester {
             y: point.y - block.frame.minY
         )
         let cells = tableFrame.rows.flatMap(\.cells)
-        if let cell = cells.first(where: { $0.cellFrame.contains(localPoint) }) {
-            return (cell.row, cell.column)
-        }
         if cells.contains(where: { nestedCaptionPaints(in: $0, at: localPoint) }),
            let cell = cells.last(where: { hasContent($0, at: localPoint) })
         {
+            return (cell.row, cell.column)
+        }
+        if let cell = cells.first(where: { $0.cellFrame.contains(localPoint) }) {
             return (cell.row, cell.column)
         }
         let painted = cells.first { $0.paintsWithOwnEdges(localPoint) }

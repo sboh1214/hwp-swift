@@ -54,8 +54,8 @@ import XCTest
             )
         }
 
-        /// 바깥 표 밖으로 나간 그림을 누르면 그 캡션이 든 칸이 답이다.
-        func testObjectOutsideTheTableBelongsToItsCell() async throws {
+        /// 옆 칸 위나 바깥 표 밖으로 나간 그림을 누르면 그 캡션이 든 칸이 답이다.
+        func testObjectOutsideItsCellBelongsToThatCell() async throws {
             for column in 0 ... 1 {
                 let pages = try await Support.pages([host(column: column)])
                 let page = try XCTUnwrap(pages.first)
@@ -66,7 +66,7 @@ import XCTest
                     fail("column \(column)")
                     continue
                 }
-                expect([row, col]) == [0, 1]
+                expect([row, col]) == [0, column]
             }
         }
 

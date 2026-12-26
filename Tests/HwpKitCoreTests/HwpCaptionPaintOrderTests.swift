@@ -103,5 +103,30 @@ import XCTest
                 expect(column).to(equal(columnCount - 1), description: "\(columnCount) \(captionedColumn)")
             }
         }
+
+        /// 옆 칸의 빈 자리까지 나간 캡션을 누르면 그 캡션이 든 칸이다. 옆 칸의 글이 나중에 그려진 자리는 옆 칸이다.
+        func testCaptionOverABlankPartOfTheNextCellBelongsToItsCell() async throws {
+            for (text, expected) in [("", 0), ("옆 칸의 글", 1)] {
+                var table = HwpSynthetic.table(
+                    cellWidth: 14000, rowHeights: [2000], cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                )
+                table.caption = Support.caption(
+                    .right, paragraphs: [try HwpSynthetic.textParagraph("넓은 캡션의 글")], width: 10000, gap: 0
+                )
+                let placed = try await block([
+                    [Support.host(HwpSynthetic.placed(table), suffix: "")], [try HwpSynthetic.textParagraph(text)],
+                ])
+                let caption = try XCTUnwrap(placed.cells[0].nestedTables.first?.caption).rect
+                let boundary = placed.cells[1].cellFrame.minX
+                let point = CGPoint(
+                    x: placed.block.frame.minX + boundary + 15, y: placed.block.frame.minY + caption.minY + 5
+                )
+                guard case let .table(_, _, column) = HwpHitTester().hit(page: placed.page, point: point) else {
+                    fail(text)
+                    continue
+                }
+                expect(column).to(equal(expected), description: "\(text) \(caption) \(boundary)")
+            }
+        }
     }
 #endif
