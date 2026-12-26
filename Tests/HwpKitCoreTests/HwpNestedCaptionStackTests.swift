@@ -12,12 +12,14 @@ import XCTest
 
         /// 문단들을 담은 한 칸짜리 표의 칸.
         private func cell(
-            _ paragraphs: [CoreHwp.HwpParagraph], index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+            _ paragraphs: [CoreHwp.HwpParagraph], index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile()),
+            height: UInt32 = 100, alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
         ) async throws -> HwpTableCellFrame {
             var table = HwpSynthetic.placed(
                 try Support.table(caption: nil, cell: paragraphs), treatAsChar: false
             )
-            table.cellArray[0].header.cellProperty?.height = 100
+            table.cellArray[0].header.cellProperty?.height = height
+            table.cellArray[0].header.propertyInfo.verticalAlignment = alignment
             let blocks = try await Support.pages(
                 in: [Support.section([Support.host(table)])], index: index
             ).flatMap(\.blocks)
@@ -246,6 +248,42 @@ import XCTest
                         .to(beLessThanOrEqualTo(box.height + 6.01), description: name)
                     expect(cell.paragraphs[1].rect.minY)
                         .to(beCloseTo(paragraph.maxY, within: 0.01), description: name)
+                }
+            }
+        }
+
+        /// 가운데나 아래로 맞춘 칸은 글 앞·뒤로 놓인 표의 아래 끝까지 넣어 맞춘다 (한글 12.30 실측).
+        func testAlignmentCountsOverlaidTables() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.behindText, .inFrontOfText] {
+                let captioned = Support.host(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.top)), treatAsChar: false
+                ))
+                let floating = Support.host(HwpSynthetic.placed(
+                    try Support.table(rows: 8, caption: nil), treatAsChar: false, textWrap: wrap
+                ))
+                let paragraphs = [captioned, floating, try HwpSynthetic.textParagraph("끝")]
+                func placed(_ alignment: CoreHwp.HwpListHeaderVerticalAlignment) async throws
+                    -> (tops: [CGFloat], textTop: CGFloat, room: CGFloat)
+                {
+                    let cell = try await cell(paragraphs, height: 40000, alignment: alignment)
+                    let tables = cell.nestedTables.map(\.boxRect)
+                    let text = try XCTUnwrap(cell.paragraphs.last).rect
+                    let bottom = try XCTUnwrap(tables.last).maxY
+                    // 떠 있는 표가 글보다 아래까지 내려간다.
+                    expect(bottom) > text.maxY + 50
+                    return (tables.map(\.minY), text.minY, cell.cellFrame.maxY - bottom)
+                }
+                let top = try await placed(.top)
+                for (alignment, share) in [
+                    (CoreHwp.HwpListHeaderVerticalAlignment.center, CGFloat(0.5)), (.bottom, 1),
+                ] {
+                    let moved = try await placed(alignment)
+                    let offset = moved.textTop - top.textTop
+                    expect(moved.room).to(beCloseTo(top.room - offset, within: 0.01))
+                    expect(offset).to(beCloseTo(top.room * share, within: 3), description: "\(wrap) \(alignment)")
+                    for (before, after) in zip(top.tops, moved.tops) {
+                        expect(after - before).to(beCloseTo(offset, within: 0.01))
+                    }
                 }
             }
         }

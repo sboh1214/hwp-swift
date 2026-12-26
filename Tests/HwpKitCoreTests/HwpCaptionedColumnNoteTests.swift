@@ -12,11 +12,12 @@ import XCTest
         private let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
 
         private func pages(
-            _ paragraphs: [CoreHwp.HwpParagraph], columns: Int, index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+            _ paragraphs: [CoreHwp.HwpParagraph], columns: Int, pageHeight: UInt32 = 84188,
+            index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
         ) async throws -> [HwpPage] {
             try await Support.pages(in: [HwpSynthetic.section(
                 firstParagraphControls: [
-                    .section(HwpSynthetic.sectionDef()),
+                    .section(HwpSynthetic.sectionDef(pageHeight: pageHeight)),
                     .column(HwpSynthetic.column(count: columns, spacing: 1000)),
                 ],
                 bodyParagraphs: paragraphs
@@ -63,6 +64,37 @@ import XCTest
                 }
             }
             expect(detachedCount) >= 20
+        }
+
+        /// 뒤 단의 각주 자리는, 비워서 이 쪽에 행이 더 실릴 때만 앞 단에서 미리 비운다. 첫 단은 84pt, 뒤 단은
+        /// 100pt다.
+        func testRoomForLaterNotesDoesNotCostRows() async throws {
+            for (heights, noteCount, expected) in [
+                // 비우면 셋째 행이 다음 쪽으로 밀린다.
+                ([36, 44, 65, 20], 1, [["01", "2"], ["3"]]), ([36, 44, 65, 20], 2, [["01", "2"], ["3"]]),
+                ([30, 50, 70, 20], 4, [["01", "2"], ["3"]]), ([36, 44, 95, 20], 1, [["01", "2"], ["3"]]),
+                // 비우면 각주가 달린 끝 행까지 실린다.
+                ([36, 40, 20, 10], 1, [["0", "123"]]), ([20, 20, 40, 20], 1, [["01", "23"]]),
+                // 단이 셋이면 셋째 단의 자리까지 본다.
+                ([28, 28, 28, 28, 28, 28], 1, [["01", "23", "45"]]),
+            ] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: heights.map { UInt32($0 * 100) },
+                    cellParagraphs: try heights.indices.map { row in
+                        [[try row < heights.count - 1 ? HwpSynthetic.textParagraph("\(row)") : Support.noted(
+                            "\(row)", note: (0 ..< noteCount).map { try HwpSynthetic.textParagraph("각주 \($0)") }
+                        )]]
+                    }
+                ), treatAsChar: false)
+                table.caption = Support.caption(.right)
+                let pages = try await pages(
+                    [Support.host(table, suffix: "")], columns: heights.count / 2, pageHeight: 19920
+                )
+                let rows = pages.map { page in
+                    Support.placed(on: page).filter { $0.kind == .table }.map(\.text)
+                }.filter { !$0.isEmpty }
+                expect(rows).to(equal(expected), description: "\(heights) \(noteCount)")
+            }
         }
 
         /// 고정 줄 간격에서 행보다 아래로 나간 높은 줄.
