@@ -17,7 +17,7 @@ extension HwpEditorTextLocator {
         // 칸에서는 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다.
         var overhangs: [Int: CGSize] = [:]
         switch container(at: point, page: page) {
-        case .notEditable, .caption:
+        case .notEditable, .caption, .throughCaption:
             return nil
         case let .cell(cell):
             candidates = cell.paragraphs.flatMap { paragraph in
@@ -146,7 +146,12 @@ extension HwpEditorTextLocator {
         }
         var isInCaption = false
         for (offset, (_, block)) in blocks.enumerated() {
-            switch finder.container(in: block, isUnderCaption: isInCaption) {
+            var found = finder.container(in: block, isUnderCaption: isInCaption)
+            if case let .throughCaption(container)? = found {
+                isInCaption = true
+                found = container
+            }
+            switch found {
             case nil:
                 break
             case .caption(isPainted: false)?:
@@ -198,6 +203,8 @@ private struct HwpEditorContainerFinder {
         case notEditable
         /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.
         case caption(isPainted: Bool)
+        /// 표 안에서 캡션의 빈 자리로 비친 것. 그 위에서는 글자가 있는 자리만 가린다.
+        indirect case throughCaption(Container)
     }
 
     /// 본문 블록이 점을 덮었으면 그 컨테이너. 글·그림·도형은 덮지 않는다.
@@ -264,6 +271,10 @@ private struct HwpEditorContainerFinder {
         var isInCaption = false
         // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리의 캡션은 못 가린다.
         var textCell: HwpTableCellFrame?
+        // 이 표의 캡션 빈 자리로 비친 것이면 그렇게 알린다. 이 표보다 앞에 놓인 문단의 빈 자리가 가리지 않는다.
+        func seen(_ container: Container) -> Container {
+            isInCaption ? .throughCaption(container) : container
+        }
         // 글자의 자리는 조판해야 알므로, 점을 담지 않은 칸의 글은 그 뒤에서 무엇을 찾았을 때만 본다.
         func noteText(of cell: HwpTableCellFrame) {
             if !isInCaption, textCell == nil, placed(cell.cellFrame).contains(point), hasText(cell) {
@@ -286,23 +297,28 @@ private struct HwpEditorContainerFinder {
                     paintedText(in: cells[(index + 1)...], origin: origin)
                         ?? paintedText(in: layers.prefix(offset), of: cell, origin: origin)
                 }
-                switch container(
+                var found = container(
                     of: layer, in: cell, origin: origin, isUnderCaption: isInCaption || isUnderCaption
-                ) {
+                )
+                if case let .throughCaption(container)? = found {
+                    isInCaption = true
+                    found = container
+                }
+                switch found {
                 case nil:
                     break
                 case .caption(isPainted: false)?:
                     isInCaption = true
                 case .caption(isPainted: true)?:
-                    return paintedAbove() ?? .caption(isPainted: true)
+                    return paintedAbove().map(seen) ?? .caption(isPainted: true)
                 case let found?:
                     if isInCaption || isUnderCaption {
                         if let text = paintedAbove() {
-                            return text
+                            return seen(text)
                         }
                         // 문단의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
                         guard !isInCaption, paintedText(in: [layer], of: cell, origin: origin) == nil
-                        else { return found }
+                        else { return seen(found) }
                     }
                     if let textCell {
                         return .cell(textCell)
@@ -313,7 +329,7 @@ private struct HwpEditorContainerFinder {
             }
         }
         if isInCaption || isUnderCaption, let text = paintedText(in: table, origin: origin) {
-            return text
+            return seen(text)
         }
         guard !isInCaption else {
             // 칸이 바탕이나 테두리를 칠한 자리면 이 표 아래의 것은 비치지 않는다.

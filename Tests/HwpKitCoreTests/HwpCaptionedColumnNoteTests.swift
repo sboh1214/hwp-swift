@@ -213,5 +213,79 @@ import XCTest
             }
             expect(tallCount) > 10
         }
+
+        /// 칸이 행 순서로 저장되지 않은 표도, 실을 행만의 각주를 거둘 때의 순서로 잰다.
+        func testNotesAreMeasuredInTheOrderOfThePlacedRows() throws {
+            // 네 줄짜리 각주는 넷째 줄에서 다음 쪽으로 이어진다.
+            let continued = try FootnoteContinuationSupport.note(
+                lines: ["하나", "둘", "셋", "넷"], locations: [0, 1172, 2344, 0]
+            )
+            let short = try FootnoteContinuationSupport.note(lines: ["하나"], locations: [0])
+            let environment = HwpFootnoteCoordinator.Environment(
+                contentWidth: 400, footnoteShape: nil, continuesAtCacheBreaks: true
+            )
+            for order in [[0, 1, 2, 3], [2, 0, 1, 3], [3, 2, 1, 0], [1, 3, 0, 2]] {
+                var cells: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]] = [:]
+                let table = HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: Array(repeating: 2000, count: 4),
+                    cellParagraphs: try (0 ..< 4).map { row in
+                        [[try Support.noted("칸", note: [row == 2 ? continued : short])]]
+                    }
+                )
+                for (index, row) in order.enumerated() {
+                    cells[row] = [(index, table.cellArray[row])]
+                }
+                func coordinator() -> HwpFootnoteCoordinator {
+                    HwpFootnoteCoordinator(
+                        index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                    )
+                }
+                var measuring = coordinator()
+                let heights = measuring.anticipatedTableCellFootnoteHeights(
+                    cellsByRow: cells, rows: 0 ... 3, environment: environment,
+                    childParagraphs: HwpPaginator.noteParagraphs(of:), numbering: nil
+                )
+                for row in 0 ..< 4 {
+                    var alone = coordinator()
+                    expect(heights[row]).to(beCloseTo(alone.anticipatedTableCellFootnoteRoom(
+                        cellsByRow: cells, rows: 0 ... row, isCaptioned: true, environment: environment,
+                        childParagraphs: HwpPaginator.noteParagraphs(of:)
+                    ).here, within: 0.01), description: "\(order) \(row)")
+                }
+            }
+        }
+
+        /// 옆 캡션이 표 아래로 나간 자리는 각주를 밀지 않는다. 칸에 든 표의 캡션도 같다.
+        func testSideCaptionBelowItsTableDoesNotPushTheNotes() async throws {
+            typealias Notes = FootnoteContinuationSupport
+            for isNested in [false, true] {
+                for direction in [Support.Direction.right, .left] {
+                    var table = HwpSynthetic.placed(try Support.table(caption: nil), treatAsChar: true)
+                    table.caption = Support.caption(direction, paragraphs: [try HwpSynthetic.lineSegParagraph(
+                        "캡션", segments: [(location: 0, height: 18000)]
+                    )])
+                    if isNested {
+                        table = HwpSynthetic.placed(HwpSynthetic.table(
+                            cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[[Support.host(table, suffix: "")]]]
+                        ), treatAsChar: true)
+                    }
+                    var host = try HwpSynthetic.lineSegParagraph("", segments: [(location: 48268, height: 2000)])
+                    host.paraText?.charArray = [CoreHwp.HwpChar(type: .extended, value: 11)]
+                    host.ctrlHeaderArray = [.table(table)]
+                    // 아홉 줄 각주는 표 아래에는 들어가고 캡션 아래에는 들어가지 않는다.
+                    let lines = try Notes.note(
+                        lines: (1 ... 9).map { "줄 \($0)" }, locations: (0 ..< 9).map { Int32($0) * 1172 }
+                    )
+                    let paginator = Notes.paginate(
+                        [try Notes.host(at: 40000, notes: [[lines]]), host] + (try Notes.nextPageBody())
+                    )
+                    let page = try await paginator.page(at: 0)
+                    let name = "\(isNested) \(direction)"
+                    let note = try XCTUnwrap(Notes.footnoteBlocks(on: page).first, name)
+                    let caption = try HwpCaptionGlyphHitTests.caption(on: XCTUnwrap(page)).rect
+                    expect(note.separatorLine.minY).to(beLessThan(caption.maxY), description: name)
+                }
+            }
+        }
     }
 #endif

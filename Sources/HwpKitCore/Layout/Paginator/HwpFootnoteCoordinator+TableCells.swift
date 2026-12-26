@@ -54,7 +54,6 @@ extension HwpFootnoteCoordinator {
     }
 
     /// 캡션이 있는 표의 행 `rows`를 앞에서부터 한 행씩 더 실을 때마다 셀 각주가 지금 쪽에서 예약할 높이.
-    /// 번호는 `rows`를 다 실을 때의 것이다.
     mutating func anticipatedTableCellFootnoteHeights(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
@@ -63,26 +62,26 @@ extension HwpFootnoteCoordinator {
         numbering: HwpNumberingScope.TableCells?
     ) -> [CGFloat] {
         guard !reservationStopsAtSplit else { return rows.map { _ in 0 } }
-        var byRow: [Int: (body: CGFloat, landed: Int)] = [:]
-        var state = PreflightState(preview: footnoteCounter, stopped: false, walksTables: true)
-        for (row, cell) in rows.lazy.flatMap({ row in (cellsByRow[row] ?? []).map { (row, $0) } })
-            .sorted(by: { $0.1.index < $1.1.index })
-        {
-            let landed = state.landed
-            let body = cellFootnoteBody(
-                of: cell, state: &state, isCaptioned: true, environment: environment,
-                childParagraphs: childParagraphs, numbering: numbering
-            )
-            let notes = byRow[row] ?? (0, 0)
-            byRow[row] = (notes.body + body, notes.landed + state.landed - landed)
-        }
         let metrics = footnoteReservationMetrics(environment: environment)
-        var total: (body: CGFloat, landed: Int) = (0, 0)
+        var notes: (body: CGFloat, state: PreflightState) = (0, .init(preview: 0, stopped: false))
+        var lastIndex = Int.max
         return rows.map { row in
-            let notes = byRow[row] ?? (0, 0)
-            total = (total.body + notes.body, total.landed + notes.landed)
+            var cells = Self.cellsInRows(cellsByRow, rows: row ... row)
+            if let first = cells.first, first.index < lastIndex {
+                // 앞 행보다 먼저 저장된 칸이 있으면 각주의 순서가 바뀐다. 거둘 때(`collectTableCellFootnotes`)처럼
+                // 실을 칸을 처음부터 저장된 순서로 잰다.
+                cells = Self.cellsInRows(cellsByRow, rows: rows.lowerBound ... row)
+                notes = (0, .init(preview: footnoteCounter, stopped: false, walksTables: true))
+            }
+            for cell in cells {
+                notes.body += cellFootnoteBody(
+                    of: cell, state: &notes.state, isCaptioned: true, environment: environment,
+                    childParagraphs: childParagraphs, numbering: numbering
+                )
+            }
+            lastIndex = cells.last?.index ?? lastIndex
             return Self.preflightTotal(
-                body: total.body, landed: total.landed, metrics: metrics,
+                body: notes.body, landed: notes.state.landed, metrics: metrics,
                 firstOnPage: pendingFootnotes.isEmpty
             )
         }

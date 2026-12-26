@@ -17,6 +17,8 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
     /// 채우기(`fillColor`)가 없을 때 흰 바탕을 칠하는가. 글상자는 칠하고, 표 캡션은 글과 개체만
     /// 그려 밑에 놓인 것이 비친다.
     var hasBackground = true
+    /// 옆 캡션이 붙은 표의 아래 끝 (이 글상자의 좌표). 그 아래로 나간 것은 그리지만 배치가 자리를 비우지 않는다.
+    var tableBottom: CGFloat?
 
     public init(
         outerFrame: CGRect,
@@ -50,12 +52,21 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
             shapes: shapes
         )
         copy.hasBackground = hasBackground
+        copy.tableBottom = tableBottom
         return copy
     }
 
     /// 글과 개체 밑을 불투명하게 칠하는가 — 페인터와 가림·claim 판정이 함께 쓴다.
     var paintsBackground: Bool {
         fillColor != nil || hasBackground
+    }
+
+    /// 이 글상자나 그 안의 개체가 칠하는 `rect`에서 배치가 비우는 만큼. `top`은 같은 좌표에서 글상자의 위 끝이다.
+    func reservedPart(of rect: CGRect, top: CGFloat) -> CGRect {
+        guard let tableBottom else { return rect }
+        var reserved = rect
+        reserved.size.height = max(0, min(rect.maxY, top + tableBottom) - rect.minY)
+        return reserved
     }
 
     /// 하위 호환: 문단 지오메트리만 필요할 때

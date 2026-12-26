@@ -71,6 +71,14 @@ struct HwpTableCaptionFrame: Hashable {
         return CGRect(origin: CGPoint(x: tableRect.minX + originX, y: y), size: size)
     }
 
+    /// `tableRect`에 놓인 표에 붙일 글.
+    func textbox(beside tableRect: CGRect) -> HwpTextboxFrame {
+        guard isBesideTable else { return textbox }
+        var placed = textbox
+        placed.tableBottom = tableRect.maxY - rect(beside: tableRect).minY
+        return placed
+    }
+
     /// 높이가 `tableHeight`인 표나 표 조각 옆에 보이는 만큼만 남긴 캡션. 위·아래 캡션은 그대로다.
     ///
     /// 줄은 상자가 표 안에서 끝나야 남고, 첫 줄은 언제나 남는다. 그 줄이 표 아래로 나가도 자리를 비우지 않는다 —
@@ -412,7 +420,7 @@ extension HwpNestedTableFrame {
         table.caption.map {
             HwpCellTextbox(
                 rect: $0.rect(beside: rect),
-                textbox: $0.textbox,
+                textbox: $0.textbox(beside: rect),
                 paintsBehindText: paintsBehindText,
                 zOrder: zOrder,
                 sourceOrder: sourceOrder,

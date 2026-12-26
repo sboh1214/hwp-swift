@@ -4357,7 +4357,7 @@ private extension HwpPaginator {
             frame: caption.rect(beside: tableRect),
             kind: .textbox,
             hyperlinkURL: caption.wrapperURL,
-            payload: .textbox(caption.textbox),
+            payload: .textbox(caption.textbox(beside: tableRect)),
             source: HwpBlockSource(controlInstanceId: instanceId),
             paintPlane: paintPlane,
             zOrder: zOrder

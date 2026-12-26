@@ -241,6 +241,49 @@ import XCTest
             }))
         }
 
+        /// 글 뒤로 보낸 표 안에서 캡션의 빈 자리로 비치는 칸은, 본문 문단의 빈 자리와 겹쳐도 눌린다. 본문의 글자가
+        /// 있으면 그 글자다.
+        func testCellUnderANestedCaptionBehindTheBodyIsEditable() async throws {
+            func floating(
+                _ table: CoreHwp.HwpTable, _ wrap: CoreHwp.HwpCommonCtrlTextWrap
+            ) -> CoreHwp.HwpParagraph {
+                Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
+            }
+            for depth in 1 ... 2 {
+                for (body, isBody) in [("글", false), (String(repeating: "본문 ", count: 200), true)] {
+                    let captioned = floating(try Support.table(caption: Support.caption(
+                        .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
+                    )), .inFrontOfText)
+                    var table = HwpSynthetic.table(
+                        cellWidth: 40000, rowHeights: [9000],
+                        cellParagraphs: [[[floating(
+                            try Support.table(rows: 4, text: "밑", caption: nil), .behindText
+                        ), captioned]]]
+                    )
+                    if depth == 2 {
+                        table = HwpSynthetic.table(
+                            cellWidth: 42000, rowHeights: [9500], cellParagraphs: [[[floating(table, .behindText)]]]
+                        )
+                    }
+                    let laid = try await EditorFixture.lay(
+                        sections: [Support.section(
+                            [floating(table, .behindText)]
+                                + (0 ..< 5).map { _ in try HwpSynthetic.textParagraph(body) }
+                        )],
+                        index: HwpIndex(from: CoreHwp.HwpFile())
+                    )
+                    let rect = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                    let depths = stride(from: rect.minY + 4, to: rect.minY + 9, by: 1).map { y in
+                        laid.locator.caret(at: CGPoint(x: rect.minX + 100, y: y), pageIndex: 0)
+                            .flatMap { laid.locator.editPosition(for: $0.position)?.path.steps.count }
+                    }
+                    expect(Set(depths)).to(
+                        equal(isBody ? [0, depth + 1] : [depth + 1]), description: "\(depth) \(isBody)"
+                    )
+                }
+            }
+        }
+
         /// 끌어서 고르는 동안 캐럿을 거듭 찾아도 문단을 다시 조판하지 않는다. 캡션과 겹친 자리도 같다.
         func testCaretReusesTheLinesItLaidOut() async throws {
             let text = try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 400))

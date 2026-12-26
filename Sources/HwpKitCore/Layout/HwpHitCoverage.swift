@@ -71,9 +71,14 @@ extension HwpHitTester {
     /// 팁·테두리 절반)도 같은 이유로 든다 (#165 리뷰). 텍스트를 빼는 이유는 자격 영역의
     /// `textBounds`가 폰트 메트릭 여유를 더한 **상위집합**이라 모든 블록을 몇 pt씩 부풀리기
     /// 때문 — 텍스트는 블록 프레임이 담는다. 겹침 가드(`FixtureFootnoteOverlapTests`)도
-    /// 같은 자를 쓴다.
+    /// 같은 자를 쓴다. 옆 캡션이 표 아래로 나간 자리는 세지 않는다 — 한글은 거기를 자르고 비우지 않는다.
     static func paintedObjectBounds(of block: AnyHwpBlock) -> CGRect {
-        paintedRects(for: block, includingText: false).reduce(block.frame) { $0.union($1) }
+        let frame = if case let .textbox(textbox) = block.payload {
+            textbox.reservedPart(of: block.frame, top: block.frame.minY)
+        } else {
+            block.frame
+        }
+        return paintedRects(for: block, includingText: false).reduce(frame) { $0.union($1) }
     }
 
     /// 페인트가 닿는 rect 모음 — `includingText`가 false면 문단 텍스트 (표 셀·각주·
@@ -116,6 +121,9 @@ extension HwpHitTester {
                 dx: rect.minX - shape.rect.minX, dy: rect.minY - shape.rect.minY
             ))
         }
+        func add(_ rect: CGRect, of textbox: HwpTextboxFrame, top: CGFloat) {
+            rects.append(includingText ? rect : textbox.reservedPart(of: rect, top: top))
+        }
         func addTextboxChildren(_ textbox: HwpTextboxFrame, offset: CGPoint) {
             HwpBlockContentWalker.walkParagraphs(
                 textbox.paragraphs, offset: offset, visit: addText
@@ -125,13 +133,13 @@ extension HwpHitTester {
             for child in textbox.images.map(\.paintedRect)
                 + textbox.shapes.map(\.paintedRect)
             {
-                rects.append(child.offsetBy(dx: offset.x, dy: offset.y))
+                add(child.offsetBy(dx: offset.x, dy: offset.y), of: textbox, top: offset.y)
             }
         }
         func addTextbox(_ textbox: HwpCellTextbox, _ rect: CGRect) {
-            rects.append(strokeBounds(
+            add(strokeBounds(
                 rect, borderWidth: textbox.textbox.effectiveBorderWidth
-            ))
+            ), of: textbox.textbox, top: rect.minY)
             addTextboxChildren(textbox.textbox, offset: rect.origin)
         }
         switch block.payload {
@@ -160,7 +168,10 @@ extension HwpHitTester {
         case let .textbox(textbox):
             // 최상위 글상자의 **자기** 테두리도 든다 (#165 리뷰): `textboxCommands`가 프레임 경로
             // 중앙에 긋으므로 (`effectiveBorderWidth`) 절반이 밖이다 — 셀 글상자와 같은 규칙.
-            rects.append(strokeBounds(block.frame, borderWidth: textbox.effectiveBorderWidth))
+            add(
+                strokeBounds(block.frame, borderWidth: textbox.effectiveBorderWidth),
+                of: textbox, top: origin.y
+            )
             addTextboxChildren(textbox, offset: origin)
         case let .shape(geometry):
             // 최상위 도형 블록도 셀 도형과 같다 (#165 리뷰): `shapeCommands`가 경로를 프레임
