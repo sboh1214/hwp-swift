@@ -426,27 +426,34 @@ extension HwpFootnoteCoordinator {
 
     /// 컨테이너 안의 각주 수 — 비최종 조각 예약의 번호 미리보기용. 수집(`collectFootnotes(depth:)`)과
     /// 같은 순회다 (PR 리뷰 2): 깊이 `depth`의 컨테이너는 그 자식 문단(깊이 `depth + 1`)의 직접
-    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀 제외)로 내려가되 자식 문단의 깊이가
+    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀은 `walksTables`일 때만)로 내려가되 자식 문단의 깊이가
     /// 3을 넘는 곳까지는 가지 않는다 — 각주 안 각주도 번호를 소비한다.
     private static func nestedFootnoteCount(
-        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, depth: Int = 0
+        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, walksTables: Bool = false, depth: Int = 0
     ) -> Int {
         guard depth < 3 else { return 0 }
+        return childParagraphs(ctrl).reduce(0) { count, nested in
+            count + footnoteCount(
+                in: nested.0, childParagraphs: childParagraphs, walksTables: walksTables, depth: depth + 1
+            )
+        }
+    }
+
+    /// 깊이 `depth`인 문단과 그 안의 각주 수.
+    static func footnoteCount(
+        in paragraph: CoreHwp.HwpParagraph, childParagraphs: ChildParagraphs, walksTables: Bool, depth: Int
+    ) -> Int {
         var count = 0
-        for (nested, _) in childParagraphs(ctrl) {
-            for child in nested.ctrlHeaderArray ?? [] {
-                if case let .footnote(list) = child,
-                   !list.listArray.flatMap(\.paragraphArray).isEmpty
-                {
-                    count += 1
-                }
-                if case .table = child {
-                    continue
-                }
-                count += nestedFootnoteCount(
-                    in: child, childParagraphs: childParagraphs, depth: depth + 1
-                )
+        for ctrl in paragraph.ctrlHeaderArray ?? [] {
+            if case let .footnote(list) = ctrl, !list.listArray.flatMap(\.paragraphArray).isEmpty {
+                count += 1
             }
+            if case .table = ctrl, !walksTables {
+                continue
+            }
+            count += nestedFootnoteCount(
+                in: ctrl, childParagraphs: childParagraphs, walksTables: walksTables, depth: depth
+            )
         }
         return count
     }

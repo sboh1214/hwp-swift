@@ -19,10 +19,13 @@ extension HwpFootnoteCoordinator {
     ///
     /// 캡션이 있는 표는 수집(`collectTableCellFootnotes`)과 같은 깊이까지 안쪽 표의 각주도 잰다. 캡션이 없는
     /// 표는 종전대로 안쪽 표를 건너뛰고, `fresh`를 재지 않고 0으로 둔다.
+    ///
+    /// `unnumberedCount`는 이 행들보다 먼저 이 쪽에 걷힐, 아직 번호를 안 매긴 각주의 수다.
     mutating func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         isCaptioned: Bool,
+        unnumberedCount: Int = 0,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
@@ -43,12 +46,13 @@ extension HwpFootnoteCoordinator {
             )
         }
         let shape = environment.footnoteShape
+        let nextNumber = footnoteCounter + unnumberedCount
         let freshNumber = shape?.numberingModeRawValue == 2
             ? HwpPaginator.initialNoteNumber(startingNumber: shape?.startingNumber)
-            : footnoteCounter
+            : nextNumber
         return TableNoteRoom(
             here: reservationStopsAtSplit ? 0
-                : total(firstNumber: footnoteCounter, firstOnPage: pendingFootnotes.isEmpty),
+                : total(firstNumber: nextNumber, firstOnPage: pendingFootnotes.isEmpty && unnumberedCount == 0),
             fresh: isCaptioned ? total(firstNumber: freshNumber, firstOnPage: true) : 0
         )
     }
@@ -75,6 +79,17 @@ extension HwpFootnoteCoordinator {
             return Self.preflightTotal(
                 body: body, landed: state.landed, metrics: metrics, firstOnPage: pendingFootnotes.isEmpty
             )
+        }
+    }
+
+    /// 행마다의 셀 각주 수. 수집처럼 안쪽 표의 각주도 센다.
+    static func tableCellFootnoteCounts(
+        _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], childParagraphs: ChildParagraphs
+    ) -> [Int: Int] {
+        cellsByRow.mapValues { cells in
+            cells.lazy.flatMap(\.cell.paragraphArray).reduce(0) {
+                $0 + footnoteCount(in: $1, childParagraphs: childParagraphs, walksTables: true, depth: 1)
+            }
         }
     }
 

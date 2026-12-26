@@ -228,7 +228,8 @@ private struct HwpEditorContainerFinder {
     func caption(
         of tables: [HwpNestedTableFrame], origin: CGPoint
     ) -> Container? {
-        var blank: Container?
+        var isInCaption = false
+        var isInTable = false
         for nested in tables {
             let own = nested.caption.flatMap {
                 caption($0.textbox, frame: $0.rect.offsetBy(dx: origin.x, dy: origin.y))
@@ -241,16 +242,20 @@ private struct HwpEditorContainerFinder {
                 case .caption(isPainted: true)?:
                     return .caption(isPainted: true)
                 case .caption(isPainted: false)?:
-                    blank = .caption(isPainted: false)
+                    isInCaption = true
                 case .throughCaption?:
                     // 비친 것이 각주의 칸이다.
                     return .throughCaption(.notEditable)
-                default:
+                case nil:
                     break
+                default:
+                    isInTable = true
                 }
             }
         }
-        return blank
+        guard isInCaption else { return nil }
+        // 나란히 놓인 다른 표의 칸이 캡션의 빈 자리로 비쳐도 각주의 칸이다.
+        return isInTable ? .throughCaption(.notEditable) : .caption(isPainted: false)
     }
 
     /// 캡션의 글과 개체가 칠한 자리나, 칠하지 않은 캡션의 자리. 캡션보다 넓은 그림은 캡션 밖도 칠한다. 링크가
@@ -319,7 +324,8 @@ private struct HwpEditorContainerFinder {
                 case .caption(isPainted: false)?:
                     isInCaption = true
                 case .caption(isPainted: true)?:
-                    return paintedAbove().map(seen) ?? .caption(isPainted: true)
+                    // 이 표보다 앞에 놓인 문단의 빈 자리는 글자와 캡션을 가리지 않는다.
+                    return paintedAbove().map(Container.throughCaption) ?? .caption(isPainted: true)
                 case let found?:
                     if isInCaption || isUnderCaption {
                         if let text = paintedAbove() {

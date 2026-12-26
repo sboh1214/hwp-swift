@@ -249,7 +249,9 @@ import XCTest
                 )])
             }
             for span in [1, 2] {
-                expect(HwpTableSplitter.firstGroup([row(0, span: span), row(1, span: 1)], capacity: 100).count)
+                expect(HwpTableRowGroups(
+                    rows: [row(0, span: span), row(1, span: 1)], columnHeight: 100
+                ).first(at: 0).count)
                     .to(beGreaterThan(0), description: "\(span)")
             }
         }

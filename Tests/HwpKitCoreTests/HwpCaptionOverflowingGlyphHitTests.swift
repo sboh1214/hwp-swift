@@ -50,13 +50,18 @@ import XCTest
         func testRaisedGlyphOfTheNextCellOverACaptionIsText() async throws {
             for (name, caption) in try captions(.bottom) {
                 let nested = HwpSynthetic.placed(try Support.table(caption: caption), treatAsChar: false)
-                let outer = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                let table = HwpSynthetic.table(
                     cellWidth: 20000, rowHeights: [2000, 2000],
                     cellParagraphs: [
                         [[Support.host(nested, suffix: "")]], [[try HwpSynthetic.textParagraph(text)]],
                     ]
-                ), treatAsChar: false))
+                )
+                let outer = Support.host(HwpSynthetic.placed(table, treatAsChar: false))
                 try await expectClicks([outer], name: name)
+                // 글 뒤로 보낸 표가 본문 문단의 빈 자리로 비친다.
+                try await expectClicks([Support.host(HwpSynthetic.placed(
+                    table, treatAsChar: false, textWrap: .behindText
+                ), suffix: "")] + (0 ..< 5).map { _ in try HwpSynthetic.textParagraph("줄") }, name: "behind \(name)")
                 // 두 겹 안의 칸.
                 try await expectClicks([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
                     cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[[outer]]]
@@ -298,35 +303,52 @@ import XCTest
                 table.caption = caption
                 return Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
             }
-            let table = HwpSynthetic.placed(HwpSynthetic.table(
-                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[[
-                    try floating(.behindText, height: 9000, text: String(repeating: "밑글", count: 200)),
-                    try floating(.inFrontOfText, height: 2000, text: "칸", caption: Support.caption(
-                        .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
-                    )),
-                ]]]
-            ), treatAsChar: false)
-            let laid = try await EditorFixture.lay(
-                sections: [Support.section([
-                    try Support.noted("본문", note: [Support.host(table, suffix: "")]),
-                ])],
-                index: HwpIndex(from: CoreHwp.HwpFile())
-            )
-            let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .footnote })
-            guard case let .footnote(note) = block.payload else { return fail("no note") }
-            let outer = try XCTUnwrap(note.nestedTables.first)
-            let origin = CGPoint(x: block.frame.minX + outer.rect.minX, y: block.frame.minY + outer.rect.minY)
-            let inner = outer.table.rows[0].cells[0].nestedTables
-            let caption = try XCTUnwrap(inner.compactMap(\.caption).first).rect
-                .offsetBy(dx: origin.x, dy: origin.y)
-            let text = try XCTUnwrap(inner.first { $0.caption == nil }).rect.offsetBy(dx: origin.x, dy: origin.y)
-            // 캡션은 각주의 오른쪽 끝을 넘고, 그 빈 자리로 밑의 칸이 비친다.
-            let points = stride(from: caption.minY + 1, to: caption.maxY, by: 2).map {
-                CGPoint(x: block.frame.maxX + 40, y: $0)
+            let tables = [
+                try floating(.behindText, height: 9000, text: String(repeating: "밑글", count: 200)),
+                try floating(.inFrontOfText, height: 2000, text: "칸", caption: Support.caption(
+                    .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
+                )),
+            ]
+            let outer = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[tables]]
+            ), treatAsChar: false), suffix: "")
+            // 한 칸에 든 두 표와 각주에 나란히 든 두 표.
+            for (name, note) in [
+                ("cell", outer), ("note", Support.joined(tables)), ("reversed", Support.joined(tables.reversed())),
+            ] {
+                // 본문의 넓은 표가 각주의 표 밑에 깔린다.
+                var body = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 60000, rowHeights: [15000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph(String(repeating: "본문", count: 400))]]]
+                ), treatAsChar: false, textWrap: .behindText)
+                body.commonCtrlProperty.verticalOffset = 58000
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([
+                        Support.host(body, suffix: ""), try Support.noted("본문", note: [note]),
+                    ])],
+                    index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .footnote })
+                guard case let .footnote(note) = block.payload else { return fail("no note") }
+                var origin = block.frame.origin
+                var inner = note.nestedTables
+                if name == "cell", let outer = inner.first {
+                    origin = CGPoint(x: origin.x + outer.rect.minX, y: origin.y + outer.rect.minY)
+                    inner = outer.table.rows[0].cells[0].nestedTables
+                }
+                let caption = try XCTUnwrap(inner.compactMap(\.caption).first).rect
+                    .offsetBy(dx: origin.x, dy: origin.y)
+                let text = try XCTUnwrap(inner.first { $0.caption == nil }).rect.offsetBy(dx: origin.x, dy: origin.y)
+                let under = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table }).frame
+                expect(under.contains(caption)).to(beTrue(), description: "\(name) \(caption) \(under)")
+                // 캡션은 각주의 오른쪽 끝을 넘고, 그 빈 자리로 밑의 칸이 비친다.
+                let points = stride(from: caption.minY + 1, to: caption.maxY, by: 2).map {
+                    CGPoint(x: block.frame.maxX + 40, y: $0)
+                }.filter { caption.contains($0) && text.contains($0) }
+                expect(points.count).to(beGreaterThanOrEqualTo(5), description: "\(name) \(caption) \(text)")
+                let carets = points.compactMap { laid.locator.caret(at: $0, pageIndex: 0) }
+                expect(carets).to(beEmpty(), description: name)
             }
-            expect(points.allSatisfy { caption.contains($0) && text.contains($0) })
-                .to(beTrue(), description: "\(caption) \(text)")
-            expect(points.compactMap { laid.locator.caret(at: $0, pageIndex: 0) }).to(beEmpty())
         }
 
         /// 끌어서 고르는 동안 캐럿을 거듭 찾아도 문단을 다시 조판하지 않는다. 캡션과 겹친 자리도 같다.

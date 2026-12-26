@@ -34,7 +34,7 @@ enum HwpTableSplitter {
     /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
     ///
-    /// 위·아래 캡션이 있는 표는 단의 높이 `columnHeight`를 준다. 그러면 한 단에 들어가는, 걸친 행이 이어지는
+    /// 캡션이 있는 표는 갈리지 않는 행들 `groups`를 준다. 그러면 한 단에 들어가는, 걸친 행이 이어지는
     /// 합친 칸들을 한 덩어리로 싣고, 나누지 못하는 문단과 안쪽 표도 절단선에 걸치지 않게 한다 — 캡션이
     /// 자리를 줄인 조각에서 넘치지 않게. 행은 `maximumRowCount`개까지만 싣는다. 제 각주와 한 단에 못 들어가는
     /// 덩어리는 거기서 갈린다.
@@ -42,9 +42,9 @@ enum HwpTableSplitter {
         rows: ArraySlice<HwpTableRowFrame>,
         remaining: CGFloat,
         maximumRowCount: Int = .max,
-        columnHeight: CGFloat? = nil
+        groups: HwpTableRowGroups? = nil
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
-        let allowsRounding = columnHeight != nil || rows.first?.holdsCaptionedTable == true
+        let allowsRounding = groups != nil || rows.first?.holdsCaptionedTable == true
         let limit = remaining + (allowsRounding ? fitTolerance : 0)
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
@@ -63,7 +63,7 @@ enum HwpTableSplitter {
             let rowExtent = spannedBottom(of: row)
             let prospectiveHeight = rowExtent - segmentStartY
             // 캡션이 있는 표는 행 아래로 나간 줄까지 본다.
-            let drawnExtent = columnHeight == nil ? rowExtent : max(rowExtent, drawnBottom(of: row))
+            let drawnExtent = groups == nil ? rowExtent : max(rowExtent, drawnBottom(of: row))
             // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
             let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
                 && rowExtent <= groupBottom + fitTolerance
@@ -73,8 +73,8 @@ enum HwpTableSplitter {
                 break
             }
             // 앞 행의 합친 칸이 걸친 행에서는 끊어도 그 칸이 잘리므로 새 묶음으로 보지 않는다.
-            if let columnHeight, row.rowFrame.minY >= filledBottom - fitTolerance,
-               let group = mergedGroup(rows[index...], capacity: columnHeight)
+            if row.rowFrame.minY >= filledBottom - fitTolerance,
+               let group = groups?.merged(at: index).first(where: { _ in true })
             {
                 if row.rowFrame.minY + group.height - segmentStartY <= limit {
                     groupBottom = group.bottom
@@ -89,7 +89,7 @@ enum HwpTableSplitter {
             // (appendTableSegments)가 스팬 그룹을 통째로 다음 페이지에 유지한다 (#3).
             // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
             if segmentHeight == 0, let fragments = slicedToFit(
-                row, limit: limit, remaining: remaining, isCaptioned: columnHeight != nil
+                row, limit: limit, remaining: remaining, isCaptioned: groups != nil
             ) {
                 segmentRows.append(fragments.top)
                 if leavesOnlyPadding(of: row, in: fragments) {

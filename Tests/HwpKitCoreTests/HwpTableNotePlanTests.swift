@@ -94,10 +94,11 @@ final class HwpTableNotePlanTests: XCTestCase {
             let sample = Sample.random(using: &random, hasHeader: round % 8 > 3, hasSpacing: round % 16 > 7)
             let room = CGFloat(Int.random(in: 3 ... 10, using: &random) * 10)
             let frames = rows(sample.heights, spacing: sample.spacing)
+            let groups = HwpTableRowGroups(rows: frames, columnHeight: 100)
             func plan(laterCount: Int) -> HwpTableNotePlan {
                 HwpTableNotePlan(
-                    rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                    columnHeight: 100, reach: room + CGFloat(laterCount) * 100,
+                    rows: frames[...], first: groups.first(at: 0), groups: groups,
+                    reach: room + CGFloat(laterCount) * 100,
                     later: .init(count: laterCount) { start, notes in
                         expect(notes) == sample.notes(through: start + 1)
                         return sample.laterHeight(from: start)
@@ -107,9 +108,15 @@ final class HwpTableNotePlanTests: XCTestCase {
             }
             let name = "\(sample) \(room) \(laterCount)"
             let longest = plan(laterCount: 0).segment(room: room, noteRoom: .infinity)
-            let chosen = plan(laterCount: laterCount).segment(room: room, noteRoom: .infinity)
+            let plan = plan(laterCount: laterCount)
+            let chosen = plan.segment(room: room, noteRoom: .infinity)
             expect(chosen == nil).to(equal(longest == nil), description: name)
             guard let longest, let chosen else { continue }
+            // 이 쪽에 실릴 각주가 없으면 이 단을 채우기만 한다.
+            guard plan.holdsNotes else {
+                expect(chosen).to(equal(longest), description: name)
+                continue
+            }
             // 고른 조각을 싣고 뒤 단을 채우면 가장 많은 행이 실린다.
             let height = sample.height(0 ..< chosen.maximumRowCount)
             expect(chosen.height).to(equal(height), description: name)
@@ -129,10 +136,11 @@ final class HwpTableNotePlanTests: XCTestCase {
     /// 이 단을 건너뛰어야 더 실리면 이 단에는 싣지 않는다.
     func testSkipsTheColumnWhenItHoldsMore() {
         let frames = rows([20, 30, 40])
+        let groups = HwpTableRowGroups(rows: frames, columnHeight: 100)
         func segment(noteRoom: CGFloat) -> HwpTableNotePlan.Segment? {
             let plan = HwpTableNotePlan(
-                rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                columnHeight: 100, reach: 160, later: .init(count: 1) { _, _ in 120 },
+                rows: frames[...], first: groups.first(at: 0), groups: groups,
+                reach: 160, later: .init(count: 1) { _, _ in 120 },
                 notes: { $0.map { $0 == 3 ? 30 : 0 } }
             )
             return plan.segment(room: 40, noteRoom: noteRoom, skipsColumn: true)
@@ -146,11 +154,12 @@ final class HwpTableNotePlanTests: XCTestCase {
     /// 낮은 행 사이가 넓게 벌어진 큰 표에서도 이 쪽에 실릴 수 있는 행까지만 각주를 잰다.
     func testMeasuresOnlyTheRowsThatCanFit() {
         let frames = rows(Array(repeating: 0.01, count: 5000), spacing: 30)
+        let groups = HwpTableRowGroups(rows: frames, columnHeight: 100)
         for laterCount in 0 ... 3 {
             var counts: [Int] = []
             _ = HwpTableNotePlan(
-                rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                columnHeight: 100, reach: 100 + CGFloat(laterCount) * 100,
+                rows: frames[...], first: groups.first(at: 0), groups: groups,
+                reach: 100 + CGFloat(laterCount) * 100,
                 later: .init(count: laterCount) { _, _ in 100 },
                 notes: { measured in
                     counts = measured

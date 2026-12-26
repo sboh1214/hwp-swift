@@ -33,16 +33,26 @@ import XCTest
             return table
         }
 
-        /// 쪽마다 놓인 것. 표의 조각은 행의 수다.
-        private func placed(_ table: CoreHwp.HwpTable, columns: Int = 1) async throws -> [[String]] {
+        private func pages(
+            _ table: CoreHwp.HwpTable, columns: Int = 1, leading: Int = 0, firstNumber: UInt16 = 0,
+            columnHeight: UInt32 = 100
+        ) async throws -> [HwpPage] {
             let controls: [CoreHwp.HwpCtrlId] = [
-                .section(HwpSynthetic.sectionDef(pageHeight: 19920)),
+                .section(HwpSynthetic.sectionDef(
+                    pageHeight: 9920 + columnHeight * 100, footnoteStartingNumber: firstNumber
+                )),
                 .column(HwpSynthetic.column(count: columns, spacing: 1000)),
             ]
             return try await Support.pages(in: [HwpSynthetic.section(
                 firstParagraphControls: Array(controls.prefix(columns)),
-                bodyParagraphs: [Support.host(table, suffix: "")]
-            )]).map { page in
+                bodyParagraphs: (0 ..< leading).map { _ in try HwpSynthetic.textParagraph("앞") }
+                    + [Support.host(table, suffix: "")]
+            )])
+        }
+
+        /// 쪽마다 놓인 것. 표의 조각은 행의 수다.
+        private static func placed(on pages: [HwpPage]) -> [[String]] {
+            pages.map { page in
                 Support.placed(on: page).map { $0.kind == .table ? "\($0.rowCount)" : "캡션" }
             }
         }
@@ -50,22 +60,68 @@ import XCTest
         /// 떼어 놓을 위 캡션은 쪽을 넘기기 전에 놓는다.
         func testDetachedTopCaptionStaysOnThePageBefore() async throws {
             let table = try table([25, 25], merged: 0, caption: .top, height: 40)
-            let placed = try await placed(table)
+            let placed = try await Self.placed(on: pages(table))
             expect(placed) == [["캡션"], ["2"]]
         }
 
         /// 다음 덩어리가 제 각주 때문에 캡션을 떼어 내면, 이 조각은 캡션 자리 없이 채운다.
         func testGroupWhoseNoteDetachesTheCaptionStaysWithTheHeader() async throws {
             let table = try table([14, 22.5, 22.5], merged: 1, headerRowCount: 1, caption: .bottom, height: 35)
-            let placed = try await placed(table)
+            let placed = try await Self.placed(on: pages(table))
             expect(placed) == [["3"], ["캡션"]]
         }
 
         /// 제 각주 때문에 어느 단에서도 캡션을 떼는 덩어리도 뒤 단에 실릴 수 있다고 본다.
         func testLaterColumnHoldsTheGroupWhoseNoteDetachesTheCaption() async throws {
             let table = try table([20, 20, 20, 20, 35, 35], merged: 4, caption: .bottom, height: 18)
-            let placed = try await placed(table, columns: 3)
+            let placed = try await Self.placed(on: pages(table, columns: 3))
             expect(placed.first?.compactMap(Int.init).reduce(0, +)) == 6
+        }
+
+        /// 다음 덩어리의 각주는 이 조각의 각주 뒤의 번호로 잰다. 번호가 길어져 줄이 늘면 캡션을 떼어 낸다.
+        func testNoteOfTheNextGroupIsMeasuredWithItsOwnNumber() async throws {
+            func lineCounts(_ pages: [HwpPage]) -> [Int] {
+                pages.flatMap(\.blocks).compactMap { block in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return note.paragraphs.reduce(0) { $0 + $1.frame.lines.count }
+                }
+            }
+            var checked = 0
+            for length in 60 ..< 76 {
+                var table = try table([12, 12, 12], merged: 1, headerRowCount: 0, caption: .bottom, height: 64)
+                func note() throws -> CoreHwp.HwpParagraph {
+                    var note = Support.numbered("", kind: 1)
+                    note.paraText?.charArray += String(repeating: ".", count: length).utf16
+                        .map { CoreHwp.HwpChar(type: .char, value: $0) }
+                    return note
+                }
+                table.cellArray[1].paragraphArray = [try Support.noted("", note: [note()])]
+                table.cellArray[3].paragraphArray = [try Support.noted("", note: [note()])]
+                // 첫 단은 104pt, 뒤 단은 120pt다.
+                let pages = try await pages(table, firstNumber: 9, columnHeight: 120)
+                guard lineCounts(pages) == [1, 2] else { continue }
+                checked += 1
+                expect(Self.placed(on: pages)).to(equal([["3"], ["캡션"]]), description: "\(length)")
+            }
+            expect(checked) > 0
+        }
+
+        /// 첫 단에 한 행만 실으면 그 행의 단이 좁아 끝 행의 각주 자리가 없다. 다음 단에서 시작하면 다 실린다.
+        func testTableStartsInTheNextColumnWhenThatHoldsMore() async throws {
+            for direction in [Support.Direction.top, .bottom] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [2000, 2000, 2000], cellParagraphs: [
+                        [[try HwpSynthetic.textParagraph("0")]], [[try HwpSynthetic.textParagraph("1")]],
+                        [[try Support.noted("2", note: [HwpSynthetic.textParagraph("각주")])]],
+                    ]
+                ), treatAsChar: false)
+                table.caption = Support.caption(direction, gap: 0)
+                // 앞 글이 48pt를 써 첫 단에 36pt가 남는다.
+                let pages = try await pages(table, columns: 2, leading: 3)
+                expect(Self.placed(on: pages).filter { !$0.isEmpty }).to(
+                    equal([direction == .top ? ["캡션", "3"] : ["3", "캡션"]]), description: "\(direction)"
+                )
+            }
         }
     }
 #endif

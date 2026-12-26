@@ -16,7 +16,8 @@ struct HwpTableNotePlan {
     struct LaterColumns {
         var count = 0
         /// 앞에서 `start`번째 행부터 싣는 단에서 행과 각주가 쓸 높이. `notes`는 그 단의 첫 덩어리까지의 각주
-        /// 예약이다 — 되풀이할 제목과 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다.
+        /// 예약이다 — 되풀이할 제목과 여백은 첫 덩어리와 그 각주가 함께 들어가야 그린다. 앞 덩어리부터 차례로
+        /// 한 번씩 묻는다.
         var height: (_ start: Int, _ notes: CGFloat) -> CGFloat = { _, _ in 0 }
     }
 
@@ -32,23 +33,25 @@ struct HwpTableNotePlan {
     private let pieces: [Piece]
     /// 앞에서부터 덩어리 하나씩 더 실을 때의 각주 예약.
     private let notes: [CGFloat]
-    private let later: LaterColumns
+    /// 덩어리마다, 거기서 시작하는 뒤 단에서 행과 각주가 쓸 높이. 각주가 없으면 이 단을 채우기만 하면 되므로 비었다.
+    private let laterHeights: [CGFloat]
+    private let laterCount: Int
 
-    /// `first`는 첫 덩어리다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이 쪽에 실리지 않는다. 행 사이의
-    /// 간격은 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는 앞에서부터 센 행의 수마다의
-    /// 각주 예약이다.
+    /// `first`는 첫 덩어리고, 뒤의 덩어리는 `groups`를 따른다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이
+    /// 쪽에 실리지 않는다. 행 사이의 간격은 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는
+    /// 앞에서부터 센 행의 수마다의 각주 예약이다.
     init(
-        rows: ArraySlice<HwpTableRowFrame>, first: HwpTableSplitter.Group, columnHeight: CGFloat,
+        rows: ArraySlice<HwpTableRowFrame>, first: HwpTableRowGroups.Group, groups: HwpTableRowGroups,
         reach: CGFloat, later: LaterColumns = .init(), notes measureNotes: ([Int]) -> [CGFloat]
     ) {
         var pieces: [Piece] = []
         let tableTop = rows.first?.rowFrame.minY ?? 0
         var widestGap: CGFloat = 0
-        var group = first
         var rest = rows
         while let top = rest.first?.rowFrame.minY,
               top - tableTop - CGFloat(later.count) * widestGap <= reach
         {
+            let group = pieces.isEmpty ? first : groups.first(at: rest.startIndex)
             pieces.append(Piece(
                 end: (pieces.last?.end ?? 0) + group.count, top: top, bottom: top + max(1, group.height)
             ))
@@ -57,11 +60,12 @@ struct HwpTableNotePlan {
             if let last, let next = rest.first {
                 widestGap = max(widestGap, next.rowFrame.minY - last.rowFrame.maxY)
             }
-            group = HwpTableSplitter.firstGroup(rest, capacity: columnHeight)
         }
         self.pieces = pieces
-        self.later = later
-        notes = pieces.isEmpty ? [] : measureNotes(pieces.map(\.end))
+        let ends = pieces.map(\.end)
+        notes = pieces.isEmpty ? [] : measureNotes(ends)
+        laterCount = notes.last ?? 0 > 0 ? later.count : 0
+        laterHeights = laterCount > 0 ? zip([0] + ends, notes).map(later.height) : []
     }
 
     /// 이 쪽에 실릴 수 있는 행에 각주가 있는가.
@@ -73,10 +77,7 @@ struct HwpTableNotePlan {
     /// 각주도 안 들어가면 nil이다. `skipsColumn`이면 이 단에 아무것도 싣지 않아야 더 실릴 때도 nil이다. 각주는
     /// `noteRoom`까지만 놓을 수 있다.
     func segment(room: CGFloat, noteRoom: CGFloat, skipsColumn: Bool = false) -> Segment? {
-        // 덩어리마다, 거기서 시작하는 뒤 단에서 행과 각주가 쓸 높이.
-        let starts = [0] + pieces.map(\.end)
-        let laterHeights = later.count > 0 ? zip(starts, notes).map(later.height) : []
-        // 앞의 덩어리 `count`개가 이 쪽에 다 실리게 이 단을 끝낼 가장 뒤의 자리.
+        /// 앞의 덩어리 `count`개가 이 쪽에 다 실리게 이 단을 끝낼 가장 뒤의 자리.
         func end(holding count: Int, besides notes: CGFloat, laterCount: Int) -> Int? {
             guard notes <= noteRoom else { return nil }
             let finishes = startsFinishing(
@@ -91,7 +92,7 @@ struct HwpTableNotePlan {
         while count < limit {
             let middle = (count + limit + 1) / 2
             let notes = notes[middle - 1]
-            if let end = end(holding: middle, besides: notes, laterCount: later.count) {
+            if let end = end(holding: middle, besides: notes, laterCount: laterCount) {
                 best = (end, notes)
                 count = middle
             } else {
@@ -100,11 +101,11 @@ struct HwpTableNotePlan {
         }
         guard var best else { return nil }
         // 제 각주와 한 단에 못 들어가는 다음 덩어리는 빈 단에서부터 나눠 싣는다.
-        if count < pieces.count, later.count > 0 {
+        if count < pieces.count, laterCount > 0 {
             let (notes, piece, height) = (notes[count], pieces[count], laterHeights[count])
             if piece.bottom - piece.top + notes - best.notes > height + HwpTableSplitter.fitTolerance,
                height > notes,
-               let end = end(holding: count, besides: notes, laterCount: later.count - 1)
+               let end = end(holding: count, besides: notes, laterCount: laterCount - 1)
             {
                 best.end = end
             }
