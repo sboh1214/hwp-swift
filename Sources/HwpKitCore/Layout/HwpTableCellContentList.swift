@@ -45,6 +45,8 @@ struct HwpTableCellContentList<Element: HwpTableCellContent>: RandomAccessCollec
     private var lift: HwpTableCellLineLift?
     /// `base`의 각 자리부터 끝까지를 한데 본 값 (개체만, `HwpTableCellObjectList.indexed(by:)`)
     private var extents: [HwpTableCellObjectExtent] = []
+    /// 문단이 위에서부터 차례로 놓였는가. 한 번 재면 나머지도 물려받는다 (`HwpTableCellParagraphs.checkingOrder`).
+    private(set) var isInOrder: Bool?
 
     init(_ elements: [Element]) {
         base = elements
@@ -144,6 +146,20 @@ extension HwpTableCellContentList: Hashable {
         for element in self {
             hasher.combine(element)
         }
+    }
+}
+
+extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
+    /// `isInOrder`를 잰 목록. 음수 문단 간격은 문단을 앞 문단 위에 겹치거나 그보다 위에 놓는다.
+    func checkingOrder() -> HwpTableCellParagraphs {
+        guard isInOrder == nil else { return self }
+        var bottom = -CGFloat.greatestFiniteMagnitude
+        var copy = self
+        copy.isInOrder = allSatisfy { paragraph in
+            defer { bottom = Swift.max(bottom, paragraph.rect.maxY) }
+            return paragraph.rect.minY >= bottom - 0.5
+        }
+        return copy
     }
 }
 

@@ -71,7 +71,7 @@ struct HwpTableCellPieces {
         bottomParagraphs = division.bottom
         bottomObjects = divided.bottom
         continuedCount = HwpTableContinuationBudget.continuedCount(
-            slicedImages: divided.slicedCount, movedObjects: divided.movedCount
+            slicedImages: divided.slicedCount, movedContents: divided.movedCount
         )
         bottomLead = division.bottom.first.map { first in
             cut.map { first.rect.minY <= $0.start + 0.5 } ?? false ? first.spacingBefore : 0

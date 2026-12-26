@@ -209,18 +209,23 @@ struct HwpFloatingTableCarry {
         } else {
             fill = nextFill(room: room, forced: false)
         }
-        // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같다.
+        // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같으면 이 단에 놓는다 (PR 리뷰, 한글 12.30
+        // 실측 2026-12-26).
         let dropsMargins = table.tableProperty.pageBreakMode != .none
+        if fill == nil, slot.isFresh, dropsMargins,
+           slot.nextPageHeight.map({ nextFill(room: $0 - margins.vertical, forced: false) == nil })
+           ?? true, let whole = nextFill(room: slot.room, forced: false)
+        {
+            fill = whole
+            margins = .zero
+        }
         if fill == nil, slot.isFresh, slot.nextPageHeight.map({
             let next = $0 - (dropsMargins ? 0 : margins.vertical)
             return nextFill(room: next, forced: false) == nil
                 && firstRowKept(from: slot.room, in: next) == nil
         }) ?? true {
             let overNotes = slot.roomOverNotes ?? slot.room
-            if dropsMargins, let whole = nextFill(room: slot.room, forced: false) {
-                fill = whole
-                margins = .zero
-            } else if let whole = nextFill(room: overNotes - margins.vertical, forced: false) {
+            if let whole = nextFill(room: overNotes - margins.vertical, forced: false) {
                 fill = whole
             } else if dropsMargins, let whole = nextFill(room: overNotes, forced: false) {
                 fill = whole

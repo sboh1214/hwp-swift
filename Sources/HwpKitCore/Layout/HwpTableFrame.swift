@@ -180,6 +180,15 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
         )
     }
 
+    /// 문단이 위에서부터 차례로 놓였는지 잰 사본 (`HwpTableCellParagraphs.checkingOrder`)
+    func checkingParagraphOrder() -> HwpTableCellFrame {
+        guard paragraphList.isInOrder == nil else { return self }
+        return replacingContents(
+            frame: cellFrame, paragraphs: paragraphList.checkingOrder(), objects: objects
+        )
+        .withBorderContext(borderContext)
+    }
+
     /// 상자와 내용만 바꾼 사본 — 새 콘텐츠 종류가 누락되지 않게 여기 한 곳에서만 만든다.
     func replacingContents(
         frame: CGRect, paragraphs: HwpTableCellParagraphs, objects: HwpTableCellObjects

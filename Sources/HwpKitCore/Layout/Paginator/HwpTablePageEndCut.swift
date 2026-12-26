@@ -82,15 +82,43 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
         return copy
     }
 
-    /// `cell`에 있는 줄 안 개체의 자리만 남긴 사본 — 쪽에 쌓이는 조각이 남은 칸 전체의 자리를 붙들지 않게 한다.
+    /// 문단을 저마다 제자리로 가른 아래 조각의 자리 — 앞에서부터 두고 온 것이 아니라 문단 번호를 새로 매긴다. `below`는
+    /// 이 조각의 줄이 아래 조각에서 놓인 자리고, 위에 남으면 nil이다.
+    func renumbered(below: (LinePosition) -> LinePosition?) -> HwpTableCellContentPlacement {
+        var copy = self
+        copy.freeOverlays = freeOverlays.mapValues { renumbered($0, below: below) }
+        copy.lineObjects = lineObjects.mapValues { line in
+            Self.renumbered(line < dropped ? nil : below(position(of: line)))
+        }
+        // 0번은 두고 온 문단이다.
+        copy.dropped = LinePosition(paragraph: 1, line: 0)
+        copy.isContinuation = true
+        return copy
+    }
+
+    /// `renumbered(below:)`가 나누기 전 칸의 `paragraph`번째 문단에 매기는 번호
+    func renumbered(_ paragraph: Int, below: (LinePosition) -> LinePosition?) -> Int {
+        let line = firstLine(ofParagraph: paragraph)
+        return Self.renumbered(line.paragraph < 0 || line.line < 0 ? nil : below(line)).paragraph
+    }
+
+    private static func renumbered(_ line: LinePosition?) -> LinePosition {
+        line.map { LinePosition(paragraph: $0.paragraph + 1, line: $0.line) }
+            ?? LinePosition(paragraph: 0, line: 0)
+    }
+
+    /// `cell`에 있는 개체의 자리만 남긴 사본 — 쪽에 쌓이는 조각이 남은 칸 전체의 자리를 붙들지 않게 하고, 번호를 조각마다
+    /// 고쳐 적는 칸(`renumbered(below:)`)이 이미 나간 개체까지 다시 적지 않게 한다.
     func limited(to cell: HwpTableCellFrame) -> HwpTableCellContentPlacement {
-        guard !lineObjects.isEmpty else { return self }
+        guard !lineObjects.isEmpty || !freeOverlays.isEmpty else { return self }
         var copy = self
         copy.lineObjects = [:]
+        copy.freeOverlays = [:]
         let orders = cell.images.map(\.sourceOrder) + cell.shapes.map(\.sourceOrder)
             + cell.textboxes.map(\.sourceOrder)
         for order in orders {
             copy.lineObjects[order] = lineObjects[order]
+            copy.freeOverlays[order] = freeOverlays[order]
         }
         return copy
     }

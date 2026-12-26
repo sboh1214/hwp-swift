@@ -23,6 +23,8 @@ import XCTest
             case loweredTables
             /// 위에 내려 놓은 표들과, 제 문단 곁에 둔 겹침 중첩 표들
             case mixedTables
+            /// 문단이 거꾸로 놓이고 저마다 겹침 도형이 딸렸다.
+            case reversedParagraphs
         }
 
         /// 쪽 끝 자르기의 강제 절단과 셀 단위 표의 절단
@@ -60,8 +62,9 @@ import XCTest
                     }
                     let seconds = (clock.now - start) / .seconds(1)
                     print("HWP_PERF object order: \(label) fragments=\(fragments) time=\(seconds)s")
-                    // 보통 문서에서는 모자라지 않을 만큼 낸 뒤에 그친다.
-                    expect(fragments).to(beGreaterThan(30), description: label)
+                    // 보통 문서에서는 모자라지 않을 만큼 낸 뒤에 그친다. 거꾸로 놓인 문단은 개체와 함께 모두 하나씩 옮긴다.
+                    let leastFragments = arrangement == .reversedParagraphs ? 8 : 30
+                    expect(fragments).to(beGreaterThan(leastFragments), description: label)
                     if rows.isEmpty {
                         expect(drawn).to(equal(total), description: label)
                     } else {
@@ -123,11 +126,20 @@ import XCTest
                 case .mixedTables:
                     let top = isOutOfOrder ? height - 20 : CGFloat(index) * 20 + 1
                     tables.append(table(paragraph: index, top: top, index))
+                case .reversedParagraphs:
+                    shapes.append(shape(
+                        CGRect(x: 0, y: height - CGFloat(index + 1) * 20, width: 5, height: 5), index
+                    ))
+                    placement.freeOverlays[index] = index
                 }
             }
             return HwpTableRowFrame(rowFrame: row.rowFrame, cells: [HwpTableCellFrame(
                 cellFrame: cell.cellFrame, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
-                paragraphs: cell.paragraphs, borders: cell.borders, fillColor: nil,
+                paragraphs: cell.paragraphs.map { paragraph in
+                    arrangement == .reversedParagraphs ? paragraph.offsetBy(
+                        deltaY: height - paragraph.rect.minY - paragraph.rect.maxY
+                    ) : paragraph
+                }, borders: cell.borders, fillColor: nil,
                 nestedTables: tables, images: [], shapes: shapes, textboxes: []
             ).withContentPlacement(placement)])
         }

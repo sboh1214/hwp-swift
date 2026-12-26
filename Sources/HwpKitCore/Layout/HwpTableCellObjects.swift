@@ -131,6 +131,22 @@ struct HwpTableCellObjects: Sendable, Hashable {
         )
     }
 
+    /// 목록을 새로 만든 사본 — 문단 번호가 바뀐 칸에서는 물려받은 차례와 한데 본 값이 낡는다. 겹쳐 그리는 표의 앵커
+    /// 문단은 `renumber`로 고쳐 적는다.
+    func relisted(renumber: (Int) -> Int) -> HwpTableCellObjects {
+        guard let lists else { return self }
+        return HwpTableCellObjects(
+            stackedTables: .init(lists.stackedTables.array),
+            overlayTables: .init(lists.overlayTables.array.map { table in
+                var copy = table
+                copy.overlay?.paragraph = table.overlay?.paragraph.map(renumber)
+                return copy
+            }),
+            images: .init(lists.images.array), shapes: .init(lists.shapes.array),
+            textboxes: .init(lists.textboxes.array)
+        )
+    }
+
     /// 개체들의 가장 낮은 바닥 — 칸이 담지 않는 겹침 개체까지 센다.
     func bottom(by reader: inout HwpTableCellObjectReader) -> CGFloat {
         guard let lists else { return -.greatestFiniteMagnitude }

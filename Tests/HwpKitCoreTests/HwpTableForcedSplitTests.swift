@@ -93,7 +93,7 @@ import XCTest
         }
 
         /// 한 칸 행
-        private static func row(
+        static func row(
             top: CGFloat = 0, height: CGFloat = 100, paragraphs: [HwpLaidOutParagraph] = [],
             images: [CGRect] = [], shapes: [CGRect] = []
         ) throws -> HwpTableRowFrame {

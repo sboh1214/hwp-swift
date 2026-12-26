@@ -18,14 +18,14 @@ struct HwpTableContinuationBudget {
     /// (10,000쪽)까지 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
 
-    /// 이어진 칸 하나의 몫. 잘려 두 조각에 모두 실린 그림은 하나마다 새로 만드니 칸처럼 세고, 하나씩 옮긴 개체는 열여섯을
-    /// 칸 하나로 친다 (PR 리뷰).
+    /// 이어진 칸 하나의 몫. 잘려 두 조각에 모두 실린 그림은 하나마다 새로 만드니 칸처럼 세고, 하나씩 옮긴 개체와 문단은
+    /// 열여섯을 칸 하나로 친다 (PR 리뷰).
     ///
     /// 남은 개체는 아래로 가는 차례로 늘어놓아 통째로 넘기므로(`HwpTableCellObjectList`) 보통은 하나씩 옮기는 것이 없다.
-    /// 쪽보다 큰 개체나 앞 문단에 걸고 멀리 내려 놓은 개체가 섞이면 그 차례가 막힌다. 어떻게 섞여도 다시 보는 일이 이 몫을
-    /// 넘지 않는다.
-    static func continuedCount(slicedImages: Int, movedObjects: Int) -> Int {
-        1 + slicedImages + movedObjects / 16
+    /// 쪽보다 큰 개체나 앞 문단에 걸고 멀리 내려 놓은 개체가 섞이면 그 차례가 막히고, 음수 간격으로 겹쳐 놓인 문단들은
+    /// 처음부터 하나씩 본다. 어떻게 섞여도 다시 보는 일이 이 몫을 넘지 않는다.
+    static func continuedCount(slicedImages: Int, movedContents: Int) -> Int {
+        1 + slicedImages + movedContents / 16
     }
 
     /// 앞 조각에 이어 `rows`를 더 낼 수 있는가 — 행 사이에서 나뉘었으면 겹치는 칸이 없어 몫과 상관없다.
@@ -84,8 +84,8 @@ struct HwpTableSegmentLimits {
             for cell in row.cells {
                 let images = cell.images.count
                 let weight = HwpTableContinuationBudget.continuedCount(
-                    slicedImages: images, movedObjects: images + cell.shapes.count
-                        + cell.textboxes.count + cell.nestedTables.count
+                    slicedImages: images, movedContents: cell.paragraphList.count + images
+                        + cell.shapes.count + cell.textboxes.count + cell.nestedTables.count
                 )
                 changes[index] += weight
                 changes[min(index + max(1, cell.rowSpan), rows.count)] -= weight

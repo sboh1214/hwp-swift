@@ -4728,8 +4728,9 @@ private extension HwpPaginator {
 
         // 취소된 로드가 병적 표를 분할 중이면 최대 4,096 세그먼트를 만들기 전에
         // 빠져 옛·새 로드가 동시에 CPU/메모리를 소비하지 않게 조기 탈출한다 (#6).
+        // 문서의 마지막 쪽을 확정한 뒤에도 그친다 — 그 뒤의 조각은 버려진다 (PR 리뷰).
         while !rows.isEmpty, limits.allows(rows), rows.startIndex <= notes.endRow,
-              !stopsForCancellation()
+              !stopsForCancellation(), isFirstSegment || cachedPages.count < maximumPages
         {
             // 이어지는 세그먼트는 제목 행 반복 높이를 미리 차감한다. 위·아래 바깥
             // 여백도 조각마다 든다 (#190) — 위 여백은 조각 앞에서 커서로 소비한다.
@@ -5221,48 +5222,93 @@ private extension HwpPaginator {
     /// 조각 (PR 리뷰) — 안 그릴 행의 각주 자리를 비우면 그 앞 행까지 잃는다. 하나도 못 놓으면 nil이다.
     ///
     /// 뒤에서부터 각주가 있는 행마다, 그 행까지의 각주 자리를 비우고 각주가 있는 다음 행 앞까지 채워 본다. 남은 자리가
-    /// 좁은 단은 건너뛰어야 더 멀리 가기도 한다 (뒤 단이 제목을 되풀이하느라 덜 담는다).
+    /// 좁은 단은 건너뛰어야 더 멀리 가기도 한다 (뒤 단이 제목을 되풀이하느라 덜 담는다). 가까운 행들이 모두 안 되면
+    /// 나머지는 이분 탐색한다 — 가르지 못하는 묶음의 행마다 그 앞의 각주를 모두 다시 재면 행 수의 제곱이 든다 (PR 리뷰).
     private func furthestCut(
         _ rows: HwpTableRows, through limit: Int, fit: ContinuationFit, headerRowCount: Int,
         notes: TableCellNotes, limits: HwpTableSegmentLimits
     ) -> TableCut? {
-        var end = min(limit, rows.endIndex - 1)
-        guard rows.startIndex <= end else { return nil }
-        let noted = notes.notedRows(in: rows.startIndex ... end)
+        let last = min(limit, rows.endIndex - 1)
+        guard rows.startIndex <= last else { return nil }
+        let noted = notes.notedRows(in: rows.startIndex ... last)
+        // `index`번째 각주 행까지의 각주를 실을 때 그릴 수 있는 마지막 행
+        func end(_ index: Int) -> Int {
+            index + 1 < noted.count ? noted[index + 1] - 1 : last
+        }
+        // `index`번째 각주 행까지의 각주와 함께 그 행까지 그리는 조각. −1이면 여기서 시작하는 행의 각주는 싣지 않는다.
+        func attempt(_ index: Int) -> TableCut? {
+            let goal = index < 0 ? rows.startIndex : noted[index]
+            guard goal <= end(index) else { return nil }
+            let height = notesHeight(notes, through: index < 0 ? goal - 1 : goal)
+            return (contentHeightUsed > 0 ? [true, false] : [true]).compactMap {
+                cut(
+                    rows, through: end(index), reserving: height, fit: fit,
+                    headerRowCount: headerRowCount, limits: limits, startsHere: $0
+                )
+            }.max { $0.reach < $1.reach }.flatMap { $0.reach.lastRow >= goal ? $0 : nil }
+        }
         // 각주 자리를 비우면 높이만으로도 못 미치는 행은 채워 보지 않는다 — 뒤 행일수록 못 미친다.
-        var reachable = 0
-        var upper = noted.count
-        while reachable < upper {
-            let middle = (reachable + upper) / 2
-            let height = notesHeight(notes, through: noted[middle])
-            if mayReach(noted[middle], of: rows, reserving: height, limits: limits) {
-                reachable = middle + 1
+        let reachable = Self.partition(0 ..< noted.count) {
+            mayReach(
+                noted[$0], of: rows, reserving: notesHeight(notes, through: noted[$0]),
+                limits: limits
+            )
+        }
+        let near = max(0, reachable - Self.nearbyCutCount)
+        for index in (near ..< reachable).reversed() {
+            if let cut = attempt(index) {
+                return cut
+            }
+        }
+        var furthest: TableCut?
+        var range = 0 ..< near
+        while !range.isEmpty {
+            let middle = (range.lowerBound + range.upperBound) / 2
+            // 거기서 끝낼 수 없으면 그 앞의 끝낼 수 있는 행에서 끝낸다. 그런 행이 없으면 뒤쪽에만 있다.
+            let endable = Self.lastEndableRow(
+                of: rows, through: end(middle), headerRowCount: headerRowCount
+            )
+            let index = endable.map { row in noted.lastIndex { $0 <= row } ?? -1 } ?? middle
+            if !range.contains(index) {
+                range = middle + 1 ..< range.upperBound
+            } else if let cut = attempt(index) {
+                furthest = cut
+                range = middle + 1 ..< range.upperBound
+            } else {
+                range = endable == nil
+                    ? middle + 1 ..< range.upperBound : range.lowerBound ..< index
+            }
+        }
+        return furthest ?? attempt(-1)
+    }
+
+    /// `furthestCut`이 뒤에서부터 하나씩 채워 보는 각주 행의 수
+    private static let nearbyCutCount = 32
+
+    /// 앞에서부터 `belongs`가 참인 것들의 끝 (이분 탐색)
+    private static func partition(_ range: Range<Int>, where belongs: (Int) -> Bool) -> Int {
+        var (lower, upper) = (range.lowerBound, range.upperBound)
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if belongs(middle) {
+                lower = middle + 1
             } else {
                 upper = middle
             }
         }
-        if reachable < noted.count {
-            end = noted[reachable] - 1
-        }
-        func furthest(withNotesThrough row: Int) -> TableCut? {
-            let height = notesHeight(notes, through: row)
-            return (contentHeightUsed > 0 ? [true, false] : [true]).compactMap {
-                cut(
-                    rows, through: end, reserving: height, fit: fit,
-                    headerRowCount: headerRowCount, limits: limits, startsHere: $0
-                )
-            }.max { $0.reach < $1.reach }
-        }
-        for index in (0 ..< reachable).reversed() {
-            if let cut = furthest(withNotesThrough: noted[index]), cut.reach.lastRow >= noted[index] {
-                return cut
-            }
-            end = noted[index] - 1
-        }
-        guard rows.startIndex <= end, let cut = furthest(withNotesThrough: rows.startIndex - 1),
-              cut.reach.lastRow >= rows.startIndex
-        else { return nil }
-        return cut
+        return lower
+    }
+
+    /// 높이가 모자라지 않을 때 `row`를 넘지 않고 표를 끝낼 수 있는 가장 뒤 행 — 병합 묶음과 제목 묶음은 가운데에서 못
+    /// 끝내기도 한다. 없으면 nil이다.
+    private static func lastEndableRow(
+        of rows: HwpTableRows, through row: Int, headerRowCount: Int
+    ) -> Int? {
+        guard let first = rows.first else { return nil }
+        return HwpTableSplitter.fillToPageEnd(
+            rows: rows, remaining: rows.rowFrame(at: row).maxY - first.rowFrame.minY,
+            headerRowCount: headerRowCount
+        ).flatMap(HwpTableSplitter.lastRow).map { min($0, row) }
     }
 
     /// `height`만큼 각주 자리를 비우고 이 쪽의 남은 단들에 `row`가 놓일 만큼 자리가 있는가 — 높이만 본다.
