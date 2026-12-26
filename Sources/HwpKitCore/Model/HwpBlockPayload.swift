@@ -29,6 +29,9 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
     /// 줄을 담은 조각의 높이를 그 잔여로 잡으므로, 그 조각에는 측정 줄 조각 표식을 달지
     /// 않는다. 기하 복사(세로 정렬·오프셋·클론 표식)는 이 값을 그대로 옮겨야 한다.
     public let heightIsMeasured: Bool
+    /// 나누기 전 표 칸에서 몇 번째 문단인가 — 쪽을 넘어 갈린 조각들이 같은 문단의 것인지 가린다 (`paragraphId`는 문단마다
+    /// 고유하지 않다). 표 칸의 문단이 아니거나 손으로 만들었으면 nil이다. 조각과 사본이 물려받는다.
+    var cellOrdinal: Int?
 
     public init(
         attributedString: NSAttributedString,
@@ -52,6 +55,7 @@ public struct HwpLaidOutParagraph: @unchecked Sendable {
         content = .remainder(remainder)
         self.rect = rect
         paragraphId = remainder.source.paragraphId
+        cellOrdinal = remainder.source.cellOrdinal
         self.hyperlinkURL = hyperlinkURL
         self.heightIsMeasured = heightIsMeasured
     }

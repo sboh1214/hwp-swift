@@ -10,9 +10,9 @@ import Foundation
 /// 문단 줄이 뒤따른다). 본문(payload 없는 블록)은 `.unknown`이다 — 문단 블록은 자기가 단의
 /// 끝인지 모른다. 공개 순회는 넷째 인자를 버리므로 방문 순서·rect는 같다.
 extension HwpBlockContentWalker {
-    /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
+    /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지 + 표 칸에서 몇 번째 문단인가 (`HwpLaidOutParagraph.cellOrdinal`)
     typealias ListedParagraphVisit = (
-        NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd
+        NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd, Int?
     ) -> Void
 
     /// `onCell`은 뒤이어 방문할 문단이 든 **최상위 칸**을 알린다 — 칸 안 글상자·중첩 표의 문단 앞에서는 nil이다.
@@ -73,7 +73,7 @@ extension HwpBlockContentWalker {
         case nil:
             // 본문 텍스트 (분할된 표/글상자/각주 조각 포함) — 블록 자체가 단위
             guard let attributed = plainText(of: block) else { return }
-            visit(attributed, block.frame, block.source?.paragraphId, .unknown)
+            visit(attributed, block.frame, block.source?.paragraphId, .unknown, nil)
         }
     }
 
@@ -92,7 +92,8 @@ extension HwpBlockContentWalker {
                 paragraph.attributedString,
                 paragraph.rect.offsetBy(dx: offset.x, dy: offset.y),
                 paragraph.paragraphId,
-                index < paragraphs.count - 1 || !lastEndsList ? .followed : .end
+                index < paragraphs.count - 1 || !lastEndsList ? .followed : .end,
+                paragraph.cellOrdinal
             )
         }
     }

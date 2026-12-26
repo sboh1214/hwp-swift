@@ -100,6 +100,73 @@ import XCTest
             expect(lines.map { $0.prefix(1) }) == ["가", "나", "가", "나"]
         }
 
+        /// 음수 문단 간격으로 겹쳐 놓인 두 문단이 한 칸에서 함께 갈리면 앞 조각 둘 뒤에 나머지 둘이 온다 (PR 리뷰) — 뒤
+        /// 문단의 앞 조각에 앞 문단의 나머지가 붙지 않는다.
+        func testOverlappingParagraphsSplitTogetherAreNotGluedToEachOther() throws {
+            // 저장값은 두 배다 — 뒤 문단이 48pt 위로 올라가 앞 문단의 아래 줄들과 겹친다.
+            let index = try HwpTablePageEndPieceTests.index(shapes: [0, 1].reduce(into: [:]) {
+                $0[$1] = CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, paragraphSpacingTop: Int32($1) * -9600,
+                    tabDefId: 0, lineSpacing2: 160
+                )
+            })
+            let letters = ["가", "나"]
+            for alignment in [CoreHwp.HwpListHeaderVerticalAlignment.top, .center, .bottom] {
+                var model = HwpSynthetic.table(
+                    cellWidth: 6000, rowHeights: [40000], cellParagraphs: [[
+                        try letters.enumerated().map { index, letter in
+                            var paragraph = try HwpSynthetic.textParagraph(
+                                String(repeating: letter, count: 60)
+                            )
+                            paragraph.paraHeader = try HwpSynthetic.outlineParaHeader(
+                                paraShapeId: UInt16(index), paraStyleId: 0
+                            )
+                            return paragraph
+                        },
+                    ]]
+                )
+                model.cellArray[0].header.propertyInfo.verticalAlignment = alignment
+                let table = try HwpTableLayout(fontResolver: .testDeterministic)
+                    .layout(table: model, availableWidth: 400, index: index).get()
+                let cell = try XCTUnwrap(table.rows.first?.cells.first)
+                expect(cell.paragraphs.map(\.paragraphId)) == [0, 0]
+                expect(cell.paragraphs[1].rect.minY)
+                    .to(beCloseTo(cell.paragraphs[0].rect.maxY - 48, within: 0.1))
+                // 둘 다 줄이 남는 자리
+                let cut = cell.paragraphs[1].rect.minY + 30
+                var rows = HwpTableRows(table.rows)
+                var pages: [HwpPage] = []
+                while !rows.isEmpty, pages.count < 10 {
+                    let fill = HwpTableSplitter.fillSegment(
+                        rows: rows, remaining: pages.isEmpty ? cut : 1000
+                    )
+                    let segment = try XCTUnwrap(HwpTableSplitter.segmentFrame(
+                        rows: fill.segment, original: table
+                    ))
+                    pages.append(HwpPage(
+                        size: CGSize(width: 500, height: 1200),
+                        margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0),
+                        blocks: [AnyHwpBlock(
+                            frame: segment.outerFrame, kind: .table, payload: .table(segment)
+                        )],
+                        pageNumber: pages.count + 1
+                    ))
+                    fill.advance(&rows)
+                }
+                expect(pages.count) == 2
+                let geometry = HwpSelectionGeometry(document: HwpDocument(
+                    pages: pages, metadata: HwpDocumentMetadata(pageCount: pages.count),
+                    unsupportedElements: []
+                ))
+                let selection = try XCTUnwrap(geometry.documentSelection())
+                let text = geometry.plainText(for: selection)
+                expect(geometry.attributedText(for: selection).string) == text
+                let lines = text.split(separator: "\n")
+                expect(lines.map { Set($0).map(String.init) })
+                    .to(equal([["가"], ["나"], ["가"], ["나"]]), description: "\(alignment)")
+            }
+        }
+
         func testSplitCellsAreNotGluedToTheNeighbouringCell() async throws {
             for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .topAndBottom] {
                 let lines = try await copiedLines(["가", "나"], textWrap: wrap)

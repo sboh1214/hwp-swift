@@ -117,6 +117,53 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         }
     }
 
+    /// 글자 위치로 옮겨진 글자는 옮겨진 자리에서 고른다 (PR 리뷰) — 줄 상자가 아니라 글자가 보이는 자리다. 제 상자 밖까지
+    /// 나간 글자도 같다.
+    func testShiftedGlyphsArePickedWhereTheyAreDrawn() {
+        let shifted = NSMutableAttributedString(attributedString: Self.text("내린 글"))
+        shifted.addAttribute(
+            HwpAttributedStringKey.glyphBaselineOffset, value: NSNumber(value: -26),
+            range: NSRange(location: 0, length: shifted.length)
+        )
+        let background = Self.text(String(repeating: "옆으로 긴 줄 ", count: 4))
+        for height in [60, 14] as [CGFloat] {
+            let blocks = [
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: height), kind: .text,
+                    attributedString: shifted, paintPlane: .front
+                ),
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 126, width: 300, height: 20), kind: .text,
+                    attributedString: background
+                ),
+            ]
+            let geometry = Self.geometry([Self.page(blocks)])
+            for (x, block) in [(55, 0), (180, 1)] {
+                let picked = geometry.position(nearest: CGPoint(x: x, y: 132), pageIndex: 0)
+                expect(picked?.blockIndex).to(equal(block), description: "\(height) \(x)")
+            }
+        }
+    }
+
+    /// 글을 끌어 고르는 동안 점마다 묻는다 (PR 리뷰) — 한 칸에 겹친 글이 많아도 쪽의 그리기 목록과 글줄을 다시 만들지
+    /// 않는다.
+    func testManyOverlappingParagraphsAreMeasuredOnce() throws {
+        let count = 1500
+        let block = try Self.table((0 ..< count).map { Self.text("글 \($0)") }, plane: .normal)
+        let geometry = Self.geometry([Self.page([block])])
+        let blank = CGPoint(x: 345, y: 106)
+        expect(geometry.position(nearest: blank, pageIndex: 0)?.unitIndex) == count - 1
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            for step in 0 ..< 100 {
+                let point = CGPoint(x: 340 + CGFloat(step) / 20, y: 106)
+                expect(geometry.position(nearest: point, pageIndex: 0)?.unitIndex) == count - 1
+            }
+        }
+        print("HWP_PERF overlapped selection: N=\(count) 100 points \(elapsed)")
+        expect(elapsed) < .seconds(3)
+    }
+
     private static func expectPicks(
         _ blocks: [AnyHwpBlock], _ picks: [(point: CGPoint, block: Int)]
     ) throws {
@@ -144,6 +191,12 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
     /// 겹쳐 놓인 문단들을 담은 한 칸 표
     private static func table(
         _ texts: NSAttributedString..., plane: HwpBlockPaintPlane, fill: HwpRGBColor? = nil
+    ) throws -> AnyHwpBlock {
+        try table(texts, plane: plane, fill: fill)
+    }
+
+    private static func table(
+        _ texts: [NSAttributedString], plane: HwpBlockPaintPlane, fill: HwpRGBColor? = nil
     ) throws -> AnyHwpBlock {
         let model = try XCTUnwrap(TablePageEndCutPerformanceTests.row(paragraphCount: 1).cells.first)
         let bounds = CGRect(origin: .zero, size: frame.size)

@@ -275,16 +275,7 @@ extension HwpTableLayout {
         guard slack > 0.5 else { return contents }
         let offset = alignment == .center ? slack / 2 : slack
         return LaidOutCellContents(
-            paragraphs: contents.paragraphs.map {
-                HwpLaidOutParagraph(
-                    attributedString: $0.attributedString,
-                    frame: $0.frame,
-                    rect: $0.rect.offsetBy(dx: 0, dy: offset),
-                    paragraphId: $0.paragraphId,
-                    hyperlinkURL: $0.hyperlinkURL,
-                    heightIsMeasured: $0.heightIsMeasured
-                )
-            },
+            paragraphs: contents.paragraphs.map { $0.offsetBy(deltaY: offset) },
             nestedTables: contents.nestedTables.map {
                 $0.withRect($0.rect.offsetBy(dx: 0, dy: offset))
             },
@@ -346,7 +337,7 @@ extension HwpTableLayout {
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
-            paragraphs.append(HwpLaidOutParagraph(
+            var paragraph = HwpLaidOutParagraph(
                 attributedString: textBuilder.build(
                     paragraph: content.paragraph, number: content.numbering?.number
                 ),
@@ -356,7 +347,9 @@ extension HwpTableLayout {
                 hyperlinkURL: content.paragraph.hyperlinkURL,
                 // 측정이 라인 캐시 높이를 썼으면 rect 높이는 캐시 값이고 줄만 CT다 (#166).
                 heightIsMeasured: content.cachedLineExtent == nil
-            ))
+            )
+            paragraph.cellOrdinal = paragraphs.count
+            paragraphs.append(paragraph)
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame,
                 paragraphRect: rect, firstSourceOrder: nextSourceOrder,

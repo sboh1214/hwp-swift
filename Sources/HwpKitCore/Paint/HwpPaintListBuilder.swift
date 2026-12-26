@@ -51,7 +51,7 @@ public struct HwpPaintListBuilder: Sendable {
         var emitted = false
         // 목록 끝(셀·글상자·각주 문단 배열의 마지막)은 마지막 줄의 클릭 띠가 줄 상자에서
         // 끝난다 (#233) — 히트(`spanAwareHyperlinkURL`)와 같은 판정이라 방출 ≡ 히트.
-        HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, _, listEnd in
+        HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, _, listEnd, _ in
             for region in HwpDrawnTextLayout.hyperlinkRegions(
                 attributedString: attributed, origin: rect.origin, lineWidth: rect.width,
                 listEnd: listEnd

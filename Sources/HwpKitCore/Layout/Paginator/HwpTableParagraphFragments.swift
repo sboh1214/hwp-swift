@@ -85,7 +85,7 @@ extension HwpTableSplitter {
         var frame = HwpParagraphFrame(totalHeight: rect.height, lines: rebased)
         // 캐시 높이의 잔여를 담은 조각이 문단의 끝이다 — 마지막 줄 상자 아래 몫도 물려받는다.
         frame.trailingGap = heightIsMeasured ? nil : paragraph.trailingGap
-        return HwpLaidOutParagraph(
+        var fragment = HwpLaidOutParagraph(
             attributedString: continued ? markedAsContinuedFragment(sub) : sub,
             frame: frame,
             rect: rect,
@@ -93,6 +93,8 @@ extension HwpTableSplitter {
             hyperlinkURL: hyperlinkURL,
             heightIsMeasured: heightIsMeasured
         )
+        fragment.cellOrdinal = paragraph.cellOrdinal
+        return fragment
     }
 
     /// 조각이 물려받을 문단 링크. 링크 스팬이 있던 문단은 조각마다 제 스팬만 링크다 — 문단 링크를 물려주면 스팬이

@@ -201,7 +201,7 @@ enum HwpTableSplitter {
     private static func markedCloneParagraph(
         _ paragraph: HwpLaidOutParagraph
     ) -> HwpLaidOutParagraph {
-        HwpLaidOutParagraph(
+        var clone = HwpLaidOutParagraph(
             attributedString: markRepeatedHeader(paragraph.attributedString),
             frame: paragraph.frame,
             rect: paragraph.rect,
@@ -209,6 +209,8 @@ enum HwpTableSplitter {
             hyperlinkURL: paragraph.hyperlinkURL,
             heightIsMeasured: paragraph.heightIsMeasured
         )
+        clone.cellOrdinal = paragraph.cellOrdinal
+        return clone
     }
 
     /// 셀 글상자 안 문단에 클론 표식을 단다. 글상자 안 그림·도형은 텍스트가

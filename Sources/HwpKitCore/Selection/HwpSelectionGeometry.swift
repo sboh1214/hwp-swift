@@ -15,6 +15,7 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
+    var paintedPages: [Int: PaintedPage] = [:]
 
     struct UnitKey: Hashable {
         let pageIndex: Int
@@ -278,7 +279,7 @@ public final class HwpSelectionGeometry {
             let pageIndex: Int
             let blockIndex: Int
 
-            /// 같은 칸의 다음 조각인가 — 칸은 쪽·단마다 다른 표 블록으로 갈린다.
+            /// 같은 칸, 같은 문단의 다음 조각인가 — 칸은 쪽·단마다 다른 표 블록으로 갈린다.
             func continues(_ previous: Cell) -> Bool {
                 key == previous.key
                     && (pageIndex, blockIndex) != (previous.pageIndex, previous.blockIndex)
@@ -366,7 +367,7 @@ public final class HwpSelectionGeometry {
     /// 열쇠를 물려받는다. 열쇠가 없는 조각(표 셀·글상자·각주 문단)은 '이어짐'
     /// 표식이 있을 때만 잇되, paraId가 있고 서로 다르면 표식이 있어도 잇지 않는다 (#7).
     /// 분할 표 행에선 다른 셀의 조각이 연달아 오고 그 paraId는 같을 때가 많으므로
-    /// (0·0x80000000), 표 칸의 조각은 다른 블록의 **같은 칸**에만 잇는다.
+    /// (0·0x80000000), 표 칸의 조각은 다른 블록의 **같은 칸, 같은 순번의 문단**에만 잇는다.
     ///
     /// 종전의 "같은 paraId면 같은 문단" 갈래는 뺐다 — 한글.app 저장본은 paraId가
     /// 문단마다 고유하지 않아(noori HWP·HWPX 65문단 중 고유 값 0·0x80000000 둘)
