@@ -214,45 +214,67 @@ import XCTest
             expect(tallCount) > 10
         }
 
-        /// 칸이 행 순서로 저장되지 않은 표도, 실을 행만의 각주를 거둘 때의 순서로 잰다.
-        func testNotesAreMeasuredInTheOrderOfThePlacedRows() throws {
-            // 네 줄짜리 각주는 넷째 줄에서 다음 쪽으로 이어진다.
-            let continued = try FootnoteContinuationSupport.note(
-                lines: ["하나", "둘", "셋", "넷"], locations: [0, 1172, 2344, 0]
+        /// 칸이 행 순서로 저장되지 않은 표도 행 순서로 저장된 표와 같은 자리에서 나뉘고 각주의 순서도 같다.
+        func testNotesFollowTheRowsWhateverTheStorageOrder() async throws {
+            typealias Notes = FootnoteContinuationSupport
+            // 여섯 줄짜리 각주는 여섯째 줄에서 다음 쪽으로 이어진다.
+            let continued = try Notes.note(
+                lines: ["하나", "둘", "셋", "넷", "다섯", "여섯"], locations: [0, 1172, 2344, 3516, 4688, 0]
             )
-            let short = try FootnoteContinuationSupport.note(lines: ["하나"], locations: [0])
-            let environment = HwpFootnoteCoordinator.Environment(
-                contentWidth: 400, footnoteShape: nil, continuesAtCacheBreaks: true
-            )
-            for order in [[0, 1, 2, 3], [2, 0, 1, 3], [3, 2, 1, 0], [1, 3, 0, 2]] {
-                var cells: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]] = [:]
-                let table = HwpSynthetic.table(
-                    cellWidth: 20000, rowHeights: Array(repeating: 2000, count: 4),
-                    cellParagraphs: try (0 ..< 4).map { row in
-                        [[try Support.noted("칸", note: [row == 2 ? continued : short])]]
+            func drawn(order: [Int], rows: Int, longNoteRow: Int, columns: Int, at location: Int32) async throws
+                -> [[String]]
+            {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: Array(repeating: 2000, count: rows),
+                    cellParagraphs: try (0 ..< rows).map { row in
+                        [[try Support.noted("칸\(row)", note: [
+                            row == longNoteRow ? continued
+                                : try Notes.note(lines: ["각주 \(row)"], locations: [0]),
+                        ])]]
                     }
+                ), treatAsChar: false)
+                table.cellArray = order.map { table.cellArray[$0] }
+                table.caption = Support.caption(.top)
+                let paginator = HwpPaginator(
+                    sections: [HwpSynthetic.section(
+                        firstParagraphControls: [
+                            .section(HwpSynthetic.sectionDef()),
+                            .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                        ],
+                        bodyParagraphs: [
+                            try HwpSynthetic.lineSegParagraph("앞", segments: [(location: location, height: 1000)]),
+                            Support.host(table, suffix: ""),
+                        ] + (try Notes.nextPageBody())
+                    )],
+                    index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
                 )
-                for (index, row) in order.enumerated() {
-                    cells[row] = [(index, table.cellArray[row])]
-                }
-                func coordinator() -> HwpFootnoteCoordinator {
-                    HwpFootnoteCoordinator(
-                        index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                var pages: [[String]] = []
+                while let page = try await paginator.page(at: pages.count) {
+                    pages.append(
+                        Support.placed(on: page).map { "\(Int($0.frame.minX)) \($0.text)" }
+                            + Notes.footnoteBlocks(on: page).map(Notes.text)
                     )
                 }
-                var measuring = coordinator()
-                let heights = measuring.anticipatedTableCellFootnoteHeights(
-                    cellsByRow: cells, rows: 0 ... 3, environment: environment,
-                    childParagraphs: HwpPaginator.noteParagraphs(of:), numbering: nil
-                )
-                for row in 0 ..< 4 {
-                    var alone = coordinator()
-                    expect(heights[row]).to(beCloseTo(alone.anticipatedTableCellFootnoteRoom(
-                        cellsByRow: cells, rows: 0 ... row, isCaptioned: true, environment: environment,
-                        childParagraphs: HwpPaginator.noteParagraphs(of:)
-                    ).here, within: 0.01), description: "\(order) \(row)")
+                return pages
+            }
+            var layouts: Set<[[String]]> = []
+            for (order, longNoteRow) in [([1, 0], 1), ([2, 0, 1], 2), ([3, 2, 1, 0], 2), ([1, 3, 0, 2], 3)] {
+                for columns in [1, 2] {
+                    for location in stride(from: Int32(40000), through: 64000, by: 1500) {
+                        let rows = order.count
+                        let sorted = try await drawn(
+                            order: Array(0 ..< rows), rows: rows, longNoteRow: longNoteRow,
+                            columns: columns, at: location
+                        )
+                        let shuffled = try await drawn(
+                            order: order, rows: rows, longNoteRow: longNoteRow, columns: columns, at: location
+                        )
+                        layouts.insert(sorted)
+                        expect(shuffled).to(equal(sorted), description: "\(order) \(columns) \(location)")
+                    }
                 }
             }
+            expect(layouts.count) > 15
         }
 
         /// 칸이 거꾸로 저장된 큰 표에서도 칸을 거듭 훑지 않는다.
@@ -281,7 +303,7 @@ import XCTest
                     }, numbering: nil
                 )
                 expect(heights) == Array(repeating: 0, count: count)
-                expect(visits).to(beLessThanOrEqualTo(count * 2), description: "\(isReversed)")
+                expect(visits).to(equal(count), description: "\(isReversed)")
             }
         }
 

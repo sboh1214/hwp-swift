@@ -302,11 +302,14 @@ struct HwpFootnoteCoordinator {
     mutating func collectTableCellFootnotes(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>?,
+        isCaptioned: Bool,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
+        for (cellIndex, cell) in Self.cellsInRows(
+            cellsByRow, rows: rows, isCaptioned: isCaptioned
+        ) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
                 collectFootnotes(
                     from: paragraph,
@@ -323,16 +326,19 @@ struct HwpFootnoteCoordinator {
 
     /// 행 범위(nil이면 전체)의 셀을 행 오름차순 + 버킷 내 cellArray 순서로
     /// 훑는다 — 행 우선 저장 표에서 문서 순서와 동일하다 (각주 번호 보존).
+    /// 캡션이 있는 표는 저장된 순서와 상관없이 행 순서다 — 행을 더 실을 때마다 뒤에 붙는
+    /// 각주만 재면 되고(`HwpTableNotePlan`), 조각마다 거두는 순서도 표 전체의 순서와 같다.
+    /// 한글은 행 우선으로 저장되지 않은 표를 겹쳐 그리거나 칸을 빠뜨린다 (12.30 실측).
     static func cellsInRows(
         _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>?
+        rows: ClosedRange<Int>?,
+        isCaptioned: Bool
     ) -> [(index: Int, cell: CoreHwp.HwpTableCell)] {
         let orderedRows = rows.map(Array.init) ?? cellsByRow.keys.sorted()
         // 원래 cellArray 인덱스로 재정렬해 문서 순서(=각주 번호 순서)를 정확히
         // 복원한다 — 행 우선 저장이 아니어도 기존 전수 스캔과 동일한 순서.
-        return orderedRows
-            .flatMap { cellsByRow[$0] ?? [] }
-            .sorted { $0.index < $1.index }
+        let cells = orderedRows.flatMap { cellsByRow[$0] ?? [] }
+        return isCaptioned ? cells : cells.sorted { $0.index < $1.index }
     }
 
     private mutating func collectFootnotes(

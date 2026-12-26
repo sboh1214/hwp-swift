@@ -142,25 +142,4 @@ final class HwpTableNotePlanTests: XCTestCase {
         // 앞 단에 놓은 조각이 각주를 막으면 건너뛰어도 끝 행이 안 실린다.
         expect(segment(noteRoom: 10)) == .init(height: 20, maximumRowCount: 1)
     }
-
-    /// 먼저 저장된 뒤 행의 각주가 다음 쪽으로 이어지면, 그 행까지 실을 때의 각주가 앞 행까지만 실을 때보다 적다.
-    func testFindsMoreRowsWhoseNotesTakeLess() {
-        var random = Random(state: 11)
-        var shrinkingCount = 0
-        for _ in 0 ..< 2000 {
-            let frames = rows((0 ..< Int.random(in: 2 ... 7, using: &random)).map { _ in
-                CGFloat(Int.random(in: 1 ... 3, using: &random) * 10)
-            })
-            let notes = frames.map { _ in CGFloat(Int.random(in: 0 ... 6, using: &random) * 10) }
-            let plan = HwpTableNotePlan(
-                rows: frames[...], first: HwpTableSplitter.firstGroup(frames[...], capacity: 100),
-                columnHeight: 100, reach: 100, notes: { $0.map { notes[$0 - 1] } }
-            )
-            let fitting = frames.indices.filter { frames[$0].rowFrame.maxY + notes[$0] <= 100 }
-            expect(plan.segment(room: 100, noteRoom: .infinity)?.maximumRowCount)
-                .to(equal(fitting.last.map { $0 + 1 }), description: "\(frames.map(\.rowFrame.height)) \(notes)")
-            shrinkingCount += fitting.last.map { $0 + 1 > fitting.count } == true ? 1 : 0
-        }
-        expect(shrinkingCount) > 100
-    }
 }

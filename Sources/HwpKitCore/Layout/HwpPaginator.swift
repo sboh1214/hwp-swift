@@ -3920,6 +3920,7 @@ private extension HwpPaginator {
                 collectTableCellFootnotes(
                     cellsByRow: HwpTableLayout.cellRowIndex(for: table),
                     rows: nil,
+                    isCaptioned: table.caption != nil,
                     numbering: numbering?.tableCells(of: table)
                 )
                 // 줄 안에 놓인 표 뒤의 표를 띠로 되감으면 문서 순서가 뒤집힌다 (#161).
@@ -4495,6 +4496,7 @@ private extension HwpPaginator {
         collectTableCellFootnotes(
             cellsByRow: HwpTableLayout.cellRowIndex(for: table),
             rows: nil,
+            isCaptioned: table.caption != nil,
             numbering: numbering?.tableCells(of: table)
         )
         // 흐름 커서를 띠로 되돌려 표를 놓고, 커서는 원래 자리와 표 아래 자리 중
@@ -4690,8 +4692,8 @@ private extension HwpPaginator {
             let rowIndexes = segmentRows.flatMap(\.cells).map(\.row)
             highestEmittedRow = max(highestEmittedRow, rowIndexes.max() ?? highestEmittedRow)
             highestCollectedRow = collectSegmentFootnotes(
-                rowIndexes: rowIndexes, after: highestCollectedRow,
-                cellsByRow: cellsByRow, numbering: cellNumbering
+                rowIndexes: rowIndexes, after: highestCollectedRow, cellsByRow: cellsByRow,
+                isCaptioned: fit.isCaptioned, numbering: cellNumbering
             )
             contentHeightUsed += margins.top
             firstSegmentPage = firstSegmentPage ?? cachedPages.count + 1
@@ -4852,13 +4854,15 @@ private extension HwpPaginator {
         rowIndexes: [Int],
         after highestCollectedRow: Int,
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
+        isCaptioned: Bool,
         numbering: HwpNumberingScope.TableCells?
     ) -> Int {
         guard let maxRow = rowIndexes.max() else { return highestCollectedRow }
         let startRow = max(rowIndexes.min() ?? maxRow, highestCollectedRow + 1)
         guard startRow <= maxRow else { return highestCollectedRow }
         collectTableCellFootnotes(
-            cellsByRow: cellsByRow, rows: startRow ... maxRow, numbering: numbering
+            cellsByRow: cellsByRow, rows: startRow ... maxRow, isCaptioned: isCaptioned,
+            numbering: numbering
         )
         return maxRow
     }
@@ -4991,7 +4995,9 @@ private extension HwpPaginator {
         // 자리로 넘친다 (PR 리뷰). 여백만 버린다.
         let margins = tableHeight + margins.total + notes.here
             <= effectiveContentHeight + tolerance ? margins : .none
-        collectTableCellFootnotes(cellsByRow: cellsByRow, rows: nil, numbering: cellNumbering)
+        collectTableCellFootnotes(
+            cellsByRow: cellsByRow, rows: nil, isCaptioned: frame.caption != nil, numbering: cellNumbering
+        )
         contentHeightUsed += margins.top
         let page = cachedPages.count + 1
         let placement = caption.placement(
@@ -6260,12 +6266,14 @@ private extension HwpPaginator {
     func collectTableCellFootnotes(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>?,
+        isCaptioned: Bool,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
         guard !isInsideCaption else { return }
         footnoteCoordinator.collectTableCellFootnotes(
             cellsByRow: cellsByRow,
             rows: rows,
+            isCaptioned: isCaptioned,
             environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:),
             numbering: numbering

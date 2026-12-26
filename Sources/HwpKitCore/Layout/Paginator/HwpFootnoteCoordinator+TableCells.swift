@@ -28,7 +28,7 @@ extension HwpFootnoteCoordinator {
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> TableNoteRoom {
         guard isCaptioned || !reservationStopsAtSplit else { return TableNoteRoom() }
-        let cells = Self.cellsInRows(cellsByRow, rows: rows)
+        let cells = Self.cellsInRows(cellsByRow, rows: rows, isCaptioned: isCaptioned)
         let metrics = footnoteReservationMetrics(environment: environment)
         var measured: [Int: (body: CGFloat, landed: Int)] = [:]
         // 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있어 첫 번호마다 따로 잰다.
@@ -63,64 +63,18 @@ extension HwpFootnoteCoordinator {
     ) -> [CGFloat] {
         guard !reservationStopsAtSplit else { return rows.map { _ in 0 } }
         let metrics = footnoteReservationMetrics(environment: environment)
-        var measured: [CellNoteKey: (body: CGFloat, state: PreflightState)] = [:]
-        // 각주가 달린 실을 칸과 그 각주들. 앞 행보다 먼저 저장된 칸이 있으면 각주의 순서가 바뀐다 — 거둘
-        // 때(`collectTableCellFootnotes`)처럼 저장된 순서로 처음부터 다시 센다.
-        var placed: [(index: Int, cell: CoreHwp.HwpTableCell)] = []
-        var counted = 0
-        let empty = PreflightState(preview: footnoteCounter, stopped: false, walksTables: true)
-        var (body, state) = (CGFloat(0), empty)
+        var state = PreflightState(preview: footnoteCounter, stopped: false, walksTables: true)
+        var body: CGFloat = 0
         return rows.map { row in
-            let cells = Self.cellsInRows(cellsByRow, rows: row ... row).filter {
-                $0.cell.paragraphArray.contains {
-                    Self.mayHoldFootnotes($0, childParagraphs: childParagraphs)
-                }
-            }
-            if let first = cells.first, let last = placed.last, first.index < last.index {
-                placed = (placed + cells).sorted { $0.index < $1.index }
-                (counted, body, state) = (0, 0, empty)
-            } else {
-                placed += cells
-            }
-            while counted < placed.count, !state.stopped {
-                let cell = placed[counted]
-                let key = CellNoteKey(cellIndex: cell.index, firstNumber: state.preview)
-                let notes = measured[key] ?? {
-                    var state = PreflightState(preview: key.firstNumber, stopped: false, walksTables: true)
-                    let body = cellFootnoteBody(
-                        of: cell, state: &state, isCaptioned: true, environment: environment,
-                        childParagraphs: childParagraphs, numbering: numbering
-                    )
-                    return (body, state)
-                }()
-                measured[key] = notes
-                body += notes.body
-                let landed = state.landed + notes.state.landed
-                state = notes.state
-                state.landed = landed
-                counted += 1
+            for cell in Self.cellsInRows(cellsByRow, rows: row ... row, isCaptioned: true) {
+                body += cellFootnoteBody(
+                    of: cell, state: &state, isCaptioned: true, environment: environment,
+                    childParagraphs: childParagraphs, numbering: numbering
+                )
             }
             return Self.preflightTotal(
                 body: body, landed: state.landed, metrics: metrics, firstOnPage: pendingFootnotes.isEmpty
             )
-        }
-    }
-
-    private struct CellNoteKey: Hashable {
-        let cellIndex: Int
-        /// 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있다.
-        let firstNumber: Int
-    }
-
-    /// 각주가 달렸을 수 있는 문단인가. 재는 순회(`anticipatedFootnoteBodyHeight`)보다 좁게 보지 않는다.
-    private static func mayHoldFootnotes(
-        _ paragraph: CoreHwp.HwpParagraph, childParagraphs: ChildParagraphs
-    ) -> Bool {
-        (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
-            if case .footnote = ctrl {
-                return true
-            }
-            return childParagraphs(ctrl).contains { mayHoldFootnotes($0.0, childParagraphs: childParagraphs) }
         }
     }
 
