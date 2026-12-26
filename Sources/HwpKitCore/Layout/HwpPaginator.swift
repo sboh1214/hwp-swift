@@ -1010,7 +1010,7 @@ private extension HwpPaginator {
             applyColumnDef(in: paragraph)
             applyNewNumbers(in: paragraph)
         }
-        currentParagraphMargins = paragraphMargins(of: paragraph)
+        currentParagraphMargins = index.margins(of: paragraph)
 
         beginParagraphEntryFlow(for: paragraph)
         // 개요의 시작 쪽은 문단의 **첫 콘텐츠가 놓인** 쪽이다 — 글줄 앞 표(#190)가 먼저 놓이면
@@ -3493,7 +3493,8 @@ private extension HwpPaginator {
         guard let ctrls = paragraph.ctrlHeaderArray else { return }
         // 앞 컨트롤의 표를 놓다가 끊겼거나 컨트롤 사이에서 취소됐으면 뒤 컨트롤도 놓지 않는다 — 글 앞·뒤로 표는
         // 놓을 때 조판해서, 많이 달린 문단은 버려질 표를 모두 조판할 때까지 멈추지 못한다 (PR 리뷰).
-        for (ctrlIndex, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
+        for (ctrlIndex, ctrl) in ctrls.enumerated() {
+            guard !stopsForCancellation() else { break }
             // 글줄 앞 표보다 앞선 쪽 장식은 표를 놓기 전에 등록됐다 (#190) — 되풀이하면
             // 쪽 감추기 마스크가 두 번 쌓인다.
             if depth == 0, chromeRegisteredBeforeText.contains(ctrlIndex) {
@@ -3975,7 +3976,8 @@ private extension HwpPaginator {
         else { return }
         // 취소된 로드가 표를 많이 품은 문단을 처리 중이면 남은 표의 레이아웃을 돌리지 않는다 —
         // 조각 루프는 자기 취소를 보지만 이 루프가 이어 돌면 교체 로드가 그만큼 늦는다 (PR 리뷰).
-        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
+        for (ordinal, ctrl) in ctrls.enumerated() {
+            guard !stopsForCancellation() else { break }
             guard case let .table(table) = ctrl,
                   Self.precedesParagraphText(table.commonCtrlProperty),
                   case let .success(frame) = layoutTable(
@@ -4101,7 +4103,8 @@ private extension HwpPaginator {
         let scope = currentParagraphScope
         var heights: [Int: CGFloat] = [:]
         // 취소된 로드는 남은 표를 조판하지 않는다 (`appendTablesPrecedingText`와 같은 이유).
-        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
+        for (ordinal, ctrl) in ctrls.enumerated() {
+            guard !stopsForCancellation() else { break }
             guard case let .table(table) = ctrl,
                   table.commonCtrlProperty.propertyInfo.treatAsChar,
                   case let .success(frame) = layoutTable(
@@ -4146,7 +4149,8 @@ private extension HwpPaginator {
         let runColumns = columnFrames.prefix(runs.count)
         let scope = currentParagraphScope
         var heights: [Int: CGFloat] = [:]
-        for (ordinal, ctrl) in ctrls.enumerated() where !stopsForCancellation() {
+        for (ordinal, ctrl) in ctrls.enumerated() {
+            guard !stopsForCancellation() else { break }
             guard case let .table(table) = ctrl,
                   table.commonCtrlProperty.propertyInfo.treatAsChar
             else { continue }
@@ -5709,11 +5713,12 @@ private extension HwpPaginator {
                 return
             }
             let header = repeatsHeader ? repeatedHeight : 0
-            let group = HwpTableSplitter.repeatedHeaderHeight(rows.prefix(unplacedHeaderRows))
             margins = margins.fitting(
                 height: max(
                     HwpTableSplitter.minimumRowHeight(rows),
-                    HwpTableSplitter.fits(group, in: capacity) ? group : 0
+                    HwpTableSplitter.headerHeight(
+                        rows.prefix(unplacedHeaderRows), in: capacity
+                    ) ?? 0
                 ),
                 capacity: capacity - header
             )
@@ -6128,17 +6133,6 @@ private extension HwpPaginator {
             1,
             currentColumnFrame.width
                 - currentParagraphMargins.left - currentParagraphMargins.right
-        )
-    }
-
-    /// 표 43: 문단 좌우 여백은 1/2 단위 (HWPUNIT×2)로 저장된다.
-    private func paragraphMargins(
-        of paragraph: CoreHwp.HwpParagraph
-    ) -> (left: CGFloat, right: CGFloat) {
-        guard let paraShape = index.paraShape(for: paragraph) else { return (0, 0) }
-        return (
-            HwpUnits.points(fromHwpUnit: paraShape.marginLeft) / 2,
-            HwpUnits.points(fromHwpUnit: paraShape.marginRight) / 2
         )
     }
 

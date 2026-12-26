@@ -211,10 +211,16 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
 public struct HwpTableRowFrame: @unchecked Sendable, Hashable {
     public let rowFrame: CGRect
     public let cells: [HwpTableCellFrame]
+    /// 행이 차지하는 바닥 — 뒤 행까지 뻗은 병합 칸을 함께 센다. 이어진 각주가 물러나기를 기다리는 표는 쪽마다 다시 묻는데,
+    /// 그때마다 칸을 모두 훑으면 쪽 수 × 칸 수가 든다 (PR 리뷰).
+    let extent: CGFloat
 
     public init(rowFrame: CGRect, cells: [HwpTableCellFrame]) {
         self.rowFrame = rowFrame
         self.cells = cells
+        extent = cells.reduce(rowFrame.maxY) { extent, cell in
+            cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
+        }
     }
 }
 

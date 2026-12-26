@@ -100,6 +100,18 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
         )
     }
 
+    /// `position`행이 차지하는 바닥 (`HwpTableRowFrame.extent`) — 칸을 옮기지 않고 셈한다. 뒤 행이 늘어난 만큼 올라가도
+    /// 가장 아래에서 끝나는 칸은 그대로다.
+    func extent(at position: Int) -> CGFloat {
+        if let head, head.index == position {
+            return head.row.extent
+        }
+        let extent = base[position].extent
+        guard growth.lift(from: position) != 0 else { return extent }
+        let last = lastRow(endingAt: extent, from: position) { base[$0].rowFrame }
+        return extent - growth.lift(from: last + 1)
+    }
+
     /// `maxY`에서 끝나는 칸이 덮는 마지막 행 (이분 탐색). 병합 칸은 조각마다 다시 물으므로, 남은 행을 앞에서부터
     /// 훑으면 칸 수 × 남은 행 수가 조각마다 든다 (PR 리뷰). 앞의 몇 행만 떼어 낸 목록이라도 원래 표에서 찾는다 —
     /// 칸은 그 목록 밖에서 끝날 수 있고, 떼어 낸 끝에서 멈추면 그 뒤 행이 늘어난 몫을 놓친다 (PR 리뷰).

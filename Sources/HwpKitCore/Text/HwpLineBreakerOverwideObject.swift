@@ -56,12 +56,12 @@ extension HwpLineBreaker {
             // 표식과 개체가 갈린 것은 봤으니 합친다. 그 밖의 줄은 다음 청크의 첫 줄이 된다.
             let isProbed = index == 1 && lineEnd(lines[last]) < start + length
             guard isProbed || lineEnd(lines[last]) == start + length else { continue }
-            joinedLines[joinedLines.count - 1] = CTTypesetterCreateLine(
-                typesetter, CFRange(location: start, length: length)
+            // 탭 자리는 단의 왼쪽 끝에서 센다 — 놓일 자리를 주지 않으면 들여쓴 만큼 밀려 끝난다 (PR 리뷰).
+            let indent = lineHeadIndent(at: start, in: attributedString)
+            joinedLines[joinedLines.count - 1] = CTTypesetterCreateLineWithOffset(
+                typesetter, CFRange(location: start, length: length), Double(indent)
             )
-            joinedOrigins[joinedOrigins.count - 1].x = lineHeadIndent(
-                at: start, in: attributedString
-            )
+            joinedOrigins[joinedOrigins.count - 1].x = indent
             index = last + 1
         }
         return (joinedLines, joinedOrigins)

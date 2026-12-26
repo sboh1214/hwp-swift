@@ -40,7 +40,7 @@ extension HwpTableSplitter {
     }
 
     static func minimumRowHeight(_ rows: HwpTableRows) -> CGFloat {
-        rows.first?.rowFrame.height ?? 1
+        rows.isEmpty ? 1 : rows.rowFrame(at: rows.startIndex).height
     }
 
     /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
@@ -48,11 +48,8 @@ extension HwpTableSplitter {
     /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
     /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
     static func firstRowSpanningHeight(_ rows: HwpTableRows) -> CGFloat {
-        guard let row = rows.first else { return 1 }
-        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
-            cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
-        }
-        return max(1, extent - row.rowFrame.minY)
+        guard let first = rows.indices.first else { return 1 }
+        return max(1, rows.extent(at: first) - rows.rowFrame(at: first).minY)
     }
 
     /// 행을 자르지 않는 나눔에서 첫 행부터 한 묶음으로 옮기는 행들의 높이 — 병합 칸으로 이어진 행과, 아직 안
@@ -71,14 +68,14 @@ extension HwpTableSplitter {
         _ rows: HwpTableRows, headerRowCount: Int = 0,
         limit: CGFloat = .greatestFiniteMagnitude
     ) -> (height: CGFloat, rowCount: Int) {
-        let top = rows.first?.rowFrame.minY ?? 0
+        let top = rows.isEmpty ? 0 : rows.rowFrame(at: rows.startIndex).minY
         var bottom = top
         var count = 0
-        for row in rows {
-            guard count < max(1, headerRowCount) || row.rowFrame.minY < bottom - 0.5,
+        for row in rows.indices {
+            guard count < max(1, headerRowCount) || rows.rowFrame(at: row).minY < bottom - 0.5,
                   fits(bottom - top, in: limit)
             else { break }
-            bottom = max(bottom, extent(of: CollectionOfOne(row)))
+            bottom = max(bottom, rows.extent(at: row))
             count += 1
         }
         return (bottom - top, count)
@@ -94,7 +91,8 @@ extension HwpTableSplitter {
             return group
         }
         let start = max(
-            firstRowSpanningHeight(rows), repeatedHeaderHeight(rows.prefix(headerRowCount))
+            firstRowSpanningHeight(rows),
+            headerHeight(rows.prefix(headerRowCount), in: limit) ?? .greatestFiniteMagnitude
         )
         return fits(start, in: limit) ? start : minimumRowHeight(rows)
     }
@@ -104,10 +102,11 @@ extension HwpTableSplitter {
     static func rowExtents(
         _ rows: HwpTableRows, from lower: CGFloat, through upper: CGFloat
     ) -> [CGFloat] {
-        guard let top = rows.first?.rowFrame.minY, lower <= upper else { return [] }
+        guard let first = rows.indices.first, lower <= upper else { return [] }
+        let top = rows.rowFrame(at: first).minY
         var heights = [lower]
-        for row in rows {
-            let height = max(heights[heights.count - 1], extent(of: CollectionOfOne(row)) - top)
+        for row in rows.indices {
+            let height = max(heights[heights.count - 1], rows.extent(at: row) - top)
             guard height <= upper else { break }
             heights.append(height)
         }
@@ -132,6 +131,16 @@ extension HwpTableSplitter {
     static func repeatedHeaderHeight(_ rows: some Collection<HwpTableRowFrame>) -> CGFloat {
         guard let first = rows.first else { return 0 }
         return extent(of: rows) - first.rowFrame.minY
+    }
+
+    /// 묶어서 옮길 제목 행들(`header`)의 높이 — `limit`에 안 들어가면 nil이다. 마지막 제목 행부터 본다: 쪽보다 큰 묶음의
+    /// 행을 물을 때마다 모두 훑지 않는다.
+    static func headerHeight(_ header: HwpTableRows, in limit: CGFloat) -> CGFloat? {
+        guard let first = header.indices.first, let last = header.indices.last else { return 0 }
+        let top = header.rowFrame(at: first).minY
+        guard fits(header.rowFrame(at: last).maxY - top, in: limit) else { return nil }
+        let height = extent(of: header) - top
+        return fits(height, in: limit) ? height : nil
     }
 }
 

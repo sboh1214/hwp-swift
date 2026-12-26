@@ -369,7 +369,8 @@ extension HwpTableLayout {
             cursorY += content.frame.totalHeight
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(
-                of: content, innerX: innerX, paragraph: (paragraphs.count - 1, rect.minY),
+                of: content, cell: cellRect, inner: rect,
+                paragraph: (paragraphs.count - 1, index.margins(of: content.paragraph)),
                 sourceOrders: collected.tableSourceOrders, cursorY: &cursorY
             ))
         }
@@ -386,19 +387,26 @@ extension HwpTableLayout {
     }
 
     /// 문단에 붙은 중첩 표를 문단 아래에 쌓는다 (커서 전진 포함). 겹쳐 그리는 표
-    /// (`NestedOverlay`)는 문단 상단 기준 제자리에 두고 커서를 옮기지 않는다.
+    /// (`NestedOverlay`)는 문단 상단 기준 제자리에 두고 커서를 옮기지 않는다. `inner`는 문단의 줄이 놓이는 상자다.
     private func nestedFrames(
         of content: PlacedCellContent,
-        innerX: CGFloat,
-        paragraph: (index: Int, top: CGFloat),
+        cell: CGRect,
+        inner: CGRect,
+        paragraph: (index: Int, margins: (left: CGFloat, right: CGFloat)),
         sourceOrders: [Int: Int],
         cursorY: inout CGFloat
     ) -> [HwpNestedTableFrame] {
         content.nestedTables.map { nested in
             let size = nested.frame.outerFrame.size
             let origin = nested.overlay.map {
-                CGPoint(x: innerX + $0.offset.x, y: paragraph.top + $0.offset.y)
-            } ?? CGPoint(x: innerX, y: cursorY)
+                CGPoint(
+                    x: $0.originX(
+                        width: size.width, cell: cell, inner: inner,
+                        paragraphMargins: paragraph.margins
+                    ),
+                    y: inner.minY + $0.offsetY
+                )
+            } ?? CGPoint(x: inner.minX, y: cursorY)
             if nested.overlay == nil {
                 cursorY += size.height
             }
@@ -414,7 +422,7 @@ extension HwpTableLayout {
             )
             placed.overlay = nested.overlay.map {
                 HwpNestedTableFrame.Overlay(
-                    paragraph: paragraph.index, offsetY: $0.offset.y, bottomMargin: $0.bottomMargin
+                    paragraph: paragraph.index, offsetY: $0.offsetY, bottomMargin: $0.bottomMargin
                 )
             }
             return placed

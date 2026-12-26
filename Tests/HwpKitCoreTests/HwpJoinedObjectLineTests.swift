@@ -21,7 +21,7 @@ import XCTest
             objectWidth: UInt32, suffix: String = "", markers: Int = 2,
             controls: [CoreHwp.WCHAR] = [],
             alignment: ObjectLineAlignment = .both, indent: Int32 = 0, spacing: Int8 = 0,
-            prefix: String = ""
+            prefix: String = "", tabDef: CoreHwp.HwpTabDef? = nil
         ) throws -> NSAttributedString {
             var paragraph = CoreHwp.HwpParagraph()
             var text = CoreHwp.HwpParaText()
@@ -44,7 +44,7 @@ import XCTest
                 paraShapes: [0: CoreHwp.HwpParaShape(
                     property1: alignment.rawValue << 2, marginLeft: 0, indent: indent, tabDefId: 0
                 )],
-                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
+                borderFills: [:], tabDefs: tabDef.map { [0: $0] } ?? [:], styles: [:], bullets: [:], numberings: [:],
                 binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
                 faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
             )
@@ -279,6 +279,32 @@ import XCTest
                 $0.location == prefix.utf16.count
             }
             expect(joined?.length) == 3 + spaces.utf16.count
+        }
+
+        /// 합친 줄의 탭도 줄이 놓이는 자리에서 잰다 (PR 리뷰) — 탭 자리는 단의 왼쪽 끝에서 세므로, 들여쓴 줄을 0에서 재면
+        /// 탭이 다른 자리에서 끝난다. 넓은 단에서 나뉘지 않은 같은 줄과 견준다.
+        func testJoinedLineTabsAreMeasuredFromTheIndent() throws {
+            // 탭 자리는 480pt다 (저장값은 두 배).
+            var reader = DataReader(Data([0, 0, 0, 0, 1, 0, 0, 0, 0x00, 0x77, 0x01, 0, 0, 3, 0, 0]))
+            let tabDef = try CoreHwp.HwpTabDef(&reader)
+            for indent in [Int32(0), 1400, 4000, 9000] {
+                let attributed = try objectParagraph(
+                    objectWidth: 43000, suffix: "\t", alignment: .left, indent: indent,
+                    tabDef: tabDef
+                )
+                let ends = [CGFloat(400), 2000].map { width -> [CGFloat] in
+                    HwpDrawnTextLayout.lines(
+                        attributedString: attributed, origin: .zero, lineWidth: width
+                    ).map {
+                        $0.baselineOrigin.x + CTLineGetTypographicBounds($0.line, nil, nil, nil)
+                    }
+                }
+                expect(ends[0].count).to(equal(1), description: "\(indent)")
+                expect(ends[1].count).to(equal(1), description: "\(indent)")
+                for end in ends {
+                    expect(end.first).to(beCloseTo(480, within: 0.01), description: "\(indent)")
+                }
+            }
         }
     }
 #endif

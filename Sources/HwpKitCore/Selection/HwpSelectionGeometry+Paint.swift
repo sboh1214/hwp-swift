@@ -10,14 +10,13 @@ extension HwpSelectionGeometry {
     /// 눌러도 그 위를 지나는 본문 줄의 끝이 골라진다 (PR 리뷰). 그래서 겹친 블록을 위에 그려진 것부터 훑어 이 자리에 글자를
     /// 그렸거나 무엇이든 칠한 첫 블록에서 고른다. 아무도 칠하지 않은 빈자리는 맨 위 블록의 것이고, 글이 없는 블록(줄 안
     /// 그림 등)이 덮은 자리는 그 위아래에서 처음 만나는 상자의 것이다. 글자는 제 상자 밖에도
-    /// 그려지므로 (캐시보다 큰 글꼴, 글자 위치) 후보는 상자가 아니라 글자가 닿을 수 있는 자리로 추린다 (PR 리뷰).
+    /// 그려지므로 (캐시보다 큰 글꼴과 줄 안 개체, 글자 위치) 후보는 상자가 아니라 놓인 줄들의 자리로 추린다 (PR 리뷰).
     ///
     /// 블록 배열은 문서 순서라 누름 판정과 같은 페인트 순서로 견준다 — 뒤에 놓인 본문이 글 앞으로 표에 가려져 있을 수 있다.
     func topmostUnitOrdinal(
         at point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
     ) -> Int? {
         let page = paintedPage(pageIndex, units: units)
-        measureReaches(of: page, beside: point)
         let touching = units.indices.filter { page.reaches[$0].contains(point) }
         guard let first = touching.first else { return nil }
         if touching.count == 1, units[first].rect.contains(point) {
@@ -30,7 +29,7 @@ extension HwpSelectionGeometry {
             where overlapping.contains(blockIndex) || page.paintedBounds[blockIndex].contains(point)
         {
             let found = topmostUnit(
-                at: point, inBlock: blockIndex, of: page, pageIndex: pageIndex, isCovered: isCovered
+                at: point, inBlock: blockIndex, of: page, isCovered: isCovered
             )
             if found.isPainted, let ordinal = found.ordinal ?? blank {
                 return ordinal
@@ -41,38 +40,17 @@ extension HwpSelectionGeometry {
         return blank
     }
 
-    /// `point`와 같은 높이에 있으면서 거기까지 닿지 않는다고 본 단위의 자리를, 실제로 놓인 줄까지 넓힌다. 상자보다 넓은 글자
-    /// 하나는 나눌 수 없어 그대로 밖으로 나가는데, 장평으로 늘인 큰 글자는 글꼴의 줄 높이보다도 멀리 나간다 (PR 리뷰).
-    private func measureReaches(of page: PaintedPage, beside point: CGPoint) {
-        for ordinal in page.units.indices where !page.measured.contains(ordinal) {
-            let reach = page.reaches[ordinal]
-            guard !reach.contains(point), reach.minY <= point.y, point.y < reach.maxY else { continue }
-            page.measured.insert(ordinal)
-            let margin = page.units[ordinal].rect.minX - reach.minX
-            for line in drawnLines(pageIndex: page.pageIndex, unitOrdinal: ordinal) {
-                let drawn = line.selectionRect
-                page.reaches[ordinal] = page.reaches[ordinal].union(CGRect(
-                    x: drawn.minX - margin, y: reach.minY, width: drawn.width + 2 * margin,
-                    height: reach.height
-                ))
-            }
-        }
-    }
-
     /// 한 블록에서 이 자리를 위에서부터 보아 고른 단위와, 거기에 무엇이든 칠해져 있는가. 칠에 가려지거나 빈자리면 상자가
     /// 점을 담는 맨 위의 단위다 — 채운 칸이면 그 칸의 글이다. `isCovered`면 위의 블록이 이미 덮은 자리다.
     private func topmostUnit(
-        at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, pageIndex: Int,
-        isCovered: Bool
+        at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, isCovered: Bool
     ) -> (ordinal: Int?, isPainted: Bool) {
         var boxed: Int?
         var isCovered = isCovered
         for item in page.items(ofBlock: blockIndex).reversed() {
             switch item {
             case let .text(ordinal) where page.reaches[ordinal].contains(point):
-                if !isCovered, lineInks(of: page, unitOrdinal: ordinal, pageIndex: pageIndex)
-                    .contains(where: { $0.contains(point) })
-                {
+                if !isCovered, page.inks(ofUnit: ordinal).contains(where: { $0.contains(point) }) {
                     return (ordinal, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
@@ -95,21 +73,7 @@ extension HwpSelectionGeometry {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
         guard HwpDrawnTextLayout.carriesGlyphOffset(page.units[unitOrdinal].attributedString)
         else { return nil }
-        let inks = lineInks(of: page, unitOrdinal: unitOrdinal, pageIndex: pageIndex)
-        return inks.lastIndex { $0.contains(point) }
-    }
-
-    private func lineInks(
-        of page: PaintedPage, unitOrdinal: Int, pageIndex: Int
-    ) -> [HwpDrawnLineInk] {
-        if let inks = page.lineInks[unitOrdinal] {
-            return inks
-        }
-        let text = page.units[unitOrdinal].attributedString
-        let inks = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
-            .map { HwpDrawnLineInk(line: $0, in: text) }
-        page.lineInks[unitOrdinal] = inks
-        return inks
+        return page.inks(ofUnit: unitOrdinal).lastIndex { $0.contains(point) }
     }
 
     private func paintedPage(_ pageIndex: Int, units: [HwpTextUnit]) -> PaintedPage {
@@ -118,6 +82,7 @@ extension HwpSelectionGeometry {
         }
         let page = PaintedPage(
             pageIndex: pageIndex, blocks: document.pages[pageIndex].blocks, units: units,
+            lines: units.indices.map { drawnLines(pageIndex: pageIndex, unitOrdinal: $0) },
             imageStore: document.imageStore
         )
         paintedPages = paintedPages.suffix(Self.paintedPageLimit - 1) + [page]
@@ -133,15 +98,18 @@ extension HwpSelectionGeometry {
     final class PaintedPage {
         let pageIndex: Int
         let units: [HwpTextUnit]
-        /// 단위마다 글자가 닿을 수 있는 자리 — 속성만 보고 어림한 것이고, `measured`는 놓인 줄까지 넓힌 단위다.
-        fileprivate(set) var reaches: [CGRect]
-        fileprivate(set) var measured: Set<Int> = []
+        /// 단위마다 놓인 줄 — 글자가 닿을 수 있는 자리와 칠해진 자리를 함께 잰다. 단위가 많은 쪽은 줄 캐시에 다 안 든다.
+        private let lines: [[HwpDrawnLine]]
+        /// 단위마다 글자가 닿을 수 있는 자리 — 상자와 **놓인 줄들**에, 줄 상자 밖으로 나가는 획의 몫을 더한 것이다. 상자의
+        /// 크기와 글꼴만 보고 어림하면 줄이 그보다 멀리 놓일 때마다 보이는 글을 놓친다 (PR 리뷰): 상자보다 넓은 글자,
+        /// 글꼴보다 높은 줄 안 개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 모두 그렇다.
+        let reaches: [CGRect]
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
         private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedBounds)
-        /// 단위마다 줄의 글자가 칠해진 자리
-        var lineInks: [Int: [HwpDrawnLineInk]] = [:]
+        /// 잰 단위만 담는다 (`inks(ofUnit:)`)
+        private(set) var lineInks: [Int: [HwpDrawnLineInk]] = [:]
         private let blocks: [AnyHwpBlock]
         private let imageStore: HwpImageStore
         /// 블록마다 그 글의 단위들
@@ -169,16 +137,33 @@ extension HwpSelectionGeometry {
         }
 
         init(
-            pageIndex: Int, blocks: [AnyHwpBlock], units: [HwpTextUnit], imageStore: HwpImageStore
+            pageIndex: Int, blocks: [AnyHwpBlock], units: [HwpTextUnit],
+            lines: [[HwpDrawnLine]], imageStore: HwpImageStore
         ) {
             self.pageIndex = pageIndex
             self.blocks = blocks
             self.imageStore = imageStore
             self.units = units
-            reaches = units.map {
-                HwpHitTester.textBounds($0.rect, of: $0.attributedString, includingOverhang: true)
+            self.lines = lines
+            reaches = zip(units, lines).map { unit, lines in
+                HwpHitTester.textBounds(
+                    lines.reduce(unit.rect) { $0.union($1.selectionRect) },
+                    of: unit.attributedString, includingOverhang: true
+                )
             }
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
+        }
+
+        /// 단위의 줄마다 글자가 칠해진 자리
+        func inks(ofUnit ordinal: Int) -> [HwpDrawnLineInk] {
+            if let cached = lineInks[ordinal] {
+                return cached
+            }
+            let measured = lines[ordinal].map {
+                HwpDrawnLineInk(line: $0, in: units[ordinal].attributedString)
+            }
+            lineInks[ordinal] = measured
+            return measured
         }
 
         /// `blockIndex`의 글과 칠 — 그려지는 차례

@@ -40,6 +40,35 @@ import XCTest
             expect(stopped) >= 3
         }
 
+        /// 컨트롤을 훑다가 취소되면 남은 컨트롤을 하나씩 다시 묻지 않는다 (PR 리뷰) — `for … where`는 그 차례만 거르고 끝까지 돈다.
+        func testCancelLeavesTheControlLoops() async throws {
+            let controlCount = 2000
+            for treatsAsChar in [false, true] {
+                var host = try HwpSynthetic.textParagraph("앵커")
+                host.ctrlHeaderArray = Array(
+                    repeating: HwpSynthetic.bookmarkControl("표식"), count: controlCount
+                ) + [.table(HwpSynthetic.placed(
+                    HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: [2000],
+                        cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
+                    ), treatAsChar: treatsAsChar
+                ))]
+                var stopped = 0
+                for target in stride(from: 100, through: controlCount * 4, by: controlCount / 2) {
+                    let cut = FloatingTablePrecedesTextSupport.paginator(bodyParagraphs: [host])
+                    let counter = CheckCounter(target: target)
+                    await cut.observeCancellationChecks { counter.check() }
+                    _ = try? await Task { try await cut.page(at: 100_000) }.value
+                    guard await cut.isCutShort else { continue }
+                    stopped += 1
+                    expect(counter.total).to(
+                        beLessThan(target + 20), description: "\(treatsAsChar), \(target)번째"
+                    )
+                }
+                expect(stopped).to(beGreaterThan(2), description: "\(treatsAsChar)")
+            }
+        }
+
         /// `target`번째 취소 확인에서 조판을 돌리는 태스크를 취소한다.
         private final class CheckCounter: @unchecked Sendable {
             private let lock = NSLock()
@@ -48,6 +77,11 @@ import XCTest
 
             init(target: Int) {
                 self.target = target
+            }
+
+            /// 지금까지 확인한 횟수
+            var total: Int {
+                lock.withLock { count }
             }
 
             func check() {

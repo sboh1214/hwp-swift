@@ -105,6 +105,9 @@ import XCTest
                         )
                         expect(recorded.indices.map { recorded.rowFrame(at: $0) })
                             .to(equal(recorded.map(\.rowFrame)), description: label)
+                        expect(recorded.indices.map { recorded.extent(at: $0) }).to(
+                            beCloseTo(rebuilt.map(\.extent), within: 0.001), description: label
+                        )
                         // 앞의 몇 행만 떼어 내도 같다 — 칸이 덮는 마지막 행이 그 밖에 있어도 그렇다 (PR 리뷰).
                         for count in [2, 10] where count < recorded.count {
                             expect(Self.places(Array(recorded.prefix(count)))).to(

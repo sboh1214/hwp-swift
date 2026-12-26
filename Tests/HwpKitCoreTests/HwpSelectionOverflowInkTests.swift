@@ -110,4 +110,36 @@ final class HwpSelectionOverflowInkTests: XCTestCase {
                 .to(equal(!measures), description: "\(text.length)자")
         }
     }
+
+    /// 줄은 상자의 바닥보다 얼마든지 아래에 놓인다 (PR 리뷰) — 칸 문단의 높이는 저장된 값인데 대체 글꼴의 줄이나 줄 안
+    /// 개체가 그보다 크다. 거기 보이는 글을 고른다.
+    func testLinesFarBelowTheirBoxArePicked() throws {
+        let attributes = Order.text("글").attributes(at: 0, effectiveRange: nil)
+        let picture = NSMutableAttributedString(string: "앞 ", attributes: attributes)
+        picture.append(LineBoxFixtures.objectMarker(height: 90, attributes: attributes))
+        picture.append(NSAttributedString(string: " HHHH", attributes: attributes))
+        for (label, text) in [
+            ("줄 안 개체", picture),
+            ("여러 줄", Order.text(Array(repeating: "HHHHHHHH", count: 8).joined(separator: "\n"))),
+        ] {
+            let geometry = Order.geometry([Order.page([
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 12), kind: .text,
+                    attributedString: text, paintPlane: .front
+                ),
+                AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 200), kind: .text,
+                    attributedString: Order.text("뒤"), paintPlane: .behind
+                ),
+            ])])
+            let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).last)
+            expect(line.baselineOrigin.y).to(beGreaterThan(150), description: label)
+            let point = CGPoint(
+                x: line.baselineOrigin.x + CTLineGetTypographicBounds(line.line, nil, nil, nil) - 4,
+                y: line.baselineOrigin.y - 4
+            )
+            expect(geometry.position(nearest: point, pageIndex: 0)?.blockIndex)
+                .to(equal(0), description: label)
+        }
+    }
 }

@@ -324,11 +324,12 @@ extension HwpTableSplitter {
 
     /// 행들이 차지하는 바닥 — 뒤 행까지 뻗은 병합 칸을 함께 센다.
     static func extent(of rows: some Collection<HwpTableRowFrame>) -> CGFloat {
-        rows.reduce(-CGFloat.greatestFiniteMagnitude) { partial, row in
-            row.cells.reduce(max(partial, row.rowFrame.maxY)) { extent, cell in
-                cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
-            }
-        }
+        rows.reduce(-CGFloat.greatestFiniteMagnitude) { max($0, $1.extent) }
+    }
+
+    /// 남은 행들이 차지하는 바닥 — 늘어난 행을 옮겨 만들지 않는다 (`HwpTableRows.extent(at:)`).
+    static func extent(of rows: HwpTableRows) -> CGFloat {
+        rows.indices.reduce(-CGFloat.greatestFiniteMagnitude) { max($0, rows.extent(at: $1)) }
     }
 
     /// 조각 경계를 넘어 뻗은 병합 칸 하나 — 시작 행의 인덱스, 그 행 안의 자리, 쪽 끝에서 가른 두 조각.
