@@ -234,13 +234,9 @@ extension HwpFootnoteLayout {
                 noteCarriesObjects: noteCarriesObjects
             )
         }
-        // 표를 실은 캐시 줄이 그 표보다 낮으면 캐시가 낡았다 — 표 줄이 커지며 아래 줄이 모두
-        // 내려가므로 캐시 높이 대신 CT 높이로 잰다 (#214 리뷰, `HwpParagraphLayout.lineCacheIsStale`).
-        let measured = layOut(
-            preferCachedHeight: !HwpParagraphLayout.lineCacheIsStale(
-                paragraph, inlineTableHeights: tableSizes.heights
-            )
-        )
+        let measured = Self.trustingFreshCache(of: paragraph, tableHeights: tableSizes.heights) {
+            layOut(preferCachedHeight: $0)
+        }
         // 각주 문단에 붙은 개체 (그림/도형/글상자/표)는 각주 영역 안 콘텐츠다 —
         // 페이지 흐름 블록으로 방출하면 각주 밖에 그려진다 (#94). 표 셀과 같은
         // 수집기를 쓰되 표까지 담는다: 셀은 `PlacedCellContent.nestedTables`가
@@ -336,6 +332,20 @@ extension HwpFootnoteLayout {
         let lastBottom = last.origin.y + max(0, last.boxHeight)
         let lowestBottom = lines.reduce(lastBottom) { max($0, $1.origin.y + max(0, $1.boxHeight)) }
         return measured.trailingGap - (lowestBottom - lastBottom)
+    }
+
+    /// 줄 캐시가 낡았으면 캐시 높이 대신 CT 높이로 잰 결과 (`HwpParagraphLayout.lineCacheIsStale`). 표를 실은 캐시 줄이
+    /// 그 표보다 낮으면 표 줄이 커지며 아래 줄이 모두 내려간다 (#214 리뷰). 캡션 있는 표가 뒤의 줄로 넘어갔는지는
+    /// 조판해야 안다.
+    private static func trustingFreshCache(
+        of paragraph: CoreHwp.HwpParagraph, tableHeights: [Int: CGFloat],
+        layOut: (_ preferCachedHeight: Bool) -> HwpParagraphMeasurer.Result
+    ) -> HwpParagraphMeasurer.Result {
+        let measured = layOut(!HwpParagraphLayout.lineCacheIsStale(paragraph, inlineTableHeights: tableHeights))
+        guard measured.cachedLineExtent != nil, HwpParagraphLayout.lineCacheIsStale(
+            paragraph, inlineTableHeights: tableHeights, lines: measured.frame.lines
+        ) else { return measured }
+        return layOut(false)
     }
 
     /// 이어지는 조각의 측정 — 원본 조판에서 앞 쪽에 실린 줄 뒤를 잘라 내고 높이는 그 줄들의

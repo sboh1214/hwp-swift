@@ -9,20 +9,35 @@ import XCTest
     final class HwpCaptionStaleLineTests: XCTestCase {
         private typealias Support = TableCaptionSupport
 
-        /// 글 190pt 뒤에 200pt 폭 표를 놓고 한 줄로 저장한 문단. 옆 캡션(58pt)까지는 한 줄에 못 들어간다.
-        private func host(_ caption: CoreHwp.HwpCaption?, at location: Int32 = 0) throws -> CoreHwp.HwpParagraph {
-            var host = Support.host(HwpSynthetic.placed(try Support.table(caption: caption)), suffix: "")
-            host.paraText?.charArray.insert(
-                contentsOf: Array(repeating: CoreHwp.HwpChar(type: .char, value: 0xAC00), count: 22), at: 0
-            )
-            host.paraLineSeg = try HwpSynthetic.lineSegParagraph(
-                "", segments: [(location: location, height: 2000)]
-            ).paraLineSeg
+        private typealias Segment = HwpSynthetic.ColumnCacheSegment
+
+        /// 글 `lead`자 뒤에 200pt 폭 표를 놓고 한 줄로 저장한 문단. 22자(190pt) 뒤의 표에 옆 캡션(58pt)까지는 한 줄에
+        /// 못 들어간다. `savedLines`가 2면 표 뒤의 글 `tail`자를 둘째 줄로 저장했다. `last`는 글 뒤에 붙인 표다.
+        private func host(
+            _ table: CoreHwp.HwpTable, lead: Int = 22, tail: Int = 0, last: CoreHwp.HwpTable? = nil,
+            savedLines: Int = 1, at location: Int32 = 0
+        ) throws -> CoreHwp.HwpParagraph {
+            func text(_ count: Int) -> [CoreHwp.HwpChar] {
+                Array(repeating: .init(type: .char, value: 0xAC00), count: count)
+            }
+            var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                Segment(textIndex: 0, location: location, height: 2000, width: 42520),
+                Segment(textIndex: UInt32(lead + 8), location: location + 2600, height: 1000, width: 42520),
+            ].prefix(savedLines).map { $0 })
+            let marker = CoreHwp.HwpChar(type: .extended, value: 11)
+            host.paraText = CoreHwp.HwpParaText()
+            host.paraText?.charArray = text(lead) + [marker] + text(tail) + (last == nil ? [] : [marker])
+            host.ctrlHeaderArray = ([table] + [last].compactMap { $0 }).map { .table($0) }
             return host
         }
 
-        /// 캡션까지 담은 표의 아래 끝과 뒤 문단의 위 끝.
+        private func table(_ caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpTable {
+            HwpSynthetic.placed(try Support.table(caption: caption))
+        }
+
+        /// 문단의 위 끝, 캡션까지 담은 표의 아래 끝, 뒤 문단의 위 끝.
         private struct Ends {
+            var top: CGFloat
             var table: CGFloat
             var next: CGFloat
         }
@@ -30,6 +45,7 @@ import XCTest
         private func ends(in paragraphs: [CoreHwp.HwpParagraph]) async throws -> Ends {
             let blocks = try await Support.pages(paragraphs).flatMap(\.blocks)
             return try Ends(
+                top: XCTUnwrap(blocks.first { $0.attributedString?.string.contains("가") == true }).frame.minY,
                 table: XCTUnwrap(blocks.first { $0.kind == .table }).frame.maxY,
                 next: XCTUnwrap(blocks.first { $0.attributedString?.string == "뒤" }).frame.minY
             )
@@ -43,8 +59,8 @@ import XCTest
             table.caption = caption
             // 단은 207.6pt다. 글 86pt와 표 80pt 뒤에 옆 캡션 58pt는 못 들어간다.
             var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
-                .init(textIndex: 0, location: 0, height: 1000, width: 20760),
-                .init(textIndex: 19, location: 0, height: 2000, width: 20760),
+                Segment(textIndex: 0, location: 0, height: 1000, width: 20760),
+                Segment(textIndex: 19, location: 0, height: 2000, width: 20760),
             ], charCount: 37)
             let text = Array(repeating: CoreHwp.HwpChar(type: .char, value: 0xAC00), count: 10)
             paragraph.paraText = CoreHwp.HwpParaText()
@@ -66,7 +82,7 @@ import XCTest
                 return frame.rows.first?.cells.first
             }.first)
             return try Ends(
-                table: XCTUnwrap(cell.nestedTables.first).boxRect.maxY,
+                top: cell.paragraphs[0].rect.minY, table: XCTUnwrap(cell.nestedTables.first).boxRect.maxY,
                 next: XCTUnwrap(cell.paragraphs.last).rect.minY
             )
         }
@@ -77,31 +93,74 @@ import XCTest
             guard blocks.count == 2, case let .footnote(note) = blocks[0].payload else {
                 throw XCTSkip("no note")
             }
+            let top = blocks[0].frame.minY
             return try Ends(
-                table: blocks[0].frame.minY + XCTUnwrap(note.nestedTables.first).boxRect.maxY,
+                top: top, table: top + XCTUnwrap(note.nestedTables.first).boxRect.maxY,
                 next: blocks[1].frame.minY
             )
+        }
+
+        /// 문단 `host`를 놓을 수 있는 자리마다. `advance`는 저장된 높이다.
+        private func placed(
+            advance: Int32, host: (_ location: Int32) throws -> CoreHwp.HwpParagraph
+        ) async throws -> [(name: String, ends: Ends)] {
+            let paragraphs = [try host(0), try HwpSynthetic.textParagraph("뒤")]
+            // 한글이 적어 둔 자리에 놓는 문서.
+            let saved = [try host(1600)] + (try [0, 1600].map {
+                try HwpSynthetic.lineSegParagraph("뒤", segments: [(location: 1600 + advance + $0, height: 1000)])
+            })
+            return await [
+                ("flow", try ends(in: paragraphs)), ("saved", try ends(in: saved)),
+                ("cell", try endsInCell(paragraphs)), ("note", try endsInNote(paragraphs)),
+            ]
         }
 
         /// 옆 캡션 때문에 표가 다음 줄로 넘어가면 저장된 한 줄의 높이를 쓰지 않는다.
         func testParagraphAfterATablePushedToTheNextLineIsNotCovered() async throws {
             for direction in [Support.Direction.left, .right] {
-                let next = try HwpSynthetic.textParagraph("뒤")
-                let paragraphs = [try host(Support.caption(direction)), next]
-                // 한글이 적어 둔 자리에 놓는 문서.
-                let saved = [try host(Support.caption(direction), at: 1600)] + (try [4200, 5800].map {
-                    try HwpSynthetic.lineSegParagraph("뒤", segments: [(location: $0, height: 1000)])
-                })
-                for (name, ends) in await [
-                    ("flow", try ends(in: paragraphs)), ("saved", try ends(in: saved)),
-                    ("cell", try endsInCell(paragraphs)), ("note", try endsInNote(paragraphs)),
-                    ("columns", try endsInColumns(Support.caption(direction))),
-                ] {
+                let caption = Support.caption(direction)
+                for (name, ends) in try await placed(advance: 2600, host: { try host(table(caption), at: $0) })
+                    + [("columns", try endsInColumns(caption))]
+                {
                     expect(ends.table).to(
                         beLessThanOrEqualTo(ends.next + 0.01), description: "\(name) \(direction) \(ends)"
                     )
                 }
+                for (name, ends) in try await placed(
+                    advance: 4200, host: { try host(table(caption), tail: 30, savedLines: 2, at: $0) }
+                ) {
+                    // 글 16pt, 표 26pt, 글 10pt가 뒤 문단 위에 놓인다.
+                    expect(ends.next - ends.top).to(
+                        beGreaterThanOrEqualTo(51.99), description: "\(name) \(direction) \(ends)"
+                    )
+                }
             }
+        }
+
+        /// 줄에 자리가 없는 떠 있는 표나 문단이 없는 캡션 때문에 저장된 높이를 버리지 않는다.
+        func testSavedHeightStaysWhenNoCaptionWidensTheLine() async throws {
+            func advances(
+                _ host: (_ location: Int32) throws -> CoreHwp.HwpParagraph
+            ) async throws -> [String] {
+                // 칸은 캡션이 있는 떠 있는 표를 다르게 쌓는다.
+                try await placed(advance: 2600, host: host).filter { $0.name != "cell" }
+                    .map { "\($0) \($1.next - $1.top)" }
+            }
+            func floating(_ caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpTable {
+                HwpSynthetic.placed(try table(caption), treatAsChar: false, textWrap: .inFrontOfText)
+            }
+            // 떠 있는 표의 자리는 다음 줄로 넘어가지만 캡션이 줄을 넓히지는 않는다.
+            let captioned = try await advances {
+                try host(table(nil), tail: 30, last: floating(Support.caption(.right)), at: $0)
+            }
+            let plain = try await advances { try host(table(nil), tail: 30, last: floating(nil), at: $0) }
+            expect(captioned) == plain
+            // 표가 글 때문에 다음 줄로 넘어간다.
+            let empty = try await advances {
+                try host(table(Support.caption(.right, paragraphs: [])), lead: 30, at: $0)
+            }
+            let bare = try await advances { try host(table(nil), lead: 30, at: $0) }
+            expect(empty) == bare
         }
 
         /// 저장할 때와 번호가 달라져 줄이 늘어난 캡션은 저장된 높이를 쓰지 않는다.

@@ -212,8 +212,11 @@ extension HwpParagraphLayout {
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
         for (number, line) in lines.enumerated() {
-            for anchor in line.inlineAnchors where ctrls.indices.contains(anchor.controlIndex) {
-                if case let .table(table) = ctrls[anchor.controlIndex], table.caption != nil,
+            // 떠 있는 표의 자리도 앵커로 온다.
+            for anchor in line.inlineAnchors where tableHeights[anchor.controlIndex] != nil {
+                if ctrls.indices.contains(anchor.controlIndex),
+                   case let .table(table) = ctrls[anchor.controlIndex],
+                   HwpTableLayout.drawnCaption(of: table) != nil,
                    number > hosts?[anchor.controlIndex] ?? segments.count - 1
                 {
                     return true
