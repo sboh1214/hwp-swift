@@ -5,7 +5,7 @@ import Foundation
 import Nimble
 import XCTest
 
-/// 겹친 글에서 고를 때 앞의 줄이 칠한 자리로 치는 곳 (`HwpSelectionGeometry.LineInk`) — 줄의 빈자리에는 뒤의 글이 비쳐
+/// 겹친 글에서 고를 때 앞의 줄이 칠한 자리로 치는 곳 (`HwpDrawnLineInk`) — 줄의 빈자리에는 뒤의 글이 비쳐
 /// 보인다. 고르는 차례는 `HwpSelectionPaintOrderTests`다.
 final class HwpSelectionInkTests: XCTestCase {
     private typealias Order = HwpSelectionPaintOrderTests
@@ -124,5 +124,64 @@ final class HwpSelectionInkTests: XCTestCase {
                 at: CGPoint(x: x, y: 132), unitOrdinal: 0, pageIndex: 0
             )).to(index == 2 ? equal(0) : beNil(), description: "\(index)")
         }
+    }
+
+    /// 표·글상자는 제 상자 밖에도 개체를 그린다 (PR 리뷰) — 거기 놓인 그림도 뒤의 글을 가린다.
+    func testAnObjectDrawnOutsideItsBlockCoversTheTextBehind() throws {
+        let front = Order.text("앞\t글")
+        let middle = (Self.offset(1, in: Self.geometry(front: front))
+            + Self.offset(2, in: Self.geometry(front: front))) / 2
+        for (plane, zOrder, block) in [
+            (HwpBlockPaintPlane.front, Int32(1), 0), (.normal, 0, 0), (.behind, -1, 1),
+        ] {
+            // 표의 상자는 글 아래에 있고, 칸 안의 그림만 글 위로 올라온다.
+            let table = try Order.table([], plane: plane, images: [HwpCellImage(
+                rect: CGRect(x: 0, y: -205, width: 300, height: 25), binItemId: 1, style: nil,
+                controlInstanceId: 0
+            )])
+            let geometry = Self.geometry(front: front, above: [AnyHwpBlock(
+                frame: Order.frame.offsetBy(dx: 0, dy: 200), kind: .table, payload: table.payload,
+                paintPlane: plane, zOrder: zOrder
+            )])
+            expect(Self.picked(middle, in: geometry)).to(equal(block), description: "\(plane)")
+        }
+    }
+
+    /// 비쳐 보이는 칠은 아래의 글을 가리지 않는다.
+    func testTheTextUnderATranslucentFillIsPicked() {
+        for (alpha, block) in [(1, 0), (0.5, 1), (0, 1)] as [(CGFloat, Int)] {
+            let front = Order.text("앞")
+            let shade = AnyHwpBlock(
+                frame: Order.frame, kind: .shape,
+                payload: .shape(HwpShapeGeometry(
+                    path: CGPath(rect: CGRect(origin: .zero, size: Order.frame.size), transform: nil),
+                    fillColor: CGColor(srgbRed: 1, green: 1, blue: 0, alpha: alpha),
+                    strokeColor: nil, strokeWidth: 0
+                )),
+                paintPlane: .normal
+            )
+            let geometry = Self.geometry(front: front, above: [shade])
+            expect(Self.picked(Order.frame.maxX - 20, in: geometry))
+                .to(equal(block), description: "\(alpha)")
+        }
+    }
+
+    /// 쪽마다 만들어 둔 그리기 목록은 단위와 함께 덜어 내고, 덜어 내지 않는 뷰에서도 쌓이지 않는다 (PR 리뷰).
+    func testPaintedPagesAreEvicted() {
+        let count = 30
+        let geometry = Order.geometry((0 ..< count).map { _ in Order.page([
+            Order.block(Order.text("앞")), Order.block(Order.text("뒤")),
+        ]) })
+        func pick(_ page: Int) {
+            expect(geometry.position(nearest: CGPoint(x: 340, y: 106), pageIndex: page)?.blockIndex)
+                .to(equal(1), description: "\(page)")
+        }
+        (0 ..< count).forEach(pick)
+        expect(geometry.paintedPages.count) == HwpSelectionGeometry.paintedPageLimit
+        expect(geometry.paintedPages.last?.pageIndex) == count - 1
+        geometry.evictUnits(keeping: 25 ..< 27)
+        expect(geometry.paintedPages.map(\.pageIndex)) == [25, 26]
+        pick(3)
+        expect(geometry.paintedPages.map(\.pageIndex)) == [25, 26, 3]
     }
 }

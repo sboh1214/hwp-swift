@@ -70,6 +70,7 @@ public extension HwpSelectionGeometry {
     /// 그대로 유효하다.
     func evictUnits(keeping pageRange: Range<Int>) {
         unitCache = unitCache.filter { pageRange.contains($0.key) }
+        paintedPages.removeAll { !pageRange.contains($0.pageIndex) }
     }
 }
 

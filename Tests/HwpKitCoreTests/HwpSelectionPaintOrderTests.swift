@@ -328,8 +328,9 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         try table(texts, plane: plane, fill: fill)
     }
 
-    private static func table(
-        _ texts: [NSAttributedString], plane: HwpBlockPaintPlane, fill: HwpRGBColor? = nil
+    static func table(
+        _ texts: [NSAttributedString], plane: HwpBlockPaintPlane, fill: HwpRGBColor? = nil,
+        images: [HwpCellImage] = []
     ) throws -> AnyHwpBlock {
         let model = try XCTUnwrap(TablePageEndCutPerformanceTests.row(paragraphCount: 1).cells.first)
         let bounds = CGRect(origin: .zero, size: frame.size)
@@ -341,7 +342,7 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
                     attributedString: $0, frame: paragraph.frame, rect: bounds, paragraphId: 0
                 )
             },
-            borders: model.borders, fillColor: fill, nestedTables: [], images: [], shapes: [],
+            borders: model.borders, fillColor: fill, nestedTables: [], images: images, shapes: [],
             textboxes: []
         )
         return AnyHwpBlock(

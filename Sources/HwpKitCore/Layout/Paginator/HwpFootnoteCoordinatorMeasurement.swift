@@ -289,14 +289,20 @@ extension HwpFootnoteCoordinator {
     /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
     /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
     /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
+    ///
+    /// `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다 (PR 리뷰) — 쪽의 첫 각주에는 구분선의 몫이 붙고, 이 쪽의
+    /// 각주가 갈려 더 못 싣는 것은 다음 쪽과 상관없다.
     mutating func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         environment: Environment,
         childParagraphs: ChildParagraphs,
-        numbering: HwpNumberingScope.TableCells? = nil
+        numbering: HwpNumberingScope.TableCells? = nil,
+        onFreshPage: Bool = false
     ) -> CGFloat {
-        var state = PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit)
+        var state = PreflightState(
+            preview: footnoteCounter, stopped: !onFreshPage && reservationStopsAtSplit
+        )
         var body: CGFloat = 0
         for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
@@ -317,7 +323,7 @@ extension HwpFootnoteCoordinator {
         return Self.preflightTotal(
             body: body, landed: state.landed,
             metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: pendingFootnotes.isEmpty
+            firstOnPage: onFreshPage || pendingFootnotes.isEmpty
         )
     }
 

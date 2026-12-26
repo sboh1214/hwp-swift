@@ -15,7 +15,7 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
-    var paintedPages: [Int: PaintedPage] = [:]
+    var paintedPages: [PaintedPage] = []
 
     struct UnitKey: Hashable {
         let pageIndex: Int

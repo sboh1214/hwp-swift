@@ -26,7 +26,7 @@ extension HwpSelectionGeometry {
         var blank: Int?
         var isCovered = false
         for blockIndex in page.blockOrder.reversed()
-            where overlapping.contains(blockIndex) || page.blocks[blockIndex].frame.contains(point)
+            where overlapping.contains(blockIndex) || page.paintedBounds[blockIndex].contains(point)
         {
             let found = topmostUnit(
                 at: point, inBlock: blockIndex, of: page, pageIndex: pageIndex, isCovered: isCovered
@@ -92,25 +92,34 @@ extension HwpSelectionGeometry {
     }
 
     private func paintedPage(_ pageIndex: Int, units: [HwpTextUnit]) -> PaintedPage {
-        if let page = paintedPages[pageIndex] {
+        if let page = paintedPages.last(where: { $0.pageIndex == pageIndex }) {
             return page
         }
-        let page = PaintedPage(blocks: document.pages[pageIndex].blocks, units: units)
-        paintedPages[pageIndex] = page
+        let page = PaintedPage(
+            pageIndex: pageIndex, blocks: document.pages[pageIndex].blocks, units: units
+        )
+        paintedPages = paintedPages.suffix(Self.paintedPageLimit - 1) + [page]
         return page
     }
+
+    /// 들고 있을 쪽의 수 — 글을 끄는 손가락 아래의 쪽들이면 된다. 쪽마다 글과 그리기 명령을 들고 있으므로 긴 문서를 훑어
+    /// 고르는 동안 쌓이지 않게 한다 (PR 리뷰). 보이는 쪽을 아는 뷰는 단위 캐시와 함께 덜어 낸다 (`evictUnits`).
+    static let paintedPageLimit = 8
 
     /// 한 쪽에 그려진 것들 — 글을 끌어 고르는 동안 점마다 묻으므로 한 번 만들어 둔다 (PR 리뷰). 그리기 명령은 글이 겹친
     /// 블록만, 글줄은 점이 닿은 글만 잰다.
     final class PaintedPage {
+        let pageIndex: Int
         let units: [HwpTextUnit]
         /// 단위마다 글자가 닿을 수 있는 자리
         let reaches: [CGRect]
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
+        /// 블록마다 글이 아닌 것이 칠해질 수 있는 자리 — 표·글상자의 개체는 상자 밖에도 그려진다 (PR 리뷰)
+        private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedObjectBounds)
         /// 단위마다 줄의 글자가 칠해진 자리
         var lineInks: [Int: [HwpDrawnLineInk]] = [:]
-        let blocks: [AnyHwpBlock]
+        private let blocks: [AnyHwpBlock]
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
@@ -135,7 +144,8 @@ extension HwpSelectionGeometry {
             }
         }
 
-        init(blocks: [AnyHwpBlock], units: [HwpTextUnit]) {
+        init(pageIndex: Int, blocks: [AnyHwpBlock], units: [HwpTextUnit]) {
+            self.pageIndex = pageIndex
             self.blocks = blocks
             self.units = units
             reaches = units.map { HwpHitTester.textBounds($0.rect, of: $0.attributedString) }
@@ -166,13 +176,13 @@ extension HwpSelectionGeometry {
 }
 
 private extension HwpPaintCommand {
-    /// 아래에 그려진 것을 가리는 칠인가
+    /// 아래에 그려진 것을 가리는 칠인가 — 비쳐 보이는 칠은 가리지 않는다
     var isFill: Bool {
         switch self {
         case let .fillRect(_, color):
-            color.alpha > 0
+            color.alpha >= 1
         case let .drawPath(_, fill, _, _):
-            (fill?.alpha ?? 0) > 0
+            (fill?.alpha ?? 0) >= 1
         case .drawImage, .drawPlaceholder, .drawImageReference:
             true
         case .strokeRect, .drawText, .hyperlink:
