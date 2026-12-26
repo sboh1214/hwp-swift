@@ -330,11 +330,10 @@ extension HwpTableLayout {
         for content in cell.contents {
             // 문단 위 간격 (프레임 높이에 포함됨)만큼 텍스트 상단을 내린다
             let spacingBefore = halfSpacingBefore(of: content.paragraph, index: index)
-            let rect = CGRect(
-                x: innerX,
-                y: cursorY + spacingBefore,
-                width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
+            let paragraphTop = cursorY
+            let (rect, lineFrame) = HwpContainerContentExtent.lineBox(
+                of: content.frame, spacingBefore: spacingBefore,
+                at: CGPoint(x: innerX, y: paragraphTop), width: innerWidth
             )
             // 측정(`measuredCellContents`)이 붙인 그 번호로 같은 문자열을 만든다 —
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
@@ -342,7 +341,7 @@ extension HwpTableLayout {
                 attributedString: textBuilder.build(
                     paragraph: content.paragraph, number: content.numbering?.number
                 ),
-                frame: content.frame,
+                frame: lineFrame,
                 rect: rect,
                 paragraphId: content.paragraph.paraHeader.paraId,
                 hyperlinkURL: content.paragraph.hyperlinkURL,
@@ -370,7 +369,10 @@ extension HwpTableLayout {
             paragraphContentBottom = cursorY - content.trailingGap
             nestedTables.append(contentsOf: nestedFrames(
                 of: content, cell: cellRect, inner: rect,
-                paragraph: (paragraphs.count - 1, index.margins(of: content.paragraph)),
+                paragraph: .init(
+                    index: paragraphs.count - 1, top: paragraphTop,
+                    margins: index.margins(of: content.paragraph)
+                ),
                 sourceOrders: collected.tableSourceOrders, cursorY: &cursorY
             ))
         }
@@ -386,13 +388,21 @@ extension HwpTableLayout {
         )
     }
 
+    /// 중첩 표가 딸린 칸 문단의 자리
+    private struct NestedAnchor {
+        let index: Int
+        /// 문단 위 간격을 두기 전의 상단
+        let top: CGFloat
+        let margins: (left: CGFloat, right: CGFloat)
+    }
+
     /// 문단에 붙은 중첩 표를 문단 아래에 쌓는다 (커서 전진 포함). 겹쳐 그리는 표
     /// (`NestedOverlay`)는 문단 상단 기준 제자리에 두고 커서를 옮기지 않는다. `inner`는 문단의 줄이 놓이는 상자다.
     private func nestedFrames(
         of content: PlacedCellContent,
         cell: CGRect,
         inner: CGRect,
-        paragraph: (index: Int, margins: (left: CGFloat, right: CGFloat)),
+        paragraph: NestedAnchor,
         sourceOrders: [Int: Int],
         cursorY: inout CGFloat
     ) -> [HwpNestedTableFrame] {
@@ -404,7 +414,7 @@ extension HwpTableLayout {
                         width: size.width, cell: cell, inner: inner,
                         paragraphMargins: paragraph.margins
                     ),
-                    y: inner.minY + $0.offsetY
+                    y: paragraph.top + $0.offsetY
                 )
             } ?? CGPoint(x: inner.minX, y: cursorY)
             if nested.overlay == nil {
@@ -422,7 +432,8 @@ extension HwpTableLayout {
             )
             placed.overlay = nested.overlay.map {
                 HwpNestedTableFrame.Overlay(
-                    paragraph: paragraph.index, offsetY: $0.offsetY, bottomMargin: $0.bottomMargin
+                    paragraph: paragraph.index,
+                    offsetY: paragraph.top + $0.offsetY - inner.minY, bottomMargin: $0.bottomMargin
                 )
             }
             return placed

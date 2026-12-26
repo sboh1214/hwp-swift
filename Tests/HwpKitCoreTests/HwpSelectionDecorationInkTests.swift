@@ -11,13 +11,15 @@ final class HwpSelectionDecorationInkTests: XCTestCase {
     private typealias Order = HwpSelectionPaintOrderTests
 
     /// `point`(앞 글의 첫 줄에서 잰 자리)에서 고른 블록 — 뒤로 그 높이를 지나는 긴 글을 둔다. 0이 앞의 글이다.
-    private static func picked(
-        _ front: NSAttributedString, width: CGFloat = 300, at point: (HwpDrawnLine) -> CGPoint
+    /// 앞 글은 뒤 글보다 `leading`만큼 오른쪽에 있다.
+    static func picked(
+        _ front: NSAttributedString, width: CGFloat = 300, leading: CGFloat = 0,
+        at point: (HwpDrawnLine) -> CGPoint
     ) throws -> Int? {
         func geometry(backgroundY: CGFloat) -> HwpSelectionGeometry {
             Order.geometry([Order.page([
                 AnyHwpBlock(
-                    frame: CGRect(x: 50, y: 40, width: width, height: 160), kind: .text,
+                    frame: CGRect(x: 50 + leading, y: 200, width: width, height: 160), kind: .text,
                     attributedString: front, paintPlane: .front
                 ),
                 AnyHwpBlock(
@@ -34,7 +36,7 @@ final class HwpSelectionDecorationInkTests: XCTestCase {
         return geometry(backgroundY: point.y).position(nearest: point, pageIndex: 0)?.blockIndex
     }
 
-    private static func attributes(
+    static func attributes(
         _ added: [NSAttributedString.Key: Any] = [:]
     ) -> [NSAttributedString.Key: Any] {
         Order.text("글").attributes(at: 0, effectiveRange: nil).merging(added) { $1 }

@@ -37,7 +37,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     struct Overlay: Sendable, Hashable {
         /// 나누기 전 칸에서 앵커 문단의 순번. 앵커를 앞 조각에 두고 저만 온 표면 nil이다.
         var paragraph: Int?
-        /// 앵커 문단 상단에서 표까지 (pt)
+        /// 앵커 문단의 글 상단에서 표까지 (pt) — 문단 위 간격이 있으면 표가 글보다 위일 수 있다
         var offsetY: CGFloat
         /// 아래 바깥 여백 (pt)
         let bottomMargin: CGFloat
@@ -75,7 +75,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         rect.maxY + (overlay?.bottomMargin ?? 0)
     }
 
-    /// 이 표가 딸린 자리 — 겹쳐 그리는 표는 앵커 문단의 상단이고(오프셋 때문에 표 자신은 뒤 문단보다
+    /// 이 표가 딸린 자리 — 겹쳐 그리는 표는 앵커 문단의 글 상단이고(오프셋 때문에 표 자신은 뒤 문단보다
     /// 아래에 있을 수 있다), 쌓는 표는 제 상단이다.
     var anchorTop: CGFloat {
         rect.minY - (overlay?.offsetY ?? 0)

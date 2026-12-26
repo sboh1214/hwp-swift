@@ -378,12 +378,10 @@ extension HwpTableLayout {
         var bottom: CGFloat = 0
         for content in contents {
             let spacingBefore = halfSpacingBefore(of: content.paragraph, index: context.index)
-            let rect = CGRect(
-                x: 0,
-                y: cursorY + spacingBefore,
-                width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
-            )
+            let rect = HwpContainerContentExtent.lineBox(
+                of: content.frame, spacingBefore: spacingBefore,
+                at: CGPoint(x: 0, y: cursorY), width: innerWidth
+            ).rect
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame, paragraphRect: rect,
                 numbering: content.numbering
@@ -392,7 +390,7 @@ extension HwpTableLayout {
                 bottom = max(bottom, floatingBottom)
             }
             if let overlayBottom = content.overlayBottom {
-                bottom = max(bottom, rect.minY + overlayBottom)
+                bottom = max(bottom, cursorY + overlayBottom)
             }
             cursorY += content.totalHeight
         }

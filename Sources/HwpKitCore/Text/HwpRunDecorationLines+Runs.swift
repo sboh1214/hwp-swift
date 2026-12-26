@@ -18,7 +18,8 @@ public extension HwpRunDecorationLines {
         return (value as! CTFont) // swiftlint:disable:this force_cast
     }
 
-    /// run의 타이포그래피 경계 (텍스트 공간, baseline 기준)
+    /// run의 타이포그래피 경계 (텍스트 공간, baseline 기준). 결합 부호나 오른쪽에서 왼쪽으로 가는 글의 자간이 좁으면 진행
+    /// 폭이 음수라 거꾸로 간 자리다 (PR 리뷰).
     static func runBounds(of run: CTRun, lineOrigin: CGPoint) -> CGRect {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -40,7 +41,7 @@ public extension HwpRunDecorationLines {
             y: lineOrigin.y - descent,
             width: width,
             height: ascent + descent
-        )
+        ).standardized
     }
 
     /// 줄 끝 글자의 장식 끝 (#260) — 없으면 nil.

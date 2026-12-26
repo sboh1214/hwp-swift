@@ -52,6 +52,25 @@ enum HwpContainerContentExtent {
         HwpUnits.points(fromHwpUnit: index.paraShape(for: paragraph)?.paragraphSpacingTop ?? 0) / 2
     }
 
+    /// 컨테이너 문단의 줄이 놓이는 상자와 거기 맞춘 프레임. `top`은 문단이 시작하는 자리이고, 상자는 문단 위 간격만큼 아래다.
+    ///
+    /// 음수 문단 아래 간격이 줄들의 전진량보다 크면 문단이 차지하는 높이가 0보다 작다. 그 높이를 상자에 그대로 실으면 안 된다
+    /// (PR 리뷰) — `CGRect`는 음수 높이를 뒤집어 읽어 `minY`가 원점보다 위인데 글은 원점에서 그려지므로, 거기 걸린 개체와 쪽 끝
+    /// 자르기가 글과 다른 자리를 본다. 상자는 높이 0으로 두고, 모자란 몫은 프레임의 높이와 `trailingGap`이 나누어 져 마지막 줄
+    /// 상자의 아래(`HwpLaidOutParagraph.lastLineBottom`)가 그대로다. 다음 문단의 자리는 커서가 정하므로 바뀌지 않는다.
+    static func lineBox(
+        of frame: HwpParagraphFrame, spacingBefore: CGFloat, at top: CGPoint, width: CGFloat
+    ) -> (rect: CGRect, frame: HwpParagraphFrame) {
+        let height = frame.totalHeight - spacingBefore
+        let rect = CGRect(
+            x: top.x, y: top.y + spacingBefore, width: width, height: max(0, height)
+        )
+        guard height < 0 else { return (rect, frame) }
+        var shown = HwpParagraphFrame(totalHeight: spacingBefore, lines: frame.lines)
+        shown.trailingGap = frame.trailingGap.map { $0 - height }
+        return (rect, shown)
+    }
+
     /// 줄 프레임의 상자 높이 — 측정(`HwpParagraphLayout.makeLineFrames`·한 줄 넘침 갈래)이
     /// 줄 프레임에 실은 `boxHeight`(한글 문서는 `baseline` ÷ `baselineAnchorRatio`, MS 워드
     /// 호환 문서는 글꼴 줄 상자 — #194)다.

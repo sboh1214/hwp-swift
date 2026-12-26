@@ -14,7 +14,8 @@ extension HwpTableLayout {
     /// 오프셋·여백까지 재지 않아 그 표와 세로 기준이 '문단'이 아닌 표(미실측)는 종전대로 문단
     /// 아래에 쌓는다.
     struct NestedOverlay {
-        /// 문단 상단에서 표까지 (pt)
+        /// 문단 상단에서 표까지 (pt) — 글의 상단이 아니라 문단 위 간격을 두기 **전**의 자리다 (PR 리뷰; 한글 12.30 실측
+        /// 2026-12-26: 위 간격 20pt 문단의 표는 글보다 20pt 위에, −16pt 문단의 표는 글보다 16pt 아래에 놓인다).
         let offsetY: CGFloat
         let bottomMargin: CGFloat
         let paintsBehindText: Bool

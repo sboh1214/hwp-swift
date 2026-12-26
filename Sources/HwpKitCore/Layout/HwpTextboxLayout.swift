@@ -249,13 +249,13 @@ public struct HwpTextboxLayout {
                 let spacingBefore = HwpContainerContentExtent.spacingBefore(
                     of: paragraph, index: index
                 )
-                let rect = CGRect(
-                    x: insets.left, y: contentY + spacingBefore,
-                    width: wrapWidth, height: measured.frame.totalHeight - spacingBefore
+                let (rect, lineFrame) = HwpContainerContentExtent.lineBox(
+                    of: measured.frame, spacingBefore: spacingBefore,
+                    at: CGPoint(x: insets.left, y: contentY), width: wrapWidth
                 )
                 contents.paragraphs.append(HwpLaidOutParagraph(
                     attributedString: measured.attributed,
-                    frame: measured.frame,
+                    frame: lineFrame,
                     rect: rect,
                     paragraphId: paragraph.paraHeader.paraId,
                     hyperlinkURL: paragraph.hyperlinkURL

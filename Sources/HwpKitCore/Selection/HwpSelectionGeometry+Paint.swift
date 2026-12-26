@@ -102,15 +102,16 @@ extension HwpSelectionGeometry {
         private let lines: [[HwpDrawnLine]]
         /// 단위마다 글자가 닿을 수 있는 자리 — 상자와 **놓인 줄들**에, 줄 상자 밖으로 나가는 획의 몫을 더한 것이다. 상자의
         /// 크기와 글꼴만 보고 어림하면 줄이 그보다 멀리 놓일 때마다 보이는 글을 놓친다 (PR 리뷰): 상자보다 넓은 글자,
-        /// 글꼴보다 높은 줄 안 개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 모두 그렇다. 줄 끝에 남은 빈칸은 줄의 자리에
-        /// 들지 않지만 장식은 거기에도 그려지므로 따로 더한다 (PR 리뷰).
+        /// 글꼴보다 높은 줄 안 개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 모두 그렇다. 글자의 획도, 획에 덧그린 것도
+        /// 글꼴의 크기로 어림하지 않는다 (PR 리뷰): 보통 글은 줄째로 획의 자리를 얻고, 장식·그림자처럼 덧그리는 것이 있는
+        /// 글은 칠한 자리(`inks(ofUnit:)`)를 모두 재어 합친다 — 따로 셈하면 칠이 하나 늘 때마다 후보에서 빠진다.
         let reaches: [CGRect]
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
         private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedBounds)
         /// 잰 단위만 담는다 (`inks(ofUnit:)`)
-        private(set) var lineInks: [Int: [HwpDrawnLineInk]] = [:]
+        private(set) var lineInks: [Int: [HwpDrawnLineInk]]
         private let blocks: [AnyHwpBlock]
         private let imageStore: HwpImageStore
         /// 블록마다 그 글의 단위들
@@ -146,14 +147,21 @@ extension HwpSelectionGeometry {
             self.imageStore = imageStore
             self.units = units
             self.lines = lines
-            reaches = zip(units, lines).map { unit, lines in
+            var measured: [Int: [HwpDrawnLineInk]] = [:]
+            reaches = units.indices.map { ordinal in
+                let text = units[ordinal].attributedString
                 let reach = HwpHitTester.textBounds(
-                    lines.reduce(unit.rect) { $0.union($1.selectionRect) },
-                    of: unit.attributedString, includingOverhang: true
+                    lines[ordinal].reduce(units[ordinal].rect) { $0.union($1.selectionRect) },
+                    of: text, includingOverhang: true
                 )
-                guard HwpDrawnLine.carriesDecorations(unit.attributedString) else { return reach }
-                return lines.flatMap(HwpDrawnLineInk.decorationRects).reduce(reach) { $0.union($1) }
+                guard HwpDrawnLine.isAdorned(text) else {
+                    return lines[ordinal].reduce(reach) { $0.union($1.glyphBounds) }
+                }
+                let inks = lines[ordinal].map { HwpDrawnLineInk(line: $0, in: text) }
+                measured[ordinal] = inks
+                return inks.flatMap(\.rects).reduce(reach) { $0.union($1) }
             }
+            lineInks = measured
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
         }
 

@@ -179,4 +179,39 @@ final class HwpSelectionInkRenderTests: XCTestCase {
             }
         }
     }
+
+    /// 글꼴의 높이보다 멀리 그려지는 것 — 거꾸로 가는 자간에 씌운 장식, 멀리 떨어진 그림자, 쌓인 결합 부호 (PR 리뷰).
+    func testEveryPaintedPixelOfFarReachingTextIsInTheInk() throws {
+        let gray = CGColor(gray: 0.6, alpha: 1)
+        let kern = kCTKernAttributeName as NSAttributedString.Key
+        var cases: [(String, String, Attributes)] = [
+            ("그림자", "W", [
+                HwpAttributedStringKey.shadowColor: gray,
+                HwpAttributedStringKey.shadowOffsetX: NSNumber(value: 40),
+                HwpAttributedStringKey.shadowOffsetY: NSNumber(value: 40),
+                kCTForegroundColorFromContextAttributeName as NSAttributedString.Key: true,
+            ]),
+            ("결합 부호", "e" + String(repeating: "\u{0301}", count: 8) + "n", [:]),
+            ("옮긴 결합 부호", "e" + String(repeating: "\u{0301}", count: 8) + "n", [
+                HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: -20),
+            ]),
+        ]
+        for (key, shapeKey) in [
+            (HwpAttributedStringKey.shadeColor, HwpAttributedStringKey.underlineShape),
+            (HwpAttributedStringKey.underlineStyle, HwpAttributedStringKey.underlineShape),
+            (HwpAttributedStringKey.strikethroughStyle, HwpAttributedStringKey.strikethroughShape),
+        ] {
+            for shape in [HwpBorderType.line, .circle, .wave] {
+                cases.append(("\(key.rawValue) \(shape)", "e\u{0301}\u{0301}x", [
+                    key: gray, shapeKey: NSNumber(value: shape.rawValue),
+                    kern: NSNumber(value: -10),
+                    HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 30),
+                ]))
+            }
+        }
+        for (label, string, added) in cases {
+            let text = NSAttributedString(string: string, attributes: Self.base(added))
+            expect(try Self.missed(text)).to(beNil(), description: label)
+        }
+    }
 }
