@@ -50,7 +50,7 @@ import Foundation
 /// MS 워드 호환 문서의 `ascent`·`descent`·`cell`·베이스라인 높이는 글꼴의 win 지표에서 푼 상자
 /// (`HwpMsWordLineBox`)에 **글자 모양 기본 크기**를 곱한 pt다 — 슬롯 상대 크기는 곱하지
 /// 않는다 (2026-09-16 실측: 한글 슬롯 50%·라틴 100%로 갈린 글자 모양의 밑줄·취소선이
-/// 100%와 같은 자리·두께, `HwpPageLayerDecorations.decorationBaseFontSize`). 한글은 그 문서에서
+/// 100%와 같은 자리·두께, `HwpRunDecorationLines.decorationBaseFontSize`). 한글은 그 문서에서
 /// **밑줄을 줄 단위로, 취소선을 run 단위로** 놓는다 (2026-09-15 한글 12.30 실측, 12조합 +
 /// 픽스처):
 ///

@@ -64,7 +64,7 @@ public enum HwpAttributedStringKey {
     /// 싣는다 (없는 id의 폴백 모양은 키 없음). 한글은 MS 워드 호환 문서의 취소선을 **글자
     /// 모양 run** 단위로 그 run의 첫 글리프 글꼴에 놓으므로, 렌더러는 CoreText가 스크립트
     /// 슬롯·대체 글꼴로 쪼갠 잇닿은 run을 이 id로 다시 묶는다
-    /// (`HwpPageLayerDecorations.msWordStrikethroughFonts`). 글자 모양이 다른 이웃 run은
+    /// (`HwpRunDecorationLines.msWordStrikethroughFonts`). 글자 모양이 다른 이웃 run은
     /// 크기·색이 같아도 묶이지 않는다.
     public static let charShapeId = NSAttributedString.Key("hwp.charShapeId")
     /// 양각/음각 (NSNumber: 1 양각, 2 음각) — 밝은/어두운 오프셋 사본 3-pass
@@ -93,7 +93,7 @@ public enum HwpAttributedStringKey {
     /// 12.30 PDF 실측(2026-10-06, 한글 문서·한글 2007 호환·MS 워드 호환 × 함초롬바탕·함초롬돋움
     /// 10~80pt, 미주·글자 가운데 밑줄·상대 크기 50%·각주 내용 번호 포함)에서 번호의 취소선은
     /// 같은 글자 모양 본문 취소선과 높이·두께가 같다. 그래서 렌더러는 취소선 자리를 잴 때 run 글꼴
-    /// 크기에서 이 축소를 무른다 (`HwpPageLayer.strikethroughRunFontSize`). 번호가 위 첨자 글자
+    /// 크기에서 이 축소를 무른다 (`HwpRunDecorationLines.strikethroughRunFontSize`). 번호가 위 첨자 글자
     /// 모양 안에 있으면 그 첨자 자리를 그대로 따른다 — 첨자 몫은 `scriptBaselineOffset`에 남는다.
     /// 한편 한글은 번호를 앞뒤 글자와 **다른 글자 모양 run**으로 그린다 — 선 모양 무늬가 번호
     /// 앞뒤에서 새로 시작하고, MS 워드 호환 문서의 취소선 글꼴(run 첫 글리프 글꼴)도 번호가
@@ -124,7 +124,7 @@ public enum HwpAttributedStringKey {
     public static let strikethroughShape = NSAttributedString.Key("hwp.strikethroughShape")
     /// 상대크기 적용 전 기본 글자 크기 (pt) — % 줄 간격·줄 상자의 기준이고, 장식선
     /// (밑줄·취소선) 자리·두께의 크기 기준이기도 하다 (#226: 한글은 슬롯 상대 크기 전 이
-    /// 크기로 장식선을 그린다 — `HwpPageLayerDecorations.decorationBaseFontSize`)
+    /// 크기로 장식선을 그린다 — `HwpRunDecorationLines.decorationBaseFontSize`)
     public static let baseFontSize = NSAttributedString.Key("hwp.baseFontSize")
     /// 슬롯 상대 크기는 반영하고 첨자 축소는 제외한 글자 크기 (pt). 이름은 이 값이 고정
     /// 빈칸 폭(0.5em)의 기준이던 시절에서 왔다 — 빈칸 폭은 #249부터 run 슬롯(빈칸은 라틴)이
@@ -132,7 +132,7 @@ public enum HwpAttributedStringKey {
     /// 조판(`HwpTextRunBuilder.attributes(for:script:)`)이 **모든 run**에 싣는다 —
     /// 취소선의 첨자 판정(run 글꼴 크기 ÷ 이 값 < 0.99 — 선 높이는 그 비율이 아니라 갈래마다
     /// 따로 둔 배율이다, #248·#258)과, 기본 크기 키가 없는 문자열의
-    /// 장식선 크기 폴백으로 읽는다 (`HwpPageLayerDecorations.preScriptFontSize`; 한글 문서의
+    /// 장식선 크기 폴백으로 읽는다 (`HwpRunDecorationLines.preScriptFontSize`; 한글 문서의
     /// 장식선 크기 자체는 #226부터 `baseFontSize`다 — 이 값은 슬롯 상대 크기를 반영해 기본
     /// 40pt·50% run의 선을 20pt 자리에 그렸다). 선 모양 축척도 기본 크기 키가 없는 문자열의
     /// 폴백으로만 이 값이다 — MS 워드 호환 문서는 밑줄이 줄 글자 상자의 높이, 취소선이
@@ -239,7 +239,7 @@ public enum HwpAttributedStringKey {
     /// (그 글자 전진량 × 비율)은 `kCTKernAttributeName` 또는 `kCTTrackingAttributeName`에 실린다
     /// (`HwpLetterSpacing.Carrier`). 그 kern이 빈칸 폭·다른 컨트롤의 kern과 구별되지 않으므로 자간
     /// 값이 필요한 소비자(줄 끝 자간 생략 — `HwpLetterSpacing.lineEnd`, 줄 끝 글자의 장식 끝 —
-    /// `HwpPageLayer.lineEndDecorationEdge`)는 이 표식이 있는 글자에서만 읽는다. 자간이 0인 chunk에는
+    /// `HwpRunDecorationLines.lineEndEdge`)는 이 표식이 있는 글자에서만 읽는다. 자간이 0인 chunk에는
     /// 붙지 않는다. 한글은 줄의 마지막 글자에 자간을 주지 않으므로, 이 문자열을 직접 그리는 렌더러는
     /// 줄 끝 글자의 이 자간을 장식(밑줄·음영)에서 빼야 조판과 맞는다.
     public static let letterSpacing = NSAttributedString.Key("hwp.letterSpacing")

@@ -251,7 +251,7 @@ extension HwpTextRunBuilder {
     /// 다시 할 수 있게 한다.
     ///
     /// 장식을 떼는 이유: 앵커는 잉크가 없지만 **장식은 글리프가 아니라 run
-    /// 폭에 그려진다** — `HwpPageLayerDecorations.runBounds`가
+    /// 폭에 그려진다** — `HwpRunDecorationLines.runBounds`가
     /// `CTRunGetTypographicBounds`를 쓰고 그 값은 후행 공백을 포함하므로,
     /// 마지막 글자 모양에 음영·밑줄·취소선이 걸려 있으면 앵커만 있는 빈 줄에
     /// 0.5em짜리 장식 토막이 그려진다 (합성 실측: 접기 전 0.000 → 앵커 도입 후

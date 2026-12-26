@@ -16,7 +16,7 @@ HwpKitNative/
 │                                   #   이미지 공급자, 프로그레시브 판정, Array[safe:] (#if 없이 양쪽 컴파일)
 ├── HwpDocumentAccessibility.swift  # 페이지별 합성 AX 요소 보관함(제네릭) + 모델 합성 진입점 (#79, #if 밖)
 ├── Rendering/HwpPageLayer.swift    # CALayer + paint list executor (Core Text, drawImageReference)
-├── Rendering/HwpPageLayerLineShapes.swift # 글자선 선 모양 — 글자 모양 run 묶음 + 경로 채우기 (#191)
+├── Rendering/HwpPageLayerLineShapes.swift # 글자선 선 모양의 경로 채우기 (#191 — 묶음은 HwpKitCore의 `HwpRunDecorationLines`)
 ├── Rendering/HwpPageImageProvider.swift  # HwpImageStore + HwpImageCache + HwpImageAdapter 연결
 ├── Rendering/HwpDecodeThrottle.swift     # 동시 디코드 상한 3 (provider 전역 static)
 ├── Rendering/HwpImageStyleRenderer.swift # 표 107 crop/밝기/명암/효과 (CGImage.cropping + CoreImage)
@@ -192,8 +192,10 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   자리가 글꼴 상자 산식(아래 항목)이고 첨자 run이면 한글 문서 갈래의 89/140배가 아니라 보통 글자 높이의 0.696배다
   (`msWordScriptStrikethroughScale`, #248); 밑줄은 첨자 이동을 무시한다. 변경 추적 표시선은 일반 선과 같다 (#187·#226 실측) — 삭제선은 취소선 경로
   그대로이고 삽입 밑줄(`drawTrackInsertUnderlineIfNeeded`)은 아래 밑줄과 같은 줄 기준에 색만
-  다르다 (첨자 삭제선은 #258이 60–250pt로 실측해 첨자 취소선과 같은 자리다; 첨자 삽입 밑줄 표본은 없다). 갈래 판정과 산식 선택은 `HwpPageLayerDecorationLines.swift`,
-  산식은 전부 `HwpDecorationLineGeometry`(HwpKitCore)가 낸다. 새 장식을 더할 때는 (1) 어느
+  다르다 (첨자 삭제선은 #258이 60–250pt로 실측해 첨자 취소선과 같은 자리다; 첨자 삽입 밑줄 표본은 없다). 갈래 판정·산식 선택과 run 묶음·줄 끝 자리는
+  `HwpRunDecorationLines`(HwpKitCore), 산식은 전부 `HwpDecorationLineGeometry`가 낸다. 강조점과 그림자·양각의 사본이 놓이는 자리는
+  `HwpGlyphAdornments`가 낸다. **렌더러에 자리 셈을 두지 않는다**(PR 리뷰) — 글 선택(`HwpDrawnLineInk`)이 같은 함수로 칠한 자리를 세므로,
+  여기서 따로 셈하면 보이는 밑줄을 눌러도 뒤의 글이 골라진다. 가드: `HwpSelectionInkRenderTests`(칠해진 화소가 모두 글 선택의 자리 안에 있다). 새 장식을 더할 때는 (1) 어느
   원점을 받는지 (2) 첨자 키를 더하는지 (3) 크기 기준이 run인지 줄인지, 기본 크기인지 run 글꼴
   크기인지를 실측으로 정할 것 — 비율은 `HwpDecorationLineGeometryTests`(+`+Script`·`+Compat`·
   `+Hwp2007`·`+LineWide`)가 폰트 독립으로, 절대 위치는 `FixtureDecorationLineRenderTests`
@@ -207,7 +209,7 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   칠하는 차례는 run마다 그리던 종전 순서를 지킨다 — 글자 모양 선(밑줄·위 밑줄·취소선)의 실선을 칠한 뒤
   강조점, 그다음 변경 추적 삽입 밑줄(따로 모은 경로), 마지막으로 탭 채움이다(실선을 줄 끝에 한꺼번에 칠하면
   강조점·탭 채움을 덮는다). **줄 끝 글자의 장식은 그 글자의 자간 없는 전진량에서 끝난다**
-  (`lineEndDecorationEdge` → `LineEndEdge`) — 한글은 줄의 마지막 글자에 자간을 주지 않고 조판도 그 전진량을 줄
+  (`HwpRunDecorationLines.lineEndEdge` → `HwpLineEndEdge`) — 한글은 줄의 마지막 글자에 자간을 주지 않고 조판도 그 전진량을 줄
   끝에 맞추는데(`HwpLineBreaker.lineEndSpacingAligned`·`HwpWordJustification`), CoreText의 run 경계는 그 글자의
   자간을 품어 run 경계로 재는 음영·실선·선 모양 span·메모 괄호가 양수 자간이면 그 몫만큼 글자 뒤로(오른쪽 정렬
   줄은 여백 밖으로) 뻗고 음수 자간이면 그만큼 모자라 여백 앞에서 끊겼다(#260 리뷰 — 처음엔 양수만 잘랐다).
@@ -221,19 +223,19 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   그 글리프 몫을 따로 줘서 `x` 하나만 읽으면 10pt다(실측). 줄이 공백 없이 그 글자로 끝날 때(폭 0 run — 줄·문단
   끝 표식, 필드 끝·책갈피 같은 컨트롤 표식 — 뒤의 마지막 run이 자간 표식 `hwp.letterSpacing`을 지니고, 줄 끝 공백
   폭이 0이거나 매달린 양수 자간과 같을 때)만 옮긴다 — 빈칸이 뒤따르면 빈칸 밑 선까지 옮기게 되므로 그대로 둔다.
-  **run 속성 사전은 줄마다 run당 한 번만 꺼낸다**(`drawDecoratedLine`이 `runs.map(runAttributes)`를 장식 함수에
+  **run 속성 사전은 줄마다 run당 한 번만 꺼낸다**(`drawDecoratedLine`이 `runs.map(HwpRunDecorationLines.attributes)`를 장식 함수에
   넘긴다, `RunDecoration`) — CFDictionary를 Swift 사전으로 옮기는 비용이 재드로의 대부분이었는데 장식 함수마다
   다시 꺼내 run당 열두 번쯤 옮겼다. 자간이 글자마다 run을 가르는 라틴 글자열에서 그 비용이 run 수만큼 불어
   재드로가 main의 약 3배로 느려졌던 것을(#260 리뷰 실측) 바로잡으며 main보다도 빨라졌다 (릴리스, 8초 반복 수:
   Helvetica 10pt −5% 밑줄 문서 main 81 · 리뷰 전 26.5 · 이후 116회, 헌법주석 100–119쪽 18.5 · 15.5 · 56.5회).
   메모 괄호 패스는 메모 앵커 run이 있는 줄에서만 돈다. 메모 앵커 괄호도 run마다 세우면 글자마다
   섰으므로 **줄 안에서 잇닿은 앵커 run을 한 범위로 묶어** 양 끝에만 세운다(`drawMemoAnchorBrackets`, 두 앵커가
-  틈 없이 붙으면 한 쌍으로 보인다 — 한글도 범위 양 끝의 괄호다). 장식 경계(`runBounds`)와 강조점은 run 위치에
+  틈 없이 붙으면 한 쌍으로 보인다 — 한글도 범위 양 끝의 괄호다). 장식 경계(`HwpRunDecorationLines.runBounds`)와 강조점은 run 위치에
   **글꼴 행렬을 씌운다** — `CTRunGetPositions`는 행렬 적용 전 좌표라 장평 50% run이 줄 24pt 자리에서 시작하면
   48pt로 읽힌다(실측). 줄 머리 run만 0이라 맞았는데, 장평 글자열이 글자마다 run이 되며 드러났다
   (`HwpDrawnTextLayoutHyperlinkRects`는 이미 행렬을 씌운다). 가드: `HwpPageLayerLetterSpacingTests`.
 - **선 모양(점선·파선·원형 점선·여러 줄·물결, #191)은 글자 모양 run 단위로 편다**
-  (`HwpPageLayerLineShapes`). `drawDecoratedLine`이 줄마다 `lineShapeSpans(of:)`로 같은
+  (`HwpRunDecorationLines.lineShapeSpans(of:)`). `drawDecoratedLine`이 줄마다 그것으로 같은
   글자 모양 id(`hwp.charShapeId`)의 잇닿은 CoreText run을 묶어 첫 run 자리에 합친 경계를
   두고, `fillLine`은 모양 키(`hwp.underlineShape`·`hwp.strikethroughShape`)가 있으면 그
   span에만 `HwpLineShapeGeometry.path`를 편다(묶음의 나머지 run은 아무것도 그리지 않는다;
@@ -252,7 +254,7 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   #226 실측: 40pt 무장식 글자와 한 줄인 10pt 긴 점선의 한 토막 11.40pt), 취소선은 run의 기본
   크기(`strikethroughShapeScale`). 한글 2007 호환 문서는 크기와 무관한 고정 축척
   `HwpLineShapeGeometry.Scale.hwp200XCharacterLine`이고(#227 — 두 함수가 `Scale`을 돌려주고
-  `ShapedLine.scale`이 그대로 나른다), MS 워드 호환 문서는 밑줄이 **줄 글자 상자의 높이**
+  `HwpRunDecorationLines.Stroke`가 그대로 나른다), MS 워드 호환 문서는 밑줄이 **줄 글자 상자의 높이**
   (`msWordLineBox.cellHeight` × 1.3 — 문단 끝 글자·개체가 쌓아 키운 줄 상자가 아니라 글자 상자이고,
   쌓이지 않은 줄에서는 한글 줄 캐시 `vertsize`와 같다), 취소선이 한글 문서와 같은 글자 모양 기본 크기다 (#244). 그 문서의 밑줄은 여러 줄
   띠·물결 자리도 다르다 — 아래·위 밑줄 모두 취소선 자리(단선 중심에 가운데, `underlineShapePlacement`)
@@ -291,7 +293,7 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   (표식 run도 글꼴이 있으면 후보). 한글 문서(키 없음·`hwp201X`·`hunmin`)는
   글자 크기 비례 경로(밑줄은 줄 상자 가장자리, #226)이고, **한글 2007 호환(`hwp200X`)은 같은
   자리에 크기와 무관한 고정 0.36pt 선을 얹는 제3의 갈래**다 (#210, 갈래 판정과 세 산식은
-  `HwpPageLayerDecorationLines.swift`의 `isHwp2007Compatible`·`underlineBelowLine`·
+  `HwpRunDecorationLines`의 `isHwp2007Compatible`·`underlineBelowLine`·
   `underlineAboveLine`·`strikethroughLine` — 네 그리기 함수가 모두 이 resolver를 지난다). 글꼴 상자 읽기는 PostScript 이름으로 캐시된다
   (`HwpMsWordLineBox.metrics(of:)`) — 줄마다 OS/2 표를 다시 읽지 않는다.
 

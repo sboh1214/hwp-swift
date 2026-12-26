@@ -85,7 +85,7 @@ import XCTest
             // 한 줄 끝(10)은 U+000A 한 글자로 남되 글리프를 그리지 않는 표식 run이다
             // (#146) — 한컴 번들의 HY 계열 폰트는 그 코드에 잉크 있는 글리프를 가져,
             // 라틴 슬롯 폰트로 조판되던 종전에는 Shift+Enter 자리마다 조판 부호가
-            // 보였다. 장식은 run 폭에 그려지므로 (`HwpPageLayerDecorations.runBounds`)
+            // 보였다. 장식은 run 폭에 그려지므로 (`HwpRunDecorationLines.runBounds`)
             // 함께 떼어 낸다 — 진행 폭이 1em인 폰트에서 줄 끝에 밑줄 토막이 남는다.
             let paragraph = paragraph(text: "가\u{0A}나\u{0D}", runs: [(0, 0)])
             let underlined = try charShape(property: 1 << 2)
@@ -243,7 +243,7 @@ import XCTest
 
         func testEmptyLastLineAnchorCarriesNoDecoration() throws {
             // 장식은 글리프가 아니라 run 폭에 그려지고 그 폭은 후행 공백을
-            // 포함한다 (`HwpPageLayerDecorations.runBounds`). 앵커가 마지막 글자
+            // 포함한다 (`HwpRunDecorationLines.runBounds`). 앵커가 마지막 글자
             // 모양의 밑줄·취소선을 물려받으면 빈 줄에 장식 토막이 남는다.
             let paragraph = paragraph(text: "가\u{0A}\u{0D}", runs: [(0, 0)])
             let underlined = try charShape(property: 1 << 2)

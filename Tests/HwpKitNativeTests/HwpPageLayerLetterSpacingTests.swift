@@ -141,7 +141,7 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
 
     /// 폭 0 컨트롤 표식 — `HwpTextRunBuilder.appendControlMarker`와 같은 속성(빌더 마커 표식 + 폭 0 delegate,
     /// `attachMarkerDelegate`). 책갈피·필드 시작처럼 `controlIndex`를 지닌 extended 표식이다. 렌더러는
-    /// `controlIndex`·마커 표식을 보지 않고 run 폭으로 가른다 (`lineEndDecorationEdge`).
+    /// `controlIndex`·마커 표식을 보지 않고 run 폭으로 가른다 (`HwpRunDecorationLines.lineEndEdge`).
     private static var controlMarker: NSAttributedString {
         let menlo = CTFontCreateWithName("Menlo-Regular" as CFString, 20, nil)
         var attributes: [NSAttributedString.Key: Any] = [
@@ -162,14 +162,13 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
     }
 
     func testLineEndDecorationEdgeIsTheUnspacedAdvance() {
-        // 줄 끝 글자의 장식은 그 글자의 자간 없는 전진량에서 끝난다 — 양수 자간은 그 몫을 자르고(CoreText가
-        // 매달아 둔 몫·컨트롤 표식에 막혀 안 매달린 몫), 음수 자간은 그 몫을 늘린다. 뒤에 빈칸이 오면 그대로다.
-        let layer = HwpPageLayer()
+        /// 줄 끝 글자의 장식은 그 글자의 자간 없는 전진량에서 끝난다 — 양수 자간은 그 몫을 자르고(CoreText가
+        /// 매달아 둔 몫·컨트롤 표식에 막혀 안 매달린 몫), 음수 자간은 그 몫을 늘린다. 뒤에 빈칸이 오면 그대로다.
         func edge(_ string: NSAttributedString) -> CGFloat? {
             let line = CTLineCreateWithAttributedString(string)
             let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-            return layer.lineEndDecorationEdge(
-                of: line, runs: runs, attributes: runs.map(layer.runAttributes), lineOrigin: .zero
+            return HwpRunDecorationLines.lineEndEdge(
+                of: line, runs: runs, attributes: runs.map(HwpRunDecorationLines.attributes), lineOrigin: .zero
             )?.edge
         }
         let unspaced = CGFloat(CTLineGetTypographicBounds(
@@ -206,7 +205,6 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
         // 부호로 옮긴다 (Times New Roman 20pt `x́`: `x` 10 → 7.715pt, 부호 0 → 0.285pt) — 자간은 묶음 전체의
         // 몫이라 장식 끝은 `x` 자리 + 자간 없는 전진량이다. 부호만 재면 −20%에서 29.918pt(맞는 값 32.203pt),
         // +20%에서는 줄 끝 공백과 안 맞아 끝을 옮기지 못했다 (#260 리뷰).
-        let layer = HwpPageLayer()
         let times = CTFontCreateWithName("TimesNewRomanPSMT" as CFString, 20, nil)
         var character: UniChar = 0x78
         var glyph = CGGlyph()
@@ -219,8 +217,8 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
             )
             let line = CTLineCreateWithAttributedString(string)
             let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-            let edge = layer.lineEndDecorationEdge(
-                of: line, runs: runs, attributes: runs.map(layer.runAttributes), lineOrigin: .zero
+            let edge = HwpRunDecorationLines.lineEndEdge(
+                of: line, runs: runs, attributes: runs.map(HwpRunDecorationLines.attributes), lineOrigin: .zero
             )
             let last = try XCTUnwrap(runs.last)
             expect(CTRunGetStringRange(last).location) == 3
@@ -228,7 +226,7 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
             CTRunGetPositions(last, CFRange(location: 0, length: 1), &xOrigin)
             expect(edge?.edge)
                 .to(beCloseTo(xOrigin.x + nominal.width, within: 1e-3), description: "\(ratio)")
-            expect(HwpPageLayer.lastClusterSpacing(
+            expect(HwpRunDecorationLines.lastClusterSpacing(
                 of: last, glyphCount: CTRunGetGlyphCount(last), font: times
             )).to(beCloseTo(nominal.width * ratio, within: 1e-3), description: "\(ratio)")
         }
@@ -271,7 +269,7 @@ final class HwpPageLayerLetterSpacingTests: XCTestCase {
         let line = CTLineCreateWithAttributedString(string)
         let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
         expect(runs.count) == 2
-        let bounds = HwpPageLayer().runBounds(of: runs[1], lineOrigin: .zero)
+        let bounds = HwpRunDecorationLines.runBounds(of: runs[1], lineOrigin: .zero)
         expect(bounds.minX).to(beCloseTo(CTLineGetOffsetForStringIndex(line, 2, nil), within: 0.001))
     }
 }

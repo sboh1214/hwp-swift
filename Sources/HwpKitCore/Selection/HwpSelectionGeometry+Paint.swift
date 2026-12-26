@@ -102,7 +102,8 @@ extension HwpSelectionGeometry {
         private let lines: [[HwpDrawnLine]]
         /// 단위마다 글자가 닿을 수 있는 자리 — 상자와 **놓인 줄들**에, 줄 상자 밖으로 나가는 획의 몫을 더한 것이다. 상자의
         /// 크기와 글꼴만 보고 어림하면 줄이 그보다 멀리 놓일 때마다 보이는 글을 놓친다 (PR 리뷰): 상자보다 넓은 글자,
-        /// 글꼴보다 높은 줄 안 개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 모두 그렇다.
+        /// 글꼴보다 높은 줄 안 개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 모두 그렇다. 줄 끝에 남은 빈칸은 줄의 자리에
+        /// 들지 않지만 장식은 거기에도 그려지므로 따로 더한다 (PR 리뷰).
         let reaches: [CGRect]
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
@@ -146,10 +147,12 @@ extension HwpSelectionGeometry {
             self.units = units
             self.lines = lines
             reaches = zip(units, lines).map { unit, lines in
-                HwpHitTester.textBounds(
+                let reach = HwpHitTester.textBounds(
                     lines.reduce(unit.rect) { $0.union($1.selectionRect) },
                     of: unit.attributedString, includingOverhang: true
                 )
+                guard HwpDrawnLine.carriesDecorations(unit.attributedString) else { return reach }
+                return lines.flatMap(HwpDrawnLineInk.decorationRects).reduce(reach) { $0.union($1) }
             }
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
         }
@@ -201,15 +204,13 @@ struct HwpPaintCover {
             rect = filled
         case let .strokeRect(outline, color, width):
             guard color.alpha >= 1 else { return nil }
-            paths = [HwpShapeGeometry.strokedPath(
-                of: CGPath(rect: outline, transform: nil), width: width
-            )]
+            paths = [Self.stroked(CGPath(rect: outline, transform: nil), width: width)]
         case let .drawPath(path, fill, stroke, strokeWidth):
             if let fill, fill.alpha >= 1 {
                 paths.append(path)
             }
             if let stroke, stroke.alpha >= 1 {
-                paths.append(HwpShapeGeometry.strokedPath(of: path, width: strokeWidth))
+                paths.append(Self.stroked(path, width: strokeWidth))
             }
             guard !paths.isEmpty else { return nil }
         case let .drawImage(_, drawn), let .drawPlaceholder(drawn, _):
@@ -219,6 +220,12 @@ struct HwpPaintCover {
         case .drawText, .hyperlink:
             return nil
         }
+    }
+
+    /// 선이 가리는 자리는 제 굵기만큼이다 — 누름을 받으려고 가는 선을 넓힌 자리(`HwpShapeGeometry.strokedPath`)로 재면 선
+    /// 옆에 보이는 글이 가려진 것이 된다 (PR 리뷰). 굵기 0은 렌더러가 가장 가는 선으로 그리므로 넓힌 것을 쓴다.
+    private static func stroked(_ path: CGPath, width: CGFloat) -> CGPath {
+        HwpShapeGeometry.strokedPath(of: path, width: width, minimumWidth: width > 0 ? 0 : 1)
     }
 
     func contains(_ point: CGPoint) -> Bool {

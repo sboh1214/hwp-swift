@@ -9,6 +9,10 @@ import Foundation
 /// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
 /// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
 /// 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
+///
+/// 글자가 아닌 칠(밑줄·취소선·음영·점선·강조점·그림자)의 자리는 렌더러와 **같은 함수**에서 받는다
+/// (`HwpRunDecorationLines`·`HwpGlyphAdornments`·`HwpTabLeader`) — 여기서 따로 어림하면 큰 개체 옆의 밑줄처럼 멀리 그려진
+/// 것을 놓친다 (PR 리뷰).
 struct HwpDrawnLineInk {
     private(set) var rects: [CGRect] = []
     /// 글자 위치·첨자로 옮겨진 글자가 있는가
@@ -24,6 +28,8 @@ struct HwpDrawnLineInk {
         var descent: CGFloat
         /// 글자 위치 (양수 = 위)
         var offset: CGFloat = 0
+        /// 그림자·양각의 사본이 옮겨진 양
+        var copies: [CGVector] = []
 
         var height: CGFloat {
             ascent + descent
@@ -43,26 +49,24 @@ struct HwpDrawnLineInk {
         // 재조판된 줄은 문자열이 0부터인 부분 복사본이다.
         let shift = line.stringRange.location - CTLineGetStringRange(line.line).location
         let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
-        // 밑줄이 따르는, 줄에서 가장 큰 글자의 상자
-        let largest = runs.filter(HwpDrawnTextLayout.drawsGlyphs).map(Self.band)
-            .reduce(Band(ascent: 0, descent: 0)) {
-                Band(ascent: max($0.ascent, $1.ascent), descent: max($0.descent, $1.descent))
-            }
+        rects = Self.decorationRects(of: line)
         var marks: [Mark] = []
         for run in runs {
             let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             guard let extent = line.advance(of: run) else { continue }
-            // 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
-            if HwpDrawnLine.paintsBlanks(run) {
-                append(extent, band: Self.decorationBand(of: run, attributes, largest), line: line)
-            }
             guard HwpDrawnTextLayout.drawsGlyphs(run) else {
                 if extent.lowerBound < extent.upperBound {
-                    marks.append(Mark(start: extent.lowerBound, extent: nil, band: largest))
+                    marks.append(Mark(
+                        start: extent.lowerBound, extent: nil, band: Band(ascent: 0, descent: 0)
+                    ))
                 }
                 continue
             }
+            rects += HwpGlyphAdornments.emphasisDots(
+                of: run, attributes: attributes, lineOrigin: CGPoint(x: line.baselineOrigin.x, y: 0)
+            ).map { $0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY) }
             var band = Self.band(of: run)
+            band.copies = HwpGlyphAdornments.copyOffsets(of: attributes)
             band.offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
                 .map { CGFloat($0.doubleValue) } ?? 0
             marks += Self.marks(of: run, band: band, line: line) { index in
@@ -82,26 +86,61 @@ struct HwpDrawnLineInk {
         return Band(ascent: ascent, descent: descent)
     }
 
-    /// 음영·취소선·점선은 제 글꼴의 높이에, 밑줄은 줄에서 가장 큰 글자 상자의 바닥(위 밑줄은 상단)에 그려진다. 줄 안
-    /// 개체의 표식도 개체의 높이가 아니라 글꼴의 높이다 (`HwpPageLayer.shadeBounds`).
+    /// 글자 장식이 칠하는 자리 — 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
+    /// 줄 끝에 남은 빈칸도 그렇다: 하이라이트(`selectionRect`)에서는 빠지지만 장식은 거기까지 그려진다.
+    static func decorationRects(of line: HwpDrawnLine) -> [CGRect] {
+        let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
+        guard runs.contains(where: HwpDrawnLine.paintsBlanks) else { return [] }
+        let attributes = runs.map(HwpRunDecorationLines.attributes)
+        let origin = CGPoint(x: line.baselineOrigin.x, y: 0)
+        let lineEnd = HwpRunDecorationLines.lineEndEdge(
+            of: line.line, runs: runs, attributes: attributes, lineOrigin: origin
+        )
+        let reference = HwpDrawnTextLayout.underlineReference(
+            of: line.line, endsParagraph: line.endsParagraph
+        )
+        let fonts = HwpRunDecorationLines.msWordStrikethroughFonts(of: runs, attributes: attributes)
+        let spans = HwpRunDecorationLines.lineShapeSpans(
+            of: runs, attributes: attributes, lineOrigin: origin, lineEnd: lineEnd
+        )
+        return runs.indices.flatMap { index -> [CGRect] in
+            guard HwpDrawnLine.paintsBlanks(runs[index]) else { return [] }
+            var bounds = HwpRunDecorationLines.runBounds(of: runs[index], lineOrigin: origin)
+            lineEnd?.adjust(&bounds)
+            let strokes = HwpRunDecorationLines.strokes(
+                of: attributes[index], reference: reference, msWordFont: fonts[index]
+            )
+            let band = decorationBand(
+                of: runs[index], attributes[index], width: bounds.width, strokes: strokes
+            )
+            // 점선·물결은 잇닿은 run들에 걸쳐 한 번에 그려지고, 끝의 원·물결은 그 폭을 조금 넘는다.
+            let shaped = spans[index].map { span in
+                strokes.compactMap { $0.bounds(over: span, baseline: line.baselineOrigin.y) }
+            } ?? []
+            return [rect(bounds.minX ... bounds.maxX, band: band, line: line)] + shaped
+        }
+    }
+
+    /// 장식한 run의 띠 — 글꼴의 높이에서 음영과 선들이 그려지는 자리까지다. 줄 안 개체의 표식도 개체의 높이가 아니라
+    /// 글꼴의 높이다 (`HwpPageLayer.shadeBounds`).
     private static func decorationBand(
-        of run: CTRun, _ attributes: [NSAttributedString.Key: Any], _ largest: Band
+        of run: CTRun, _ attributes: [NSAttributedString.Key: Any], width: CGFloat,
+        strokes: [HwpRunDecorationLines.Stroke]
     ) -> Band {
+        let font = HwpRunDecorationLines.runFont(attributes)
         var band = band(of: run)
-        if !HwpDrawnTextLayout.drawsGlyphs(run),
-           let font = attributes[kCTFontAttributeName as NSAttributedString.Key],
-           CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID()
-        {
-            let font = unsafeBitCast(font as CFTypeRef, to: CTFont.self)
+        if !HwpDrawnTextLayout.drawsGlyphs(run), let font {
             band = Band(ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
         }
-        if attributes[HwpAttributedStringKey.underlineStyle] != nil
-            || attributes[HwpAttributedStringKey.trackInsertUnderline] != nil
-        {
-            band.descent = largest.descent
+        if attributes[HwpAttributedStringKey.shadeColor] != nil {
+            let size = font.map(CTFontGetSize) ?? band.height
+            let descent = size * HwpRunDecorationLines.shadeDescentRatio
+            band.descent = max(band.descent, descent)
+            band.ascent = max(band.ascent, size - descent)
         }
-        if attributes[HwpAttributedStringKey.underlineAboveStyle] != nil {
-            band.ascent = largest.ascent
+        for extent in strokes.compactMap({ $0.extent(width: width) }) {
+            band.ascent = max(band.ascent, extent.upperBound)
+            band.descent = max(band.descent, -extent.lowerBound)
         }
         return band
     }
@@ -158,6 +197,7 @@ struct HwpDrawnLineInk {
                 }
                 if current.extent.upperBound < extent.lowerBound {
                     var between = current.band
+                    between.copies = []
                     between.ascent = min(between.ascent, mark.band.ascent)
                     between.descent = min(between.descent, mark.band.descent)
                     append(current.extent.upperBound ... extent.lowerBound, band: between, line: line)
@@ -176,10 +216,18 @@ struct HwpDrawnLineInk {
     private mutating func append(
         _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
     ) {
-        rects.append(CGRect(
+        let rect = Self.rect(extent, band: band, line: line)
+        rects.append(rect)
+        rects += band.copies.map { rect.offsetBy(dx: $0.dx, dy: $0.dy) }
+    }
+
+    private static func rect(
+        _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
+    ) -> CGRect {
+        CGRect(
             x: extent.lowerBound, y: line.baselineOrigin.y - band.ascent - band.offset,
             width: extent.upperBound - extent.lowerBound, height: band.height
-        ))
+        )
     }
 }
 
@@ -194,6 +242,21 @@ extension HwpDrawnLine {
     /// 글자가 없어도 이 줄에 그려지는 것이 있는가 — 탭의 점선, 빈칸에 씌운 음영·밑줄·취소선·삽입 표시.
     var drawsDecorations: Bool {
         (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains(where: Self.paintsBlanks)
+    }
+
+    /// 빈칸에도 그려지는 장식이 하나라도 있는 글인가 — 조판하지 않고 속성만 본다.
+    static func carriesDecorations(_ attributedString: NSAttributedString) -> Bool {
+        (blankDecorations + [HwpAttributedStringKey.tabLeader]).contains { key in
+            var found = false
+            attributedString.enumerateAttribute(
+                key, in: NSRange(location: 0, length: attributedString.length),
+                options: .longestEffectiveRangeNotRequired
+            ) { value, _, stop in
+                found = value != nil
+                stop.pointee = ObjCBool(found)
+            }
+            return found
+        }
     }
 
     /// 빈칸에도 무언가 그려지는 run인가

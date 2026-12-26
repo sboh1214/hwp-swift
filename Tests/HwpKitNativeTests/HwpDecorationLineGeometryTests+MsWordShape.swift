@@ -111,13 +111,12 @@ extension HwpDecorationLineGeometryTests {
     /// 끝 글자·개체가 쌓아 키운 줄 상자와도 무관하다 (한글: 40pt 문단 끝 글자와 한 줄인 10pt 밑줄의
     /// 원 간격은 10pt 상자 몫 20u). 한글 문서 줄은 종전대로 줄 글자 기본 크기다.
     func testMsWordUnderlineShapeScaleIsTheLineTextBox() {
-        let layer = HwpPageLayer()
         let run = msWordShapeRun(size: 10, baseSize: 20, shape: .circle)
         let box = Self.menloBox(20)
         let line = HwpDecorationLineGeometry.UnderlineReference(
             lineBoxHeight: 99, textFontSize: 99, msWordLineBox: box
         )
-        expect(layer.underlineShapeScale(run, reference: line))
+        expect(HwpRunDecorationLines.underlineShapeScale(run, reference: line))
             == .characterLine(fontSize: box.cellHeight * 1.3)
         expect(box.cellHeight * 1.3).to(beCloseTo(box.lineHeight, within: 0.000_1))
         expect(box.lineHeight).to(beCloseTo(30.29, within: 0.05))
@@ -126,18 +125,17 @@ extension HwpDecorationLineGeometryTests {
             lineBoxHeight: 60, textFontSize: 20,
             msWordLineBox: HwpMsWordLineBox(lineHeight: 60, baseline: 45, cellHeight: 10)
         )
-        expect(layer.underlineShapeScale(run, reference: stacked)) == .characterLine(fontSize: 13)
+        expect(HwpRunDecorationLines.underlineShapeScale(run, reference: stacked)) == .characterLine(fontSize: 13)
         // 한글 문서 줄(줄 상자 없음)은 줄 글자 기본 크기
         let native = HwpDecorationLineGeometry.UnderlineReference(
             lineBoxHeight: 60, textFontSize: 40
         )
-        expect(layer.underlineShapeScale(run, reference: native)) == .characterLine(fontSize: 40)
+        expect(HwpRunDecorationLines.underlineShapeScale(run, reference: native)) == .characterLine(fontSize: 40)
     }
 
     /// 밑줄 무늬의 여러 줄 띠·물결 자리 — MS 워드 호환 줄은 아래·위 밑줄 모두 취소선 자리, 한글
     /// 문서 줄은 밑줄 종류 그대로
     func testMsWordUnderlineShapesTakeTheStrikethroughPlacement() {
-        let layer = HwpPageLayer()
         let msWord = HwpDecorationLineGeometry.UnderlineReference(
             lineBoxHeight: 30, textFontSize: 20, msWordLineBox: Self.menloBox(20)
         )
@@ -145,19 +143,18 @@ extension HwpDecorationLineGeometryTests {
             lineBoxHeight: 20, textFontSize: 20
         )
         for placement in [HwpLineShapeGeometry.Placement.underlineBelow, .underlineAbove] {
-            expect(layer.underlineShapePlacement(placement, reference: msWord)) == .strikethrough
-            expect(layer.underlineShapePlacement(placement, reference: native)) == placement
+            expect(HwpRunDecorationLines.underlineShapePlacement(placement, reference: msWord)) == .strikethrough
+            expect(HwpRunDecorationLines.underlineShapePlacement(placement, reference: native)) == placement
         }
     }
 
     /// 취소선 축척은 글자 모양 기본 크기다 — 슬롯 상대 크기로 줄어든 run(기본 20pt·50%)도
     /// 20pt 몫이다 (한글: 원 간격 25u·긴 점선 47/28u; 종전의 run 크기 10pt라면 13u)
     func testMsWordStrikethroughShapeScaleIsTheCharShapeBaseSize() {
-        let layer = HwpPageLayer()
         let relative = msWordShapeRun(size: 10, baseSize: 20, shape: .circle, strikethrough: true)
-        expect(layer.strikethroughShapeScale(relative)) == .characterLine(fontSize: 20)
+        expect(HwpRunDecorationLines.strikethroughShapeScale(relative)) == .characterLine(fontSize: 20)
         let enlarged = msWordShapeRun(size: 20, baseSize: 10, shape: .circle, strikethrough: true)
-        expect(layer.strikethroughShapeScale(enlarged)) == .characterLine(fontSize: 10)
+        expect(HwpRunDecorationLines.strikethroughShapeScale(enlarged)) == .characterLine(fontSize: 10)
     }
 
     /// Menlo 20pt 원형 점선 밑줄은 줄 글자 상자(30.27pt) 몫 — 간격 4.2pt·칠 지름 1.8pt(한글

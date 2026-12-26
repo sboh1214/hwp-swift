@@ -1544,19 +1544,23 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   보이는 다른 글을 덮는다. 글줄의 자리는 하이라이트(`selectionRect`)가 아니라 글자가 칠해진 곳(`HwpDrawnLineInk`)이다 — 글자
   위치·첨자로 옮겨진 글자는 옮겨진 자리와 삐친 획에서, 그 글자의 줄로 고르고(`shiftedLineIndex`) 떠난 자리는 음영·밑줄이 남지
   않았으면 빈자리다. 높이는 **줄이 아니라 글자마다** 제 글꼴의 것이다(PR 리뷰) — 큰 개체나 큰 글자가 키운 줄에서 작은 글자 위는
-  빈자리다(밑줄은 줄에서 가장 큰 글자의 상자를 따른다). 줄 안에서도 채움 없는 탭(좁아도)과 글자 높이보다 길게 늘어놓은 빈칸은 빈자리이고, 밑줄·음영·점선이
+  빈자리다. 글자가 아닌 칠(밑줄·취소선·음영·점선·강조점·그림자와 양각의 사본)의 자리는
+  렌더러와 **같은 함수**에서 받는다(`HwpRunDecorationLines`·`HwpGlyphAdornments`·`HwpTabLeader`, PR 리뷰) — 밑줄은 줄 안 개체와 문단 끝 글자까지 든 줄
+  상자의 가장자리에 그어지고 원형 점선·물결은 글자의 폭을 조금 넘으므로, 글꼴만 보고 어림하면 보이는 선을 눌러도 뒤의 글이 골라진다. 줄 안에서도 채움 없는 탭(좁아도)과 글자 높이보다 길게 늘어놓은 빈칸은 빈자리이고, 밑줄·음영·점선이
   칠해진 빈칸과 낱말 사이의 빈칸은 그 줄의 것이다. 줄 안 개체의 표식(U+FFFC)도 빈자리다: 개체의 자리는 개체의 그리기 명령이
   칠한다. 다만 표식에 걸린 음영·밑줄은 렌더러가 글꼴의 높이로 칠하므로 그 띠는 이 줄의 것이다(PR 리뷰). 본문의 그림처럼 **글이 없는 블록**도, 표·글상자가 **제 상자 밖에** 그린 개체도(`paintedBounds`) 이 자리를 덮으면 그
   뒤의 글자는 보이지 않으므로, 위아래에서 처음 만나는 글의 상자를 고른다(PR 리뷰). 비쳐 보이는 칠(alpha < 1)은 가리지
-  않고, 불투명한 선은 그은 자리만 가려 속이 비친다(`HwpPaintCover` — 굵기·선 끝은 렌더러와 같은 `HwpShapeGeometry.strokedPath`). 글자의 폭은 진행 폭과 획을
+  않고, 불투명한 선은 그은 자리만 가려 속이 비친다(`HwpPaintCover` — 굵기·선 끝은 렌더러와 같다: 누름을 받으려고 1pt로 넓힌 자리로 재면 가는 선 옆에 보이는 글이 가려진 것이 된다, PR 리뷰). 글자의 폭은 진행 폭과 획을
   합친 것이다: 자간이 좁으면 획이 진행 폭 밖에 있고, 진행 폭이 0 이하면 온통 밖에 있다(PR 리뷰). 글자는 제 상자
   밖에도 그려지므로 후보는 상자와 **놓인 줄들**을 합친 자리로 추린다(`PaintedPage.reaches`, PR 리뷰) — 상자와 글꼴만 보고
   어림하면 줄이 그보다 멀리 놓일 때마다 보이는 글을 놓친다: 나눌 수 없는 큰 글자 하나(장평 200%의 60pt 등), 글꼴보다 높은 줄 안
-  개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 그렇다. 거기에 누름 판정과 같은 여유(`HwpHitTester.textBounds`)와 줄 상자
+  개체, 저장된 높이가 줄마다 조금씩 짧은 문단이 그렇다. 줄 끝에 남은 빈칸은 하이라이트에서 빠지지만 장식은 거기까지 그려지므로 장식된 글은 그
+  자리도 더한다(`HwpDrawnLineInk.decorationRects`, PR 리뷰). 거기에 누름 판정과 같은 여유(`HwpHitTester.textBounds`)와 줄 상자
   밖으로 삐친 획의 몫(`includingOverhang`)을 더한다. 쪽을 처음 누를 때 그 쪽의 글을 한 번 조판하는 값이다. 고른 단위의 줄을 글자의 획으로 찾는 것은 옮겨진
   글자가 있을 때뿐이다(`shiftedLineIndex` — 보통 긴 문단의 획을 모두 재면 누름이 느리다). 누름은 줄 상자로, 선택은 칠해진 글자로 판정하기 때문이다. 글을 끄는 동안 점마다 묻으므로
   그리기 목록과 글이 닿는 자리는 쪽마다 한 번만 만든다(`PaintedPage`) — 최근 8쪽만 들고 있고 단위 캐시와 함께 덜어 낸다(`evictUnits`). 칸의 빈 자리처럼 표의 글 단위가 없는 곳은 종전대로 아래 본문이다. 가드는
-  `HwpSelectionPaintOrderTests`·`HwpSelectionInkTests`·`HwpSelectionTallLineInkTests`·`HwpSelectionOverflowInkTests`.
+  `HwpSelectionPaintOrderTests`·`HwpSelectionInkTests`·`HwpSelectionTallLineInkTests`·`HwpSelectionOverflowInkTests`·`HwpSelectionDecorationInkTests`,
+  렌더러와의 대조는 `HwpSelectionInkRenderTests`(HwpKitNativeTests — 칠해진 화소가 모두 이 자리 안에 있다).
 - 캐럿·검색·복사 질의는 **확장 파일로 나눈다**
   (`+Caret`/`+Search`/`+Attributed`/`+Paint`). 본체 `HwpSelectionGeometry` 클래스 본문이
   SwiftLint `type_body_length` **경고** 구간이라 (2026-08-26 실측 318줄 /
@@ -3893,7 +3897,7 @@ paraShape와 같은 값**이어야 한다.
     번호 뒤 글자 = 자기 첫 글리프 글꼴이다 (한글 함초롬바탕·라틴 Apple SD 40pt `가나L` + 각주 +
     `AB`: `가나L` +11.64, 번호·`AB` +9.96). 렌더러의 두 묶음(`sameLineShapeGroup`·
     `msWordStrikethroughFonts`)이 번호 run을 컨트롤 순번으로 가른다
-    (`HwpPageLayer.noteReferenceRunIdentity`). 픽스처 핀은 `note-reference-strikethrough` 쌍
+    (`HwpRunDecorationLines.noteReferenceRunIdentity`). 픽스처 핀은 `note-reference-strikethrough` 쌍
     (`FixtureDecorationLineRenderTests+NoteReference`). **남은 격차**: 첨자 글자 모양 안 번호의
     **글리프** 올림은 우리가 두 몫의 합(위 첨자 40pt 0.44 + 0.21 = 0.65 × 설정 크기 = 26.0pt)인데
     한글은 `0.21 × 설정 크기 + 0.75 × 첨자 이동량`이다(40pt 21.6pt, 아래 첨자 40pt 4.8pt — 위·아래 첨자

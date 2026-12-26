@@ -21,11 +21,11 @@ extension HwpPageLayer {
     func shadeBounds(
         of run: CTRun, attributes: [NSAttributedString.Key: Any], lineOrigin: CGPoint
     ) -> CGRect {
-        let typographic = runBounds(of: run, lineOrigin: lineOrigin)
-        let size = runFont(attributes).map(CTFontGetSize) ?? typographic.height
+        let typographic = HwpRunDecorationLines.runBounds(of: run, lineOrigin: lineOrigin)
+        let size = HwpRunDecorationLines.runFont(attributes).map(CTFontGetSize) ?? typographic.height
         return CGRect(
             x: typographic.minX,
-            y: lineOrigin.y - size * 0.15,
+            y: lineOrigin.y - size * HwpRunDecorationLines.shadeDescentRatio,
             width: typographic.width,
             height: size
         )
@@ -37,7 +37,7 @@ extension HwpPageLayer {
     /// 섰다.
     func drawMemoAnchorBrackets(
         of runs: [CTRun], attributes runAttributes: [[NSAttributedString.Key: Any]],
-        lineOrigin: CGPoint, lineEnd: LineEndEdge?, in ctx: CGContext
+        lineOrigin: CGPoint, lineEnd: HwpLineEndEdge?, in ctx: CGContext
     ) {
         var group: (bounds: CGRect, stroke: Any)?
         for (run, attributes) in zip(runs, runAttributes) {
@@ -105,10 +105,10 @@ extension HwpPageLayer {
 /// 이음매가 없다. 색은 처음 나온 순서대로 칠한다.
 struct SolidFillBatch {
     private var groups: [(color: CGColor, path: CGMutablePath)] = []
-    /// 줄 끝 글자의 장식 끝 (`HwpPageLayer.lineEndDecorationEdge`).
-    let lineEnd: LineEndEdge?
+    /// 줄 끝 글자의 장식 끝 (`HwpRunDecorationLines.lineEndEdge`).
+    let lineEnd: HwpLineEndEdge?
 
-    init(lineEnd: LineEndEdge? = nil) {
+    init(lineEnd: HwpLineEndEdge? = nil) {
         self.lineEnd = lineEnd
     }
 

@@ -186,19 +186,19 @@ extension HwpDecorationLineGeometryTests {
         // 묶음 판정 자체: 색만 달라도, 축척 크기만 달라도 다른 묶음이다
         let base = shapedUnderline(.longDotLine, charShape: 7)
         let recolored = shapedUnderline(.longDotLine, charShape: 7, color: magenta)
-        expect(HwpPageLayer.sameLineShapeGroup(base, base)) == true
-        expect(HwpPageLayer.sameLineShapeGroup(base, recolored)) == false
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, base)) == true
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, recolored)) == false
         var larger = base
         larger[HwpAttributedStringKey.spaceTargetSize] = NSNumber(value: 30)
-        expect(HwpPageLayer.sameLineShapeGroup(base, larger)) == false
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, larger)) == false
         var shifted = base
         shifted[HwpAttributedStringKey.scriptBaselineOffset] = NSNumber(value: 3)
-        expect(HwpPageLayer.sameLineShapeGroup(base, shifted)) == false
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, shifted)) == false
         var bold = base
         bold[kCTFontAttributeName as NSAttributedString.Key] = CTFontCreateWithName(
             "Menlo-Bold" as CFString, Self.shapeFontSize, nil
         )
-        expect(HwpPageLayer.sameLineShapeGroup(base, bold)) == true
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, bold)) == true
     }
 
     /// 한글 문서(기본 크기 키가 있는 run)는 슬롯 상대 크기만 다른 run을 한 묶음으로 본다 —
@@ -215,10 +215,10 @@ extension HwpDecorationLineGeometryTests {
         native[HwpAttributedStringKey.baseFontSize] = NSNumber(value: 20)
         var nativeSlot = native
         nativeSlot[HwpAttributedStringKey.spaceTargetSize] = NSNumber(value: 10)
-        expect(HwpPageLayer.sameLineShapeGroup(native, nativeSlot)) == true
+        expect(HwpRunDecorationLines.sameLineShapeGroup(native, nativeSlot)) == true
         var keyless = base
         keyless[HwpAttributedStringKey.spaceTargetSize] = NSNumber(value: 10)
-        expect(HwpPageLayer.sameLineShapeGroup(base, keyless)) == false
+        expect(HwpRunDecorationLines.sameLineShapeGroup(base, keyless)) == false
         for (target, grouped) in [
             (HwpCompatibleDocumentTarget.msWord, true), (.hwp200X, true),
         ] {
@@ -230,12 +230,12 @@ extension HwpDecorationLineGeometryTests {
             compatSlot[HwpAttributedStringKey.compatibleDocumentTarget] = NSNumber(
                 value: target.rawValue
             )
-            expect(HwpPageLayer.sameLineShapeGroup(compat, compatSlot))
+            expect(HwpRunDecorationLines.sameLineShapeGroup(compat, compatSlot))
                 .to(equal(grouped), description: "\(target)")
         }
         var biggerBase = native
         biggerBase[HwpAttributedStringKey.baseFontSize] = NSNumber(value: 40)
-        expect(HwpPageLayer.sameLineShapeGroup(native, biggerBase)) == false
+        expect(HwpRunDecorationLines.sameLineShapeGroup(native, biggerBase)) == false
     }
 
     /// 2중선 밑줄은 두 띠, 물결은 대각선 r의 띠 하나 (#252 — 20pt: 띠 226HWPUNIT → r 19u = 2.28pt,
