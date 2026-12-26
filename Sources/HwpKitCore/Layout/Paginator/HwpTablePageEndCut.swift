@@ -8,6 +8,8 @@ import Foundation
 /// 정렬 칸의 한 줄은 위 조각의 가운데에 선다). 다 놓은 좌표만으로는 여백과 정렬 몫을 되찾을 수
 /// 없어 레이아웃이 함께 싣는다.
 struct HwpTableCellContentPlacement: Sendable, Hashable {
+    /// 원본 표의 몇 번째 칸인가 (`cellArray` 서수) — 같은 행·열 주소를 쓰는 칸들을 가른다. 손으로 만든 칸은 nil이다.
+    var cellIndex: Int?
     var topMargin: CGFloat = 0
     var bottomMargin: CGFloat = 0
     var alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top

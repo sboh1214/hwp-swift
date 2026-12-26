@@ -223,6 +223,7 @@ extension HwpTableLayout {
             textboxes: laidOut.textboxes
         )
         .withContentPlacement(HwpTableCellContentPlacement(
+            cellIndex: cell.index,
             topMargin: margins.top,
             bottomMargin: margins.bottom,
             alignment: cell.cell.header.propertyInfo.verticalAlignment ?? .top,

@@ -8,7 +8,8 @@ extension HwpSelectionGeometry {
     ///
     /// 단위의 상자는 단 폭 전체라 짧은 글의 상자도 옆에 보이는 다른 글을 덮는다. 상자만 견주면 글 뒤로 표의 보이는 글을
     /// 눌러도 그 위를 지나는 본문 줄의 끝이 골라진다 (PR 리뷰). 그래서 겹친 블록을 위에 그려진 것부터 훑어 이 자리에 글자를
-    /// 그렸거나 무엇이든 칠한 첫 블록에서 고른다. 아무도 칠하지 않은 빈자리는 맨 위 블록의 것이다. 글자는 제 상자 밖에도
+    /// 그렸거나 무엇이든 칠한 첫 블록에서 고른다. 아무도 칠하지 않은 빈자리는 맨 위 블록의 것이고, 글이 없는 블록(줄 안
+    /// 그림 등)이 덮은 자리는 그 위아래에서 처음 만나는 상자의 것이다. 글자는 제 상자 밖에도
     /// 그려지므로 (캐시보다 큰 글꼴, 글자 위치) 후보는 상자가 아니라 글자가 닿을 수 있는 자리로 추린다 (PR 리뷰).
     ///
     /// 블록 배열은 문서 순서라 누름 판정과 같은 페인트 순서로 견준다 — 뒤에 놓인 본문이 글 앞으로 표에 가려져 있을 수 있다.
@@ -23,23 +24,30 @@ extension HwpSelectionGeometry {
         }
         let overlapping = Set(touching.map { units[$0].blockIndex })
         var blank: Int?
-        for blockIndex in page.blockOrder.reversed() where overlapping.contains(blockIndex) {
-            let found = topmostUnit(at: point, inBlock: blockIndex, of: page, pageIndex: pageIndex)
-            if found.isPainted, let ordinal = found.ordinal {
+        var isCovered = false
+        for blockIndex in page.blockOrder.reversed()
+            where overlapping.contains(blockIndex) || page.blocks[blockIndex].frame.contains(point)
+        {
+            let found = topmostUnit(
+                at: point, inBlock: blockIndex, of: page, pageIndex: pageIndex, isCovered: isCovered
+            )
+            if found.isPainted, let ordinal = found.ordinal ?? blank {
                 return ordinal
             }
+            isCovered = isCovered || found.isPainted
             blank = blank ?? found.ordinal
         }
         return blank
     }
 
     /// 한 블록에서 이 자리를 위에서부터 보아 고른 단위와, 거기에 무엇이든 칠해져 있는가. 칠에 가려지거나 빈자리면 상자가
-    /// 점을 담는 맨 위의 단위다 — 채운 칸이면 그 칸의 글이다.
+    /// 점을 담는 맨 위의 단위다 — 채운 칸이면 그 칸의 글이다. `isCovered`면 위의 블록이 이미 덮은 자리다.
     private func topmostUnit(
-        at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, pageIndex: Int
+        at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, pageIndex: Int,
+        isCovered: Bool
     ) -> (ordinal: Int?, isPainted: Bool) {
         var boxed: Int?
-        var isCovered = false
+        var isCovered = isCovered
         for item in page.items(ofBlock: blockIndex).reversed() {
             switch item {
             case let .text(ordinal) where page.reaches[ordinal].contains(point):
@@ -66,27 +74,19 @@ extension HwpSelectionGeometry {
     func shiftedLineIndex(at point: CGPoint, unitOrdinal: Int, pageIndex: Int) -> Int? {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
         let inks = lineInks(of: page, unitOrdinal: unitOrdinal, pageIndex: pageIndex)
-        guard inks.contains(where: { !$0.shifted.isEmpty }) else { return nil }
+        guard inks.contains(where: \.isShifted) else { return nil }
         return inks.lastIndex { $0.contains(point) }
     }
 
     private func lineInks(
         of page: PaintedPage, unitOrdinal: Int, pageIndex: Int
-    ) -> [LineInk] {
+    ) -> [HwpDrawnLineInk] {
         if let inks = page.lineInks[unitOrdinal] {
             return inks
         }
-        let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
         let text = page.units[unitOrdinal].attributedString
-        let inks = zip(lines, HwpDrawnTextLayout.glyphOffsetBands(ofLines: lines, in: text))
-            .map { line, bands in
-                LineInk(
-                    rows: line.baselineOrigin.y - line.ascent ..< line.baselineOrigin.y + line.descent,
-                    spans: line.paintedSpans(in: text, joining: line.ascent + line.descent),
-                    shaded: bands.isEmpty ? [] : line.shadedSpans,
-                    shifted: Array(line.paintedRects(bands: bands).dropFirst())
-                )
-            }
+        let inks = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
+            .map { HwpDrawnLineInk(line: $0, in: text) }
         page.lineInks[unitOrdinal] = inks
         return inks
     }
@@ -100,29 +100,6 @@ extension HwpSelectionGeometry {
         return page
     }
 
-    /// 한 줄의 글자가 칠해진 자리
-    struct LineInk {
-        /// 줄 상자의 상단부터 바닥까지
-        let rows: Range<CGFloat>
-        /// 글자나 장식이 있는 가로 범위들 — 채움 없는 탭과 길게 늘어놓은 빈칸은 빠진다 (PR 리뷰).
-        let spans: [ClosedRange<CGFloat>]
-        /// 옮겨진 글자가 있는 줄에서, 제자리에 남는 음영의 가로 범위들
-        let shaded: [ClosedRange<CGFloat>]
-        /// 글자 위치·첨자로 옮겨진 글자들이 그려진 자리
-        let shifted: [CGRect]
-
-        /// 옮겨진 글자가 떠난 자리는 음영이 없으면 비어 있다.
-        func contains(_ point: CGPoint) -> Bool {
-            guard spans.contains(where: { $0.contains(point.x) }) else { return false }
-            if shifted.contains(where: { $0.contains(point) }) {
-                return true
-            }
-            return rows.contains(point.y)
-                && (shaded.contains { $0.contains(point.x) }
-                    || !shifted.contains { $0.minX <= point.x && point.x < $0.maxX })
-        }
-    }
-
     /// 한 쪽에 그려진 것들 — 글을 끌어 고르는 동안 점마다 묻으므로 한 번 만들어 둔다 (PR 리뷰). 그리기 명령은 글이 겹친
     /// 블록만, 글줄은 점이 닿은 글만 잰다.
     final class PaintedPage {
@@ -132,8 +109,8 @@ extension HwpSelectionGeometry {
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 단위마다 줄의 글자가 칠해진 자리
-        var lineInks: [Int: [LineInk]] = [:]
-        private let blocks: [AnyHwpBlock]
+        var lineInks: [Int: [HwpDrawnLineInk]] = [:]
+        let blocks: [AnyHwpBlock]
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
@@ -174,7 +151,7 @@ extension HwpSelectionGeometry {
             for ordinal in ordinals[blockIndex] ?? [] {
                 drawn[DrawKey(units[ordinal].attributedString, at: units[ordinal].rect.origin)] = ordinal
             }
-            // 글이 있는 블록의 명령은 글꼴 해석기도 그림 저장소도 쓰지 않는다.
+            // 가리는 자리만 보므로 글꼴 해석기도 그림 저장소도 주지 않는다 — 저장소에 없는 그림은 같은 자리의 빈 상자다.
             let painted = HwpPaintListBuilder().paintCommands(for: blocks[blockIndex])
                 .compactMap { command -> Item? in
                     guard case let .drawText(attributed, origin, _) = command else {

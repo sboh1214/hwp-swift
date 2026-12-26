@@ -12,7 +12,8 @@ import XCTest
 
         /// 본문 200.8pt 쪽에서 갈리는 한 행 표들 — 칸마다 한 문단이고 그 글자는 `tables`의 하나뿐이다.
         private func geometry(
-            _ tables: [[String]], textWrap: CoreHwp.HwpCommonCtrlTextWrap
+            _ tables: [[String]], textWrap: CoreHwp.HwpCommonCtrlTextWrap,
+            sharesAddress: Bool = false
         ) async throws -> HwpSelectionGeometry {
             var host = try HwpSynthetic.textParagraph("앵커")
             host.ctrlHeaderArray = try tables.map { letters in
@@ -26,6 +27,11 @@ import XCTest
                     treatAsChar: false, textWrap: textWrap, margins: [283, 283, 283, 283]
                 )
                 table.commonCtrlProperty.propertyInfo.restrictInPage = true
+                if sharesAddress {
+                    for index in table.cellArray.indices {
+                        table.cellArray[index].header.cellProperty?.columnAddress = 0
+                    }
+                }
                 return .table(table)
             }
             let pages = try await Support.pages(bodyParagraphs: [host])
@@ -37,10 +43,13 @@ import XCTest
 
         /// 문서 전체를 복사한 줄 가운데 `tables`의 글자가 든 줄 — 평문과 서식 복사가 같다.
         private func copiedLines(
-            _ tables: [String]..., textWrap: CoreHwp.HwpCommonCtrlTextWrap
+            _ tables: [String]..., textWrap: CoreHwp.HwpCommonCtrlTextWrap,
+            sharesAddress: Bool = false
         ) async throws -> [String] {
             let letters = tables.flatMap { $0 }
-            let geometry = try await geometry(tables, textWrap: textWrap)
+            let geometry = try await geometry(
+                tables, textWrap: textWrap, sharesAddress: sharesAddress
+            )
             let selection = try XCTUnwrap(geometry.documentSelection())
             let text = geometry.plainText(for: selection)
             expect(geometry.attributedText(for: selection).string) == text
@@ -167,12 +176,19 @@ import XCTest
             }
         }
 
+        /// 저장본의 두 칸이 같은 행·열 주소를 써서 겹쳐 놓여도 같다 (PR 리뷰).
         func testSplitCellsAreNotGluedToTheNeighbouringCell() async throws {
-            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .topAndBottom] {
-                let lines = try await copiedLines(["가", "나"], textWrap: wrap)
+            for (wrap, sharesAddress) in [
+                (.inFrontOfText, false), (.topAndBottom, false),
+                (.inFrontOfText, true), (.topAndBottom, true),
+            ] as [(CoreHwp.HwpCommonCtrlTextWrap, Bool)] {
+                let lines = try await copiedLines(
+                    ["가", "나"], textWrap: wrap, sharesAddress: sharesAddress
+                )
+                let label = "\(wrap) \(sharesAddress)"
                 // 첫 쪽의 두 칸, 다음 쪽의 두 칸
-                expect(lines.count).to(equal(4), description: "\(wrap)")
-                expect(lines.map { Set($0).count }).to(equal([1, 1, 1, 1]), description: "\(wrap)")
+                expect(lines.count).to(equal(4), description: label)
+                expect(lines.map { Set($0).count }).to(equal([1, 1, 1, 1]), description: label)
                 expect(lines.map { $0.prefix(1) }) == ["가", "나", "가", "나"]
                 for letter in ["가", "나"] {
                     expect(lines.filter { $0.hasPrefix(letter) }.joined().count) == 100

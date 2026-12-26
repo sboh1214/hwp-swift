@@ -20,13 +20,15 @@ public struct HwpTextUnit {
     /// 표 칸 문단이 든 칸 — 쪽 끝에서 갈린 문단의 짝을 찾는 열쇠다. 칸 안 글상자·중첩 표의 문단은 nil이다.
     var cellKey: CellKey?
 
-    /// 표와 그 칸의 격자 자리, 칸 안 문단의 순번.
+    /// 표와 그 칸, 칸 안 문단의 순번.
     struct CellKey: Hashable {
         let table: HwpTableOccurrence?
         /// 자리를 모르는(손으로 만든) 표는 인스턴스 id로만 가린다.
         let tableId: UInt32?
         let row: Int
         let column: Int
+        /// 원본 표의 몇 번째 칸인가 — 저장본의 칸 둘이 같은 행·열 주소를 쓸 수 있다. 손으로 만든 표는 nil이다.
+        let index: Int?
         /// 나누기 전 칸에서 몇 번째 문단인가 — 겹쳐 놓인 두 문단이 함께 갈리면 조각이 엇갈려 온다. 손으로 만든 표는 nil이다.
         var paragraph: Int?
     }
@@ -76,7 +78,7 @@ public enum HwpSelectableText {
                 cellKey = cell.map {
                     HwpTextUnit.CellKey(
                         table: occurrence, tableId: block.source?.controlInstanceId,
-                        row: $0.row, column: $0.column
+                        row: $0.row, column: $0.column, index: $0.contentPlacement.cellIndex
                     )
                 }
             }, visit: { attributed, rect, paragraphId, _, cellOrdinal in

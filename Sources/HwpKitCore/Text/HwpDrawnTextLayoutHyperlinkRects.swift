@@ -127,7 +127,7 @@ extension HwpDrawnTextLayout {
     /// 렌더러(`drawRun`)가 이 run의 글리프를 그리는가 — 개체 마커(run delegate)는 개체 명령이
     /// 따로 그리고, 한 줄 끝 표식(`hwp.lineBreak`)은 글리프를 건너뛴다 (#146). `glyphOffsetBands`
     /// 와 같은 술어다.
-    private static func drawsGlyphs(_ run: CTRun) -> Bool {
+    static func drawsGlyphs(_ run: CTRun) -> Bool {
         let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
         return attributes?[kCTRunDelegateAttributeName as NSAttributedString.Key] == nil
             && attributes?[HwpAttributedStringKey.lineBreak] == nil

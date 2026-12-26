@@ -307,16 +307,17 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         }
     }
 
-    private static let frame = CGRect(x: 50, y: 100, width: 300, height: 20)
+    /// 여기부터는 `HwpSelectionInkTests`도 쓴다.
+    static let frame = CGRect(x: 50, y: 100, width: 300, height: 20)
 
-    private static func text(_ string: String) -> NSAttributedString {
+    static func text(_ string: String) -> NSAttributedString {
         NSAttributedString(string: string, attributes: [
             kCTFontAttributeName as NSAttributedString.Key:
                 CTFontCreateWithName("Helvetica" as CFString, 12, nil),
         ])
     }
 
-    private static func block(_ text: NSAttributedString) -> AnyHwpBlock {
+    static func block(_ text: NSAttributedString) -> AnyHwpBlock {
         AnyHwpBlock(frame: frame, kind: .text, attributedString: text)
     }
 
@@ -351,7 +352,7 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         )
     }
 
-    private static func page(_ blocks: [AnyHwpBlock]) -> HwpPage {
+    static func page(_ blocks: [AnyHwpBlock]) -> HwpPage {
         HwpPage(
             size: CGSize(width: 595, height: 842),
             margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0), blocks: blocks,
@@ -359,7 +360,7 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         )
     }
 
-    private static func geometry(_ pages: [HwpPage]) -> HwpSelectionGeometry {
+    static func geometry(_ pages: [HwpPage]) -> HwpSelectionGeometry {
         HwpSelectionGeometry(document: HwpDocument(
             pages: pages, metadata: HwpDocumentMetadata(pageCount: pages.count),
             unsupportedElements: []

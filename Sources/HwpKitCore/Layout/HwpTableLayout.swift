@@ -178,6 +178,8 @@ extension HwpTableLayout {
     }
 
     struct PlacedCell {
+        /// `cellArray` 서수
+        let index: Int
         let row: Int
         let column: Int
         let rowSpan: Int
@@ -321,6 +323,7 @@ extension HwpTableLayout {
         } ?? 0
 
         return PlacedCell(
+            index: cellIndex,
             row: placement.row,
             column: placement.column,
             rowSpan: placement.rowSpan,

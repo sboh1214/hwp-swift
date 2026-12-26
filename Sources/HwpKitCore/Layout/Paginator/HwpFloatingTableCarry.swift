@@ -185,72 +185,118 @@ struct HwpFloatingTableCarry {
         )
     }
 
+    /// 조각 하나에 담을 것 — 행들과, 그 위에 제목을 되풀이하는가.
+    private struct Piece {
+        let fill: HwpTableSplitter.SegmentFill
+        let repeatsHeader: Bool
+    }
+
     /// `slot`에 놓을 다음 조각의 행들과 그 위에 되풀이할 제목(없으면 nil)을 꺼낸다.
     private mutating func takeFill(_ slot: Slot, repeatsHeader: Bool) -> (
         fill: HwpTableSplitter.SegmentFill, header: HwpTableSplitter.RepeatedHeader?,
         topMargin: CGFloat
     )? {
-        guard !rows.isEmpty else { return nil }
-        var margins = margins
+        guard !rows.isEmpty, let (piece, keepsMargins) = placement(
+            in: slot,
+            repeatsHeader: repeatsHeader && unplacedHeaderRows == 0 && !repeatedRows.isEmpty
+        ) else { return nil }
+        if piece.repeatsHeader {
+            repeatedHeader = repeatedHeader ?? .init(repeatedRows)
+        }
+        piece.fill.advance(&rows)
+        unplacedHeaderRows = max(0, unplacedHeaderRows - piece.fill.consumed)
+        return (
+            piece.fill, piece.repeatsHeader ? repeatedHeader : nil, keepsMargins ? margins.top : 0
+        )
+    }
+
+    /// `slot`에 놓을 조각과, 바깥 여백을 지키는가. 여백 안에 안 들어가는 묶음은 여백을 버려 보고, 그래도 안 들어가면
+    /// 이 쪽의 각주에 겹쳐 보고, 마지막에 가른다.
+    private func placement(
+        in slot: Slot, repeatsHeader: Bool
+    ) -> (piece: Piece, keepsMargins: Bool)? {
         // 여백이 단을 거의 다 차지하면 버린다 — 자투리마다 자른 조각만 내면 쪽이 폭주한다. 그 자투리에 통째로
         // 들어가는 행이 있으면 한글처럼 여백을 지킨다 (12.30 실측).
-        if slot.isFresh, slot.room - margins.vertical < HwpTableSplitter.droppedRowRemainder,
-           nextFill(room: slot.room - margins.vertical, forced: false).map(\.consumed) ?? 0 == 0
-        {
-            margins = .zero
+        let inside = slot.room - margins.vertical
+        let keepsMargins = !slot.isFresh || inside >= HwpTableSplitter.droppedRowRemainder
+            || nextFill(room: inside, forced: false).map(\.consumed) ?? 0 > 0
+        let margin = keepsMargins ? margins.vertical : 0
+        if let piece = piece(in: slot.room - margin, repeatsHeader: repeatsHeader) {
+            return (piece, keepsMargins)
         }
-        let room = slot.room - margins.vertical
-        var fill = repeatsHeader && unplacedHeaderRows == 0 && !repeatedRows.isEmpty
-            ? nextFill(room: room - repeatedHeight, forced: false) : nil
-        var header: HwpTableSplitter.RepeatedHeader?
-        if fill.map({ Self.advances($0, room: room - repeatedHeight) }) ?? false {
-            header = repeatedHeader ?? .init(repeatedRows)
-            repeatedHeader = header
-        } else {
-            fill = nextFill(room: room, forced: false)
-        }
+        guard slot.isFresh else { return nil }
         // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같으면 이 단에 놓는다 (PR 리뷰, 한글 12.30
         // 실측 2026-12-26).
         let dropsMargins = table.tableProperty.pageBreakMode != .none
-        if fill == nil, slot.isFresh, dropsMargins,
-           slot.nextPageHeight.map({ nextFill(room: $0 - margins.vertical, forced: false) == nil })
-           ?? true, let whole = nextFill(room: slot.room, forced: false)
+        if dropsMargins,
+           slot.nextPageHeight.map({ nextFill(room: $0 - margin, forced: false) == nil }) ?? true,
+           let piece = piece(in: slot.room, repeatsHeader: repeatsHeader)
         {
-            fill = whole
-            margins = .zero
+            return (piece, false)
         }
-        if fill == nil, slot.isFresh, slot.nextPageHeight.map({
-            let next = $0 - (dropsMargins ? 0 : margins.vertical)
+        guard slot.nextPageHeight.map({
+            let next = $0 - (dropsMargins ? 0 : margin)
             return nextFill(room: next, forced: false) == nil
-                && firstRowKept(from: slot.room, in: next) == nil
-        }) ?? true {
-            let overNotes = slot.roomOverNotes ?? slot.room
-            if let whole = nextFill(room: overNotes - margins.vertical, forced: false) {
-                fill = whole
-            } else if dropsMargins, let whole = nextFill(room: overNotes, forced: false) {
-                fill = whole
-                margins = .zero
-            } else if let height = firstRowKept(from: room, in: overNotes) {
-                fill = nextFill(room: height, forced: true)
-                if !HwpTableSplitter.fits(height, in: overNotes - margins.vertical) {
-                    margins = .zero
-                }
-            } else {
-                fill = nextFill(room: room, forced: true)
-            }
+                && !keepsFirstRow(from: slot.room, in: next)
+        }) ?? true else { return nil }
+        let overNotes = slot.roomOverNotes ?? slot.room
+        if let piece = piece(in: overNotes - margin, repeatsHeader: repeatsHeader) {
+            return (piece, keepsMargins)
         }
-        guard let fill else { return nil }
-        fill.advance(&rows)
-        unplacedHeaderRows = max(0, unplacedHeaderRows - fill.consumed)
-        return (fill, header, margins.top)
+        if dropsMargins, let piece = piece(in: overNotes, repeatsHeader: repeatsHeader) {
+            return (piece, false)
+        }
+        if keepsFirstRow(from: slot.room - margin, in: overNotes) {
+            let fits = HwpTableSplitter.fits(
+                HwpTableSplitter.minimumRowHeight(rows), in: overNotes - margin
+            )
+            return firstRowPiece(
+                over: fits ? overNotes - margin : overNotes, repeatsHeader: repeatsHeader
+            ).map { ($0, fits && keepsMargins) }
+        }
+        return forcedPiece(in: slot.room - margin, repeatsHeader: repeatsHeader)
+            .map { ($0, keepsMargins) }
     }
 
-    /// 빈 단에도 안 들어가는 묶음을 행 경계에서 가를 때, `room`에는 안 들어가고 `taller`에는 들어가는 첫 행의 높이.
+    /// `room` 높이에 놓을 조각. 한글은 이어지는 조각마다 언제나 제목을 되풀이한다 — 각주에 겹치거나 단을 넘쳐도 그렇다
+    /// (12.30 실측 2026-12-26). 우리는 제목과 함께 들어가면 되풀이하고, 제목 때문에 안 들어가면 그 조각만 뺀다.
+    private func piece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
+        if repeatsHeader, let fill = nextFill(room: room - repeatedHeight, forced: false),
+           Self.advances(fill, room: room - repeatedHeight)
+        {
+            return Piece(fill: fill, repeatsHeader: true)
+        }
+        return nextFill(room: room, forced: false).map { Piece(fill: $0, repeatsHeader: false) }
+    }
+
+    /// 어디에도 안 들어가는 묶음을 `room`에서 가른 조각 (진행 보장). 제목을 빼면 통째로 놓이는 첫 행은 제목 때문에
+    /// 자르지 않는다.
+    private func forcedPiece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
+        let height = HwpTableSplitter.minimumRowHeight(rows)
+        let body = room - repeatedHeight
+        let cutsForHeader = table.tableProperty.pageBreakMode == .byCell
+            && HwpTableSplitter.fits(height, in: room) && !HwpTableSplitter.fits(height, in: body)
+        if repeatsHeader, body > 0, !cutsForHeader, let fill = nextFill(room: body, forced: true),
+           Self.advances(fill, room: body)
+        {
+            return Piece(fill: fill, repeatsHeader: true)
+        }
+        return nextFill(room: room, forced: true).map { Piece(fill: $0, repeatsHeader: false) }
+    }
+
+    /// 빈 단에도 안 들어가는 묶음을 행 경계에서 가를 때, `room`에는 안 들어가는 첫 행이 `taller`에는 들어가는가.
     /// '셀 단위로 나눔'은 행을 자르지 않으므로 그 행은 묶음처럼 여백을 버리거나 각주에 겹쳐서라도 통째로 놓는다.
-    private func firstRowKept(from room: CGFloat, in taller: CGFloat) -> CGFloat? {
+    private func keepsFirstRow(from room: CGFloat, in taller: CGFloat) -> Bool {
         let height = HwpTableSplitter.minimumRowHeight(rows)
         return table.tableProperty.pageBreakMode == .byCell && !HwpTableSplitter.fits(height, in: room)
-            && HwpTableSplitter.fits(height, in: taller) ? height : nil
+            && HwpTableSplitter.fits(height, in: taller)
+    }
+
+    /// `keepsFirstRow`인 첫 행만 `room` 높이에 놓은 조각 — 제목은 함께 들어갈 때만 되풀이한다.
+    private func firstRowPiece(over room: CGFloat, repeatsHeader: Bool) -> Piece? {
+        let height = HwpTableSplitter.minimumRowHeight(rows)
+        let repeats = repeatsHeader && HwpTableSplitter.fits(repeatedHeight + height, in: room)
+        return nextFill(room: height, forced: true).map { Piece(fill: $0, repeatsHeader: repeats) }
     }
 
     /// 되풀이한 제목 뒤의 조각이 표를 줄이는가 — 행을 끝내거나, 줄이 나가거나, 빈 조각이라도 버리는 높이보다
