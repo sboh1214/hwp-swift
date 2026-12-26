@@ -65,10 +65,37 @@ import XCTest
             expect(misplaced) == []
         }
 
+        /// 하나씩 아래로 옮긴 개체도 문서의 몫에서 떼고, 뒤 단을 내다보는 어림에도 든다 (PR 리뷰).
+        func testObjectsMovedOneByOneCountTowardTheBudgetAndItsEstimate() throws {
+            // 도형은 가운데로 배정한다 — 큰 도형 뒤의 작은 도형이 위에 남아 하나씩 본다.
+            let tall = CGRect(x: 0, y: 1, width: 5, height: 900)
+            let small = CGRect(x: 0, y: 2, width: 5, height: 5)
+            let row = try Self.row(
+                height: 1000, shapes: Array(repeating: tall, count: 160) + [small]
+            )
+            for budget in 1 ... 40 {
+                var limits = HwpTableSegmentLimits(
+                    segments: 100, budget: .init(continuedCells: budget), header: [], rows: [row]
+                )
+                var rows = HwpTableRows([row])
+                var largest = 0
+                while !rows.isEmpty, limits.allows(rows) {
+                    let fill = HwpTableSplitter.fillSegment(rows: rows, remaining: 100)
+                    if limits.stops(rows, after: fill) {
+                        expect(limits.mayStop(within: 1)).to(beTrue(), description: "몫 \(budget)")
+                    }
+                    limits.charge(rows, repeatsHeader: false)
+                    fill.advance(&rows)
+                    largest = max(largest, rows.continuedCellCount)
+                }
+                expect(largest).to(equal(1 + 160 / 16), description: "몫 \(budget)")
+            }
+        }
+
         /// 한 칸 행
         private static func row(
             top: CGFloat = 0, height: CGFloat = 100, paragraphs: [HwpLaidOutParagraph] = [],
-            images: [CGRect] = []
+            images: [CGRect] = [], shapes: [CGRect] = []
         ) throws -> HwpTableRowFrame {
             let model = try XCTUnwrap(
                 TablePageEndCutPerformanceTests.row(paragraphCount: 1).cells.first
@@ -83,7 +110,15 @@ import XCTest
                         controlInstanceId: 0, controlIndex: order, paragraphId: 0
                     )
                 },
-                shapes: [], textboxes: []
+                shapes: shapes.enumerated().map { order, rect in
+                    HwpCellShape(
+                        rect: rect, geometry: HwpShapeGeometry(
+                            path: CGPath(rect: rect, transform: nil), fillColor: nil,
+                            strokeColor: nil, strokeWidth: 0
+                        ), sourceOrder: images.count + order, controlInstanceId: 0
+                    )
+                },
+                textboxes: []
             )])
         }
     }

@@ -56,10 +56,10 @@ struct HwpTableCellForcedCut {
         var movedTop = CGFloat.greatestFiniteMagnitude
     }
 
-    /// `cutY`의 위·아래 조각과, 잘려서 두 조각에 모두 실리는 그림의 수
+    /// `cutY`의 위·아래 조각과, 이어진 칸으로서 문서에서 떼는 몫
     mutating func divided(
         at cutY: CGFloat
-    ) -> (top: HwpTableCellFrame, bottom: HwpTableCellFrame, slicedCount: Int) {
+    ) -> (top: HwpTableCellFrame, bottom: HwpTableCellFrame, continuedCount: Int) {
         let division = divideParagraphs(at: cutY)
         let objects = divideObjects(at: cutY, division)
         let frames = HwpTableSplitter.splitRect(cell.cellFrame, at: cutY)
@@ -82,7 +82,7 @@ struct HwpTableCellForcedCut {
             leaving: offset - frames.top.height,
             whole: division.top.isEmpty && objects.top.isEmpty
         ).dropping(paragraphs: division.line.paragraph, lines: division.line.line))
-        return (top, bottom, objects.slicedCount)
+        return (top, bottom, objects.continuedCount)
     }
 
     /// 절단선에 걸친 문단은 줄 단위로 나눈다. 줄 정보가 없으면 통째로 위에 남긴다.
@@ -137,8 +137,8 @@ struct HwpTableCellForcedCut {
     /// 그리는 표도 그렇다 — 절단선이 그 문단 위로 올라가 있다. 앵커를 앞 조각에 두고 온 표는 그려진 자리로 본다.
     private mutating func divideObjects(
         at cutY: CGFloat, _ division: Division
-    ) -> (top: HwpTableCellObjects, bottom: HwpTableCellObjects, slicedCount: Int) {
-        guard !objects.isEmpty else { return (objects, objects, 0) }
+    ) -> (top: HwpTableCellObjects, bottom: HwpTableCellObjects, continuedCount: Int) {
+        guard !objects.isEmpty else { return (objects, objects, 1) }
         var divider = Divider(
             cutY: cutY, moved: division.moved, movedTop: division.movedTop, reader: reader
         )
@@ -156,7 +156,9 @@ struct HwpTableCellForcedCut {
                 stackedTables: stackedTables.bottom, overlayTables: overlayTables.bottom,
                 images: images.bottom, shapes: shapes.bottom, textboxes: textboxes.bottom
             ),
-            divider.slicedCount
+            HwpTableContinuationBudget.continuedCount(
+                slicedImages: divider.slicedCount, movedObjects: divider.movedCount
+            )
         )
     }
 }
@@ -170,12 +172,15 @@ private struct Divider {
     var reader: HwpTableCellObjectReader
     /// 두 조각에 모두 실린 그림의 수
     private(set) var slicedCount = 0
+    /// 통째로 넘기지 못하고 하나씩 아래로 옮긴 개체의 수
+    private(set) var movedCount = 0
 
     mutating func divided<Object: HwpTableCellObject>(
         _ list: HwpTableCellObjectList<Object>
     ) -> (top: HwpTableCellObjectList<Object>, bottom: HwpTableCellObjectList<Object>) {
         let lined = division(of: list.lined)
         let placed = division(of: list.placed)
+        movedCount += lined.moved.count + placed.moved.count
         return (
             .init(unordered: lined.kept + placed.kept),
             list.replacing(

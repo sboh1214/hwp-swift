@@ -413,7 +413,7 @@ extension HwpTableSplitter {
             ),
             // 표 배치(`HwpTableLayout.rows`)와 같은 열 순서 — 선택·복사가 이 순서를 따른다.
             cells: (continued + kept).sorted { $0.column < $1.column }
-        ), carriedCount: pieces.reduce(0) { $0 + 1 + $1.slicedObjectCount }, growing: growth)
+        ), carriedCount: pieces.reduce(0) { $0 + $1.continuedCount }, growing: growth)
     }
 
     /// 아래 조각들의 내용을 담으려면 늘려야 하는 행들

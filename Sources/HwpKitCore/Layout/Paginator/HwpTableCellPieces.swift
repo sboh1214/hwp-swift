@@ -18,10 +18,11 @@ struct HwpTableCellPieces {
     private let bottomObjects: HwpTableCellObjects
     /// 아래 내용의 높이 (문단 위 간격부터 마지막 줄 상자 아래까지)
     private let bottomContentHeight: CGFloat
-    /// 첫 줄이 위 조각에 들어가고 잘린 자리에 걸친 개체가 없다 — 이 칸이 행을 자르게 두는가.
+    /// 첫 줄이 위 조각에 들어가고 잘린 자리에 걸친 개체가 없다 — 이 칸이 행을 자르게 두는가. 거짓이면 막은 내용을 보낼
+    /// 때(`sendsCrossing`)만 두 조각을 쓴다.
     let startsAboveCut: Bool
-    /// 잘려서 두 조각에 모두 실리는 그림의 수
-    let slicedObjectCount: Int
+    /// 이어진 칸으로서 문서에서 떼는 몫 (`HwpTableContinuationBudget.continuedCount`)
+    let continuedCount: Int
 
     /// 위·아래 문단과 가른 자리 (아래가 없으면 nil).
     private struct Division {
@@ -69,7 +70,9 @@ struct HwpTableCellPieces {
         self.cut = cut
         bottomParagraphs = division.bottom
         bottomObjects = divided.bottom
-        slicedObjectCount = divided.slicedCount
+        continuedCount = HwpTableContinuationBudget.continuedCount(
+            slicedImages: divided.slicedCount, movedObjects: divided.movedCount
+        )
         bottomLead = division.bottom.first.map { first in
             cut.map { first.rect.minY <= $0.start + 0.5 } ?? false ? first.spacingBefore : 0
         } ?? 0

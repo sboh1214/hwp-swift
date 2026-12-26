@@ -447,16 +447,21 @@ struct HwpTableCellObjectDivider {
     private(set) var bottom = HwpTableCellObjects()
     /// 아래로 가는, 칸이 담는 개체들의 가장 낮은 바닥
     private(set) var bottomExtent = -CGFloat.greatestFiniteMagnitude
-    /// 위에 남는 개체 가운데 가른 자리에 걸친 것이 있는가
+    /// 위에 남는 개체 가운데 가른 자리에 걸친 것이 있는가. 걸친 개체를 보내지 않을 때는 그것으로 이 칸을 못 가르므로
+    /// (`HwpTableCellPieces.startsAboveCut`) 하나라도 찾으면 더 나누지 않는다 — 다 나누면 버릴 내용을 쪽마다 모두 훑는다.
     private(set) var straddles = false
+    private let sendsCrossing: Bool
     /// 쪽 끝에서 잘려 위·아래 조각에 모두 실리는 개체의 수
     private(set) var slicedCount = 0
+    /// 통째로 넘기지 못하고 하나씩 아래로 옮긴 개체의 수
+    private(set) var movedCount = 0
 
     init(
         _ objects: HwpTableCellObjects, reader: HwpTableCellObjectReader, cut: HwpTableCellCut?,
         cutY: CGFloat, sendsCrossing: Bool = false
     ) {
         self.cut = cut
+        self.sendsCrossing = sendsCrossing
         textCut = cut
         lift = cut.flatMap { HwpTableCellLineLift($0, placement: reader.placement) }
         self.cutY = cutY
@@ -494,15 +499,22 @@ struct HwpTableCellObjectDivider {
         )
     }
 
+    /// 이 칸을 못 가르는 것이 정해졌는가
+    private var isBlocked: Bool {
+        straddles && !sendsCrossing
+    }
+
     private mutating func divided<Object: HwpTableCellObject>(
         _ list: HwpTableCellObjectList<Object>
     ) -> (top: HwpTableCellObjectList<Object>, bottom: HwpTableCellObjectList<Object>) {
+        guard !isBlocked else { return (.init([]), .init([])) }
         guard textCut != nil || sending != nil else {
             straddles = straddles || reader.bottoms(of: list).held > cutY + 0.5
             return (list, .init([]))
         }
         let lined = division(of: list.lined)
         let placed = division(of: list.placed)
+        movedCount += lined.moved.count + placed.moved.count
         // 걸쳐서 보낸 개체는 줄에 딸렸던 것이라도 이제 그려진 자리로 가른다.
         let rest = list.replacing(
             lined: lined.rest, placed: placed.rest.prepending(lined.moved + placed.moved)
@@ -518,6 +530,7 @@ struct HwpTableCellObjectDivider {
         var kept: [Object] = []
         var moved: [Object] = []
         for index in list.indices {
+            guard !isBlocked else { break }
             if tail(of: list, from: index) != nil {
                 let rest = list.dropping(index)
                 return (

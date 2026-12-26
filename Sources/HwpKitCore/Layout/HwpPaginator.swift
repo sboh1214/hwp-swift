@@ -2011,6 +2011,8 @@ private extension HwpPaginator {
         for (runIndex, run) in runs.enumerated() {
             if runIndex > 0 {
                 cacheCurrentPage()
+                // 쪽을 확정하다가 취소됐으면 남은 조각은 버려질 쪽의 것이다.
+                guard !isCutShort else { return true }
             }
             guard let runFirstSegment = run.first else { continue }
             let runFirst = runFirstSegment.lineLocation
@@ -5227,14 +5229,13 @@ private extension HwpPaginator {
         var end = min(limit, rows.endIndex - 1)
         guard rows.startIndex <= end else { return nil }
         let noted = notes.notedRows(in: rows.startIndex ... end)
-        // 각주가 없는 앞 행들, 각주가 있는 행마다 그 행까지
-        let heights = notesHeights(notes, through: [rows.startIndex - 1] + noted)
         // 각주 자리를 비우면 높이만으로도 못 미치는 행은 채워 보지 않는다 — 뒤 행일수록 못 미친다.
         var reachable = 0
         var upper = noted.count
         while reachable < upper {
             let middle = (reachable + upper) / 2
-            if mayReach(noted[middle], of: rows, reserving: heights[middle + 1], limits: limits) {
+            let height = notesHeight(notes, through: noted[middle])
+            if mayReach(noted[middle], of: rows, reserving: height, limits: limits) {
                 reachable = middle + 1
             } else {
                 upper = middle
@@ -5243,8 +5244,9 @@ private extension HwpPaginator {
         if reachable < noted.count {
             end = noted[reachable] - 1
         }
-        func furthest(reserving height: CGFloat) -> TableCut? {
-            (contentHeightUsed > 0 ? [true, false] : [true]).compactMap {
+        func furthest(withNotesThrough row: Int) -> TableCut? {
+            let height = notesHeight(notes, through: row)
+            return (contentHeightUsed > 0 ? [true, false] : [true]).compactMap {
                 cut(
                     rows, through: end, reserving: height, fit: fit,
                     headerRowCount: headerRowCount, limits: limits, startsHere: $0
@@ -5252,12 +5254,12 @@ private extension HwpPaginator {
             }.max { $0.reach < $1.reach }
         }
         for index in (0 ..< reachable).reversed() {
-            if let cut = furthest(reserving: heights[index + 1]), cut.reach.lastRow >= noted[index] {
+            if let cut = furthest(withNotesThrough: noted[index]), cut.reach.lastRow >= noted[index] {
                 return cut
             }
             end = noted[index] - 1
         }
-        guard rows.startIndex <= end, let cut = furthest(reserving: heights[0]),
+        guard rows.startIndex <= end, let cut = furthest(withNotesThrough: rows.startIndex - 1),
               cut.reach.lastRow >= rows.startIndex
         else { return nil }
         return cut
@@ -5309,21 +5311,12 @@ private extension HwpPaginator {
         return capped.flatMap { HwpTableSplitter.lastRow(of: $0) ?? -1 > last ? nil : $0 }
     }
 
-    /// `last` 행까지 아직 싣지 않은 셀 각주의 예약 높이
+    /// `last` 행까지 아직 싣지 않은 셀 각주의 예약 높이. 각주의 번호와 차례는 칸이 저장된 차례라(실을 때도 같다)
+    /// 짧은 범위의 값에 뒤 행의 몫을 더해서는 못 구한다 — 범위마다 다시 잰다 (각주 하나하나의 높이는 캐시된다).
     private func notesHeight(_ notes: TableCellNotes, through last: Int) -> CGFloat {
-        notesHeights(notes, through: [last])[0]
-    }
-
-    /// `ends`(오름차순)의 각 행까지 아직 싣지 않은 셀 각주의 예약 높이들. 취소로 끊긴 조판에서는 재지 않는다.
-    private func notesHeights(_ notes: TableCellNotes, through ends: [Int]) -> [CGFloat] {
-        guard !isCutShort else { return ends.map { _ in 0 } }
-        return footnoteCoordinator.anticipatedTableCellFootnoteHeights(
-            cellsByRow: notes.cellsByRow,
-            from: notes.highestCollectedRow + 1,
-            through: ends.map { min($0, notes.lastRow) },
-            environment: noteEnvironment,
-            childParagraphs: Self.childParagraphs(of:),
-            numbering: notes.numbering
+        guard let rows = notes.uncollectedRows(through: last) else { return 0 }
+        return anticipatedTableCellFootnoteHeight(
+            cellsByRow: notes.cellsByRow, rows: rows, numbering: notes.numbering
         )
     }
 

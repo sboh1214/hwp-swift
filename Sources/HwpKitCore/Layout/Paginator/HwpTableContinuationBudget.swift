@@ -14,9 +14,19 @@ struct HwpTableContinuationBudget {
     var floatingFragments = 10000
     /// 되풀이한 제목에 더 쓸 수 있는 칸 수 (`cellCount`). 모자라면 제목만 뺀다 — 글은 첫 제목에 있다.
     var headerCells = 1 << 17
-    /// 앞 조각에서 이어진 칸과 그 칸에서 잘려 이어진 그림에 더 쓸 수 있는 수. 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한(10,000쪽)까지
-    /// 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
+    /// 앞 조각에서 이어진 칸에 더 쓸 수 있는 몫 (`continuedCount`). 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한
+    /// (10,000쪽)까지 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
+
+    /// 이어진 칸 하나의 몫. 잘려 두 조각에 모두 실린 그림은 하나마다 새로 만드니 칸처럼 세고, 하나씩 옮긴 개체는 열여섯을
+    /// 칸 하나로 친다 (PR 리뷰).
+    ///
+    /// 남은 개체는 아래로 가는 차례로 늘어놓아 통째로 넘기므로(`HwpTableCellObjectList`) 보통은 하나씩 옮기는 것이 없다.
+    /// 쪽보다 큰 개체나 앞 문단에 걸고 멀리 내려 놓은 개체가 섞이면 그 차례가 막힌다. 어떻게 섞여도 다시 보는 일이 이 몫을
+    /// 넘지 않는다.
+    static func continuedCount(slicedImages: Int, movedObjects: Int) -> Int {
+        1 + slicedImages + movedObjects / 16
+    }
 
     /// 앞 조각에 이어 `rows`를 더 낼 수 있는가 — 행 사이에서 나뉘었으면 겹치는 칸이 없어 몫과 상관없다.
     func continues(_ rows: HwpTableRows) -> Bool {
@@ -56,8 +66,8 @@ struct HwpTableSegmentLimits {
     private(set) var budget: HwpTableContinuationBudget
     /// 되풀이할 제목의 칸 수
     let headerCells: Int
-    /// 조각 하나가 이어 받을 수 있는 가장 많은 칸과 그림 수 — 한 행을 함께 덮는 칸들과 그 칸들의 그림이다. 열 수로는
-    /// 모자란다: 배치는 같은 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
+    /// 조각 하나가 이어 받을 수 있는 가장 큰 몫 (`HwpTableContinuationBudget.continuedCount`) — 한 행을 함께 덮는 칸들의
+    /// 것이다. 열 수로는 모자란다: 배치는 같은 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
     private let continuedCellLimit: Int
 
     /// `rows`는 표의 모든 행이고 `header`는 조각마다 되풀이할 제목 행이다.
@@ -68,11 +78,15 @@ struct HwpTableSegmentLimits {
         self.segments = segments
         self.budget = budget
         headerCells = HwpTableContinuationBudget.cellCount(of: header)
-        // 행마다 거기서 시작하는 칸과 그림 수에서 바로 앞 행까지만 덮는 것의 수를 뺀 것
+        // 행마다 거기서 시작하는 칸의 몫에서 바로 앞 행까지만 덮는 것의 몫을 뺀 것
         var changes = Array(repeating: 0, count: rows.count + 1)
         for (index, row) in rows.enumerated() {
             for cell in row.cells {
-                let weight = 1 + cell.images.count
+                let images = cell.images.count
+                let weight = HwpTableContinuationBudget.continuedCount(
+                    slicedImages: images, movedObjects: images + cell.shapes.count
+                        + cell.textboxes.count + cell.nestedTables.count
+                )
                 changes[index] += weight
                 changes[min(index + max(1, cell.rowSpan), rows.count)] -= weight
             }

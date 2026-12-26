@@ -276,8 +276,7 @@ enum HwpTableSplitter {
         return (
             HwpTableRowFrame(rowFrame: rowFrames.top, cells: pieces.map(\.top)),
             HwpTableRowFrame(rowFrame: rowFrames.bottom, cells: pieces.map(\.bottom)),
-            // 두 조각에 모두 실리는 칸과 그림의 수
-            pieces.reduce(0) { $0 + 1 + $1.slicedCount }
+            pieces.reduce(0) { $0 + $1.continuedCount }
         )
     }
 
