@@ -4820,7 +4820,7 @@ private extension HwpPaginator {
     /// 단이나 쪽을 넘기고 `fit`을 목적지 용량으로 다시 잰다. `notes`는 그 조각의 셀 각주 예약이다.
     ///
     /// 캡션이 있는 표는 앞 글의 각주나 앞 단 띠 때문에 좁은 단에서 캡션 자리를 거두거나 합친 칸이나 나누지
-    /// 못하는 줄을 잘라야 하면, 온전한 단까지 더 넘긴다.
+    /// 못하는 줄을 잘라야 하면, 온전한 단까지 더 넘긴다. 온전한 단에서도 거둘 캡션 자리면 넘기지 않는다.
     private func advanceForSegment(
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>,
         notes: (ContinuationFit) -> HwpFootnoteCoordinator.TableNoteRoom = { _ in .init() }
@@ -4841,7 +4841,9 @@ private extension HwpPaginator {
             let merged = HwpTableSplitter.mergedGroupHeight(rows, capacity: freshCapacity) ?? 0
             let cutsLine = !HwpTableSplitter.keepsLines(rows, at: available)
                 && HwpTableSplitter.keepsLines(rows, at: freshCapacity - allowance)
-            guard fit.captionRoom < wanted.captionRoom || merged > available || cutsLine
+            var fresh = wanted
+            refitContinuation(&fresh, rows: rows, capacity: freshCapacity)
+            guard fit.captionRoom < fresh.captionRoom || merged > available || cutsLine
                 || reserved.here > noteRoom(besides: fit)
             else { return }
             advanceColumn()

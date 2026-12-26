@@ -181,6 +181,11 @@ import XCTest
             }
         }
 
+        /// 시간을 견주는 단언은 바쁜 기기에서 흔들리므로 `HWP_PERF=1`일 때만 돈다.
+        static var measuresTime: Bool {
+            ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+        }
+
         /// 누른 칸이 아닌 칸의 글은 조판하지 않는다 — 옆 칸의 긴 글 곁을 눌러도 느려지지 않는다. 그 칸의 글 뒤에
         /// 그림이 있어도 같다.
         func testHitBesideALongCellDoesNotLayItOut() async throws {
@@ -201,9 +206,17 @@ import XCTest
                 let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
                 guard case let .table(drawn) = block.payload else { return fail("no table") }
                 expect(drawn.rows[0].cells[1].images.count) == (hasPicture ? 1 : 0)
-                func time(at x: CGFloat) -> Duration {
+                func click(at x: CGFloat) -> CGPoint {
                     let point = CGPoint(x: block.frame.minX + x, y: block.frame.minY + 5)
                     expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+                    return point
+                }
+                expect(laid.locator.geometry.lineCache.count).to(equal(0), description: "\(hasPicture)")
+                _ = click(at: 199)
+                expect(laid.locator.geometry.lineCache.count).to(equal(1), description: "\(hasPicture)")
+                guard Self.measuresTime else { continue }
+                func time(at x: CGFloat) -> Duration {
+                    let point = click(at: x)
                     // 다른 일로 바쁜 컴퓨터에서 한 번 튀는 값은 버린다.
                     return (0 ..< 10).map { _ in
                         ContinuousClock().measure {

@@ -238,15 +238,12 @@ extension HwpHitTester {
             || paragraphsPaint(textbox.paragraphs, at: point)
     }
 
-    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준. `beyondRects`면 문단 자리 밖으로 멀리 나간 줄도
-    /// 본다 — 좁은 칸의 넓은 글자가 그렇다.
-    func paragraphsPaint(
-        _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint, beyondRects: Bool = false
-    ) -> Bool {
+    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준. 문단 자리 밖으로 멀리 나간 줄도 본다 — 좁은
+    /// 칸의 넓은 글자와 저장된 줄보다 여러 줄로 나뉜 글이 그렇다.
+    func paragraphsPaint(_ paragraphs: [HwpLaidOutParagraph], at point: CGPoint) -> Bool {
         paragraphs.contains {
             textPaints(
-                $0.attributedString, in: $0.rect, at: point,
-                overhang: beyondRects ? $0.linesOutsideRect : .zero
+                $0.attributedString, in: $0.rect, at: point, overhang: $0.linesOutsideRect
             )
         }
     }

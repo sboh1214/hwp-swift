@@ -34,13 +34,18 @@ import XCTest
             return table
         }
 
-        private func pages(
-            _ table: CoreHwp.HwpTable, columns: Int = 1, before: CoreHwp.HwpParagraph? = nil
-        ) async throws -> [HwpPage] {
+        /// 줄 간격이 16pt로 고정된 문단 모양.
+        private static let index: HwpIndex = {
             var shape = CoreHwp.HwpParaShape(
                 property1: 1, marginLeft: 0, lineSpacing: 1600, tabDefId: 0, lineSpacing2: 1600
             )
             shape.property3 = 1
+            return HwpSynthetic.outlineIndex(paraShapes: [0: shape])
+        }()
+
+        private func pages(
+            _ table: CoreHwp.HwpTable, columns: Int = 1, before: CoreHwp.HwpParagraph? = nil
+        ) async throws -> [HwpPage] {
             let controls: [CoreHwp.HwpCtrlId] = [
                 .section(HwpSynthetic.sectionDef(pageHeight: 19920)),
                 .column(HwpSynthetic.column(count: columns, spacing: 1000)),
@@ -50,7 +55,7 @@ import XCTest
                     firstParagraphControls: Array(controls.prefix(columns)),
                     bodyParagraphs: [before, Support.host(table, suffix: "")].compactMap { $0 }
                 )],
-                index: HwpSynthetic.outlineIndex(paraShapes: [0: shape])
+                index: Self.index
             )
         }
 
@@ -304,6 +309,45 @@ import XCTest
                 ), description: "\(direction)")
                 expect(pages.flatMap(Support.placed).filter { $0.kind == .table }.map(\.rowCount))
                     .to(equal([1, 1]), description: "\(direction)")
+            }
+        }
+
+        /// 제 각주 때문에 어느 단에서도 캡션과 함께 못 들어가는 합친 칸은, 빈 단을 두고 다음 쪽으로 가지 않는다.
+        func testCaptionThatNeverFitsBesideTheNotesDoesNotSkipColumns() async throws {
+            let text = try HwpSynthetic.textParagraph("칸")
+            for direction in [Support.Direction.top, .bottom] {
+                // 합친 칸은 70pt, 캡션은 18pt, 각주는 24pt다. 한 단은 100pt다.
+                var table = table([(35, [text, try noted("칸", lines: 1)]), (35, [text, text])], caption: direction)
+                Self.mergeFirstColumn(of: &table, from: 0)
+                let pages = try await pages(table, columns: 3)
+                let page = try XCTUnwrap(pages.first)
+                expect(page.blocks.map(\.kind).filter { $0 != .text }).to(equal(
+                    direction == .top ? [.textbox, .table, .footnote] : [.table, .textbox, .footnote]
+                ), description: "\(direction)")
+            }
+        }
+
+        /// 한글이 표 앞에 비워 둔 자리는 행의 높이로 정한 것이다. 행 아래로 나간 줄이 있어도 그 자리에 놓는다.
+        func testSavedRoomBeforeTheTextHoldsTheTableWithATallLine() async throws {
+            func cached(_ text: String, at location: Int32) throws -> CoreHwp.HwpParagraph {
+                try HwpSynthetic.lineSegParagraph(text, segments: [(location: location, height: 1000)])
+            }
+            for direction in [Support.Direction.top, .bottom] {
+                // 행 26pt와 캡션 18pt만큼 비어 있다.
+                var host = try cached("", at: 3200 + 4400)
+                host.paraText?.charArray = [CoreHwp.HwpChar(type: .extended, value: 11)]
+                    + "글".utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }
+                host.ctrlHeaderArray = [.table(table([(26, [tall(50)])], caption: direction))]
+                let page = try await Support.pages(in: [Support.section([
+                    cached("앞", at: 1600), host, cached("뒤", at: 3200 + 4400 + 1600),
+                ])], index: Self.index).first
+                let blocks = try XCTUnwrap(page).blocks
+                let table = try XCTUnwrap(blocks.first { $0.kind == .table }).frame
+                let text = try XCTUnwrap(blocks.first { $0.attributedString?.string.hasSuffix("글") == true }).frame
+                expect(table.height).to(beCloseTo(26, within: 0.01))
+                expect(text.minY - table.maxY).to(
+                    beCloseTo(direction == .top ? 0 : 18, within: 0.01), description: "\(direction)"
+                )
             }
         }
     }

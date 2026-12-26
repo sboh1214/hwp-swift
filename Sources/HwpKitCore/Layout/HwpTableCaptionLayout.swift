@@ -217,13 +217,17 @@ struct HwpTableCaptionFrame: Hashable {
             heightIsMeasured: paragraph.heightIsMeasured
         ))
         // 우리 줄의 가운데서 잘랐으면 남은 글로 줄을 다시 잰다 — 가운데·오른쪽 정렬의 짧아진 줄은 옮겨 간다.
-        guard !paragraph.frame.lines.contains(where: {
+        let endsWithLine = paragraph.frame.lines.contains {
             NSMaxRange($0.attributedRange) == last.textEnd
-        }) else { return clipped }
-        return clipped.withLines(HwpParagraphLayout().layout(
+        }
+        let measured = endsWithLine ? clipped.frame.lines : HwpParagraphLayout().layout(
             attributedString: clipped.attributedString, paraShape: CoreHwp.HwpParaShape(),
             columnWidth: clipped.rect.width
-        ).lines)
+        ).lines
+        // 뒷줄이 없어지면 남은 줄이 살짝 넘치는 한 줄로 그려지기도 한다. 개체도 그 줄에 놓는다.
+        return clipped.withLines(HwpParagraphLayout.fragmentLineFramesAsDrawn(
+            measured, fragment: clipped.attributedString, columnWidth: clipped.rect.width
+        ))
     }
 
     /// 문단 `old`를 잘라 `new`로 만들면서 글자처럼 놓인 개체가 옮겨 간 거리 (컨트롤 서수별).

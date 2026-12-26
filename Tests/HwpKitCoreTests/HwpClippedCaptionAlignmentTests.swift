@@ -21,14 +21,14 @@ import XCTest
         }
 
         /// 그려지는 줄에서 개체의 글자가 시작하는 자리 (캡션 좌표).
-        private static func markerPositions(in box: HwpTextboxFrame) -> [CGFloat] {
+        private static func markerPositions(in box: HwpTextboxFrame) -> [CGPoint] {
             box.paragraphs.flatMap { paragraph in
                 HwpDrawnTextLayout.lines(
                     attributedString: paragraph.attributedString, origin: paragraph.rect.origin,
                     lineWidth: paragraph.rect.width
                 ).flatMap { line in
                     HwpParagraphLayout().inlineAnchors(in: line.line).filter { $0.ascent > 0 }
-                        .map { line.baselineOrigin.x + $0.xOffset }
+                        .map { CGPoint(x: line.baselineOrigin.x + $0.xOffset, y: line.baselineOrigin.y) }
                 }
             }
         }
@@ -69,7 +69,7 @@ import XCTest
                     expect(box.shapes.count).to(equal(1), description: name)
                     let marker = try XCTUnwrap(markers.first)
                     let shape = try XCTUnwrap(box.shapes.first)
-                    expect(shape.rect.minX).to(beCloseTo(marker, within: 0.1), description: name)
+                    expect(shape.rect.minX).to(beCloseTo(marker.x, within: 0.1), description: name)
                 }
             }
         }
@@ -122,6 +122,40 @@ import XCTest
                 expect(caption.height).to(beCloseTo(42, within: 0.01))
                 expect(caption.minY - table.minY)
                     .to(beCloseTo(offset, within: 0.01), description: "\(alignment)")
+            }
+        }
+
+        /// 뒷줄을 자르고 남은 줄이 한 줄로 그려지면 개체도 그 줄에 놓인다. 셋째 줄에는 폭이 넓은 개체가 있다.
+        func testInlineObjectFollowsLinesThatFoldAfterTheCut() async throws {
+            for alignment in [UInt32(1), 2, 3] {
+                var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 1000, width: 10000),
+                    .init(textIndex: 11, location: 1600, height: 1000, width: 10000),
+                    .init(textIndex: 19, location: 3200, height: 1000, width: 10000),
+                ])
+                paragraph.paraText?.charArray = Array(
+                    repeating: CoreHwp.HwpChar(type: .char, value: "가".utf16.first ?? 0), count: 11
+                ) + Array(repeating: CoreHwp.HwpChar(type: .extended, value: 11), count: 2)
+                paragraph.ctrlHeaderArray = [700, 9800].map {
+                    .genShapeObject(HwpSynthetic.inlineShapeObject(width: $0, height: 500))
+                }
+                var table = try Support.table(caption: Support.caption(
+                    .left, paragraphs: [paragraph], width: 10000
+                ))
+                table.cellArray[0].header.cellProperty?.height = 3000
+                let pages = try await Support.pages(
+                    in: [Support.section([Support.host(HwpSynthetic.placed(table, treatAsChar: false))])],
+                    index: Self.index(alignment: alignment)
+                )
+                let box = try XCTUnwrap(pages.flatMap(\.blocks).lazy.compactMap { block -> HwpTextboxFrame? in
+                    guard case let .textbox(textbox) = block.payload else { return nil }
+                    return textbox
+                }.first)
+                let marker = try XCTUnwrap(Self.markerPositions(in: box).first)
+                let shape = try XCTUnwrap(box.shapes.first)
+                expect(box.paragraphs.map { Support.text(of: $0).count }).to(equal([11]), description: "\(alignment)")
+                expect(shape.rect.minX).to(beCloseTo(marker.x, within: 0.1), description: "\(alignment)")
+                expect(abs(shape.rect.maxY - marker.y)).to(beLessThan(2), description: "\(alignment)")
             }
         }
     }

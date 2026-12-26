@@ -325,7 +325,9 @@ import XCTest
 
         /// 오른쪽에서 왼쪽으로 쓰는 글 사이에 놓인 표도 줄이 비운 자리에 놓여 앞뒤의 글을 덮지 않는다.
         func testTableBetweenRightToLeftTextKeepsItsPlace() async throws {
-            for (prefix, suffix) in [("ab", "cde"), ("אב", "גדה")] {
+            for (prefix, suffix) in [
+                ("ab", "cde"), ("אב", "גדה"), ("ab", "גדה"), ("אב", "cde"), ("ab\u{202B}", "\u{202C}cde"),
+            ] {
                 for direction in [Support.Direction.top, .left] {
                     var host = HwpSynthetic.paragraphWithInlineControl(prefix: prefix, suffix: suffix)
                     host.ctrlHeaderArray = [.table(HwpSynthetic.placed(HwpSynthetic.table(

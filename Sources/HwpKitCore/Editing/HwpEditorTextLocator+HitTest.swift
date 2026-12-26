@@ -415,7 +415,7 @@ private struct HwpEditorContainerFinder {
         _ cell: HwpTableCellFrame, origin: CGPoint
     ) -> Bool {
         tester.paragraphsPaint(
-            cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y), beyondRects: true
+            cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         )
     }
 }

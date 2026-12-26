@@ -195,6 +195,8 @@ extension HwpParagraphLayout {
     /// 조각의 slight-overflow 한 줄 앵커(`fragmentLineFramesAsDrawn`)도 같은 추출을 쓴다.
     func inlineAnchors(in line: CTLine) -> [HwpInlineAnchor] {
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return [] }
+        // 양방향 줄에서 첫 글자의 자리는 run의 오른쪽 끝이거나 옆 run의 끝이다. run이 놓인 자리로 잰다.
+        let isBidirectional = runs.contains { CTRunGetStatus($0).contains(.rightToLeft) }
         var anchors: [HwpInlineAnchor] = []
         for run in runs {
             let attributes = CTRunGetAttributes(run) as NSDictionary
@@ -210,12 +212,10 @@ extension HwpParagraphLayout {
                 &descent,
                 nil
             ))
-            // 오른쪽에서 왼쪽으로 쓰는 글에서는 첫 글자의 자리가 run의 오른쪽 끝이다.
-            let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
-            let xOffset = CTRunGetStatus(run).contains(.rightToLeft) ? start - width : start
+            let xOffset = isBidirectional ? HwpDrawnTextLayout.runExtent(of: run)?.minX : nil
             anchors.append(HwpInlineAnchor(
                 controlIndex: number.intValue,
-                xOffset: xOffset,
+                xOffset: xOffset ?? CTLineGetOffsetForStringIndex(line, range.location, nil),
                 ascent: ascent,
                 width: width
             ))

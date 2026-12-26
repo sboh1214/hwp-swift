@@ -234,6 +234,7 @@ import XCTest
             let cell = try XCTUnwrap(cells.last)
             let point = CGPoint(x: block.frame.minX + cell.cellFrame.midX, y: block.frame.minY + cell.cellFrame.midY)
             expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+            guard HwpCaptionGlyphHitTests.measuresTime else { return }
             expect(Self.fastest { _ = laid.locator.caret(at: point, pageIndex: 0) }).to(beLessThan(Self.fastest {
                 for cell in cells {
                     _ = HwpBlockContentWalker.cellLayersInPaintOrder(cell)
@@ -357,6 +358,10 @@ import XCTest
                 }
                 let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
                 expect(clicked == unit.attributedString.string).to(beTrue(), description: name)
+                let count = laid.locator.geometry.lineCache.count
+                expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+                expect(laid.locator.geometry.lineCache.count).to(equal(count), description: name)
+                guard HwpCaptionGlyphHitTests.measuresTime else { continue }
                 expect(Self.fastest { _ = laid.locator.caret(at: point, pageIndex: 0) }).to(
                     beLessThan(Self.fastest {
                         _ = HwpDrawnTextLayout.lines(
