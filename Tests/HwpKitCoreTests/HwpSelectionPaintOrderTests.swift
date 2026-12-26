@@ -145,6 +145,68 @@ final class HwpSelectionPaintOrderTests: XCTestCase {
         }
     }
 
+    /// 옮겨진 글자를 누르면 그 글자의 줄에서 고른다 (PR 리뷰) — 옮겨 간 자리에 있는 다음 줄의 끝이 아니다. 줄이 통째로 옮겨져
+    /// 다음 줄이 비운 자리에 있어도 같다.
+    func testShiftedGlyphsArePickedOnTheirOwnLine() {
+        // 앞 두 줄은 글꼴이 같아 줄 높이만큼 내리면 다음 줄 자리에 꼭 놓인다.
+        for shiftsWhole in [false, true] {
+            let first = "WWWWWWWWWWWWWWWW"
+            let text = NSMutableAttributedString(attributedString: Self.text(first + "\nWW\nWW"))
+            let frame = CGRect(x: 50, y: 100, width: 300, height: 60)
+            let block = { AnyHwpBlock(frame: frame, kind: .text, attributedString: text) }
+            let plain = Self.geometry([Self.page([block()])])
+            let lines = plain.drawnLines(pageIndex: 0, unitOrdinal: 0).map(\.selectionRect)
+            expect(lines.count) == 3
+            text.addAttribute(
+                HwpAttributedStringKey.glyphBaselineOffset,
+                value: NSNumber(value: Double(lines[0].minY - lines[1].minY)),
+                range: NSRange(location: 0, length: shiftsWhole ? text.length : first.count)
+            )
+            let geometry = Self.geometry([Self.page([block()])])
+            for x in [lines[1].maxX + 40, lines[1].minX + 3] {
+                let picked = geometry.position(
+                    nearest: CGPoint(x: x, y: lines[1].midY), pageIndex: 0
+                )
+                // 둘째 줄의 글자가 제자리에 있으면 겹친 자리에서는 나중에 그려진 그 줄이다.
+                let isFirst = shiftsWhole || x > lines[1].maxX
+                expect((picked?.characterOffset ?? .max) <= first.count)
+                    .to(equal(isFirst), description: "\(shiftsWhole) \(x)")
+            }
+        }
+    }
+
+    /// 옮겨지지 않은 글자도 제 상자 밖으로 나갈 수 있다 (PR 리뷰) — 캐시 높이가 글꼴보다 짧은 칸의 글이다. 그 자리에서도
+    /// 보이는 앞의 글을 고른다.
+    func testGlyphsBelowAShortBoxArePickedWhereTheyAreDrawn() {
+        let blocks = [
+            AnyHwpBlock(
+                frame: CGRect(x: 50, y: 100, width: 300, height: 4), kind: .text,
+                attributedString: Self.text("낮은 글"), paintPlane: .front
+            ),
+            Self.block(Self.text(String(repeating: "옆으로 긴 줄 ", count: 4))),
+        ]
+        let geometry = Self.geometry([Self.page(blocks)])
+        for (x, block) in [(55, 0), (180, 1)] {
+            let picked = geometry.position(nearest: CGPoint(x: x, y: 109), pageIndex: 0)
+            expect(picked?.blockIndex).to(equal(block), description: "\(x)")
+        }
+    }
+
+    /// 겹친 블록이 많아도 블록마다 쪽의 글을 모두 훑지 않는다 (PR 리뷰).
+    func testManyOverlappingBlocksAreIndexedOnce() {
+        let count = 6000
+        let blocks = (0 ..< count).map { Self.block(Self.text("글 \($0)")) }
+        let geometry = Self.geometry([Self.page(blocks)])
+        expect(geometry.units(forPage: 0).count) == count
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            let blank = geometry.position(nearest: CGPoint(x: 345, y: 106), pageIndex: 0)
+            expect(blank?.blockIndex) == count - 1
+        }
+        print("HWP_PERF overlapped blocks: N=\(count) \(elapsed)")
+        expect(elapsed) < .seconds(2)
+    }
+
     /// 글을 끌어 고르는 동안 점마다 묻는다 (PR 리뷰) — 한 칸에 겹친 글이 많아도 쪽의 그리기 목록과 글줄을 다시 만들지
     /// 않는다.
     func testManyOverlappingParagraphsAreMeasuredOnce() throws {

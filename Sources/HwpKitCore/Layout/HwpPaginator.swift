@@ -5311,15 +5311,17 @@ private extension HwpPaginator {
         ).flatMap(HwpTableSplitter.lastRow).map { min($0, row) }
     }
 
-    /// `height`만큼 각주 자리를 비우고 이 쪽의 남은 단들에 `row`가 놓일 만큼 자리가 있는가 — 높이만 본다.
+    /// `height`만큼 각주 자리를 비우고 이 쪽의 남은 단들에 `row`가 놓일 만큼 자리가 있는가 — 높이만 본다. 이 단이나 뒤 단을
+    /// 건너뛰고 시작할 수도 있으므로, 남은 조각 수만큼 가장 넓은 자리들을 쓴다고 본다 (PR 리뷰).
     private func mayReach(
         _ row: Int, of rows: HwpTableRows, reserving height: CGFloat, limits: HwpTableSegmentLimits
     ) -> Bool {
         guard let first = rows.first else { return false }
-        let room = laterColumnHeights(notes: height).prefix(max(0, limits.segments - 1)).reduce(
-            tableContentHeight(in: currentColumnFrame, notes: height) - contentHeightUsed
-        ) { $0 + $1 + Self.columnSlack(of: rows) }
-        return rows.rowFrame(at: row).minY - first.rowFrame.minY <= room + Self.columnSlack(of: rows)
+        let here = tableContentHeight(in: currentColumnFrame, notes: height) - contentHeightUsed
+        let room = ([here] + laterColumnHeights(notes: height)).sorted(by: >)
+            .prefix(max(1, limits.segments))
+            .reduce(0) { $0 + max(0, $1) + Self.columnSlack(of: rows) }
+        return rows.rowFrame(at: row).minY - first.rowFrame.minY <= room
     }
 
     /// `height`만큼 각주 자리를 비우고 `last` 행에서 그치는 조각. 표가 이 쪽에서 안 그치면 nil이다.

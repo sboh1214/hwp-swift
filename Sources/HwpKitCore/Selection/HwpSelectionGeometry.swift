@@ -63,7 +63,7 @@ public final class HwpSelectionGeometry {
     // MARK: - 점 → 위치
 
     /// 페이지 로컬 점에서 가장 가까운 텍스트 위치 (PDF식 관대한 스냅):
-    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프 → 글리프 x 질의. 포함 단위가 없으면
+    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프(옮겨진 글자는 그 줄) → 글리프 x 질의. 포함 단위가 없으면
     /// y가 겹치는 단위 중 수평 최근접 (다단), 그것도 없으면 y 최근접 단위.
     /// 페이지에 텍스트가 없으면 nil.
     public func position(nearest point: CGPoint, pageIndex: Int) -> HwpTextPosition? {
@@ -82,11 +82,12 @@ public final class HwpSelectionGeometry {
             )
         }
 
-        // 줄: y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = lines.min { lhs, rhs in
-            distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
-                < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
-        }!
+        // 줄: 옮겨진 글자를 눌렀으면 그 글자의 줄, 아니면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
+        let line = shiftedLineIndex(at: point, unitOrdinal: ordinal, pageIndex: pageIndex)
+            .map { lines[$0] } ?? lines.min { lhs, rhs in
+                distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
+                    < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
+            }!
         let offset = characterOffset(in: line, atX: point.x)
         return HwpTextPosition(
             pageIndex: pageIndex,

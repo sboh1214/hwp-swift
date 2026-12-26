@@ -81,6 +81,42 @@ import XCTest
             }
         }
 
+        /// 한 조각만 더 낼 수 있는 표가 각주 때문에 이 단에 다 안 들어가도, 뒤 단에서 시작하면 각주와 함께 다 들어가면
+        /// 거기서 그린다 (PR 리뷰) — 이 단의 남은 자리가 좁다고 각주가 있는 행을 버리지 않는다.
+        func testALimitedTableStartsInTheColumnThatHoldsItsNotes() async throws {
+            var movedCount = 0
+            for fillerCount in 0 ... 12 {
+                for noteLines in 0 ... 4 {
+                    var rows = try Support.lines("행", 3).map { [$0] }
+                    if noteLines > 0 {
+                        rows[2] = [try Support.noted(rows[2][0], lineCount: noteLines)]
+                    }
+                    let host = try Support.host(rowHeights: [3000, 3000, 3000], cells: rows)
+                    let paginator = FloatingTablePrecedesTextSupport.paginator(
+                        columns: 2, pageHeight: 30000,
+                        bodyParagraphs: try Support.lines("본문", fillerCount) + [host]
+                    )
+                    await paginator.overrideMaximumTableSegments(1)
+                    let pages = try await Self.pages(of: paginator)
+                    let texts = pages.flatMap { Support.cellTexts(on: $0) }
+                    // 각주가 없어도 한 조각에 다 안 들어가면 그 단에서 그친다.
+                    if noteLines == 0, texts.count < 3 {
+                        break
+                    }
+                    let label = "앞 본문 \(fillerCount)줄, 각주 \(noteLines)줄"
+                    expect(texts).to(equal(["행 0", "행 1", "행 2"]), description: label)
+                    expect(pages.flatMap { Support.notes(on: $0) }.isEmpty)
+                        .to(equal(noteLines == 0), description: label)
+                    Self.expectNotesBelowTables(pages, label)
+                    let page = try XCTUnwrap(pages.first)
+                    movedCount += Support.tables(on: page).contains {
+                        fillerCount > 0 && $0.frame.minX > page.size.width / 2
+                    } ? 1 : 0
+                }
+            }
+            expect(movedCount) > 4
+        }
+
         /// 각주 자리를 다 비우고는 첫 행도 못 놓을 때도 같다 — 자를 자리가 없는 첫 행을 강제로 자르지 않는다.
         func testAnUncuttableFirstRowIsKeptWhenTheTableIsCutShort() async throws {
             for (pageCap, segmentCap) in [(1, 100), (50, 1)] {
