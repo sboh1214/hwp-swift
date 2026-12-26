@@ -21,11 +21,18 @@ struct HwpTableCellPieces {
     private struct Bottom {
         let paragraphs: HwpTableCellParagraphs
         let objects: HwpTableCellObjects
-        let placement: HwpTableCellContentPlacement
+        var placement: HwpTableCellContentPlacement
         /// 조각의 위 여백 아래에 올 자리
         let start: CGFloat
         /// 가장 낮은 줄 상자나 개체의 바닥
         let end: CGFloat
+
+        /// 이 조각에서 버린 여백(`droppingExhaustedMargins`)도 다음 조각에서는 다시 본다.
+        func withMargins(of cell: HwpTableCellFrame) -> Bottom {
+            var copy = self
+            copy.placement = placement.withMargins(of: cell.contentPlacement)
+            return copy
+        }
     }
 
     /// 위·아래 문단과 가른 자리 (아래가 없으면 nil).
@@ -55,8 +62,14 @@ struct HwpTableCellPieces {
     /// (`HwpTableCellObjectDivider`).
     init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false) {
         source = cell
-        let placement = cell.contentPlacement
-        let aligned = cell.resolvedForCut().movingContents(by: -placement.alignmentOffset)
+        let mode: Mode = !sendsCrossing ? .fitting
+            : cell.contentPlacement.isContinuation ? .advancing : .sending
+        var aligned = cell.resolvedForCut()
+            .movingContents(by: -cell.contentPlacement.alignmentOffset)
+        if mode == .advancing {
+            aligned = aligned.droppingExhaustedMargins(cutAt: cutY)
+        }
+        let placement = cell.contentPlacement.withMargins(of: aligned.contentPlacement)
         let limit = cutY - placement.bottomMargin - HwpTableSplitter.rowCutSlack
         let topFrame = CGRect(
             x: cell.cellFrame.minX, y: cell.cellFrame.minY,
@@ -74,12 +87,17 @@ struct HwpTableCellPieces {
         }
         var reader = HwpTableCellObjectReader(aligned)
         let objects = aligned.objects.indexed(by: &reader)
-        let mode: Mode = sendsCrossing ? (placement.isContinuation ? .advancing : .sending) : .fitting
-        if mode == .advancing, Self.startsBelow(limit, aligned.paragraphList, reader: reader) {
-            let split = Self.cutInPlace(aligned, at: limit, pullsUp: false)
+        let columnHeight = limit - aligned.cellFrame.minY - placement.topMargin
+        // 거의 남지 않은 자리에서 제자리로 가르면 조금씩만 나아가 쪽이 폭주한다.
+        if mode == .advancing, columnHeight > HwpTableSplitter.droppedRowRemainder,
+           Self.startsBelow(limit, aligned.paragraphList, reader: reader)
+        {
+            let split = Self.cutInPlace(
+                aligned, at: limit, columnHeight: columnHeight, pullsUp: false
+            )
             startsAboveCut = false
             top = topPiece(split.top.paragraphList, split.top.objects)
-            bottom = split.bottom
+            bottom = split.bottom?.withMargins(of: cell)
             continuedCount = split.continuedCount
             return
         }
@@ -96,10 +114,12 @@ struct HwpTableCellPieces {
         let isStuck = mode == .advancing && division.top.isEmpty && divided.top.isEmpty
         if isStuck, scattered != nil {
             // 겹쳐 놓인 문단의 첫 문단이 쪽 끝보다 아래에 있으면 내용 차례로는 아무것도 못 싣는다.
-            let split = Self.cutInPlace(aligned, at: limit, pullsUp: true)
+            let split = Self.cutInPlace(
+                aligned, at: limit, columnHeight: columnHeight, pullsUp: true
+            )
             if !split.top.paragraphList.isEmpty || !split.top.objects.isEmpty {
                 top = topPiece(split.top.paragraphList, split.top.objects)
-                bottom = split.bottom
+                bottom = split.bottom?.withMargins(of: cell)
                 continuedCount = split.continuedCount
                 return
             }
@@ -125,7 +145,7 @@ struct HwpTableCellPieces {
                 // 맨 위에 와야 다음 조각이 나아간다.
                 start: isStuck ? start : min(start, scattered?.top ?? start),
                 end: max(text, divided.bottomExtent, cut.start)
-            )
+            ).withMargins(of: cell)
         }
     }
 
@@ -138,23 +158,21 @@ struct HwpTableCellPieces {
               let line = (first.remainder?.frames ?? first.frame.lines[...]).first,
               first.rect.minY + line.baseline > limit
         else { return false }
-        let text = (first.remainder?.source ?? first).attributedString.string as NSString
-        let ignored = CharacterSet.whitespacesAndNewlines
-            .union(CharacterSet(charactersIn: "\u{FFFC}"))
-        return text.substring(with: line.attributedRange)
-            .rangeOfCharacter(from: ignored.inverted) != nil
+        return HwpTableCellForcedCut.visibleTextSize(
+            in: line.attributedRange, of: (first.remainder?.source ?? first).attributedString
+        ) != nil
     }
 
     /// 문단마다 제자리로 가른다 (`HwpTableCellForcedCut`) — 줄의 글은 놓인 조각에, 그림은 잘라 양쪽에 간다.
     /// `pullsUp`이면 아래로 가는 문단들을 다음 조각의 맨 위에서 시작하고, 아니면 절단선과의 거리를 지킨다.
     private static func cutInPlace(
-        _ cell: HwpTableCellFrame, at limit: CGFloat, pullsUp: Bool
+        _ cell: HwpTableCellFrame, at limit: CGFloat, columnHeight: CGFloat, pullsUp: Bool
     ) -> (top: HwpTableCellFrame, bottom: Bottom?, continuedCount: Int) {
         var cut = HwpTableCellForcedCut(cell)
         let cutY = HwpTableSplitter.lineAlignedCut(
             for: [cut], contentTop: cut.contentTop, proposed: limit
         )
-        let pieces = cut.divided(at: cutY, columnHeight: limit - cut.contentTop)
+        let pieces = cut.divided(at: cutY, columnHeight: columnHeight)
         let paragraphs = pieces.bottom.paragraphList.checkingOrder()
         let objects = pieces.bottom.objects
         guard !paragraphs.isEmpty || !objects.isEmpty else {
@@ -312,6 +330,39 @@ struct HwpTableCellPieces {
             }
         }
         return Division(top: paragraphs, keepsLeadingTable: keepsLeadingTable)
+    }
+}
+
+private extension HwpTableCellContentPlacement {
+    /// 위·아래 여백만 `other`의 것으로 바꾼 사본
+    func withMargins(
+        of other: HwpTableCellContentPlacement
+    ) -> HwpTableCellContentPlacement {
+        var copy = self
+        copy.topMargin = other.topMargin
+        copy.bottomMargin = other.bottomMargin
+        return copy
+    }
+}
+
+private extension HwpTableCellFrame {
+    /// 칸 여백이 이어진 조각을 거의 다 차지해 첫 줄도 안 들어가면 이 조각에서만 여백을 버린 사본 — 지키면 글이 조각
+    /// 밖이나 여백 안에 한 줄씩만 놓이고, 여백만 담은 빈 조각이 상한까지 이어지기도 한다 (PR 리뷰). 한 줄이라도
+    /// 들어가면 한글처럼 조각마다 여백을 지킨다. 한글은 안 들어가면 글을 그리지 않는다 (12.30 실측 2026-12-26).
+    func droppingExhaustedMargins(cutAt cutY: CGFloat) -> HwpTableCellFrame {
+        let top = cellFrame.minY + contentPlacement.topMargin
+        let limit = cutY - contentPlacement.bottomMargin - HwpTableSplitter.rowCutSlack
+        guard limit - top <= HwpTableSplitter.droppedRowRemainder else { return self }
+        if let first = paragraphList.first {
+            let line = (first.remainder?.frames ?? first.frame.lines[...]).first
+            let bottom = line.map { first.rect.minY + $0.boxHeight }
+                ?? first.blankLineBottom ?? first.rect.maxY
+            guard bottom > limit else { return self }
+        }
+        var placement = contentPlacement
+        placement.topMargin = 0
+        placement.bottomMargin = 0
+        return movingContents(by: -contentPlacement.topMargin).withContentPlacement(placement)
     }
 }
 

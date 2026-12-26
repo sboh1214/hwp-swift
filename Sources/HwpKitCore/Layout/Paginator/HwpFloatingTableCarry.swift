@@ -39,8 +39,8 @@ struct HwpFloatingTableCarry {
     /// 앵커 문단의 왼쪽·오른쪽 여백 — 문단 기준의 폭에서 뺀다.
     private let paragraphMargins: (left: CGFloat, right: CGFloat)
     private var rows: HwpTableRows
-    /// `rows`를 여러 번 갈라 볼 준비를 마쳤는가 (`prepareToWait`)
-    private var isPrepared = false
+    /// `rows`를 여러 번 갈라 볼 준비를 마친 높이 (`prepareToWait`)
+    private var preparedHeight: CGFloat = 0
     /// 아직 놓지 않은 반복 제목 행 — 그 행들은 자르지 않고 묶어 옮기며, 반복은 다 놓은 뒤부터다. 묶음이 쪽보다
     /// 커도 앵커 단에서는 가르지 않는다: 한글은 그 단을 비우고 다음 단에서 시작한다 (12.30 실측 2026-12-26). 한글은
     /// 거기 통째로 두어 넘치게 하는데, 우리는 거기서 강제로 갈라 잇는다.
@@ -147,10 +147,10 @@ struct HwpFloatingTableCarry {
         guard !isFinished, !isStopped(by: budget) else { return nil }
         guard let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells)
         else {
-            prepareToWait(for: slot)
+            prepareToWait(for: slot, in: column)
             return nil
         }
-        isPrepared = false
+        preparedHeight = 0
         guard let segment = HwpTableSplitter.segmentFrame(
             rows: taken.fill.segment, original: original, header: taken.header,
             headerGap: headerGap
@@ -180,13 +180,14 @@ struct HwpFloatingTableCarry {
     }
 
     /// 이 자리에 못 놓은 표는 각주가 물러날 때까지 쪽마다 같은 행을 다시 갈라 본다 — 갈라 볼 준비를 한 번만 한다
-    /// (`HwpTableRows.preparingCuts(within:)`).
-    private mutating func prepareToWait(for slot: Slot) {
-        guard !isPrepared else { return }
-        rows = rows.preparingCuts(
-            within: max(slot.room, slot.nextPageHeight ?? 0, slot.roomOverNotes ?? 0)
+    /// (`HwpTableRows.preparingCuts(within:)`). 이 자리가 좁아도 뒤 쪽의 자리는 넓을 수 있어 단 높이까지 갖춘다 (PR 리뷰).
+    private mutating func prepareToWait(for slot: Slot, in column: CGRect) {
+        let height = max(
+            column.height, slot.room, slot.nextPageHeight ?? 0, slot.roomOverNotes ?? 0
         )
-        isPrepared = true
+        guard height > preparedHeight else { return }
+        rows = rows.preparingCuts(within: height)
+        preparedHeight = height
     }
 
     /// `column`에 놓는 조각의 가로 자리. 한글은 폭이 다른 단으로 가면 왼쪽·가운데·오른쪽 정렬을 그 단에서 다시

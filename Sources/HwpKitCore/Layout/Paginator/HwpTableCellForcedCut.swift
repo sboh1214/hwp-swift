@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 /// 쪽보다 큰 물리 행을 그 자리에서 자를 때(`HwpTableSplitter.fillSegment`)의 칸 하나.
@@ -23,10 +24,14 @@ struct HwpTableCellForcedCut {
 
     /// `cutY`보다 위에서 시작하는, 줄 사이에서 나눌 수 있는 문단들
     func splittableParagraphs(above cutY: CGFloat) -> [HwpLaidOutParagraph] {
-        let above = isInOrder
+        paragraphs(above: cutY).filter { $0.lineCount > 1 && $0.rect.height > 0 }
+    }
+
+    /// `cutY`보다 위에서 시작하는 문단들
+    private func paragraphs(above cutY: CGFloat) -> [HwpLaidOutParagraph] {
+        isInOrder
             ? Array(cell.paragraphList.prefix { $0.rect.minY < cutY - 0.5 })
             : cell.paragraphList.filter { $0.rect.minY < cutY - 0.5 }
-        return above.filter { $0.lineCount > 1 && $0.rect.height > 0 }
     }
 
     /// 칸 내용이 시작하는 자리 — 이 위에는 칸 여백뿐이다.
@@ -39,16 +44,49 @@ struct HwpTableCellForcedCut {
         cell.paragraphList.isInOrder ?? false
     }
 
-    /// 절단선을 지나게 두지 않는 자리들 — 겹쳐 그리는 표와, 차례대로 놓이지 않은 칸의 한 줄 문단.
-    ///
-    /// 차례대로 놓인 한 줄 문단은 걸치면 위에 남는다(`share`). 겹쳐 놓인 칸은 아래 조각을 다시 놓을 때 문단 사이가
-    /// 벌어질 수 있어, 그대로 두면 한 줄이 통째로 조각 아래로 나간다. 칸의 맨 위에 선 것은 올릴 자리가 없어 뺀다.
+    /// 절단선을 지나게 두지 않는 자리들 — 겹쳐 그리는 표와 한 줄 문단. 칸의 맨 위에 선 문단은 올릴 자리가 없어 뺀다.
     func uncutSpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
-        let overlays = overlaySpans(above: cutY)
-        guard !isInOrder else { return overlays }
-        return overlays + cell.paragraphList.filter {
-            $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5 && $0.rect.minY < cutY - 0.5
+        overlaySpans(above: cutY) + paragraphs(above: cutY).filter {
+            $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5
         }.map { ($0.rect.minY, $0.lastLineBottom) }
+    }
+
+    /// `cutY`에 걸친 줄 가운데 베이스라인이 그 아래에 있는 것들의 글자 상단 (`HwpTableSplitter.lineAlignedCut`).
+    func sunkenTextTops(at cutY: CGFloat) -> [CGFloat] {
+        paragraphs(above: cutY).filter { $0.rect.maxY > cutY + 0.5 }.compactMap { paragraph in
+            guard paragraph.lineCount > 0 else { return nil }
+            let lines = paragraph.remainingLines
+            let above = paragraph.lineCount == 1 ? (count: 0, height: 0)
+                : lines.leading(within: cutY - paragraph.rect.minY, height: paragraph.rect.height)
+            guard above.count < lines.frames.count else { return nil }
+            let line = lines.frames[lines.frames.startIndex + above.count]
+            let top = paragraph.rect.minY + above.height
+            let baseline = top + line.baseline
+            guard top < cutY - 0.5, baseline > cutY, let size = Self.visibleTextSize(
+                in: line.attributedRange, of: lines.source.attributedString
+            ) else { return nil }
+            return baseline - size * HwpRenderTuning.Text.baselineAnchorRatio
+        }
+    }
+
+    /// 빈칸과 개체 표식이 아닌 글자 가운데 가장 큰 글꼴 크기. 그런 글자가 없으면 nil이다.
+    static func visibleTextSize(in range: NSRange, of text: NSAttributedString) -> CGFloat? {
+        let visible = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "\u{FFFC}")).inverted
+        var size: CGFloat?
+        text.enumerateAttribute(
+            kCTFontAttributeName as NSAttributedString.Key, in: range
+        ) { value, range, _ in
+            guard (text.string as NSString).substring(with: range)
+                .rangeOfCharacter(from: visible) != nil
+            else { return }
+            let ref = value as CFTypeRef?
+            let isFont = ref.map { CFGetTypeID($0) == CTFontGetTypeID() } ?? false
+            size = max(
+                size ?? 0, isFont ? CTFontGetSize(unsafeBitCast(ref, to: CTFont.self)) : 0
+            )
+        }
+        return size
     }
 
     /// 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — `cutY` 위의 앵커 문단 상단과 그 표의 바닥. 앵커가 칸의 맨 위

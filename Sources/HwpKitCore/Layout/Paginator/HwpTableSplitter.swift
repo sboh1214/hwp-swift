@@ -374,9 +374,26 @@ extension HwpTableSplitter {
     /// pass × 문단 스캔으로 로드를 지연시킨다 (R56 #1).
     private static let maxAlignmentPasses = 32
 
+    /// 절단선을 줄 사이로, 조각보다 큰 줄이 걸치면 그 줄의 글자 위로 올린다. 큰 개체가 글을 밀어 내린 줄은 줄 사이에서
+    /// 자를 수 없어도 글자가 두 조각에 걸치게 두지 않는다 (PR 리뷰).
+    static func lineAlignedCut(
+        for cells: [HwpTableCellForcedCut],
+        contentTop: CGFloat,
+        proposed cutY: CGFloat
+    ) -> CGFloat {
+        var aligned = lineBoundaryCut(for: cells, contentTop: contentTop, proposed: cutY)
+        // 한 칸의 글자 위로 올리면 옆 칸의 줄이 새로 걸칠 수 있다.
+        for _ in 0 ..< maxAlignmentPasses {
+            let textTop = cells.flatMap { $0.sunkenTextTops(at: aligned) }.min() ?? aligned
+            guard textTop > contentTop + 1, textTop < aligned - 0.5 else { break }
+            aligned = lineBoundaryCut(for: cells, contentTop: contentTop, proposed: textTop)
+        }
+        return aligned
+    }
+
     /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
     /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
-    static func lineAlignedCut(
+    private static func lineBoundaryCut(
         for cells: [HwpTableCellForcedCut],
         contentTop: CGFloat,
         proposed cutY: CGFloat
@@ -388,7 +405,7 @@ extension HwpTableSplitter {
         var candidates = cells.flatMap { $0.splittableParagraphs(above: cutY) }
             .map { (paragraph: $0, lines: HwpParagraphRemainder?.none) }
         // 겹쳐 그리는 표가 절단선에 걸치거나 그 아래면 앵커 문단 위에서 자른다. 아래 앵커부터 보아, 서로 걸친 표들이
-        // 한 번에 올라간다. 겹쳐 놓인 칸의 한 줄 문단도 같다.
+        // 한 번에 올라간다. 한 줄 문단도 같다.
         let spans = cells.flatMap { $0.uncutSpans(above: cutY) }.sorted { $0.top > $1.top }
         var passes = 0
         // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수

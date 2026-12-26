@@ -33,14 +33,20 @@ import XCTest
             of cell: [CoreHwp.HwpParagraph], pages pageCount: Int, label: String
         ) async throws {
             // 글 앞으로 표의 각주는 가벼워 쪽을 두 배로 둔다.
-            for (textWrap, pages) in [
-                (CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, pageCount),
-                (.inFrontOfText, pageCount * 2),
-            ] {
-                let label = "\(label), \(textWrap)"
-                let waiting = try await elapsed(cell: cell, pages: pages, textWrap: textWrap)
-                let layout = try await elapsed(cell: cell, pages: 5, textWrap: textWrap)
-                let notes = try await elapsed(cell: Support.lines("줄", 1), pages: pages, textWrap: textWrap)
+            // 쪽 바닥에 앵커를 두면 첫 자리에는 높이가 없고 뒤 쪽의 자리가 더 높다 (PR 리뷰).
+            for (textWrap, anchor, pages) in [
+                (CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, 0, pageCount),
+                (.inFrontOfText, 3200, pageCount * 2), (.inFrontOfText, 20100, pageCount * 2),
+            ] as [(CoreHwp.HwpCommonCtrlTextWrap, Int32, Int)] {
+                let label = "\(label), \(textWrap) \(anchor)"
+                let elapsed = { cell, pages in
+                    try await Self.elapsed(
+                        cell: cell, pages: pages, textWrap: textWrap, anchor: anchor
+                    )
+                }
+                let waiting = try await elapsed(cell, pages)
+                let layout = try await elapsed(cell, 5)
+                let notes = try await elapsed(Support.lines("줄", 1), pages)
                 print(
                     "HWP_PERF note wait (\(label)): waiting=\(waiting) layout=\(layout) notes=\(notes)"
                 )
@@ -49,9 +55,11 @@ import XCTest
             }
         }
 
-        /// 긴 각주 뒤에 첫 줄이 큰 칸을 두고 `pages`쪽까지 조판한 시간 — 표는 그 안에 놓이지 못한다.
+        /// 긴 각주 뒤에 첫 줄이 큰 칸을 두고 `pages`쪽까지 조판한 시간 — 표는 그 안에 놓이지 못한다. `anchor`는 글 앞으로 표를
+        /// 품은 줄의 자리다.
         private static func elapsed(
-            cell: [CoreHwp.HwpParagraph], pages: Int, textWrap: CoreHwp.HwpCommonCtrlTextWrap
+            cell: [CoreHwp.HwpParagraph], pages: Int, textWrap: CoreHwp.HwpCommonCtrlTextWrap,
+            anchor: Int32
         ) async throws -> Duration {
             var cell = cell
             var link = CoreHwp.HwpHyperlink()
@@ -76,7 +84,7 @@ import XCTest
                 )
                 body = try [
                     FootnoteContinuationSupport.host(at: 1600, notes: [[note]]),
-                    HwpSynthetic.lineSegParagraph("줄", segments: [(location: 3200, height: 1000)]),
+                    HwpSynthetic.lineSegParagraph("줄", segments: [(location: anchor, height: 1000)]),
                 ]
                 body[1].paraText = host.paraText
                 body[1].ctrlHeaderArray = host.ctrlHeaderArray

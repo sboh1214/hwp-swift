@@ -277,9 +277,11 @@ import XCTest
             nested.commonCtrlProperty.propertyInfo.restrictInPage = true
             var anchor = try HwpSynthetic.textParagraph("앵커")
             anchor.ctrlHeaderArray = [.table(nested)]
-            // 문단은 16pt씩, 앵커 앞에 `leading`개 (자르는 자리에 걸친 한 줄 문단은 위에 남는다). 표는 앵커 상단에서 24pt 아래 20pt, 아래 여백 5pt까지다.
+            // 문단은 16pt씩, 앵커 앞에 `leading`개 (자르는 자리에 걸친 한 줄 문단은 아래로 간다). 표는 앵커 상단에서 24pt 아래
+            // 20pt, 아래 여백 5pt까지다 — 98pt에서는 걸친 문단을 보내면 표도 안 들어간다.
             for (leading, cut, kept) in [
-                (3, CGFloat(60), 3), (3, 70, 3), (3, 90, 3), (3, 98, 7), (0, 20, 2), (0, 30, 2),
+                (3, CGFloat(60), 3), (3, 70, 3), (3, 90, 3), (3, 98, 3),
+                (3, 108, 7), (3, 114, 7), (0, 20, 1), (0, 30, 2),
             ] {
                 let table = HwpSynthetic.table(
                     cellWidth: 30000, rowHeights: [20000],

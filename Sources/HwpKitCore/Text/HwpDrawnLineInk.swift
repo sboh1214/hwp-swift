@@ -4,8 +4,9 @@ import Foundation
 
 /// 한 줄에 칠해진 자리 (페이지 좌표). 줄 상자가 아니라 그린 것만 센다 — 줄의 빈자리에는 뒤에 놓인 글이 비쳐 보인다.
 ///
-/// 글자의 자리는 (진행 폭 ∪ 획의 폭) × 줄 상자 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리다. 기울인 글자나
-/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 사이가 줄 높이 이하인 글자들은
+/// 글자의 자리는 (진행 폭 ∪ 획의 폭) × 제 글꼴의 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리다. 줄의
+/// 높이로 재면 옆의 큰 개체나 큰 글자가 키운 빈자리까지 그 글자의 것이 된다 (PR 리뷰). 기울인 글자나
+/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
 /// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
 /// 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
 struct HwpDrawnLineInk {
@@ -17,48 +18,89 @@ struct HwpDrawnLineInk {
         rects.contains { $0.contains(point) }
     }
 
+    /// 칠한 자리의 세로 범위 — 베이스라인에서 위·아래로 잰다.
+    private struct Band: Equatable {
+        var ascent: CGFloat
+        var descent: CGFloat
+        /// 글자 위치 (양수 = 위)
+        var offset: CGFloat = 0
+
+        var height: CGFloat {
+            ascent + descent
+        }
+    }
+
     /// 줄의 한 자리 — 칠한 글자이거나, 글자들을 잇지 않는 빈틈(`extent`가 nil)이다.
     private struct Mark {
         /// 진행 폭의 시작
         let start: CGFloat
         let extent: ClosedRange<CGFloat>?
-        /// 글자 위치 (양수 = 위)
-        var offset: CGFloat = 0
+        let band: Band
     }
 
     init(line: HwpDrawnLine, in attributedString: NSAttributedString) {
         let text = attributedString.string as NSString
         // 재조판된 줄은 문자열이 0부터인 부분 복사본이다.
         let shift = line.stringRange.location - CTLineGetStringRange(line.line).location
+        let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
+        // 밑줄이 따르는, 줄에서 가장 큰 글자의 상자
+        let largest = runs.filter(HwpDrawnTextLayout.drawsGlyphs).map(Self.band)
+            .reduce(Band(ascent: 0, descent: 0)) {
+                Band(ascent: max($0.ascent, $1.ascent), descent: max($0.descent, $1.descent))
+            }
         var marks: [Mark] = []
-        for run in CTLineGetGlyphRuns(line.line) as? [CTRun] ?? [] {
+        for run in runs {
             let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             guard let extent = line.advance(of: run) else { continue }
             guard HwpDrawnTextLayout.drawsGlyphs(run) else {
                 if extent.lowerBound < extent.upperBound {
-                    marks.append(Mark(start: extent.lowerBound, extent: nil))
+                    marks.append(Mark(start: extent.lowerBound, extent: nil, band: largest))
                 }
                 continue
             }
             // 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸에도 칠해진다.
             if HwpDrawnLine.paintsBlanks(run) {
-                append(extent, offset: 0, line: line)
+                append(extent, band: Self.decorationBand(of: run, attributes, largest), line: line)
             }
-            let offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
+            var band = Self.band(of: run)
+            band.offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
                 .map { CGFloat($0.doubleValue) } ?? 0
-            marks += Self.marks(of: run, offset: offset, line: line) { index in
+            marks += Self.marks(of: run, band: band, line: line) { index in
                 let location = index + shift
                 guard location >= 0, location < text.length else { return nil }
                 return text.character(at: location)
             }
         }
-        isShifted = marks.contains { $0.offset != 0 }
+        isShifted = marks.contains { $0.band.offset != 0 }
         join(marks.sorted { $0.start < $1.start }, line: line)
+    }
+
+    private static func band(of run: CTRun) -> Band {
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil)
+        return Band(ascent: ascent, descent: descent)
+    }
+
+    /// 음영·취소선·점선은 제 글꼴의 높이에, 밑줄은 줄에서 가장 큰 글자 상자의 바닥(위 밑줄은 상단)에 그려진다.
+    private static func decorationBand(
+        of run: CTRun, _ attributes: [NSAttributedString.Key: Any], _ largest: Band
+    ) -> Band {
+        var band = band(of: run)
+        if attributes[HwpAttributedStringKey.underlineStyle] != nil
+            || attributes[HwpAttributedStringKey.trackInsertUnderline] != nil
+        {
+            band.descent = largest.descent
+        }
+        if attributes[HwpAttributedStringKey.underlineAboveStyle] != nil {
+            band.ascent = largest.ascent
+        }
+        return band
     }
 
     /// run의 글리프들 — 빈칸은 뺀다.
     private static func marks(
-        of run: CTRun, offset: CGFloat, line: HwpDrawnLine,
+        of run: CTRun, band: Band, line: HwpDrawnLine,
         character: (CFIndex) -> unichar?
     ) -> [Mark] {
         let count = CTRunGetGlyphCount(run)
@@ -76,7 +118,7 @@ struct HwpDrawnLineInk {
             let end = start + advances[glyph].width
             let character = character(indices[glyph])
             if character == 9 {
-                return Mark(start: min(start, end), extent: nil)
+                return Mark(start: min(start, end), extent: nil, band: band)
             }
             guard !(character.flatMap(Unicode.Scalar.init)?.properties.isWhitespace ?? false) else {
                 return nil
@@ -87,38 +129,48 @@ struct HwpDrawnLineInk {
                 extent = min(extent.lowerBound, line.baselineOrigin.x + ink.minX)
                     ... max(extent.upperBound, line.baselineOrigin.x + ink.maxX)
             }
-            return Mark(start: min(start, end), extent: extent, offset: offset)
+            return Mark(start: min(start, end), extent: extent, band: band)
         }
     }
 
-    /// 왼쪽부터 늘어놓은 자리들을 이어 담는다. 옮겨진 글자가 떠난 자리는 옆 글자들이 메우지 않는다.
+    /// 왼쪽부터 늘어놓은 자리들을 이어 담는다. 옮겨진 글자가 떠난 자리는 옆 글자들이 메우지 않고, 높이가 다른 글자들
+    /// 사이는 낮은 쪽만큼만 메운다.
     private mutating func join(_ marks: [Mark], line: HwpDrawnLine) {
-        let gap = line.ascent + line.descent
-        var open: (extent: ClosedRange<CGFloat>, offset: CGFloat)?
+        var open: (extent: ClosedRange<CGFloat>, band: Band)?
         for mark in marks {
-            if let extent = mark.extent, let current = open, current.offset == mark.offset,
-               extent.lowerBound <= current.extent.upperBound + gap
+            if let extent = mark.extent, let current = open,
+               current.band.offset == mark.band.offset,
+               extent.lowerBound <= current.extent.upperBound
+               + max(current.band.height, mark.band.height)
             {
-                open?.extent = min(current.extent.lowerBound, extent.lowerBound)
-                    ... max(current.extent.upperBound, extent.upperBound)
-                continue
+                if current.band == mark.band {
+                    open?.extent = min(current.extent.lowerBound, extent.lowerBound)
+                        ... max(current.extent.upperBound, extent.upperBound)
+                    continue
+                }
+                if current.extent.upperBound < extent.lowerBound {
+                    var between = current.band
+                    between.ascent = min(between.ascent, mark.band.ascent)
+                    between.descent = min(between.descent, mark.band.descent)
+                    append(current.extent.upperBound ... extent.lowerBound, band: between, line: line)
+                }
             }
             if let current = open {
-                append(current.extent, offset: current.offset, line: line)
+                append(current.extent, band: current.band, line: line)
             }
-            open = mark.extent.map { ($0, mark.offset) }
+            open = mark.extent.map { ($0, mark.band) }
         }
         if let current = open {
-            append(current.extent, offset: current.offset, line: line)
+            append(current.extent, band: current.band, line: line)
         }
     }
 
     private mutating func append(
-        _ extent: ClosedRange<CGFloat>, offset: CGFloat, line: HwpDrawnLine
+        _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
     ) {
         rects.append(CGRect(
-            x: extent.lowerBound, y: line.baselineOrigin.y - line.ascent - offset,
-            width: extent.upperBound - extent.lowerBound, height: line.ascent + line.descent
+            x: extent.lowerBound, y: line.baselineOrigin.y - band.ascent - band.offset,
+            width: extent.upperBound - extent.lowerBound, height: band.height
         ))
     }
 }

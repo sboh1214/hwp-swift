@@ -31,7 +31,7 @@ import XCTest
         /// 단보다 큰 개체가 든 줄은 글이 맨 아래에 있다 — 줄이 하나뿐인 문단도 글은 개체의 끝을 따라간다.
         func testTextBesideAnObjectTallerThanTheColumnFollowsItsBaseline() throws {
             let index = try HwpTablePageEndPieceTests.index(lineSpacing: 160)
-            for height in [25000, 45000] as [CoreHwp.HWPUNIT] {
+            for height in [19000, 19600, 20000, 20400, 25000, 39800, 40300, 45000] as [CoreHwp.HWPUNIT] {
                 for suffix in ["가", Self.text] {
                     var picture = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: suffix)
                     picture.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.inlinePictureObject(
@@ -46,6 +46,21 @@ import XCTest
                     expect(shown.reduce(0, +))
                         .to(beCloseTo(CGFloat(height) / 100, within: 0.5), description: label)
                 }
+            }
+        }
+
+        /// 절단선에 걸친 한 줄 문단은 통째로 다음 조각에 온다 — 위에 남기면 글이 조각 밖에 그려진다 (PR 리뷰).
+        func testSingleLineParagraphsAreNotCrossedByTheCut() throws {
+            let lines = (0 ..< 40).map { "\($0)줄" }
+            for spacing in [160, 163, 170, 175] as [CGFloat] {
+                let pieces = try Self.pieces(
+                    of: [lines.map(HwpSynthetic.textParagraph)],
+                    index: HwpTablePageEndPieceTests.index(shapes: [
+                        0: LineBoxFixtures.paraShape(rule: .init(kind: .percent, value: spacing)),
+                    ])
+                )
+                try Self.expectLinesInside(pieces, text: lines.joined(), label: "\(spacing)%")
+                expect(pieces.count).to(beLessThanOrEqualTo(4), description: "\(spacing)%")
             }
         }
 
@@ -135,7 +150,7 @@ import XCTest
             )
         }
 
-        /// 글이 차례대로 한 번씩 실리고, 글이 있는 줄마다 베이스라인이 제 조각 안에 있다.
+        /// 글이 차례대로 한 번씩 실리고, 글이 있는 줄마다 글자 상단과 베이스라인이 제 조각 안에 있다.
         static func expectLinesInside(
             _ pieces: [HwpTableCellFrame], text: String, label: String
         ) throws {
@@ -152,8 +167,10 @@ import XCTest
                         drawn += string
                         top += advance
                         guard string != "\u{FFFC}" else { continue }
-                        expect(baseline).to(
-                            beGreaterThan(cell.cellFrame.minY), description: "\(label): \(string)"
+                        // 글자(10pt)의 위도 조각 안이다.
+                        expect(baseline - 8.5).to(
+                            beGreaterThan(cell.cellFrame.minY - 0.5),
+                            description: "\(label): \(string)"
                         )
                         expect(baseline).to(
                             beLessThan(cell.cellFrame.maxY + 0.5), description: "\(label): \(string)"
