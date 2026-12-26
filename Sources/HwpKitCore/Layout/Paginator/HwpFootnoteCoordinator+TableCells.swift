@@ -20,12 +20,14 @@ extension HwpFootnoteCoordinator {
     /// 캡션이 있는 표는 수집(`collectTableCellFootnotes`)과 같은 깊이까지 안쪽 표의 각주도 잰다. 캡션이 없는
     /// 표는 종전대로 안쪽 표를 건너뛰고, `fresh`를 재지 않고 0으로 둔다.
     ///
-    /// `unnumberedCount`는 이 행들보다 먼저 이 쪽에 걷힐, 아직 번호를 안 매긴 각주의 수다.
+    /// `unnumberedCount`는 이 행들보다 먼저 이 쪽에 걷힐, 아직 번호를 안 매긴 각주의 수다. `fresh`가 `limit`을
+    /// 넘으면 재다가 멈춘 값을 돌려준다.
     mutating func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int = 0,
+        limit: CGFloat = .infinity,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
@@ -37,7 +39,7 @@ extension HwpFootnoteCoordinator {
         // 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있어 첫 번호마다 따로 잰다.
         func total(firstNumber: Int, firstOnPage: Bool) -> CGFloat {
             let notes = measured[firstNumber] ?? cellFootnoteBody(
-                cells: cells, firstNumber: firstNumber, isCaptioned: isCaptioned,
+                cells: cells, firstNumber: firstNumber, isCaptioned: isCaptioned, limit: limit,
                 environment: environment, childParagraphs: childParagraphs, numbering: numbering
             )
             measured[firstNumber] = notes
@@ -50,40 +52,56 @@ extension HwpFootnoteCoordinator {
         let freshNumber = shape?.numberingModeRawValue == 2
             ? HwpPaginator.initialNoteNumber(startingNumber: shape?.startingNumber)
             : nextNumber
+        let fresh = isCaptioned ? total(firstNumber: freshNumber, firstOnPage: true) : 0
+        guard fresh <= limit else { return TableNoteRoom(here: fresh, fresh: fresh) }
         return TableNoteRoom(
             here: reservationStopsAtSplit ? 0
                 : total(firstNumber: nextNumber, firstOnPage: pendingFootnotes.isEmpty && unnumberedCount == 0),
-            fresh: isCaptioned ? total(firstNumber: freshNumber, firstOnPage: true) : 0
+            fresh: fresh
         )
     }
 
-    /// 캡션이 있는 표의 행 `rows`를 앞에서부터 한 행씩 더 실을 때마다 셀 각주가 지금 쪽에서 예약할 높이. 처음으로
-    /// `limit`을 넘은 행까지만 잰다.
-    mutating func anticipatedTableCellFootnoteHeights(
+    /// 캡션이 있는 표의 행을 앞에서부터 더 실어 가며 재는 셀 각주.
+    struct TableNoteTally {
+        fileprivate var state: PreflightState
+        fileprivate var body: CGFloat = 0
+        /// 다음에 잴 행.
+        fileprivate var nextRow: Int
+    }
+
+    /// `row`번째 행부터 잴 준비.
+    func tableNoteTally(from row: Int) -> TableNoteTally {
+        TableNoteTally(
+            state: PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit, walksTables: true),
+            nextRow: row
+        )
+    }
+
+    /// `row`번째 행의 셀 각주까지 이어서 재고, 지금 쪽에서 예약할 높이를 돌려준다.
+    mutating func extend(
+        _ tally: inout TableNoteTally,
+        through row: Int,
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
-        limit: CGFloat,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells?
-    ) -> [CGFloat] {
-        guard !reservationStopsAtSplit else { return rows.map { _ in 0 } }
-        let metrics = footnoteReservationMetrics(environment: environment)
-        var state = PreflightState(preview: footnoteCounter, stopped: false, walksTables: true)
-        var body: CGFloat = 0
-        var heights: [CGFloat] = []
-        for row in rows where heights.last ?? 0 <= limit {
-            for cell in Self.cellsInRows(cellsByRow, rows: row ... row, isCaptioned: true) {
-                body += cellFootnoteBody(
-                    of: cell, state: &state, isCaptioned: true, environment: environment,
+    ) -> CGFloat {
+        while tally.nextRow <= row {
+            for cell in Self.cellsInRows(
+                cellsByRow, rows: tally.nextRow ... tally.nextRow, isCaptioned: true
+            ) {
+                tally.body += cellFootnoteBody(
+                    of: cell, state: &tally.state, isCaptioned: true, environment: environment,
                     childParagraphs: childParagraphs, numbering: numbering
                 )
             }
-            heights.append(Self.preflightTotal(
-                body: body, landed: state.landed, metrics: metrics, firstOnPage: pendingFootnotes.isEmpty
-            ))
+            tally.nextRow += 1
         }
-        return heights
+        return Self.preflightTotal(
+            body: tally.body, landed: tally.state.landed,
+            metrics: footnoteReservationMetrics(environment: environment),
+            firstOnPage: pendingFootnotes.isEmpty
+        )
     }
 
     /// 행마다의 셀 각주 수. 수집처럼 안쪽 표의 각주도 센다.
@@ -97,11 +115,12 @@ extension HwpFootnoteCoordinator {
         }
     }
 
-    /// 셀 각주들의 본문 높이 합과 그 수. 첫 각주의 번호는 `firstNumber`다.
+    /// 셀 각주들의 본문 높이 합과 그 수. 첫 각주의 번호는 `firstNumber`다. `limit`을 넘으면 거기서 멈춘다.
     private mutating func cellFootnoteBody(
         cells: [(index: Int, cell: CoreHwp.HwpTableCell)],
         firstNumber: Int,
         isCaptioned: Bool,
+        limit: CGFloat,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells?
@@ -109,6 +128,7 @@ extension HwpFootnoteCoordinator {
         var state = PreflightState(preview: firstNumber, stopped: false, walksTables: isCaptioned)
         var body: CGFloat = 0
         for cell in cells {
+            guard body <= limit else { break }
             body += cellFootnoteBody(
                 of: cell, state: &state, isCaptioned: isCaptioned, environment: environment,
                 childParagraphs: childParagraphs, numbering: numbering

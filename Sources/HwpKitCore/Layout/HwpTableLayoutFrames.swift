@@ -260,6 +260,7 @@ extension HwpTableLayout {
             self.overlaysFloat = overlaysFloat
             bottom = top
             var cursorY = top
+            var overlayBottom = top
             for (index, content) in contents.enumerated() {
                 let paragraphTop = cursorY
                 cursorY += content.frame.totalHeight
@@ -290,17 +291,14 @@ extension HwpTableLayout {
                     captionedBottom = bottom
                 }
                 var flowTop = tablesTop
-                var overlayTop = textBottom
                 entries.append(Entry(top: paragraphTop, tableTops: stacked.map { table in
-                    let isOverlay = overlaysFloat && !table.growsCell
-                    defer {
-                        if isOverlay {
-                            overlayTop += table.boxHeight
-                        } else {
-                            flowTop += table.boxHeight
-                        }
+                    if overlaysFloat, !table.growsCell {
+                        let top = max(textBottom, overlayBottom)
+                        overlayBottom = top + table.boxHeight
+                        return top
                     }
-                    return isOverlay ? overlayTop : flowTop
+                    defer { flowTop += table.boxHeight }
+                    return flowTop
                 }))
             }
         }

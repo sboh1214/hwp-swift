@@ -294,44 +294,55 @@ import XCTest
                 var coordinator = HwpFootnoteCoordinator(
                     index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
                 )
-                let heights = coordinator.anticipatedTableCellFootnoteHeights(
-                    cellsByRow: cells, rows: 0 ... count - 1, limit: 0,
-                    environment: .init(contentWidth: 400, footnoteShape: nil),
-                    childParagraphs: { _ in
-                        visits += 1
-                        return []
-                    }, numbering: nil
-                )
-                expect(heights) == Array(repeating: 0, count: count)
+                var tally = coordinator.tableNoteTally(from: 0)
+                for row in 0 ..< count {
+                    let height = coordinator.extend(
+                        &tally, through: row, cellsByRow: cells,
+                        environment: .init(contentWidth: 400, footnoteShape: nil),
+                        childParagraphs: { _ in
+                            visits += 1
+                            return []
+                        }, numbering: nil
+                    )
+                    expect(height) == 0
+                }
                 expect(visits).to(equal(count), description: "\(isReversed)")
             }
         }
 
-        /// 각주만으로 단을 넘긴 뒤의 행은 재지 않는다.
-        func testNotesAreMeasuredOnlyUntilTheyOverflowTheColumn() throws {
+        /// 이어서 잰 각주는 한꺼번에 잰 것과 같고, 각주가 한도를 넘으면 그 뒤는 재지 않는다.
+        func testNotesAreMeasuredOnlyUntilTheyOverflowTheLimit() throws {
             let table = HwpSynthetic.table(
                 cellWidth: 20000, rowHeights: Array(repeating: 100, count: 50),
                 cellParagraphs: try (0 ..< 50).map { row in
                     [[try Support.noted("", note: [HwpSynthetic.textParagraph("각주 \(row)")])]]
                 }
             )
-            var coordinator = HwpFootnoteCoordinator(
-                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
-            )
             let cells = HwpTableLayout.cellRowIndex(for: table)
-            func heights(limit: CGFloat) -> [CGFloat] {
-                coordinator.anticipatedTableCellFootnoteHeights(
-                    cellsByRow: cells, rows: 0 ... 49, limit: limit,
-                    environment: .init(contentWidth: 400, footnoteShape: nil),
+            let environment = HwpFootnoteCoordinator.Environment(contentWidth: 400, footnoteShape: nil)
+            func coordinator() -> HwpFootnoteCoordinator {
+                HwpFootnoteCoordinator(index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic)
+            }
+            func room(limit: CGFloat, in coordinator: inout HwpFootnoteCoordinator) -> CGFloat {
+                coordinator.anticipatedTableCellFootnoteRoom(
+                    cellsByRow: cells, rows: 0 ... 49, isCaptioned: true, limit: limit,
+                    environment: environment, childParagraphs: { _ in [] }
+                ).fresh
+            }
+            var whole = coordinator()
+            let total = room(limit: .infinity, in: &whole)
+            var tally = whole.tableNoteTally(from: 0)
+            for row in [9, 9, 30, 49] {
+                let height = whole.extend(
+                    &tally, through: row, cellsByRow: cells, environment: environment,
                     childParagraphs: { _ in [] }, numbering: nil
                 )
+                expect(height).to(row == 49 ? beCloseTo(total, within: 0.01) : beLessThan(total - 100))
             }
-            let measured = heights(limit: 100)
-            expect(measured.count) < 10
-            expect(measured.dropLast().last) <= 100
-            expect(measured.last) > 100
-            expect(coordinator.footnoteHeightCache.count) == measured.count
-            expect(Array(heights(limit: .infinity).prefix(measured.count))) == measured
+            var brief = coordinator()
+            expect(room(limit: 100, in: &brief)) > 100
+            expect(brief.footnoteHeightCache.count) < 15
+            expect(room(limit: total, in: &brief)) == total
         }
 
         /// 옆 캡션이 표 아래로 나간 자리는 각주를 밀지 않는다. 칸에 든 표의 캡션과, 캡션에서 표 아래에 떠 있는

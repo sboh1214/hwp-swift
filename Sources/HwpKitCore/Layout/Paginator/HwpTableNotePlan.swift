@@ -64,29 +64,31 @@ struct HwpTableNotePlan {
     /// `group`은 앞에서 센 행의 수마다 거기서 시작하는 덩어리다. 놓을 때와 같은 덩어리여야 하고, 앞 덩어리부터
     /// 차례로 한 번씩 묻는다. 앞의 행만으로 `reach`를 채운 뒤의 덩어리는 이 쪽에 실리지 않는다. 행 사이의 간격은
     /// 단을 넘길 때마다 하나씩 없어지므로 그만큼은 세지 않는다. `notes`는 앞에서부터 센 행의 수마다의 각주
-    /// 예약이다. 각주만으로 단을 넘기면 거기까지만 주어도 된다.
+    /// 예약이다. 각주만으로 단의 높이 `noteLimit`을 넘긴 뒤의 덩어리도 이 쪽에 실리지 않으므로 묻지 않는다 —
+    /// 덩어리를 고르는 데에도 각주를 재므로 쪽마다 남은 행을 다 물으면 느리다.
     init(
-        rows: ArraySlice<HwpTableRowFrame>, reach: CGFloat, later: LaterColumns = .init(),
-        group: (Int) -> HwpTableRowGroups.Group, notes measureNotes: ([Int]) -> [CGFloat]
+        rows: ArraySlice<HwpTableRowFrame>, reach: CGFloat, noteLimit: CGFloat, later: LaterColumns = .init(),
+        group: (Int) -> HwpTableRowGroups.Group, notes measureNotes: (Int) -> CGFloat
     ) {
         var pieces: [Piece] = []
+        var notes: [CGFloat] = []
         let tableTop = rows.first?.rowFrame.minY ?? 0
         var widestGap: CGFloat = 0
         var rest = rows
-        while let top = rest.first?.rowFrame.minY,
+        while let top = rest.first?.rowFrame.minY, notes.last ?? 0 <= noteLimit,
               top - tableTop - CGFloat(later.count) * widestGap <= reach
         {
             let start = pieces.last?.end ?? 0
             let group = group(start)
             pieces.append(Piece(start: start, group: group, top: top))
+            notes.append(measureNotes(start + group.count))
             let last = rest.prefix(group.count).last
             rest = rest.dropFirst(group.count)
             if let last, let next = rest.first {
                 widestGap = max(widestGap, next.rowFrame.minY - last.rowFrame.maxY)
             }
         }
-        notes = pieces.isEmpty ? [] : measureNotes(pieces.map(\.end))
-        self.pieces = Array(pieces.prefix(notes.count))
+        (self.pieces, self.notes) = (pieces, notes)
         laterCount = notes.last ?? 0 > 0 ? later.count : 0
         laterColumns = laterCount > 0
             ? zip(pieces, notes).map { later.column($0.start, $0.group, $1) } : []

@@ -66,19 +66,23 @@ import XCTest
 
         /// 캡션의 빈 자리로 비치는 칸. 한 칸에 든 두 표와 각주에 나란히 든 두 표다.
         func testCellSeenThroughACaptionIsNotEditable() async throws {
-            let tables = [
-                Support.host(try floating(
-                    .behindText, height: 9000, text: String(repeating: "밑글", count: 200)
-                ), suffix: ""),
-                Support.host(try floating(.inFrontOfText, height: 2000, text: "칸", caption: Support.caption(
-                    .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
-                )), suffix: ""),
-            ]
+            func tables(_ wrap: CoreHwp.HwpCommonCtrlTextWrap) throws -> [CoreHwp.HwpParagraph] {
+                [
+                    Support.host(try floating(
+                        .behindText, height: 9000, text: String(repeating: "밑글", count: 200)
+                    ), suffix: ""),
+                    Support.host(try floating(wrap, height: 2000, text: "칸", caption: Support.caption(
+                        .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
+                    )), suffix: ""),
+                ]
+            }
+            // 칸 안에서는 글 앞·뒤로 놓인 표끼리 겹치지 않는다.
             let outer = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
-                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[tables]]
+                cellWidth: 60000, rowHeights: [12000], cellParagraphs: [[try tables(.topAndBottom)]]
             ), treatAsChar: false), suffix: "")
+            let floats = try tables(.inFrontOfText)
             for (name, note) in [
-                ("cell", outer), ("note", Support.joined(tables)), ("reversed", Support.joined(tables.reversed())),
+                ("cell", outer), ("note", Support.joined(floats)), ("reversed", Support.joined(floats.reversed())),
             ] {
                 let laid = try await lay(note)
                 let placed = try self.tables(in: laid, isNested: name == "cell")

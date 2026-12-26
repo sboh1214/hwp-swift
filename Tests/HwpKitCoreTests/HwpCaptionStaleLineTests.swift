@@ -14,7 +14,7 @@ import XCTest
         /// 글 `lead`자 뒤에 200pt 폭 표를 놓고 한 줄로 저장한 문단. 22자(190pt) 뒤의 표에 옆 캡션(58pt)까지는 한 줄에
         /// 못 들어간다. `savedLines`가 2면 표 뒤의 글 `tail`자를 둘째 줄로 저장했다. `last`는 글 뒤에 붙인 표다.
         private func host(
-            _ table: CoreHwp.HwpTable, lead: Int = 22, tail: Int = 0, last: CoreHwp.HwpTable? = nil,
+            _ table: CoreHwp.HwpTable, lead: Int = 22, tail: Int = 0, last: CoreHwp.HwpCtrlId? = nil,
             savedLines: Int = 1, at location: Int32 = 0
         ) throws -> CoreHwp.HwpParagraph {
             func text(_ count: Int) -> [CoreHwp.HwpChar] {
@@ -27,7 +27,7 @@ import XCTest
             let marker = CoreHwp.HwpChar(type: .extended, value: 11)
             host.paraText = CoreHwp.HwpParaText()
             host.paraText?.charArray = text(lead) + [marker] + text(tail) + (last == nil ? [] : [marker])
-            host.ctrlHeaderArray = ([table] + [last].compactMap { $0 }).map { .table($0) }
+            host.ctrlHeaderArray = [.table(table)] + [last].compactMap { $0 }
             return host
         }
 
@@ -51,23 +51,26 @@ import XCTest
             )
         }
 
-        /// 첫 단에 한 줄, 둘째 단에 글 뒤의 표 한 줄로 저장된 문단과 그 뒤의 문단.
-        private func endsInColumns(_ caption: CoreHwp.HwpCaption?) async throws -> Ends {
+        /// 첫 단에 한 줄, 둘째 단에 글 뒤의 표 한 줄로 저장된 문단과 그 뒤의 문단. 단의 폭은 `widths`(pt)다.
+        private func endsInColumns(_ caption: CoreHwp.HwpCaption?, widths: [Int]) async throws -> Ends {
             var table = HwpSynthetic.placed(HwpSynthetic.table(
                 cellWidth: 8000, rowHeights: [2000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
             ))
             table.caption = caption
-            // 단은 207.6pt다. 글 86pt와 표 80pt 뒤에 옆 캡션 58pt는 못 들어간다.
+            // 글 86pt와 표 80pt 뒤에 옆 캡션 58pt까지 224pt다.
             var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
-                Segment(textIndex: 0, location: 0, height: 1000, width: 20760),
-                Segment(textIndex: 19, location: 0, height: 2000, width: 20760),
+                Segment(textIndex: 0, location: 0, height: 1000, width: Int32(widths[0] * 100)),
+                Segment(textIndex: 19, location: 0, height: 2000, width: Int32(widths[1] * 100)),
             ], charCount: 37)
             let text = Array(repeating: CoreHwp.HwpChar(type: .char, value: 0xAC00), count: 10)
             paragraph.paraText = CoreHwp.HwpParaText()
             paragraph.paraText?.charArray = [.init(type: .extended, value: 2)] + text
                 + [.init(type: .char, value: 10)] + text + [.init(type: .extended, value: 11)]
+            // 폭은 32768에 대한 비율이다.
+            let shares = (widths + [10]).map { UInt16($0 * 32768 / (widths[0] + widths[1] + 10)) }
             paragraph.ctrlHeaderArray = [
-                .column(HwpSynthetic.column(count: 2, spacing: 1000)), .table(table),
+                .column(HwpSynthetic.column(count: 2, widths: [shares[0], shares[1]], gaps: [shares[2], 0])),
+                .table(table),
             ]
             return try await ends(in: [paragraph, HwpSynthetic.textParagraph("뒤")])
         }
@@ -120,7 +123,10 @@ import XCTest
             for direction in [Support.Direction.left, .right] {
                 let caption = Support.caption(direction)
                 for (name, ends) in try await placed(advance: 2600, host: { try host(table(caption), at: $0) })
-                    + [("columns", try endsInColumns(caption))]
+                    + [
+                        ("columns", try endsInColumns(caption, widths: [207, 208])),
+                        ("narrower", try endsInColumns(caption, widths: [235, 180])),
+                    ]
                 {
                     expect(ends.table).to(
                         beLessThanOrEqualTo(ends.next + 0.01), description: "\(name) \(direction) \(ends)"
@@ -133,6 +139,28 @@ import XCTest
                     expect(ends.next - ends.top).to(
                         beGreaterThanOrEqualTo(51.99), description: "\(name) \(direction) \(ends)"
                     )
+                }
+            }
+        }
+
+        /// 표는 제 줄에 있어도 옆 캡션이 줄을 넓혀 뒤의 표나 그림이나 글이 다음 줄로 넘어가면 저장된 높이를 쓰지 않는다.
+        func testParagraphAfterWhatACaptionPushedToTheNextLineIsNotCovered() async throws {
+            let picture = CoreHwp.HwpCtrlId.genShapeObject(HwpSynthetic.inlineShapeObject(width: 20000, height: 2000))
+            for (name, last, tail) in [
+                ("table", CoreHwp.HwpCtrlId.table(try table(nil)), 0), ("picture", picture, 0), ("text", nil, 22),
+            ] {
+                for caption in [Support.caption(.right), nil] {
+                    let advances = try await placed(advance: 2600) {
+                        try host(table(caption), lead: 1, tail: tail, last: last, at: $0)
+                    }.map { ($0.name, $0.ends.next - $0.ends.top) }
+                    // 캡션이 없는 칸은 표를 문단 아래에 쌓는다.
+                    for (place, advance) in advances where caption != nil || place != "cell" {
+                        // 캡션이 없으면 한 줄에 다 들어간다.
+                        expect(advance).to(
+                            caption == nil ? beCloseTo(26, within: 0.01) : beGreaterThanOrEqualTo(41.99),
+                            description: "\(name) \(place) \(caption == nil)"
+                        )
+                    }
                 }
             }
         }
@@ -151,10 +179,13 @@ import XCTest
             }
             // 떠 있는 표의 자리는 다음 줄로 넘어가지만 캡션이 줄을 넓히지는 않는다.
             let captioned = try await advances {
-                try host(table(nil), tail: 30, last: floating(Support.caption(.right)), at: $0)
+                try host(table(nil), tail: 30, last: .table(floating(Support.caption(.right))), at: $0)
             }
-            let plain = try await advances { try host(table(nil), tail: 30, last: floating(nil), at: $0) }
+            let plain = try await advances { try host(table(nil), tail: 30, last: .table(floating(nil)), at: $0) }
             expect(captioned) == plain
+            // 문단을 잰 첫 단에서는 표가 글 옆에 못 들어가도 놓일 단에서는 들어간다.
+            let wide = try await endsInColumns(Support.caption(.right), widths: [150, 265])
+            expect(wide.next - wide.top).to(beCloseTo(26, within: 0.01))
             // 표가 글 때문에 다음 줄로 넘어간다.
             let empty = try await advances {
                 try host(table(Support.caption(.right, paragraphs: [])), lead: 30, at: $0)

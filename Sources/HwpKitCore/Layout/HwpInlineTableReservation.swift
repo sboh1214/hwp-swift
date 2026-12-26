@@ -198,9 +198,8 @@ extension HwpParagraphLayout {
     /// 가장 높은 캐시 줄과 견준다. `tableHeights`는 표 높이(바깥 여백 제외, pt)다. 우리 레이아웃
     /// 높이를 믿을 수 없는 표(`rowsHaveOwnCells`가 거짓)는 견주지 않는다.
     ///
-    /// `lines`는 지금 조판한 줄이다. 캡션이 있는 표가 저장된 줄보다 뒤의 줄로 넘어갔어도 낡았다 — 줄이 옆 캡션의
-    /// 폭까지 비우므로 글꼴이 조금만 달라도 넘어가고, 한 줄로 저장된 높이로는 표가 뒤 문단을 덮는다. 캡션이 없는
-    /// 표는 종전대로 보지 않는다.
+    /// `lines`는 지금 조판한 줄이다. 캡션이 있는 표가 든 문단의 줄이 저장된 줄을 넘쳐도 낡았다
+    /// (`captionedLinesOutgrow`).
     static func lineCacheIsStale(
         _ paragraph: CoreHwp.HwpParagraph,
         inlineTableHeights tableHeights: [Int: CGFloat],
@@ -211,17 +210,10 @@ extension HwpParagraphLayout {
         else { return false }
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
-        for (number, line) in lines.enumerated() {
-            // 떠 있는 표의 자리도 앵커로 온다.
-            for anchor in line.inlineAnchors where tableHeights[anchor.controlIndex] != nil {
-                if ctrls.indices.contains(anchor.controlIndex),
-                   case let .table(table) = ctrls[anchor.controlIndex],
-                   HwpTableLayout.drawnCaption(of: table) != nil,
-                   number > hosts?[anchor.controlIndex] ?? segments.count - 1
-                {
-                    return true
-                }
-            }
+        if captionedLinesOutgrow(
+            segments.indices, of: paragraph, lines: lines, inlineTableHeights: tableHeights
+        ) {
+            return true
         }
         for (ordinal, height) in tableHeights where ctrls.indices.contains(ordinal) {
             guard case let .table(table) = ctrls[ordinal], rowsHaveOwnCells(table) else { continue }
@@ -232,6 +224,35 @@ extension HwpParagraphLayout {
             }
         }
         return false
+    }
+
+    /// 캡션이 있는 표를 줄에 놓은 문단이 저장된 줄 `segments`를 넘치는가. `lines`는 그 줄들의 글을 지금 조판한
+    /// 줄이다. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과 개체가 다음 줄로 넘어가고,
+    /// 저장된 높이로는 뒤 문단을 덮는다. 줄의 수가 그대로여도 개체가 낮은 줄로 넘어가면 그렇다. 캡션이 있는 표가
+    /// 없는 문단은 종전대로 보지 않는다.
+    static func captionedLinesOutgrow(
+        _ segments: Range<Int>,
+        of paragraph: CoreHwp.HwpParagraph,
+        lines: [HwpLineFrame],
+        inlineTableHeights tableHeights: [Int: CGFloat]
+    ) -> Bool {
+        guard let ctrls = paragraph.ctrlHeaderArray, lines.contains(where: { line in
+            // 떠 있는 표의 자리도 앵커로 온다.
+            line.inlineAnchors.contains {
+                guard tableHeights[$0.controlIndex] != nil, ctrls.indices.contains($0.controlIndex),
+                      case let .table(table) = ctrls[$0.controlIndex]
+                else { return false }
+                return HwpTableLayout.drawnCaption(of: table) != nil
+            }
+        }) else { return false }
+        guard lines.count <= segments.count else { return true }
+        let hosts = controlHostSegments(of: paragraph)
+        return lines.enumerated().contains { number, line in
+            line.inlineAnchors.contains {
+                $0.width > 0 && ctrls.indices.contains($0.controlIndex)
+                    && segments.lowerBound + number > hosts?[$0.controlIndex] ?? segments.upperBound - 1
+            }
+        }
     }
 
     /// 표의 모든 행에 그 행 하나만 차지하는 셀이 있는가 (#214 PR 리뷰) — 행 병합으로만 덮인 행은 우리

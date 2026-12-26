@@ -260,7 +260,7 @@ import XCTest
                 for (body, isBody) in [("글", false), (String(repeating: "본문 ", count: 200), true)] {
                     let captioned = floating(try Support.table(caption: Support.caption(
                         .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
-                    )), .inFrontOfText)
+                    )), .topAndBottom)
                     var table = HwpSynthetic.table(
                         cellWidth: 40000, rowHeights: [9000],
                         cellParagraphs: [[[floating(

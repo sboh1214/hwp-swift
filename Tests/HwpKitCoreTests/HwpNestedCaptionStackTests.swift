@@ -307,6 +307,28 @@ import XCTest
             }
         }
 
+        /// 글 앞·뒤로 놓인 표는 다른 문단에 있어도 앞의 표를 덮지 않는다. 글은 밀지 않는다.
+        func testOverlaidTablesOfDifferentParagraphsDoNotCoverEachOther() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.behindText, .inFrontOfText] {
+                func floating(_ caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpParagraph {
+                    Support.host(HwpSynthetic.placed(
+                        try Support.table(rows: 3, caption: caption), treatAsChar: false, textWrap: wrap
+                    ))
+                }
+                let cell = try await cell([
+                    floating(Support.caption(.top)), floating(nil), HwpSynthetic.textParagraph("끝"), floating(nil),
+                ])
+                let boxes = cell.nestedTables.map(\.boxRect)
+                expect(boxes.count) == 3
+                for (above, below) in zip(boxes, boxes.dropFirst()) {
+                    expect(below.minY).to(beCloseTo(above.maxY, within: 0.01), description: "\(wrap)")
+                }
+                for (above, below) in zip(cell.paragraphs, cell.paragraphs.dropFirst()) {
+                    expect(below.rect.minY).to(beCloseTo(above.rect.maxY, within: 0.01), description: "\(wrap)")
+                }
+            }
+        }
+
         /// 글 뒤에서 겹치는 표와 그림은 저장된 차례로 그린다.
         func testOverlaidTablesKeepTheOrderOfTheirControls() async throws {
             let captioned = CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(

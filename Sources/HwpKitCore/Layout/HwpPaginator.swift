@@ -1685,11 +1685,7 @@ private extension HwpPaginator {
               runs.allSatisfy({ $0.first?.lineLocation == 0 }),
               // 글자처럼 취급 표를 실은 줄이 그 표보다 낮은 캐시는 단 배분도 낡았다 (#214 PR
               // 리뷰) — run 높이를 믿으면 뒤 문단이 표를 덮으므로 줄 단위 배분으로 떨어진다.
-              !HwpParagraphLayout.lineCacheIsStale(
-                  paragraph,
-                  inlineTableHeights: columnRunInlineTableHeights(for: paragraph, runs: runs),
-                  lines: paragraphFrame.lines
-              ),
+              let tableHeights = freshColumnRunTableHeights(for: paragraph, runs: runs),
               let boundaries = HwpAbsoluteCachePlacer.columnRunBoundaries(
                   runs: runs,
                   rawTotal: rawTotal,
@@ -1699,59 +1695,31 @@ private extension HwpPaginator {
                   prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
               ) else { return false }
 
-        // 문단은 첫 단 폭으로 재어졌다 (`columnIndex == 0` 가드) — 뒤 단이 그보다
-        // 넓거나 좁으면 조각을 그 단 기하로 다시 푼다.
-        let measuredWidth = columnFrames.first?.width ?? currentColumnFrame.width
+        let fragments = columnRunFragments(
+            of: paragraph, attributedString: attributedString, lines: paragraphFrame.lines,
+            runs: runs, boundaries: boundaries
+        )
+        guard !columnRunsOutgrow(runs, fragments: fragments, of: paragraph, inlineTableHeights: tableHeights)
+        else { return false }
         for (runIndex, run) in runs.enumerated() {
             guard let firstSegment = run.first else { return false }
             var runBottom = Int(firstSegment.lineLocation)
             for segment in run {
                 runBottom = max(runBottom, HwpAbsoluteCachePlacer.lineBottom(of: segment))
             }
-            let start = boundaries[runIndex]
-            let length = max(0, boundaries[runIndex + 1] - start)
-            guard length > 0 else { continue }
-            let range = NSRange(location: start, length: length)
+            guard let fragment = fragments[runIndex] else { continue }
             columnIndex = runIndex
             contentHeightUsed = 0
             paragraphAnchorTop = currentColumnFrame.minY
-            // 둘째 단부터는 이어지는 조각이라 첫 줄 들여쓰기를 둘째 줄에 맞춘다.
-            let fragment = HwpParagraphLayout.continuationFragment(
-                of: attributedString, range: range
-            )
-            // 이 단에 놓이는 줄 (경계는 CT 줄 시작에 스냅돼 있다) — 조각 기준으로
-            // 되돌려 줄 앵커 문맥으로 쓴다 (#164). 줄은 첫 단 폭으로 측정됐으므로 단 폭이
-            // 다르면(비등폭 단, Column 픽스처) 목적 단 폭으로 다시 조판한 줄을 쓴다.
-            let runLines = paragraphFrame.lines.filter {
-                NSLocationInRange($0.attributedRange.location, range)
-            }
-            // 단 구분선 바닥이 뺄 이 run 마지막 줄의 줄 간격 — 정상 다단 캐시는 단 경계에서
-            // `lineLocation`이 0으로 돌아가 문단 캐시 검사에 걸리므로 조각에 직접 싣는다 (#191).
-            let runSpacing = run.last.map { CGFloat(HwpUnits.points(fromHwpUnit: $0.lineSpacing)) }
-            var marked = runIndex < runs.count - 1
-                ? HwpTableSplitter.markedAsContinuedFragment(fragment) : fragment
-            // 줄 간격이 음수(고정 줄 간격 < 상자)면 블록 높이(`lineBottom` — 음수 간격을 0으로 잡는다)가
-            // 이미 상자 바닥까지라 뺄 몫은 0이다 (#222 PR 리뷰) — 표식이 없으면 측정 규칙(음수)이
-            // 구분선을 상자 아래로 더 내린다.
-            if let runSpacing {
-                marked = HwpTableSplitter.marked(
-                    marked, cachedTrailingLineSpacing: max(0, runSpacing)
-                )
-            }
-            let fragmentText = placedFragment(marked, reservedWidth: measuredWidth)
             appendBlock(
                 height: max(1, HwpUnits.points(
                     fromHwpUnit: Int32(clamping: runBottom - Int(firstSegment.lineLocation))
                 )),
-                attributedString: fragmentText,
+                attributedString: fragment.text,
                 hyperlinkURL: hyperlinkURL(in: paragraph),
                 paragraphId: paragraph.paraHeader.paraId,
                 heightIsMeasured: false,
-                anchorLines: fragmentAnchorLines(
-                    runLines[...], range: range, fragment: fragmentText,
-                    paraShape: index.paraShapeOrDefault(for: paragraph),
-                    measuredWidth: measuredWidth
-                )
+                anchorLines: fragment.lines
             )
             // 앞 단의 줄에 앵커가 있는 글자처럼 취급 개체는 그 단에 지금 놓는다 (#164) —
             // 마지막 단의 문맥만 남으면 앞 단의 개체가 앵커를 잃고 흐름 위치로 간다. 앞 단
@@ -1763,6 +1731,79 @@ private extension HwpPaginator {
         }
         updateBandTrailingSpacing(for: paragraph)
         return true
+    }
+
+    /// 글자처럼 취급 표를 실은 줄이 그 표보다 낮지 않은 단 배분의 표 높이. 낮으면 배분도 낡았으므로 nil이다.
+    private func freshColumnRunTableHeights(
+        for paragraph: CoreHwp.HwpParagraph, runs: [[CoreHwp.HwpParaLineSegInternal]]
+    ) -> [Int: CGFloat]? {
+        let heights = columnRunInlineTableHeights(for: paragraph, runs: runs)
+        return HwpParagraphLayout.lineCacheIsStale(paragraph, inlineTableHeights: heights) ? nil : heights
+    }
+
+    /// 캡션 있는 표가 놓일 단에서 어느 run의 줄이 저장된 줄을 넘치는가. 줄은 놓일 단의 폭으로 조판한 것이다.
+    private func columnRunsOutgrow(
+        _ runs: [[CoreHwp.HwpParaLineSegInternal]], fragments: [ColumnRunFragment?],
+        of paragraph: CoreHwp.HwpParagraph, inlineTableHeights: [Int: CGFloat]
+    ) -> Bool {
+        var start = 0
+        return zip(runs, fragments).contains { run, fragment in
+            defer { start += run.count }
+            return HwpParagraphLayout.captionedLinesOutgrow(
+                start ..< start + run.count, of: paragraph, lines: fragment?.lines ?? [],
+                inlineTableHeights: inlineTableHeights
+            )
+        }
+    }
+
+    /// 저장된 단 배분에서 한 단에 놓일 조각.
+    private struct ColumnRunFragment {
+        let text: NSAttributedString
+        /// 그 단의 폭으로 조판한 줄 (조각 기준).
+        let lines: [HwpLineFrame]
+    }
+
+    /// run마다 그 단에 놓일 조각. 실을 글이 없으면 nil이다.
+    private func columnRunFragments(
+        of paragraph: CoreHwp.HwpParagraph,
+        attributedString: NSAttributedString,
+        lines: [HwpLineFrame],
+        runs: [[CoreHwp.HwpParaLineSegInternal]],
+        boundaries: [Int]
+    ) -> [ColumnRunFragment?] {
+        // 문단은 첫 단 폭으로 재어졌다 (`columnIndex == 0` 가드) — 뒤 단이 그보다
+        // 넓거나 좁으면 조각을 그 단 기하로 다시 푼다.
+        let measuredWidth = columnFrames.first?.width ?? currentColumnFrame.width
+        defer { columnIndex = 0 }
+        return runs.enumerated().map { runIndex, run in
+            let start = boundaries[runIndex]
+            let range = NSRange(location: start, length: max(0, boundaries[runIndex + 1] - start))
+            guard range.length > 0 else { return nil }
+            columnIndex = runIndex
+            // 둘째 단부터는 이어지는 조각이라 첫 줄 들여쓰기를 둘째 줄에 맞춘다.
+            let fragment = HwpParagraphLayout.continuationFragment(of: attributedString, range: range)
+            // 이 단에 놓이는 줄 (경계는 CT 줄 시작에 스냅돼 있다) — 조각 기준으로
+            // 되돌려 줄 앵커 문맥으로 쓴다 (#164). 줄은 첫 단 폭으로 측정됐으므로 단 폭이
+            // 다르면(비등폭 단, Column 픽스처) 목적 단 폭으로 다시 조판한 줄을 쓴다.
+            let runLines = lines.filter { NSLocationInRange($0.attributedRange.location, range) }
+            var marked = runIndex < runs.count - 1
+                ? HwpTableSplitter.markedAsContinuedFragment(fragment) : fragment
+            // 단 구분선 바닥이 뺄 이 run 마지막 줄의 줄 간격 — 정상 다단 캐시는 단 경계에서
+            // `lineLocation`이 0으로 돌아가 문단 캐시 검사에 걸리므로 조각에 직접 싣는다 (#191).
+            // 줄 간격이 음수(고정 줄 간격 < 상자)면 블록 높이(`lineBottom` — 음수 간격을 0으로 잡는다)가
+            // 이미 상자 바닥까지라 뺄 몫은 0이다 (#222 PR 리뷰) — 표식이 없으면 측정 규칙(음수)이
+            // 구분선을 상자 아래로 더 내린다.
+            if let spacing = run.last?.lineSpacing {
+                marked = HwpTableSplitter.marked(
+                    marked, cachedTrailingLineSpacing: max(0, CGFloat(HwpUnits.points(fromHwpUnit: spacing)))
+                )
+            }
+            let text = placedFragment(marked, reservedWidth: measuredWidth)
+            return ColumnRunFragment(text: text, lines: fragmentAnchorLines(
+                runLines[...], range: range, fragment: text,
+                paraShape: index.paraShapeOrDefault(for: paragraph), measuredWidth: measuredWidth
+            ))
+        }
     }
 
     /// 절대 캐시 문단 배치: run들을 한글이 계산한 y에 그대로 놓고,
@@ -4934,8 +4975,11 @@ private extension HwpPaginator {
         of rows: ArraySlice<HwpTableRowFrame>, groups: HwpTableRowGroups, notes: CellNotes
     ) -> (group: HwpTableRowGroups.Group, notes: HwpFootnoteCoordinator.TableNoteRoom)? {
         for group in groups.merged(at: rows.startIndex) {
-            let room = anticipatedNotes(of: rows.prefix(group.count), notes: notes, isCaptioned: true)
-            if group.height + room.fresh <= freshColumnHeight + HwpTableSplitter.fitTolerance {
+            let limit = freshColumnHeight + HwpTableSplitter.fitTolerance - group.height
+            let room = anticipatedNotes(
+                of: rows.prefix(group.count), notes: notes, isCaptioned: true, limit: limit
+            )
+            if room.fresh <= limit {
                 return (group, room)
             }
         }
@@ -5376,6 +5420,7 @@ private extension HwpPaginator {
             var notesAhead: [Int: CellNotes] = [:]
             return HwpTableNotePlan(
                 rows: rows, reach: remaining + CGFloat(count) * effectiveContentHeight,
+                noteLimit: effectiveContentHeight,
                 later: .init(count: count) { start, first, room in
                     self.laterColumn(
                         rows: rows.dropFirst(start), first: first, after: (start, fit), besides: room,
@@ -5390,7 +5435,7 @@ private extension HwpPaginator {
                     return self.firstMergedPiece(of: rows, groups: groups, notes: notes)?.group
                         ?? groups.single(at: rows.startIndex)
                 },
-                notes: { self.anticipatedNotes(through: $0, of: rows, notes: cellNotes) }
+                notes: anticipatedNotes(through: rows, notes: cellNotes)
             )
         }
         var remaining = remaining
@@ -6385,6 +6430,7 @@ private extension HwpPaginator {
         rows: ClosedRange<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int,
+        limit: CGFloat,
         numbering: HwpNumberingScope.TableCells?
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !isInsideCaption else { return .init() }
@@ -6393,6 +6439,7 @@ private extension HwpPaginator {
             rows: rows,
             isCaptioned: isCaptioned,
             unnumberedCount: unnumberedCount,
+            limit: limit,
             environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:),
             numbering: numbering
@@ -6402,41 +6449,38 @@ private extension HwpPaginator {
     /// `rows`의 셀 각주가 예약할 높이 — 사본으로 시산만 한다(상태 불변). 이미 수집한 행 이후분만 세고,
     /// 셀 각주가 없으면 0.
     private func anticipatedNotes(
-        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool
+        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool, limit: CGFloat = .infinity
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows),
               notes.counts.isEmpty || uncollected.contains(where: { notes.counts[$0] ?? 0 > 0 })
         else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
-            unnumberedCount: notes.unnumberedCount, numbering: notes.numbering
+            unnumberedCount: notes.unnumberedCount, limit: limit, numbering: notes.numbering
         )
     }
 
-    /// `rows`의 앞에서부터 센 행의 수마다, 그 행들의 셀 각주가 이 쪽에서 예약할 높이. 캡션이 있는 표가 쓴다. 각주만으로
-    /// 단을 넘기는 데까지만 잰다 — 그 뒤의 행은 이 쪽에 실리지 않는데 쪽마다 다시 재면 느리다.
+    /// `rows`의 앞에서부터 센 행의 수를 늘려 가며 묻는, 그 행들의 셀 각주가 이 쪽에서 예약할 높이. 캡션이 있는
+    /// 표가 쓴다.
     private func anticipatedNotes(
-        through counts: [Int], of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes
-    ) -> [CGFloat] {
-        guard !isInsideCaption else { return counts.map { _ in 0 } }
+        through rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes
+    ) -> (_ count: Int) -> CGFloat {
+        guard !isInsideCaption else { return { _ in 0 } }
         var last = notes.highestCollectedRow
-        var lasts: [Int] = []
-        for row in rows.prefix(counts.last ?? 0) {
-            last = row.cells.reduce(last) { max($0, $1.row) }
-            lasts.append(last)
-        }
-        let first = max(rows.first?.cells.map(\.row).min() ?? 0, notes.highestCollectedRow + 1)
-        guard first <= last else { return counts.map { _ in 0 } }
-        let heights = footnoteCoordinator.anticipatedTableCellFootnoteHeights(
-            cellsByRow: notes.cellsByRow, rows: first ... last, limit: effectiveContentHeight,
-            environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
+        var tally = footnoteCoordinator.tableNoteTally(
+            from: max(rows.first?.cells.map(\.row).min() ?? 0, last + 1)
         )
-        var measured: [CGFloat] = []
-        for count in counts where measured.last ?? 0 <= effectiveContentHeight {
-            let row = lasts[count - 1] - first
-            measured.append(row < 0 ? 0 : heights[min(row, heights.count - 1)])
+        var counted = 0
+        return { count in
+            for row in rows.prefix(count).dropFirst(counted) {
+                last = row.cells.reduce(last) { max($0, $1.row) }
+            }
+            counted = count
+            return self.footnoteCoordinator.extend(
+                &tally, through: last, cellsByRow: notes.cellsByRow, environment: self.noteEnvironment,
+                childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
+            )
         }
-        return measured
     }
 
     // MARK: 미주 (문서/구역 끝)

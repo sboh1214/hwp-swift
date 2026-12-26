@@ -114,7 +114,10 @@ import XCTest
             ) -> CoreHwp.HwpParagraph {
                 Support.host(HwpSynthetic.placed(table, treatAsChar: false, textWrap: wrap), suffix: "")
             }
-            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .behindText] {
+            // 칸 안에서는 글 앞·뒤로 놓인 표끼리 겹치지 않으므로 자리 차지 표를 위에 놓는다.
+            for (name, wrap) in [
+                ("body", CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText), ("body", .behindText), ("cell", .topAndBottom),
+            ] {
                 let captioned = floating(try Support.table(caption: Support.caption(
                     .top, paragraphs: [HwpSynthetic.textParagraph("위")], gap: 2000
                 )), wrap)
@@ -126,15 +129,12 @@ import XCTest
                 let cell = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
                     cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[body]]
                 ), treatAsChar: false))
-                for (name, paragraphs) in [("body", body), ("cell", [cell])] {
-                    let (laid, page) = try await lay(paragraphs)
-                    let rect = try Self.caption(on: page).rect
-                    let point = CGPoint(x: rect.minX + 100, y: rect.minY + 5)
-                    let caret = laid.locator.caret(at: point, pageIndex: 0)
-                    let path = caret.flatMap { laid.locator.editPosition(for: $0.position)?.path }
-                    expect(path?.steps.count)
-                        .to(equal(name == "body" ? 1 : 2), description: "\(wrap) \(name)")
-                }
+                let (laid, page) = try await lay(name == "body" ? body : [cell])
+                let rect = try Self.caption(on: page).rect
+                let point = CGPoint(x: rect.minX + 100, y: rect.minY + 5)
+                let caret = laid.locator.caret(at: point, pageIndex: 0)
+                let path = caret.flatMap { laid.locator.editPosition(for: $0.position)?.path }
+                expect(path?.steps.count).to(equal(name == "body" ? 1 : 2), description: "\(wrap) \(name)")
             }
         }
 
