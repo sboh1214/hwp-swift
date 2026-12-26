@@ -318,17 +318,34 @@ import XCTest
             paragraph.paraText?.charArray.insert(mark, at: 20)
             paragraph.paraText?.charArray.insert(mark, at: 15)
             // 둘째 줄과 셋째 줄에 하나씩.
-            paragraph.ctrlHeaderArray = [500, 600].map {
-                .genShapeObject(HwpSynthetic.inlineShapeObject(width: $0, height: 500))
+            for isLegacy in [false, true] {
+                paragraph.ctrlHeaderArray = [500, 600].map {
+                    isLegacy ? legacyShape(width: $0, height: 500)
+                        : .genShapeObject(HwpSynthetic.inlineShapeObject(width: $0, height: 500))
+                }
+                for width in [UInt32(2000), 5000, 40000] {
+                    let caption = Support.caption(.left, paragraphs: [paragraph], width: width)
+                    let pages = try await Support.pages([Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: caption), treatAsChar: false
+                    ))])
+                    let widths = try captionBox(on: pages.first).shapes.map(\.rect.width)
+                    expect(widths).to(equal([5]), description: "\(isLegacy) \(width)")
+                }
             }
-            for width in [UInt32(2000), 5000, 40000] {
-                let caption = Support.caption(.left, paragraphs: [paragraph], width: width)
-                let pages = try await Support.pages([Support.host(HwpSynthetic.placed(
-                    try Support.table(caption: caption), treatAsChar: false
-                ))])
-                let widths = try captionBox(on: pages.first).shapes.map(\.rect.width)
-                expect(widths).to(equal([5]), description: "\(width)")
-            }
+        }
+
+        /// 공통 속성이 없는 옛 도형 — 제 글자 자리에 그리지만 줄에는 자리를 비우지 못한다. 크기는 요소에만 있다.
+        private func legacyShape(width: UInt32, height: UInt32) -> CoreHwp.HwpCtrlId {
+            var component = HwpSynthetic.inlineShapeObject(width: width, height: height)
+                .shapeComponentArray[0]
+            component.rawPayload = Data(count: 28)
+                + [width, height].flatMap { value in withUnsafeBytes(of: value.littleEndian, Array.init) }
+                + Data(count: 14)
+            return .rectangle(CoreHwp.HwpShapeControl(
+                ctrlId: .rectangle, commonCtrlProperty: nil, rawPayload: Data(), rawTrailing: Data(),
+                shapeComponentArray: [component], eqEditArray: [], eqEditRecords: [],
+                ctrlDataRecords: [], unknownChildren: []
+            ))
         }
 
         /// 글이 없는 캡션은 자리를 쓰지 않는다 — 한 줄에 나란한 표가 그대로 붙어 있다.

@@ -97,7 +97,7 @@ extension HwpTableLayout {
             } && isBlank(measured.attributed.string)
         }
 
-        private static func isBlank(_ text: String) -> Bool {
+        static func isBlank(_ text: String) -> Bool {
             text.unicodeScalars.allSatisfy {
                 $0 == "\u{FFFC}" || $0.properties.isWhitespace
                     || $0.properties.isDefaultIgnorableCodePoint
@@ -246,17 +246,16 @@ extension HwpTableLayout {
         private(set) var entries: [Entry] = []
         /// 마지막 줄 상자나 그 아래 표의 끝.
         private(set) var bottom: CGFloat
-        /// 위·아래 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
+        /// 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 쌓는 표에 그런 표가 없으면 nil이다.
         private(set) var captionedBottom: CGFloat?
         /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가. 캡션이 있는 표를 쌓는 칸이 그렇다.
         let overlaysFloat: Bool
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
-            /// 위나 아래에 캡션이 있는가.
             func isCaptioned(_ table: PlacedNestedTable) -> Bool {
-                table.frame.captionRooms.vertical > 0
+                table.frame.caption != nil
             }
-            let overlaysFloat = contents.contains { $0.stackedTables.contains { $0.frame.caption != nil } }
+            let overlaysFloat = contents.contains { $0.stackedTables.contains(where: isCaptioned) }
             self.overlaysFloat = overlaysFloat
             bottom = top
             var cursorY = top

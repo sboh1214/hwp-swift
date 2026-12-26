@@ -87,6 +87,35 @@ import XCTest
             }
         }
 
+        /// 옆 캡션이 있는 표도 칸이 담는다. 캡션은 표의 높이를 넘지 않는다.
+        func testCellWithStoredHeightHoldsATableWithASideCaption() async throws {
+            for direction in [Support.Direction.left, .right] {
+                for next in [Int32(1000), 3600] {
+                    var paragraph = try HwpSynthetic.cachedInlineControlParagraph(
+                        segments: [(location: 0, height: 1000)]
+                    )
+                    paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction)), treatAsChar: false
+                    ))]
+                    let after = try HwpSynthetic.columnCacheParagraph("다음", segments: [
+                        .init(textIndex: 0, location: next, height: 1000, width: 20000),
+                    ])
+                    let name = "\(direction) \(next)"
+                    let alone = try await cell([paragraph], storedHeight: 100)
+                    let box = try XCTUnwrap(alone.nestedTables.first).boxRect
+                    expect(box.maxY)
+                        .to(beLessThanOrEqualTo(alone.cellFrame.maxY + 0.01), description: name)
+                    let followed = try await cell([paragraph, after], storedHeight: 100)
+                    let text = try XCTUnwrap(followed.paragraphs.last).rect
+                    expect(text.minY).to(beGreaterThanOrEqualTo(
+                        try XCTUnwrap(followed.nestedTables.first).boxRect.maxY - 0.01
+                    ), description: name)
+                    expect(text.minY + 10)
+                        .to(beLessThanOrEqualTo(followed.cellFrame.maxY + 0.01), description: name)
+                }
+            }
+        }
+
         /// 표와 캡션이 줄 간격까지 꼭 맞게 채우는 줄에도 놓는다.
         func testTableThatExactlyFillsItsLineIsHeld() async throws {
             for gap in CoreHwp.HWPUNIT16(800) ..< 900 {

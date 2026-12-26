@@ -199,8 +199,9 @@ import XCTest
                     paragraph, HwpSynthetic.textParagraph(String(repeating: "본문", count: 200)),
                 ])], index: index)
                 let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                // 캡션 아래쪽에 본문 첫 줄이 걸친다.
                 let clicked = try HwpCaptionGlyphHitTests.clickedText(
-                    at: CGPoint(x: caption.midX, y: caption.midY), in: laid
+                    at: CGPoint(x: caption.midX, y: caption.maxY - 1), in: laid
                 )
                 expect(clicked == nil).to(equal(isFilled), description: "\(depth) \(clicked ?? "")")
             }

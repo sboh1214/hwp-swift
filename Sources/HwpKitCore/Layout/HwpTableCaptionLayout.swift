@@ -623,11 +623,9 @@ extension HwpTableLayout {
                 firstSourceOrder: objects.nextSourceOrder, numbering: scope
             )
             objects.nextSourceOrder = collected.nextSourceOrder
-            let inlineControls = Set(measured.frame.lines.flatMap(\.inlineAnchors)
-                .filter { $0.ascent > 0 }.map(\.controlIndex))
             for (order, controlIndex) in collected.images.map({ ($0.sourceOrder, $0.controlIndex) })
                 + collected.shapes.map({ ($0.sourceOrder, $0.controlIndex) })
-                where inlineControls.contains(controlIndex)
+                where collected.inlineControls.contains(controlIndex)
             {
                 inlineObjects[order] = .init(paragraph: offset, controlIndex: controlIndex)
             }

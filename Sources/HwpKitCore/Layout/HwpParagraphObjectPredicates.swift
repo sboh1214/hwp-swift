@@ -23,6 +23,8 @@ extension HwpParagraphObjectCollector {
         /// 담지 않은 표(`collectsTables`가 거짓)의 컨트롤 서수 → `sourceOrder`. 셀은 표를 따로 놓으므로
         /// 다른 개체와 겹칠 때 쓸 차례를 여기서 받는다.
         var tableSourceOrders: [Int: Int] = [:]
+        /// 줄에서 제 글자가 놓인 자리에 놓은 컨트롤 서수. 줄이 자리를 비우지 못한 옛 도형도 든다.
+        var inlineControls: Set<Int> = []
         /// 다음 문단의 firstSourceOrder (원본 순서 ordinal 연속).
         var nextSourceOrder = 0
 

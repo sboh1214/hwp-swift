@@ -193,6 +193,31 @@ import XCTest
             }
         }
 
+        /// 글상자의 줄도 옆 캡션의 폭까지 비운다 — 한글 12.30처럼 캡션 옆에 자리가 없으면 뒤 글이 다음 줄로 간다.
+        func testTextboxLineHoldsTheSideCaption() async throws {
+            for (width, direction, lines) in [
+                (UInt32(26000), Support.Direction?.none, 1), (26000, .left, 2), (26000, .right, 2),
+                (30000, .left, 1), (30000, .right, 1),
+            ] {
+                var box = try HwpSynthetic.inlineTextboxObject(width: width, height: 8000, text: "")
+                // 글상자의 줄은 표의 저장된 크기를 비운다.
+                var table = HwpSynthetic.placed(
+                    try Support.table(caption: direction.map { Support.caption($0) })
+                )
+                table.commonCtrlProperty.width = 20000
+                table.commonCtrlProperty.height = 2000
+                box.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [Support.host(table)]
+                var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                paragraph.ctrlHeaderArray = [.genShapeObject(box)]
+                let blocks = try await Support.pages([paragraph]).flatMap(\.blocks)
+                let counts = blocks.compactMap { block -> Int? in
+                    guard case let .textbox(textbox) = block.payload else { return nil }
+                    return textbox.paragraphs.first { Support.text(of: $0) == "뒤" }?.frame.lines.count
+                }
+                expect(counts).to(equal([lines]), description: "\(width) \(String(describing: direction))")
+            }
+        }
+
         /// 떠 있는 표는 캡션과 함께 한 겹으로 그려진다.
         func testFloatingTableKeepsItsCaptionOnTheSamePlane() async throws {
             for (wrap, plane) in [

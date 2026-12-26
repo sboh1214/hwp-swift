@@ -116,11 +116,12 @@ extension HwpTableSplitter {
         }
     }
 
-    /// 행에서 가장 먼저 끝나는 줄이나 개체의 아래. 이보다 높은 절단선 위에는 온전히 놓이는 것이 없다.
+    /// 행에서 가장 먼저 끝나는 줄이나 개체의 아래. 이보다 높은 절단선 위에는 온전히 놓이는 것이 없다. 개체의 글자만
+    /// 있는 줄은 그 개체로 센다 — 표를 문단 아래에 쌓으면 그 줄에는 아무것도 보이지 않는다.
     private static func firstContentBottom(of row: HwpTableRowFrame) -> CGFloat {
         var lowest = CGFloat.greatestFiniteMagnitude
         for cell in row.cells {
-            for paragraph in cell.paragraphs {
+            for paragraph in cell.paragraphs where !holdsOnlyObjects(paragraph) {
                 lowest = min(lowest, paragraph.rect.minY + firstLineHeight(of: paragraph))
             }
             for nested in cell.nestedTables {
@@ -130,6 +131,11 @@ extension HwpTableSplitter {
             lowest = objects.map(\.maxY).reduce(lowest, min)
         }
         return lowest
+    }
+
+    private static func holdsOnlyObjects(_ paragraph: HwpLaidOutParagraph) -> Bool {
+        let text = paragraph.attributedString.string
+        return text.contains("\u{FFFC}") && HwpTableLayout.PlacedCellContent.isBlank(text)
     }
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서

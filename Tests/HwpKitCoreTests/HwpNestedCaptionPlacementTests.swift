@@ -166,12 +166,19 @@ import XCTest
 
         /// 단보다 긴 표도 빈 띠를 앞세우지 않는다.
         func testTableTallerThanAColumnDoesNotFollowAnEmptyStrip() async throws {
-            var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
-            host.ctrlHeaderArray = [.table(try inner(height: 720))]
-            let fragments = try await fragments([[host] + lines(2, "뒤")], innerMargin: 141)
-            expect(fragments.first?.nested.count) == 1
-            expect(fragments.count) == 2
-            expect(fragments.last?.texts) == ["뒤0", "뒤1"]
+            for treatAsChar in [true, false] {
+                for saved in [false, true] {
+                    var host = saved
+                        ? try HwpSynthetic.cachedInlineControlParagraph(segments: [(location: 0, height: 1000)])
+                        : HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                    host.ctrlHeaderArray = [.table(try inner(height: 720, treatAsChar: treatAsChar))]
+                    let fragments = try await fragments([[host] + lines(2, "뒤")], innerMargin: 141)
+                    let name = "\(treatAsChar) \(saved)"
+                    expect(fragments.first?.nested.count).to(equal(1), description: name)
+                    expect(fragments.count).to(equal(2), description: name)
+                    expect(fragments.last?.texts).to(equal(["뒤0", "뒤1"]), description: name)
+                }
+            }
         }
 
         /// 단에 꼭 맞는 캡션과 표를 소수점 오차 때문에 넘기거나 떼지 않는다.

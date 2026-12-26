@@ -140,6 +140,9 @@ struct HwpParagraphObjectCollector {
             guard let (commonProperty, components) = Self.handledControl(ctrl),
                   Self.collectible(components, collectsTextboxes: collectsTextboxes)
             else { continue }
+            if placement.anchor != nil, commonProperty?.propertyInfo.treatAsChar ?? true {
+                collected.inlineControls.insert(controlIndex)
+            }
             let marker = collected.marker
             // 글상자 문단의 번호 경로 서수는 앞선 요소들의 글상자 문단 수를 더한 값
             // (`HwpNumberingScope.textboxChildOffset`과 같은 접두 합) — 요소마다 앞선
