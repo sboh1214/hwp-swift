@@ -189,5 +189,38 @@ import XCTest
                 }
             }
         }
+
+        /// 합친 칸이 한 행씩 어긋나 표 끝까지 이어져도, 행마다 남은 행의 각주를 다 다시 재지 않는다.
+        func testNotesOfALongChainAreNotMeasuredFromEveryRow() async throws {
+            let count = 300
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 5000, rowHeights: Array(repeating: 1000, count: count),
+                cellParagraphs: try (0 ..< count).map { row in
+                    try (0 ..< 2).map { column in
+                        [try column == row % 2 ? Support.noted("", note: [HwpSynthetic.textParagraph("각주 \(row)")])
+                            : HwpSynthetic.textParagraph("")]
+                    }
+                }
+            ), treatAsChar: false)
+            for row in 0 ..< count - 1 {
+                table.cellArray[row * 2 + row % 2].header.cellProperty?.rowSpan = 2
+                table.cellArray[row * 2 + row % 2].header.cellProperty?.height = 2000
+            }
+            table.cellArray = table.cellArray.enumerated().filter { index, _ in
+                index == 1 || index % 2 == (index / 2) % 2
+            }.map(\.element)
+            table.caption = Support.caption(.bottom)
+            // 쪽마다 번호를 새로 매기면 어느 행부터 재느냐에 따라 같은 각주의 번호가 다르다.
+            let paginator = HwpPaginator(
+                sections: [Support.section([Support.host(table, suffix: "")], sectionDef: HwpSynthetic.sectionDef(
+                    pageHeight: 500_000, footnoteNumberingMode: 2
+                ))],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            _ = try await paginator.page(at: 0)
+            let measured = await paginator.footnoteCoordinator.footnoteHeightCache.count
+            // 하한이 가려내지 않으면 2만 번을 넘게 잰다.
+            expect(measured) < count * 4
+        }
     }
 #endif

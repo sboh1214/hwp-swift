@@ -51,21 +51,31 @@ import XCTest
             )
         }
 
-        /// 첫 단에 한 줄, 둘째 단에 글 뒤의 표 한 줄로 저장된 문단과 그 뒤의 문단. 단의 폭은 `widths`(pt)다.
-        private func endsInColumns(_ caption: CoreHwp.HwpCaption?, widths: [Int]) async throws -> Ends {
+        /// 첫 단과 둘째 단에 한 줄씩 저장된 문단과 그 뒤의 문단. 단의 폭은 `widths`(pt)다. 첫 단에 글 10자, 둘째
+        /// 단에 글 10자와 표가 있고, `tail`이 있으면 첫 단에 표와 글 16자, 둘째 단에 글 `tail`자가 있다.
+        private func endsInColumns(
+            _ caption: CoreHwp.HwpCaption?, widths: [Int], tail: Int? = nil
+        ) async throws -> Ends {
             var table = HwpSynthetic.placed(HwpSynthetic.table(
                 cellWidth: 8000, rowHeights: [2000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
             ))
             table.caption = caption
             // 글 86pt와 표 80pt 뒤에 옆 캡션 58pt까지 224pt다.
+            func text(_ count: Int) -> [CoreHwp.HwpChar] {
+                Array(repeating: .init(type: .char, value: 0xAC00), count: count)
+            }
+            let marker = CoreHwp.HwpChar(type: .extended, value: 11)
+            let lines = tail.map { [[marker] + text(16), text($0)] }
+                ?? [text(10) + [.init(type: .char, value: 10)], text(10) + [marker]]
+            let start = UInt32(tail == nil ? 19 : 32)
             var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
-                Segment(textIndex: 0, location: 0, height: 1000, width: Int32(widths[0] * 100)),
-                Segment(textIndex: 19, location: 0, height: 2000, width: Int32(widths[1] * 100)),
-            ], charCount: 37)
-            let text = Array(repeating: CoreHwp.HwpChar(type: .char, value: 0xAC00), count: 10)
+                Segment(textIndex: 0, location: 0, height: tail == nil ? 1000 : 2000, width: Int32(widths[0] * 100)),
+                Segment(
+                    textIndex: start, location: 0, height: tail == nil ? 2000 : 1000, width: Int32(widths[1] * 100)
+                ),
+            ], charCount: start + UInt32(tail ?? 18))
             paragraph.paraText = CoreHwp.HwpParaText()
-            paragraph.paraText?.charArray = [.init(type: .extended, value: 2)] + text
-                + [.init(type: .char, value: 10)] + text + [.init(type: .extended, value: 11)]
+            paragraph.paraText?.charArray = [.init(type: .extended, value: 2)] + lines.joined()
             // 폭은 32768에 대한 비율이다.
             let shares = (widths + [10]).map { UInt16($0 * 32768 / (widths[0] + widths[1] + 10)) }
             paragraph.ctrlHeaderArray = [
@@ -162,6 +172,16 @@ import XCTest
                         )
                     }
                 }
+            }
+        }
+
+        /// 옆 캡션이 앞 단의 글을 뒤 단으로 밀어내면, 표가 없는 뒤 단도 저장된 줄을 넘치는지 본다.
+        func testParagraphAfterTextPushedToTheNextColumnIsNotCovered() async throws {
+            for caption in [Support.caption(.right), nil] {
+                let ends = try await endsInColumns(caption, widths: [265, 150], tail: 17)
+                expect(ends.next - ends.top).to(
+                    beCloseTo(caption == nil ? 16 : 42, within: 0.01), description: "\(caption == nil)"
+                )
             }
         }
 

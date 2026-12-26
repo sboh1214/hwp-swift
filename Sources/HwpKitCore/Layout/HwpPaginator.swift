@@ -19,7 +19,7 @@ public actor HwpPaginator {
     private let tableLayout: HwpTableLayout
     private let textboxLayout: HwpTextboxLayout
     /// 각주/미주 수집·측정·예약 상태 — 카운터·pending·예약 높이·측정 캐시를 소유한다.
-    private var footnoteCoordinator: HwpFootnoteCoordinator
+    private(set) var footnoteCoordinator: HwpFootnoteCoordinator
     private var nextSectionIndex = 0
     private var nextParagraphIndex = 0
     private var currentPageGeometry: HwpPageGeometry
@@ -1741,17 +1741,20 @@ private extension HwpPaginator {
         return HwpParagraphLayout.lineCacheIsStale(paragraph, inlineTableHeights: heights) ? nil : heights
     }
 
-    /// 캡션 있는 표가 놓일 단에서 어느 run의 줄이 저장된 줄을 넘치는가. 줄은 놓일 단의 폭으로 조판한 것이다.
+    /// 캡션 있는 표를 줄에 놓은 문단의 어느 run이 저장된 줄을 넘치는가. 줄은 놓일 단의 폭으로 조판한 것이다. 앞 단의
+    /// 표가 글을 뒤 단으로 밀어내기도 하므로 표가 없는 단도 본다.
     private func columnRunsOutgrow(
         _ runs: [[CoreHwp.HwpParaLineSegInternal]], fragments: [ColumnRunFragment?],
         of paragraph: CoreHwp.HwpParagraph, inlineTableHeights: [Int: CGFloat]
     ) -> Bool {
+        guard HwpParagraphLayout.placesCaptionedTable(
+            in: fragments.flatMap { $0?.lines ?? [] }, of: paragraph, inlineTableHeights: inlineTableHeights
+        ) else { return false }
         var start = 0
         return zip(runs, fragments).contains { run, fragment in
             defer { start += run.count }
-            return HwpParagraphLayout.captionedLinesOutgrow(
-                start ..< start + run.count, of: paragraph, lines: fragment?.lines ?? [],
-                inlineTableHeights: inlineTableHeights
+            return HwpParagraphLayout.linesOutgrow(
+                start ..< start + run.count, of: paragraph, lines: fragment?.lines ?? []
             )
         }
     }
@@ -4901,6 +4904,7 @@ private extension HwpPaginator {
         let counts: [Int: Int]
         /// 셀 각주가 없다고 아는가. 세지 않은 표는 모른다.
         let isEmpty: Bool
+        let floor = HwpFootnoteCoordinator.TableNoteFloor()
         /// 셀 각주를 걷은 마지막 행 — 나뉜 행이 다음 조각에서 다시 걷혀 각주가 겹치지 않게 한다.
         var highestCollectedRow = Int.min
         /// 걷은 것으로 치고 아직 번호는 매기지 않은 각주의 수.
@@ -4920,8 +4924,10 @@ private extension HwpPaginator {
 
         /// `rows`에서 아직 각주를 안 걷은 행.
         func uncollected(in rows: ArraySlice<HwpTableRowFrame>) -> ClosedRange<Int>? {
-            let indexes = rows.lazy.flatMap(\.cells).map(\.row)
-            guard let first = indexes.min(), let last = indexes.max() else { return nil }
+            // 행의 칸은 모두 그 행에서 시작한다. 합친 칸이 덮은 행은 비었을 수 있다.
+            guard let first = rows.first(where: { !$0.cells.isEmpty })?.cells.map(\.row).min(),
+                  let last = rows.last(where: { !$0.cells.isEmpty })?.cells.map(\.row).max()
+            else { return nil }
             let start = max(first, highestCollectedRow + 1)
             return start <= last ? start ... last : nil
         }
@@ -4976,9 +4982,9 @@ private extension HwpPaginator {
     ) -> (group: HwpTableRowGroups.Group, notes: HwpFootnoteCoordinator.TableNoteRoom)? {
         for group in groups.merged(at: rows.startIndex) {
             let limit = freshColumnHeight + HwpTableSplitter.fitTolerance - group.height
-            let room = anticipatedNotes(
-                of: rows.prefix(group.count), notes: notes, isCaptioned: true, limit: limit
-            )
+            let rows = rows.prefix(group.count)
+            guard minimumNotes(of: rows, notes: notes) <= limit else { continue }
+            let room = anticipatedNotes(of: rows, notes: notes, isCaptioned: true)
             if room.fresh <= limit {
                 return (group, room)
             }
@@ -6430,7 +6436,6 @@ private extension HwpPaginator {
         rows: ClosedRange<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int,
-        limit: CGFloat,
         numbering: HwpNumberingScope.TableCells?
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !isInsideCaption else { return .init() }
@@ -6439,7 +6444,6 @@ private extension HwpPaginator {
             rows: rows,
             isCaptioned: isCaptioned,
             unnumberedCount: unnumberedCount,
-            limit: limit,
             environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:),
             numbering: numbering
@@ -6449,14 +6453,23 @@ private extension HwpPaginator {
     /// `rows`의 셀 각주가 예약할 높이 — 사본으로 시산만 한다(상태 불변). 이미 수집한 행 이후분만 세고,
     /// 셀 각주가 없으면 0.
     private func anticipatedNotes(
-        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool, limit: CGFloat = .infinity
+        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows),
               notes.counts.isEmpty || uncollected.contains(where: { notes.counts[$0] ?? 0 > 0 })
         else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
-            unnumberedCount: notes.unnumberedCount, limit: limit, numbering: notes.numbering
+            unnumberedCount: notes.unnumberedCount, numbering: notes.numbering
+        )
+    }
+
+    /// 캡션이 있는 표의 `rows`의 셀 각주가 새 쪽에서 적어도 예약할 높이. 셀 각주가 없으면 0.
+    private func minimumNotes(of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes) -> CGFloat {
+        guard !isInsideCaption, !notes.isEmpty, let uncollected = notes.uncollected(in: rows) else { return 0 }
+        return footnoteCoordinator.minimumTableCellFootnoteHeight(
+            cellsByRow: notes.cellsByRow, rows: uncollected, floor: notes.floor, environment: noteEnvironment,
+            childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
         )
     }
 

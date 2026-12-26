@@ -199,7 +199,7 @@ extension HwpParagraphLayout {
     /// 높이를 믿을 수 없는 표(`rowsHaveOwnCells`가 거짓)는 견주지 않는다.
     ///
     /// `lines`는 지금 조판한 줄이다. 캡션이 있는 표가 든 문단의 줄이 저장된 줄을 넘쳐도 낡았다
-    /// (`captionedLinesOutgrow`).
+    /// (`linesOutgrow`).
     static func lineCacheIsStale(
         _ paragraph: CoreHwp.HwpParagraph,
         inlineTableHeights tableHeights: [Int: CGFloat],
@@ -210,9 +210,9 @@ extension HwpParagraphLayout {
         else { return false }
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
-        if captionedLinesOutgrow(
-            segments.indices, of: paragraph, lines: lines, inlineTableHeights: tableHeights
-        ) {
+        if placesCaptionedTable(in: lines, of: paragraph, inlineTableHeights: tableHeights),
+           linesOutgrow(segments.indices, of: paragraph, lines: lines)
+        {
             return true
         }
         for (ordinal, height) in tableHeights where ctrls.indices.contains(ordinal) {
@@ -226,17 +226,15 @@ extension HwpParagraphLayout {
         return false
     }
 
-    /// 캡션이 있는 표를 줄에 놓은 문단이 저장된 줄 `segments`를 넘치는가. `lines`는 그 줄들의 글을 지금 조판한
-    /// 줄이다. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과 개체가 다음 줄로 넘어가고,
-    /// 저장된 높이로는 뒤 문단을 덮는다. 줄의 수가 그대로여도 개체가 낮은 줄로 넘어가면 그렇다. 캡션이 있는 표가
-    /// 없는 문단은 종전대로 보지 않는다.
-    static func captionedLinesOutgrow(
-        _ segments: Range<Int>,
-        of paragraph: CoreHwp.HwpParagraph,
-        lines: [HwpLineFrame],
+    /// 캡션이 있는 표를 줄에 놓은 문단인가. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과
+    /// 개체가 다음 줄이나 단으로 넘어가고, 저장된 높이로는 뒤 문단을 덮는다. 그래서 그런 문단은 저장된 줄을
+    /// 넘치는지(`linesOutgrow`) 본다. 캡션이 있는 표가 없는 문단은 종전대로 보지 않는다.
+    static func placesCaptionedTable(
+        in lines: [HwpLineFrame], of paragraph: CoreHwp.HwpParagraph,
         inlineTableHeights tableHeights: [Int: CGFloat]
     ) -> Bool {
-        guard let ctrls = paragraph.ctrlHeaderArray, lines.contains(where: { line in
+        guard let ctrls = paragraph.ctrlHeaderArray else { return false }
+        return lines.contains { line in
             // 떠 있는 표의 자리도 앵커로 온다.
             line.inlineAnchors.contains {
                 guard tableHeights[$0.controlIndex] != nil, ctrls.indices.contains($0.controlIndex),
@@ -244,8 +242,16 @@ extension HwpParagraphLayout {
                 else { return false }
                 return HwpTableLayout.drawnCaption(of: table) != nil
             }
-        }) else { return false }
+        }
+    }
+
+    /// 저장된 줄 `segments`의 글을 지금 조판한 `lines`가 그 줄들을 넘치는가. 줄의 수가 그대로여도 개체가 낮은
+    /// 줄로 넘어가면 그렇다.
+    static func linesOutgrow(
+        _ segments: Range<Int>, of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]
+    ) -> Bool {
         guard lines.count <= segments.count else { return true }
+        guard let ctrls = paragraph.ctrlHeaderArray else { return false }
         let hosts = controlHostSegments(of: paragraph)
         return lines.enumerated().contains { number, line in
             line.inlineAnchors.contains {

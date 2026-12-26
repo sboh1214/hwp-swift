@@ -14,7 +14,8 @@ extension HwpEditorTextLocator {
         guard geometry.document.pages.indices.contains(page) else { return nil }
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
-        // 칸에서는 저장된 줄보다 여러 줄로 나뉜 문단이 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다.
+        // 저장된 줄보다 여러 줄로 나뉜 문단은 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다. 본문은
+        // 캡션의 빈 자리로 비친 때만 본다.
         var overhangs: [Int: CGSize] = [:]
         switch container(at: point, page: page) {
         case .notEditable, .caption, .throughCaption:
@@ -27,9 +28,14 @@ extension HwpEditorTextLocator {
                 }
                 return ordinals
             }
-        case .body:
+        case let .body(isUnderCaption):
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
+            if isUnderCaption {
+                overhangs = Dictionary(uniqueKeysWithValues: candidates.map {
+                    ($0, linesOutsideRect(ofUnit: $0, page: page))
+                })
+            }
         }
         // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
         // 문단과 줄이다.
@@ -134,14 +140,19 @@ extension HwpEditorTextLocator {
             .reversed().filter { $0.block.role == .body }
         // 앞에서부터 `count`개 가운데 점에 글자를 칠한 맨 위의 것. 조판해야 알므로 캡션을 만났을 때만 본다.
         func paintedText(above count: Int) -> HwpEditorContainerFinder.Container? {
-            blocks.prefix(count).lazy.compactMap { index, block in
+            blocks.prefix(count).lazy.compactMap { [self] index, block in
                 if case let .table(table) = block.payload {
                     return finder.paintedText(in: table, origin: block.frame.origin)
                 }
                 guard let text = HwpBlockContentWalker.plainText(of: block),
-                      finder.tester.textPaints(text, in: block.frame, at: point)
+                      finder.tester.textPaints(
+                          text, in: block.frame, at: point,
+                          overhang: pageIndex(page).textOrdinals[ObjectIdentifier(text)].map {
+                              linesOutsideRect(ofUnit: $0, page: page)
+                          } ?? .zero
+                      )
                 else { return nil }
-                return bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable
+                return bodyUnits.contains { $0.blockIndex == index } ? .body(isUnderCaption: true) : .notEditable
             }.first
         }
         var isInCaption = false
@@ -160,10 +171,11 @@ extension HwpEditorTextLocator {
                 return paintedText(above: offset) ?? .caption(isPainted: true)
             case let found?:
                 guard !isInCaption else { return paintedText(above: offset) ?? found }
-                return block.paintPlane == .behind && isOnBodyText ? .body : found
+                return block.paintPlane == .behind && isOnBodyText ? .body(isUnderCaption: false) : found
             }
         }
-        return isInCaption ? paintedText(above: blocks.count) ?? .caption(isPainted: false) : .body
+        return isInCaption ? paintedText(above: blocks.count) ?? .caption(isPainted: false)
+            : .body(isUnderCaption: false)
     }
 
     /// 점에서 가장 가까운 단위. 먼저 가로로 가장 가까운 단을 정하고 그 단 안에서 세로로 고른다 —
@@ -198,7 +210,8 @@ private struct HwpEditorContainerFinder {
     let tester: HwpHitTester
 
     enum Container {
-        case body
+        /// 본문의 글. `isUnderCaption`은 캡션의 빈 자리로 비친 글자를 누른 것이다.
+        case body(isUnderCaption: Bool)
         case cell(HwpTableCellFrame)
         case notEditable
         /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.

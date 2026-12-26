@@ -173,6 +173,40 @@ import XCTest
             }
         }
 
+        /// 저장된 줄보다 여러 줄로 나뉜 본문이 떠 있는 캡션의 빈 자리로 비치면 그 글자를 누른 것이다.
+        func testBodyLineBelowItsParagraphUnderACaptionIsText() async throws {
+            let captioned = HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(
+                    .top, paragraphs: (0 ..< 8).map { _ in try HwpSynthetic.textParagraph("위") }, gap: 0
+                )),
+                treatAsChar: false, textWrap: .inFrontOfText
+            )
+            // 저장된 높이는 한 줄이지만 다섯 줄로 나뉜다.
+            let long = try HwpSynthetic.lineSegParagraph(
+                String(repeating: "가", count: 220), segments: [(location: 0, height: 1000)]
+            )
+            for next in [[], [try HwpSynthetic.textParagraph("뒤")]] {
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([Support.host(captioned, suffix: ""), long] + next)],
+                    index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                let units = laid.locator.geometry.units(forPage: 0)
+                let ordinal = try XCTUnwrap(units.firstIndex { $0.attributedString.length == 220 })
+                let lines = laid.locator.geometry.drawnLines(pageIndex: 0, unitOrdinal: ordinal)
+                expect(lines.count) >= 5
+                for line in lines {
+                    let point = CGPoint(x: caption.minX + 150, y: line.selectionRect.midY)
+                    expect(caption.contains(point)).to(beTrue(), description: "\(line.stringRange)")
+                    let caret = laid.locator.caret(at: point, pageIndex: 0)
+                    let offset = caret.flatMap { laid.locator.editPosition(for: $0.position)?.offset }
+                    expect(offset.map { NSLocationInRange($0, line.stringRange) }).to(
+                        equal(true), description: "\(next.count) \(line.stringRange) \(offset ?? -1)"
+                    )
+                }
+            }
+        }
+
         /// 바탕을 칠한 칸에 든 캡션의 빈 자리로는 그 칸이 비친다. 칸이 가린 본문을 누르지 않는다.
         func testBlankCaptionInAFilledCellHidesTheTextUnderIt() async throws {
             // 단색, 배경색, 무늬색, 무늬 없음, 덧붙은 크기.
