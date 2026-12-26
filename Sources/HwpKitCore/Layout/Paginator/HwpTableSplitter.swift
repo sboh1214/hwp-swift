@@ -118,6 +118,8 @@ enum HwpTableSplitter {
         /// 제목 셀이 비-제목 행까지 rowspan하면 그 바닥까지다 — 행 높이만 세면 본문 행이 클론 제목과
         /// 겹친다 (#29).
         fileprivate let height: CGFloat
+        /// 칸 안의 표까지, 테두리 무늬의 경로에 드는 점 수
+        let borderPoints: Int
 
         init(_ header: [HwpTableRowFrame]) {
             let top = header.first?.rowFrame.minY ?? 0
@@ -128,16 +130,19 @@ enum HwpTableSplitter {
                 )
             }
             height = HwpTableSplitter.repeatedHeaderHeight(rows)
+            borderPoints = rows.reduce(0) { $0 + $1.borderPatternPointCount }
         }
     }
 
     /// 세그먼트 row들을 표-로컬 원점으로 올려 붙인 표 프레임을 만든다.
-    /// `header`가 있으면 그 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. rows가 비면 nil.
+    /// `header`가 있으면 그 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. `keepsBorderPatterns`가
+    /// 거짓이면 점선·물결 테두리를 실선으로 긋는다 (`HwpTableContinuationBudget`). rows가 비면 nil.
     static func segmentFrame(
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
         header: RepeatedHeader? = nil,
-        headerGap: CGFloat = 0
+        headerGap: CGFloat = 0,
+        keepsBorderPatterns: Bool = true
     ) -> HwpTableFrame? {
         guard let firstRow = rows.first else { return nil }
         let headerHeight = header.map { $0.height + headerGap } ?? 0
@@ -151,7 +156,7 @@ enum HwpTableSplitter {
                 width: original.outerFrame.width,
                 height: segmentHeight
             ),
-            rows: shiftedRows,
+            rows: keepsBorderPatterns ? shiftedRows : shiftedRows.map { $0.withoutBorderPatterns() },
             borderColor: original.borderColor,
             borderWidth: original.borderWidth
         ).identified(as: original.occurrence)

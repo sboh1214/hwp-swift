@@ -17,6 +17,9 @@ struct HwpTableContinuationBudget {
     /// 앞 조각에서 이어진 칸에 더 쓸 수 있는 몫 (`continuedCount`). 다하면 조각 상한에 걸린 것처럼 표를 거기서 그친다. 쪽 상한
     /// (10,000쪽)까지 쪽마다 칸 13개인 행이 갈려도 남는 크기다.
     var continuedCells = 1 << 17
+    /// 되풀이한 제목과 이어진 칸의 테두리 무늬에 더 쓸 수 있는 경로 점 수 (점 하나에 18바이트쯤). 다하면 그 뒤의 조각은 무늬를
+    /// 실선으로 긋는다 (`keepsBorderPatterns`).
+    var borderPoints = 1 << 23
 
     /// 칸 하나로 치는 작은 것의 수 — 하나씩 옮긴 개체와 문단, 도형 경로의 점
     private static let partsPerCell = 16
@@ -40,6 +43,23 @@ struct HwpTableContinuationBudget {
     mutating func charge(_ rows: HwpTableRows, headerCells count: Int) {
         continuedCells -= rows.continuedCellCount
         headerCells -= count
+    }
+
+    /// 이어지는 조각 하나의 테두리를 무늬 그대로 그릴 수 있는가 — `header`를 되풀이하고 `rows`의 앞에서 `segment`를 담은 것이다.
+    ///
+    /// 점선·물결은 조각마다 경로를 새로 만든다: 0.1mm 이중 물결은 쪽 높이 한 변에 점이 3만 개라, 열이 촘촘한 큰 행 하나가 쪽마다
+    /// 수백 MB를 쓴다 (PR 리뷰). 칸의 몫에서 떼지는 않는다 — 점선 테두리로 된 긴 표가 도중에 끊긴다. 몫이 다하면 반복 상한을
+    /// 넘은 무늬처럼 실선으로 그어, 글과 행은 그대로 남는다. 처음 나온 행의 테두리는 파일에 적힌 만큼이라 세지 않는다.
+    mutating func keepsBorderPatterns(
+        header: HwpTableSplitter.RepeatedHeader?, segment: [HwpTableRowFrame], of rows: HwpTableRows
+    ) -> Bool {
+        var points = header?.borderPoints ?? 0
+        if rows.continuedCellCount > 0, let first = segment.first {
+            points += first.cells.reduce(0) { $0 + $1.borders.patternPointCount(around: $1.cellFrame) }
+        }
+        guard points > 0 else { return true }
+        borderPoints = max(0, borderPoints - points)
+        return borderPoints > 0
     }
 
     /// `rows`를 그대로 다시 그릴 때의 칸 수 — 칸 안의 표도 되풀이마다 칸마다 테두리와 글을 새로 그리므로 그 칸까지 센다
@@ -129,6 +149,13 @@ struct HwpTableSegmentLimits {
     mutating func charge(_ rows: HwpTableRows, repeatsHeader: Bool) {
         segments -= 1
         budget.charge(rows, headerCells: repeatsHeader ? headerCells : 0)
+    }
+
+    /// `HwpTableContinuationBudget.keepsBorderPatterns`
+    mutating func keepsBorderPatterns(
+        header: HwpTableSplitter.RepeatedHeader?, segment: [HwpTableRowFrame], of rows: HwpTableRows
+    ) -> Bool {
+        budget.keepsBorderPatterns(header: header, segment: segment, of: rows)
     }
 
     /// `rows`에서 `fill`을 내고 나면 남은 행을 더 못 내는가.

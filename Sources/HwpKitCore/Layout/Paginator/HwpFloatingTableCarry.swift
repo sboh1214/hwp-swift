@@ -156,7 +156,9 @@ struct HwpFloatingTableCarry {
         startsByRoom = [:]
         guard let segment = HwpTableSplitter.segmentFrame(
             rows: taken.fill.segment, original: original, header: taken.header,
-            headerGap: headerGap
+            headerGap: headerGap, keepsBorderPatterns: !hasStarted || budget.keepsBorderPatterns(
+                header: taken.header, segment: taken.fill.segment, of: before
+            )
         )
         else { return nil }
         if hasStarted {

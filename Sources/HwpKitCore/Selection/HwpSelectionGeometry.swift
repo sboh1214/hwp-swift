@@ -83,11 +83,12 @@ public final class HwpSelectionGeometry {
         }
 
         // 줄: 옮겨진 글자를 눌렀으면 그 글자의 줄, 아니면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = shiftedLineIndex(at: point, unitOrdinal: ordinal, pageIndex: pageIndex)
-            .map { lines[$0] } ?? lines.min { lhs, rhs in
-                distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
-                    < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
-            }!
+        let shifted = lines.count > 1
+            ? shiftedLineIndex(at: point, unitOrdinal: ordinal, pageIndex: pageIndex) : nil
+        let line = shifted.map { lines[$0] } ?? lines.min { lhs, rhs in
+            distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
+                < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
+        }!
         let offset = characterOffset(in: line, atX: point.x)
         return HwpTextPosition(
             pageIndex: pageIndex,

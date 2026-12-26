@@ -4761,6 +4761,12 @@ private extension HwpPaginator {
             }
             cursor += next.fill.consumed
             limits.charge(rows, repeatsHeader: fit.repeatsHeader)
+            if fit.repeatsHeader {
+                repeatedHeader = repeatedHeader ?? .init(header.repeated)
+            }
+            let keepsBorderPatterns = limits.keepsBorderPatterns(
+                header: fit.repeatsHeader ? repeatedHeader : nil, segment: segmentRows, of: rows
+            )
             next.fill.advance(&rows)
 
             let maxRow = HwpTableSplitter.lastRow(of: next.fill) ?? -1
@@ -4774,14 +4780,12 @@ private extension HwpPaginator {
             if isFirstSegment {
                 firstSegmentPage = cachedPages.count + 1
             }
-            if fit.repeatsHeader {
-                repeatedHeader = repeatedHeader ?? .init(header.repeated)
-            }
             appendTableSegmentBlock(
                 rows: segmentRows,
                 original: frame,
                 instanceId: instanceId,
                 header: fit.repeatsHeader ? repeatedHeader : nil,
+                keepsBorderPatterns: keepsBorderPatterns,
                 anchor: anchor
             )
             notes.recordFragment(
@@ -5895,10 +5899,11 @@ private extension HwpPaginator {
         original: HwpTableFrame,
         instanceId: UInt32,
         header: HwpTableSplitter.RepeatedHeader? = nil,
+        keepsBorderPatterns: Bool = true,
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil
     ) {
         guard let segmentFrame = HwpTableSplitter.segmentFrame(
-            rows: rows, original: original, header: header
+            rows: rows, original: original, header: header, keepsBorderPatterns: keepsBorderPatterns
         ) else { return }
         let segmentHeight = segmentFrame.outerFrame.height
         // 글줄 앞 표(#190)의 첫 조각이 문단의 첫 콘텐츠면 보류된 쪽 번호 리셋과 앞선 쪽 장식

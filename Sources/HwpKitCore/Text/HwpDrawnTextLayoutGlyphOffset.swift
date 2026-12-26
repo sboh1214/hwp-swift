@@ -121,7 +121,7 @@ extension HwpDrawnTextLayout {
     }
 
     /// 조판 문자열에 0이 아닌 글자 위치 run이 하나라도 있는가.
-    private static func carriesGlyphOffset(_ attributedString: NSAttributedString) -> Bool {
+    static func carriesGlyphOffset(_ attributedString: NSAttributedString) -> Bool {
         var found = false
         attributedString.enumerateAttribute(
             HwpAttributedStringKey.glyphBaselineOffset,

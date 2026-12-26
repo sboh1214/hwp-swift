@@ -17,6 +17,7 @@ extension HwpSelectionGeometry {
         at point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
     ) -> Int? {
         let page = paintedPage(pageIndex, units: units)
+        measureReaches(of: page, beside: point)
         let touching = units.indices.filter { page.reaches[$0].contains(point) }
         guard let first = touching.first else { return nil }
         if touching.count == 1, units[first].rect.contains(point) {
@@ -38,6 +39,24 @@ extension HwpSelectionGeometry {
             blank = blank ?? found.ordinal
         }
         return blank
+    }
+
+    /// `point`와 같은 높이에 있으면서 거기까지 닿지 않는다고 본 단위의 자리를, 실제로 놓인 줄까지 넓힌다. 상자보다 넓은 글자
+    /// 하나는 나눌 수 없어 그대로 밖으로 나가는데, 장평으로 늘인 큰 글자는 글꼴의 줄 높이보다도 멀리 나간다 (PR 리뷰).
+    private func measureReaches(of page: PaintedPage, beside point: CGPoint) {
+        for ordinal in page.units.indices where !page.measured.contains(ordinal) {
+            let reach = page.reaches[ordinal]
+            guard !reach.contains(point), reach.minY <= point.y, point.y < reach.maxY else { continue }
+            page.measured.insert(ordinal)
+            let margin = page.units[ordinal].rect.minX - reach.minX
+            for line in drawnLines(pageIndex: page.pageIndex, unitOrdinal: ordinal) {
+                let drawn = line.selectionRect
+                page.reaches[ordinal] = page.reaches[ordinal].union(CGRect(
+                    x: drawn.minX - margin, y: reach.minY, width: drawn.width + 2 * margin,
+                    height: reach.height
+                ))
+            }
+        }
     }
 
     /// 한 블록에서 이 자리를 위에서부터 보아 고른 단위와, 거기에 무엇이든 칠해져 있는가. 칠에 가려지거나 빈자리면 상자가
@@ -70,11 +89,13 @@ extension HwpSelectionGeometry {
     }
 
     /// 글자 위치·첨자로 옮겨진 글자가 있는 단위에서 이 자리에 글자를 그린 줄 — 겹치면 나중에 그려진 줄이다. 옮겨진 글자가
-    /// 없는 단위거나 빈자리면 nil이고, 줄 상자로 고른다. 옮겨진 글자는 다른 줄의 자리에 놓일 수 있다 (PR 리뷰).
+    /// 없는 단위거나 빈자리면 nil이고, 줄 상자로 고른다. 옮겨진 글자는 다른 줄의 자리에 놓일 수 있다 (PR 리뷰). 글자의 획은
+    /// 옮겨진 글자가 있을 때만 잰다 — 긴 보통 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
     func shiftedLineIndex(at point: CGPoint, unitOrdinal: Int, pageIndex: Int) -> Int? {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
+        guard HwpDrawnTextLayout.carriesGlyphOffset(page.units[unitOrdinal].attributedString)
+        else { return nil }
         let inks = lineInks(of: page, unitOrdinal: unitOrdinal, pageIndex: pageIndex)
-        guard inks.contains(where: \.isShifted) else { return nil }
         return inks.lastIndex { $0.contains(point) }
     }
 
@@ -112,8 +133,9 @@ extension HwpSelectionGeometry {
     final class PaintedPage {
         let pageIndex: Int
         let units: [HwpTextUnit]
-        /// 단위마다 글자가 닿을 수 있는 자리
-        let reaches: [CGRect]
+        /// 단위마다 글자가 닿을 수 있는 자리 — 속성만 보고 어림한 것이고, `measured`는 놓인 줄까지 넓힌 단위다.
+        fileprivate(set) var reaches: [CGRect]
+        fileprivate(set) var measured: Set<Int> = []
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)

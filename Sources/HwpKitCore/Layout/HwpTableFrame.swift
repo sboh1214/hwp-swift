@@ -16,7 +16,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     }
 
     let paragraphList: HwpTableCellParagraphs
-    public let borders: HwpBorderSet
+    public internal(set) var borders: HwpBorderSet
     public let fillColor: HwpRGBColor?
     /// 셀 안 중첩 표 (문단 뒤에 쌓인다)
     public var nestedTables: [HwpNestedTableFrame] {

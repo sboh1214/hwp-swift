@@ -302,6 +302,25 @@ extension HwpLineShapeGeometry {
         path.closeSubpath()
     }
 
+    /// 무늬를 그대로 그리는 경로의 점 수 어림 — 경로를 만들지 않고 되풀이 수로 센다. 되풀이하지 않는 모양과 반복 상한을 넘어
+    /// 실선 띠로 떨어지는 선은 0이다.
+    static func patternPointCount(of line: Line) -> Int {
+        guard isDrawable(line) else { return 0 }
+        let repeats = patternRepeats(of: line)
+        guard repeats <= maxPatternRepeats else { return 0 }
+        let points: Int = switch line.shape {
+        // 대시마다 사각형 하나
+        case .longDotLine, .dotLine, .dashDot, .dashDotDot, .longDash:
+            dashPattern(for: line).count / 2 * 4
+        // 곡선 넷
+        case .circle: 13
+        // 반주기마다 대각선과 평탄
+        case .wave, .doubleWave: 8 * drawnWaveCount(for: line)
+        default: 0
+        }
+        return Int((repeats * CGFloat(points)).rounded(.up))
+    }
+
     // MARK: - 무늬 요소 개수 (원·물결 — 경로와 `alongExtent(of:)`가 함께 쓴다)
 
     /// 선 시작에서 `period` 간격으로 놓이는 무늬 요소(원 중심·물결 대각선 시작 — 0, `period`,
