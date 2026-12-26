@@ -24,7 +24,7 @@ struct HwpTableCellForcedCut {
 
     /// `cutY`보다 위에서 시작하는, 줄 사이에서 나눌 수 있는 문단들
     func splittableParagraphs(above cutY: CGFloat) -> [HwpLaidOutParagraph] {
-        paragraphs(above: cutY).filter { $0.lineCount > 1 && $0.rect.height > 0 }
+        paragraphs(above: cutY).filter { $0.lineCount > 1 && $0.cutBottom > $0.rect.minY }
     }
 
     /// `cutY`보다 위에서 시작하는 문단들
@@ -44,29 +44,74 @@ struct HwpTableCellForcedCut {
         cell.paragraphList.isInOrder ?? false
     }
 
-    /// 절단선을 지나게 두지 않는 자리들 — 겹쳐 그리는 표와 한 줄 문단. 칸의 맨 위에 선 문단은 올릴 자리가 없어 뺀다.
-    func uncutSpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
-        overlaySpans(above: cutY) + paragraphs(above: cutY).filter {
-            $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5
-        }.map { ($0.rect.minY, $0.lastLineBottom) }
+    /// 절단선을 지나게 두지 않는 자리
+    struct UncutSpan {
+        let top: CGFloat
+        let bottom: CGFloat
+
+        func crosses(_ cutY: CGFloat) -> Bool {
+            top < cutY - 0.5 && bottom > cutY + 0.5
+        }
     }
 
-    /// `cutY`에 걸친 줄 가운데 베이스라인이 그 아래에 있는 것들의 글자 상단 (`HwpTableSplitter.lineAlignedCut`).
-    func sunkenTextTops(at cutY: CGFloat) -> [CGFloat] {
-        paragraphs(above: cutY).filter { $0.rect.maxY > cutY + 0.5 }.compactMap { paragraph in
-            guard paragraph.lineCount > 0 else { return nil }
-            let lines = paragraph.remainingLines
-            let above = paragraph.lineCount == 1 ? (count: 0, height: 0)
-                : lines.leading(within: cutY - paragraph.rect.minY, height: paragraph.rect.height)
-            guard above.count < lines.frames.count else { return nil }
-            let line = lines.frames[lines.frames.startIndex + above.count]
-            let top = paragraph.rect.minY + above.height
-            let baseline = top + line.baseline
-            guard top < cutY - 0.5, baseline > cutY, let size = Self.visibleTextSize(
-                in: line.attributedRange, of: lines.source.attributedString
-            ) else { return nil }
-            return baseline - size * HwpRenderTuning.Text.baselineAnchorRatio
+    /// 한 줄 문단들. 칸의 맨 위에 선 것은 올릴 자리가 없어 뺀다.
+    func singleLineSpans(above cutY: CGFloat) -> [UncutSpan] {
+        paragraphs(above: cutY).filter {
+            $0.lineCount <= 1 && $0.rect.minY > contentTop + 0.5
+        }.map { UncutSpan(top: $0.rect.minY, bottom: min($0.lastLineBottom, $0.cutBottom)) }
+    }
+
+    /// 글이 있는 줄 하나의 자리
+    struct TextLine {
+        let top: CGFloat
+        let bottom: CGFloat
+        /// 가장 큰 글자의 위
+        let textTop: CGFloat
+        let baseline: CGFloat
+        /// 걸쳐도 위 조각에 남는 줄 (`share`)
+        let staysAbove: Bool
+
+        /// `cutY`에서 자르면 글자가 제 조각 밖으로 나가는 높이
+        func overflow(at cutY: CGFloat) -> CGFloat {
+            guard top < cutY - 0.5, bottom > cutY + 0.5, baseline > cutY else { return 0 }
+            return staysAbove ? baseline - cutY : max(0, cutY - textTop)
         }
+    }
+
+    /// `top`과 `cutY` 사이에 걸친 줄 가운데 글이 있는 것들
+    func textLines(from top: CGFloat, to cutY: CGFloat) -> [TextLine] {
+        paragraphs(above: cutY).flatMap { paragraph -> [TextLine] in
+            let (start, bottom) = (paragraph.rect.minY, paragraph.cutBottom)
+            guard bottom > top + 0.5, paragraph.lineCount > 0 else { return [] }
+            let lines = paragraph.remainingLines
+            let staysAbove = staysAbove(paragraph)
+            var place = paragraph.lineCount == 1 ? (count: 0, height: 0)
+                : lines.leading(within: top - start, height: bottom - start)
+            var found: [TextLine] = []
+            while place.count < lines.frames.count, start + place.height < cutY - 0.5 {
+                let line = lines.frames[lines.frames.startIndex + place.count]
+                let lineTop = start + place.height
+                place.height += paragraph.lineCount == 1
+                    ? bottom - start : lines.advance(ofLine: place.count, height: bottom - start)
+                place.count += 1
+                guard let size = Self.visibleTextSize(
+                    in: line.attributedRange, of: lines.source.attributedString
+                ) else { continue }
+                let baseline = lineTop + line.baseline
+                found.append(TextLine(
+                    top: lineTop, bottom: start + place.height,
+                    textTop: baseline - size * HwpRenderTuning.Text.baselineAnchorRatio,
+                    baseline: baseline, staysAbove: staysAbove
+                ))
+            }
+            return found
+        }
+    }
+
+    /// 칸의 맨 위에 선, 개체 없는 한 줄 문단 — 걸치면 위에 남는다.
+    private func staysAbove(_ paragraph: HwpLaidOutParagraph) -> Bool {
+        paragraph.lineCount == 1 && paragraph.rect.minY <= contentTop + 0.5
+            && paragraph.remainingLines.frames.first?.inlineAnchors.isEmpty == true
     }
 
     /// 빈칸과 개체 표식이 아닌 글자 가운데 가장 큰 글꼴 크기. 그런 글자가 없으면 nil이다.
@@ -91,21 +136,21 @@ struct HwpTableCellForcedCut {
 
     /// 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — `cutY` 위의 앵커 문단 상단과 그 표의 바닥. 앵커가 칸의 맨 위
     /// 문단이면 위에 남길 것이 없어 뺀다.
-    private func overlaySpans(above cutY: CGFloat) -> [(top: CGFloat, bottom: CGFloat)] {
+    func overlaySpans(above cutY: CGFloat) -> [UncutSpan] {
         guard !objects.overlayTables.isEmpty, let first = isInOrder
             ? cell.paragraphList.first?.rect.minY : cell.paragraphList.map(\.rect.minY).min()
         else { return [] }
         return [objects.overlayTables.lined, objects.overlayTables.placed].flatMap { tables in
             guard isInOrder else {
                 return tables.filter { $0.anchorTop > first + 0.5 && $0.anchorTop < cutY - 0.5 }
-                    .map { ($0.anchorTop, $0.contentBottom) }
+                    .map { UncutSpan(top: $0.anchorTop, bottom: $0.contentBottom) }
             }
             // 따로 든 표들 뒤로는 앵커 차례다 — 앞 조각에 앵커를 두고 온 표들은 건너뛴다.
             let ordered = tables.end(from: tables.leadingCount) { $0.anchorTop <= first + 0.5 }
             let near = tables[..<tables.leadingCount].filter {
                 $0.anchorTop > first + 0.5 && $0.anchorTop < cutY - 0.5
             } + tables[ordered...].prefix { $0.anchorTop < cutY - 0.5 }
-            return near.map { ($0.anchorTop, $0.contentBottom) }
+            return near.map { UncutSpan(top: $0.anchorTop, bottom: $0.contentBottom) }
         }
     }
 
@@ -197,6 +242,11 @@ struct HwpTableCellForcedCut {
         /// 줄을 쟀으면 그 값을 갖춘 문단이다 — 단보다 큰 줄은 여러 쪽에서 다시 잰다.
         case below(HwpLaidOutParagraph)
         case split(top: HwpLaidOutParagraph, bottom: HwpLaidOutParagraph, lineCount: Int)
+
+        var isAbove: Bool {
+            guard case .above = self else { return false }
+            return true
+        }
     }
 
     /// 절단선에 걸친 문단은 줄 단위로 나눈다. 줄 정보가 없으면 통째로 위에 남긴다.
@@ -205,9 +255,11 @@ struct HwpTableCellForcedCut {
     /// 남긴다 — 고정 줄 간격이 단보다 크면 글은 줄 자리의 맨 위에 있어, 제자리 그대로 아래로 보내면 조각 위로 나가
     /// 사라진다. 큰 개체가 든 줄은 글이 맨 아래에 있어 거꾸로다 (PR 리뷰).
     private func share(of paragraph: HwpLaidOutParagraph, at cutY: CGFloat) -> Share {
-        let rect = paragraph.rect
-        guard rect.maxY > cutY + 0.5 else { return .above }
-        guard rect.minY < cutY - 0.5 else { return .below(paragraph) }
+        // 높이가 없는 문단도 절단선에서 시작하면 아래다 — 글은 그 아래에 그려진다 (PR 리뷰).
+        let start = paragraph.rect.minY
+        guard start < cutY - 0.5 else { return .below(paragraph) }
+        let height = paragraph.cutBottom - start
+        guard start + height > cutY + 0.5 else { return .above }
         let paragraph = paragraph.measuredForCuts
         // 줄별 실제 전진량으로 센다 — 등분(rect.height/개수)은 혼합 높이 라인에서 절단선을 넘는 라인을
         // "맞음"으로 오분류한다 (#5). 절단선 정렬과 같은 셈이라 절단선과 조각 경계가 일치한다 (R53 #2).
@@ -215,22 +267,22 @@ struct HwpTableCellForcedCut {
         guard let lines, !lines.frames.isEmpty else { return .above }
         let isSingle = paragraph.lineCount == 1
         var fitting = isSingle ? (count: 0, height: 0)
-            : lines.leading(within: cutY - rect.minY, height: rect.height)
+            : lines.leading(within: cutY - start, height: height)
         guard fitting.count < paragraph.lineCount else { return .above }
         let line = lines.frames[lines.frames.startIndex + fitting.count]
-        let top = rect.minY + fitting.height
-        // 개체 없는 한 줄 문단은 걸치면 위에 남는다.
-        if top < cutY - 0.5,
-           top + line.baseline <= cutY || isSingle && line.inlineAnchors.isEmpty
-        {
-            fitting.height += lines.advance(ofLine: fitting.count, height: rect.height)
+        let top = start + fitting.height
+        if top < cutY - 0.5, top + line.baseline <= cutY || staysAbove(paragraph) {
+            fitting.height += lines.advance(ofLine: fitting.count, height: height)
             fitting.count += 1
         }
         guard fitting.count < paragraph.lineCount else { return .above }
         guard fitting.count > 0 else { return .below(paragraph) }
+        // 절단선을 넘겨 남긴 줄의 전진량이 저장본 줄 캐시의 높이보다 크면 아래 조각의 높이가 음수가 된다 (PR 리뷰).
+        if fitting.height >= height {
+            fitting.height = max(cutY - start, lines.compressed(fitting.height, into: height))
+        }
         let pieces = HwpTableSplitter.fragments(
-            of: paragraph, lines: lines, topLineCount: fitting.count,
-            cutY: rect.minY + fitting.height
+            of: paragraph, lines: lines, topLineCount: fitting.count, cutY: start + fitting.height
         )
         return .split(top: pieces.top, bottom: pieces.bottom, lineCount: fitting.count)
     }
@@ -240,7 +292,14 @@ struct HwpTableCellForcedCut {
         let paragraphs = cell.paragraphList
         var top: [HwpLaidOutParagraph] = []
         for (index, paragraph) in paragraphs.enumerated() {
-            switch share(of: paragraph, at: cutY) {
+            let share = share(of: paragraph, at: cutY)
+            // 음수 문단 간격으로 줄어든 상자 밖에 줄이 남은 문단이 갈리면 절단선 위에서 시작하는 뒤 문단은 따로 본다.
+            if !share.isAbove, index + 1 < paragraphs.count,
+               paragraphs[index + 1].rect.minY < cutY - 0.5
+            {
+                return scatterParagraphs(at: cutY)
+            }
+            switch share {
             case .above:
                 top.append(paragraph)
             case let .below(paragraph):

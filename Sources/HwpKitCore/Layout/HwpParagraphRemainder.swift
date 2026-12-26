@@ -73,6 +73,13 @@ struct HwpParagraphRemainder: @unchecked Sendable {
         )
     }
 
+    /// 앞 줄들의 전진량 합 `advance`를 문단 높이 `height`에 맞춘 것 — 줄들이 문단보다 길면 그 비율로 줄인다. 줄이 남아
+    /// 있으면 언제나 `height`보다 작다.
+    func compressed(_ advance: CGFloat, into height: CGFloat) -> CGFloat {
+        let total = lastLineTop + max(1, height - lastLineTop)
+        return total > height ? advance * height / total : advance
+    }
+
     /// 마지막 줄을 뺀 줄들 가운데 가장 낮은 상자의 아래 (첫 줄 상단 기준). 한 줄뿐이면 음의 최댓값이다.
     var upperBoxBottom: CGFloat {
         whole.lowestBoxes[first] - whole.tops[first]

@@ -123,7 +123,7 @@ import XCTest
         }
 
         /// 200pt 단마다 가른 한 행의 조각들
-        private static func pieces(
+        static func pieces(
             of cells: [[CoreHwp.HwpParagraph]], margin: CoreHwp.HWPUNIT16 = 0, index: HwpIndex
         ) throws -> [HwpTableRowFrame] {
             var table = HwpSynthetic.table(

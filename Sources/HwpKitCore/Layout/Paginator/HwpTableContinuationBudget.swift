@@ -40,18 +40,28 @@ struct HwpTableContinuationBudget {
     }
 
     /// `rows`를 그대로 다시 그릴 때의 칸 수 — 칸 안의 표도 되풀이마다 칸마다 테두리와 글을 새로 그리므로 그 칸까지 센다
-    /// (PR 리뷰 — 바깥 칸만 세면 큰 표 하나를 품은 제목 한 칸이 쪽마다 한 칸이다). 칸 안의 개체와 둘째부터의 문단도 하나씩이다.
+    /// (PR 리뷰 — 바깥 칸만 세면 큰 표 하나를 품은 제목 한 칸이 쪽마다 한 칸이다). 칸 안의 개체와 둘째부터의 문단도 하나씩이고,
+    /// 글에 건 링크는 줄에 걸친 조각마다 하나다.
     static func cellCount(of rows: some Sequence<HwpTableRowFrame>) -> Int {
         rows.reduce(0) { count, row in
             row.cells.reduce(count) { count, cell in
                 let textboxes = cell.textboxes.reduce(0) {
-                    $0 + 1 + $1.textbox.paragraphs.count + $1.textbox.images.count
-                        + $1.textbox.shapes.count
+                    $0 + 1 + $1.textbox.paragraphs.count + linkCount(of: $1.textbox.paragraphs)
+                        + $1.textbox.images.count + $1.textbox.shapes.count
                 }
                 let nested = cell.nestedTables.reduce(0) { $0 + cellCount(of: $1.table.rows) }
-                return count + max(1, cell.paragraphs.count) + cell.images.count
-                    + cell.shapes.count + textboxes + nested
+                return count + max(1, cell.paragraphs.count) + linkCount(of: cell.paragraphs)
+                    + cell.images.count + cell.shapes.count + textboxes + nested
             }
+        }
+    }
+
+    /// 쪽마다 새로 만드는 링크 영역 수 (`HwpPaintListBuilder`) — 문단 하나에도 수백 개가 들어간다 (PR 리뷰).
+    private static func linkCount(of paragraphs: [HwpLaidOutParagraph]) -> Int {
+        paragraphs.reduce(0) {
+            $0 + HwpDrawnTextLayout.hyperlinkRegions(
+                attributedString: $1.attributedString, origin: .zero, lineWidth: $1.rect.width
+            ).count
         }
     }
 }

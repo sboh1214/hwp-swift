@@ -5001,7 +5001,9 @@ private extension HwpPaginator {
             }
             plan = freshColumnFill(
                 rows, fit: &fit, room: tableContentHeight - contentHeightUsed,
-                headerRowCount: headerRowCount, waitsForNextPage: !isOnBlankPage
+                headerRowCount: headerRowCount,
+                // 마지막 쪽에서 기다리면 앞 쪽들에 그린 행의 각주까지 버려지는 쪽으로 간다.
+                waitsForNextPage: !isOnBlankPage && !isOnFinalPage
             )
             if plan == nil {
                 // 이어진 각주가 물러날 때까지 쪽마다 다시 묻는다.
@@ -5496,7 +5498,7 @@ private extension HwpPaginator {
             ).refitted(rows: rest, capacity: capacity)
             guard let next = freshColumnFill(
                 rest, fit: &fit, room: capacity, headerRowCount: headerRowCount,
-                waitsForNextPage: true
+                waitsForNextPage: !isOnFinalPage
             ) else { continue }
             guard let next = Self.capped(
                 next, of: rest, through: endRow, headerRowCount: headerRowCount

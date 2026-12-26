@@ -449,10 +449,11 @@ extension HwpHitTester {
         // (`matrix.c += 0.22`)·이탤릭 `f`의 오버행이 진행 폭(≤ rect 폭 × 1.06) 밖으로 나가는데,
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
-        // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
+        // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다. 둘은 **더한다** — 진행 폭이 rect를 허용치까지
+        // 넘은 한 줄에서도 끝 글자의 오버행은 거기서 다시 나간다 (PR 리뷰).
         let overhang = includingOverhang || glyphOffset > 0 ? lineHeight : 0
         return rect.insetBy(
-            dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
+            dx: -(horizontal + overhang), dy: -max(horizontal, lineHeight + glyphOffset)
         )
     }
 

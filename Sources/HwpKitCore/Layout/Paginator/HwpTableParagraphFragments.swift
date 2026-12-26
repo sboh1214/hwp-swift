@@ -18,6 +18,8 @@ extension HwpTableSplitter {
         let lines = lines ?? paragraph.remainingLines
         let rect = paragraph.rect
         let topHeight = cutY - rect.minY
+        // 음수 문단 간격으로 줄어든 상자 아래에서 가르면 남은 줄들이 실제로 차지하는 자리를 준다.
+        let isBelowRect = cutY > rect.maxY
         let hyperlinkURL = paragraph.fragmentHyperlinkURL
         // 위 조각의 높이는 측정 줄 전진량 합이고, 아래 조각은 잔여를 흡수한 마지막 줄을
         // 담으므로 문단 높이의 출처(`heightIsMeasured`)를 물려받는다 (#166).
@@ -33,9 +35,10 @@ extension HwpTableSplitter {
                 x: rect.minX,
                 y: rect.minY + topHeight,
                 width: rect.width,
-                height: rect.height - topHeight
+                height: isBelowRect ? paragraph.cutBottom - cutY : rect.height - topHeight
             ),
-            hyperlinkURL: hyperlinkURL, heightIsMeasured: paragraph.heightIsMeasured
+            hyperlinkURL: hyperlinkURL,
+            heightIsMeasured: isBelowRect || paragraph.heightIsMeasured
         )
         return (top, bottom)
     }

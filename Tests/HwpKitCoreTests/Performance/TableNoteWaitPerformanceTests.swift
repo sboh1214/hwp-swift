@@ -92,13 +92,14 @@ import XCTest
             let paginator = FloatingTablePrecedesTextSupport.paginator(
                 pageHeight: 30000, bodyParagraphs: body
             )
-            await paginator.overrideMaximumPages(pages)
+            // 문서의 마지막 쪽에서는 기다리지 않고 거기서 자른다 — 그 앞쪽까지 기다린다.
+            await paginator.overrideMaximumPages(pages + 1)
             let clock = ContinuousClock()
             let start = clock.now
             let count = await paginator.totalPages()
             let elapsed = clock.now - start
-            expect(count) == pages
-            let last = try await paginator.page(at: count - 1)
+            expect(count) == pages + 1
+            let last = try await paginator.page(at: pages - 1)
             expect(try Support.tables(on: XCTUnwrap(last)).count) == 0
             return elapsed
         }

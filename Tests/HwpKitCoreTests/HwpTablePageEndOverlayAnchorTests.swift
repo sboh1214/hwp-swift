@@ -97,11 +97,12 @@ import XCTest
                         for forced in [false, true] {
                             let pieces = try Self.pieces(of: rows, forced: forced)
                             let label = "\(name) \(flatCount)개 중 \(anchor)번째, \(offset), 강제 \(forced)"
+                            // 강제로 자르면 절단선은 뒤 문단의 상단이다. 높이가 없는 문단의 글도 거기서부터 그려지므로
+                            // 앵커와 함께 아래로 보낸다 (`HwpTableCellForcedCut`).
+                            let above = forced ? 1 : 1 + flatCount
                             expect(pieces.map(\.paragraphs.count))
-                                .to(equal([1 + flatCount, 1]), description: label)
-                            // 강제로 자르면 절단선은 뒤 문단의 상단이다 — 그 아래에 그려진 표는 앵커가 위에 남아도
-                            // 조각 밖으로 나가지 않게 보낸다 (`HwpTableCellForcedCut`).
-                            let stays = anchor <= flatCount && !(forced && name == "표" && offset == 0)
+                                .to(equal([above, 2 + flatCount - above]), description: label)
+                            let stays = anchor < above
                             expect(pieces.map(Self.objectCount))
                                 .to(equal(stays ? [1, 1] : [0, 2]), description: label)
                         }

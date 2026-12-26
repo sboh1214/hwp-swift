@@ -430,6 +430,19 @@ extension HwpLaidOutParagraph {
             ? drawnLastLineBottom : rect.maxY - min(rect.height, trailingGap ?? 0)
     }
 
+    /// 제자리로 자를 때(`HwpTableCellForcedCut`)의 문단 바닥. 보통은 상자의 바닥이다 — 줄끼리는 전진량의 경계에서 가른다.
+    ///
+    /// 음수 문단 간격이 상자를 마지막 줄의 반도 안 되게 줄였으면 그 줄 상자의 아래다 (PR 리뷰) — 상자의 바닥으로 고르면
+    /// 절단선에서 시작하는 글이 위 조각에 남아 통째로 그 밖에 그려진다. 우리 줄이 캐시와 다른 문단은 캐시가 정본이다.
+    var cutBottom: CGFloat {
+        let lines = remainder?.frames ?? frame.lines[...]
+        guard let first = lines.first, let last = lines.last, lines.count == 1 || !overrunsCache
+        else { return rect.maxY }
+        let top = rect.minY + last.origin.y - first.origin.y
+        let bottom = lastLineBottom
+        return rect.maxY - top < (bottom - top) / 2 ? bottom : rect.maxY
+    }
+
     /// 우리 줄들이 저장본 줄 캐시의 마지막 줄 상자보다 아래까지 그려지는가 — 캐시와 줄 수가 다른 문단이다.
     ///
     /// 문단 바닥이 아니라 **캐시의 마지막 줄 상자**로 가린다 — 문단 높이에는 문단 아래 간격이 들어 있어, 간격이
@@ -461,10 +474,9 @@ extension HwpLaidOutParagraph {
             ? lastLineBottom : max(lastLineBottom, rect.minY + lines.upperBoxBottom)
         guard lowest > limit else { return nil }
         let fitting = lines.fitting(limit: limit - rect.minY, minimum: minimum)
-        let total = lines.lastLineTop + max(1, rect.height - lines.lastLineTop)
-        let scale = total > rect.height ? rect.height / total : 1
         return (
-            fitting.count, rect.minY + fitting.height * scale, rect.minY + fitting.height
+            fitting.count, rect.minY + lines.compressed(fitting.height, into: rect.height),
+            rect.minY + fitting.height
         )
     }
 }
