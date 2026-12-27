@@ -405,6 +405,8 @@ import XCTest
             guard case let .table(frame) = block.payload else { return fail("표가 없다") }
             let nested = frame.rows.flatMap(\.cells).flatMap(\.nestedTables)
             expect(nested.map(\.wrapperURL)) == ["https://example.com/table", nil]
+            // 링크를 찾은 표는 제 컨트롤의 서수를 지닌다.
+            expect(nested.first?.controlIndex) == 1
             let opened = try nested.map { nested -> String? in
                 let rect = try XCTUnwrap(nested.caption).rect
                     .offsetBy(dx: block.frame.minX, dy: block.frame.minY)

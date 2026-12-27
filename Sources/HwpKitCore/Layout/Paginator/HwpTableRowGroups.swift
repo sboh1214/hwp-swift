@@ -12,7 +12,7 @@ struct HwpTableRowGroups {
         var height: CGFloat
         /// 행과 합친 칸의 아래 끝. 이 아래에서 시작하는 행은 묶음에 들지 않는다.
         var bottom: CGFloat
-        /// 합친 칸들의 묶음인가. 아니면 묶이지 않는 행 하나다.
+        /// 합친 칸들의 묶음인가. 아니면 묶이지 않는 행 하나이고, 그 행은 나눌 수 있다.
         var isMerged = false
         /// 묶이지 않은 행에서 시작하는 합친 칸까지의 높이.
         var overhang: CGFloat = 0
@@ -30,6 +30,8 @@ struct HwpTableRowGroups {
         let bottom: CGFloat
         /// 거기에 행 아래로 나간 줄까지.
         let drawnBottom: CGFloat
+        /// 거기서 시작하는 합친 칸의 글과 개체까지.
+        let contentBottom: CGFloat
         let single: Group
         /// 여기서 시작하는 합친 칸들이 이어지는 데까지의 끝. 그 행들에서 시작하는 합친 칸이 더 아래로 이어지면
         /// 거기까지다.
@@ -39,6 +41,7 @@ struct HwpTableRowGroups {
             top = row.rowFrame.minY
             bottom = HwpTableSplitter.spannedBottom(of: row)
             drawnBottom = HwpTableSplitter.drawnBottom(of: row)
+            contentBottom = HwpTableSplitter.mergedContentBottom(of: row)
             single = Group(
                 height: HwpTableSplitter.minimumRowHeight([row], isCaptioned: true), bottom: row.rowFrame.maxY,
                 overhang: max(bottom, drawnBottom) - top
@@ -81,10 +84,11 @@ struct HwpTableRowGroups {
     }
 
     /// `index`번째 행에서 시작하는, 한 단에 들어가는 합친 칸들의 묶음. 큰 것부터다 — 합친 칸들이 이어지는 데까지
-    /// 보고, 다음은 그 행의 칸들이 걸친 행까지만 본다. 행 아래로 나간 줄은 높이에만 들고 행을 잇지 않는다.
+    /// 보고, 다음은 그 행의 칸들이 걸친 행까지만 본다. 그것도 길면 첫 행과 거기서 시작하는 합친 칸의 글까지만
+    /// 본다 — 칸을 가르지 못하므로 그 글도 나누지 못한다. 행 아래로 나간 줄은 높이에만 들고 행을 잇지 않는다.
     func merged(at index: Int) -> some Sequence<Group> {
-        let candidates = startsMergedCells[index] ? [chain(at:), span(at:)] : []
-        return candidates.lazy.map { $0(index) }
+        let candidates = startsMergedCells[index] ? [chain(at:), span(at:), content(at:)] : []
+        return candidates.lazy.compactMap { $0(index) }
             .filter { $0.height <= columnHeight + HwpTableSplitter.fitTolerance }
     }
 
@@ -97,7 +101,16 @@ struct HwpTableRowGroups {
         rows[index].single
     }
 
-    private func chain(at index: Int) -> Group {
+    /// 첫 행과 거기서 시작하는 합친 칸의 글. 글이 행 안에서 끝나면 여느 행 하나와 같으므로 없다.
+    private func content(at index: Int) -> Group? {
+        var group = rows[index].single
+        let height = rows[index].contentBottom - rows[index].top
+        guard height > group.height + HwpTableSplitter.fitTolerance else { return nil }
+        (group.height, group.isMerged) = (height, true)
+        return group
+    }
+
+    private func chain(at index: Int) -> Group? {
         let chain = rows[index].chain
         return Group(
             count: chain.end - index, height: max(1, chain.drawnBottom - rows[index].top), bottom: chain.bottom,
@@ -107,7 +120,7 @@ struct HwpTableRowGroups {
 
     /// 그 행의 칸들이 걸친 행들. 더 내려가는 칸이 시작하는 행 앞에서 끝낸다 — 그 행은 여느 행처럼 남은 자리와
     /// 견주고(`HwpTableSplitter.fillSegment`), 안 들어가면 제 각주와 함께 다음 조각에 남는다.
-    private func span(at index: Int) -> Group {
+    private func span(at index: Int) -> Group? {
         let (top, bottom) = (rows[index].top, rows[index].bottom)
         var group = Group(height: max(1, rows[index].drawnBottom - top), bottom: bottom, isMerged: true)
         for row in rows[(index + 1)...] {

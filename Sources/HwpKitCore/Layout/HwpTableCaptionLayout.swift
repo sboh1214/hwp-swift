@@ -414,7 +414,7 @@ extension HwpNestedTableFrame {
         var resolved = withWrapperURL(links[HwpWrapperLinkKey(
             paragraphId: paragraphId, controlIndex: controlIndex
         )])
-        resolved.controlIndex = -1
+        if resolved.wrapperURL == nil { resolved.controlIndex = -1 }
         return resolved
     }
 
@@ -678,12 +678,12 @@ extension HwpTableLayout {
         return (
             collected.images.map {
                 var image = $0.withWrapperURL(link($0.controlIndex))
-                image.controlIndex = -1
+                if image.wrapperURL == nil { image.controlIndex = -1 }
                 return image
             },
             collected.shapes.map {
                 var shape = $0.withWrapperURL(link($0.controlIndex))
-                shape.controlIndex = -1
+                if shape.wrapperURL == nil { shape.controlIndex = -1 }
                 return shape
             }
         )

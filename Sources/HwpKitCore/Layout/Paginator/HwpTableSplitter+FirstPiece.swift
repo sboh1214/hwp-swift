@@ -100,10 +100,15 @@ extension HwpTableSplitter {
             : (rows.map(\.rowFrame.maxY).max() ?? top) + fitTolerance
         return rows.reduce(0) { height, row in
             guard spannedBottom(of: row) > bottom else { return max(height, drawnBottom(of: row) - top) }
-            return row.cells.reduce(max(height, drawnBottom(of: row, countingMergedCells: false) - top)) {
-                $1.rowSpan > 1 ? max($0, contentBottom(of: $1) - top) : $0
-            }
+            return max(
+                height, drawnBottom(of: row, countingMergedCells: false) - top, mergedContentBottom(of: row) - top
+            )
         }
+    }
+
+    /// 행에서 시작하는 합친 칸에 든 글과 개체의 아래 끝. 합친 칸이 없으면 행의 위 끝이다.
+    static func mergedContentBottom(of row: HwpTableRowFrame) -> CGFloat {
+        row.cells.reduce(row.rowFrame.minY) { $1.rowSpan > 1 ? max($0, contentBottom(of: $1)) : $0 }
     }
 
     /// 칸에 든 글과 개체의 아래 끝. 빈 칸이면 칸의 위 끝이다.

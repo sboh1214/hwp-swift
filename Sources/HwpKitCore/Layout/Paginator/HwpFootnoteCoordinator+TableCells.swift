@@ -34,7 +34,9 @@ extension HwpFootnoteCoordinator {
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> TableNoteRoom {
         guard isCaptioned || !reservationStopsAtSplit else { return TableNoteRoom() }
-        let cells = Self.cellsInRows(cellsByRow, rows: rows, isCaptioned: isCaptioned)
+        // 앞에서 멈출 수 있는 표는 행마다 필요할 때 꺼낸다.
+        let cells = isCaptioned ? AnySequence(rows.lazy.flatMap { cellsByRow[$0] ?? [] })
+            : AnySequence(Self.cellsInRows(cellsByRow, rows: rows, isCaptioned: false))
         let metrics = footnoteReservationMetrics(environment: environment)
         var measured: [Int: (body: CGFloat, landed: Int)] = [:]
         // 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있어 첫 번호마다 따로 잰다.
@@ -121,7 +123,7 @@ extension HwpFootnoteCoordinator {
 
     /// 셀 각주들의 본문 높이 합과 그 수. 첫 각주의 번호는 `firstNumber`다. `continues`가 거짓이면 멈춘다.
     private mutating func cellFootnoteBody(
-        cells: [(index: Int, cell: CoreHwp.HwpTableCell)],
+        cells: AnySequence<(index: Int, cell: CoreHwp.HwpTableCell)>,
         firstNumber: Int,
         isCaptioned: Bool,
         environment: Environment,

@@ -58,23 +58,49 @@ import XCTest
             }
         }
 
+        /// 첫 쪽에 그린 합친 칸의 글의 아래 끝과, 가장 위의 각주.
+        private func mergedTextAndNotes(on page: HwpPage) throws -> (text: CGFloat, note: CGFloat) {
+            let bottoms = page.blocks.flatMap { block -> [CGFloat] in
+                guard case let .table(frame) = block.payload else { return [] }
+                return frame.rows.flatMap(\.cells).filter { $0.rowSpan > 1 }.flatMap(\.paragraphs)
+                    .map { block.frame.minY + $0.rect.maxY }
+            }
+            let notes = page.blocks.filter { $0.kind == .footnote }.map(\.frame.minY)
+            return (try XCTUnwrap(bottoms.max()), notes.min() ?? .infinity)
+        }
+
         /// 합친 칸의 글이 조각 아래로 내려오면 이어 싣는 행의 각주가 그 글을 덮지 않는다.
         func testNoteDoesNotCoverTheTextOfALongMergedCell() async throws {
             for direction in [Support.Direction.top, .bottom, .left] {
                 let table = try table(noteRow: 1, noteLines: 12, mergedLines: 38, Support.caption(direction))
                 let pages = try await Support.pages([Support.host(table, suffix: "")])
-                let page = try XCTUnwrap(pages.first)
-                let text = page.blocks.flatMap { block -> [CGFloat] in
-                    guard case let .table(frame) = block.payload else { return [] }
-                    return frame.rows.flatMap(\.cells).filter { $0.rowSpan > 1 }.flatMap(\.paragraphs)
-                        .map { block.frame.minY + $0.rect.maxY }
-                }
-                let bottom = try XCTUnwrap(text.max())
-                expect(bottom) > 600
-                let notes = page.blocks.filter { $0.kind == .footnote }.map(\.frame.minY)
-                expect(notes.min() ?? .infinity).to(beGreaterThan(bottom - 0.5), description: "\(direction)")
+                let drawn = try mergedTextAndNotes(on: XCTUnwrap(pages.first))
+                expect(drawn.text) > 600
+                expect(drawn.note).to(beGreaterThan(drawn.text - 0.5), description: "\(direction)")
                 let all = pages.flatMap(\.blocks).filter { $0.kind == .footnote }
                 expect(all.count).to(beGreaterThanOrEqualTo(12), description: "\(direction)")
+            }
+        }
+
+        /// 첫 행의 각주와 합친 칸의 글이 캡션 없이는 한 쪽에 들어가면 캡션을 떼어 놓는다.
+        func testNoteOfTheFirstRowDoesNotCoverTheTextOfALongMergedCell() async throws {
+            for (direction, before) in [
+                (Support.Direction.top, 0), (.bottom, 0), (.left, 0), (.top, 20), (.bottom, 20),
+            ] {
+                let caption = Support.caption(
+                    direction, paragraphs: try (0 ..< 3).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+                )
+                let table = try table(noteRow: 0, noteLines: 9, mergedLines: 34, caption)
+                let pages = try await Support.pages(
+                    try (0 ..< before).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                        + [Support.host(table, suffix: "")]
+                )
+                let page = try XCTUnwrap(pages.first { $0.blocks.contains { $0.kind == .table } })
+                let drawn = try mergedTextAndNotes(on: page)
+                let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame
+                expect(drawn.text) > 500
+                expect(drawn.text).to(beLessThan(content.maxY), description: "\(direction) \(before)")
+                expect(drawn.note).to(beGreaterThan(drawn.text - 0.5), description: "\(direction) \(before)")
             }
         }
 
