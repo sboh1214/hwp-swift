@@ -8,8 +8,8 @@ import Foundation
 /// 높이로 재면 옆의 큰 개체나 큰 글자가 키운 빈자리까지 그 글자의 것이 된다 (PR 리뷰). 글꼴의 높이가 줄 상자보다 크면
 /// 줄 상자까지다 — 줄 간격이 100%면 그 바깥의 빈자리는 이웃 문단의 글자 위에 놓인다. 옮겨진 글자와 그림자·양각의 사본은
 /// 옮긴 자리에서 줄 상자까지다 (PR 리뷰). 기울인 글자나
-/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 쌓인 결합 부호처럼 획이 그 높이를
-/// 넘으면 그 글자의 자리만 획까지 는다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
+/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 쌓인 결합 부호나 상자 밖으로 옮겨진
+/// 글자처럼 획이 그 높이를 넘으면 획의 상자를 따로 센다 — 획과 띠 사이의 빈자리는 이웃 글의 것이다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
 /// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
 /// 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
 ///
@@ -43,7 +43,7 @@ struct HwpDrawnLineInk {
         let start: CGFloat
         let extent: ClosedRange<CGFloat>?
         let band: Band
-        /// 획이 띠의 높이를 넘는 글자의 자리
+        /// 획이 띠의 높이를 넘는 글자의 획의 상자
         var overhang: (extent: ClosedRange<CGFloat>, band: Band)?
     }
 
@@ -97,7 +97,7 @@ struct HwpDrawnLineInk {
         }
     }
 
-    /// 글꼴의 높이 — 위로 `offset`만큼 옮긴 자리에서 줄 상자를 넘는 몫은 뺀다.
+    /// 글꼴의 높이 — 위로 `offset`만큼 옮긴 자리에서 줄 상자를 넘는 몫은 뺀다. 온통 상자 밖이면 높이가 0 이하다.
     private static func band(
         of run: CTRun, in line: HwpDrawnLine, offset: CGFloat = 0
     ) -> Band {
@@ -106,8 +106,7 @@ struct HwpDrawnLineInk {
         _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil)
         let anchor = line.baselineOrigin.y - line.boxTop - offset
         return Band(
-            ascent: min(ascent, max(0, anchor)),
-            descent: min(descent, max(0, line.boxHeight - anchor)),
+            ascent: min(ascent, anchor), descent: min(descent, line.boxHeight - anchor),
             offset: offset
         )
     }
@@ -215,14 +214,14 @@ struct HwpDrawnLineInk {
                 return Mark(start: extent.lowerBound, extent: extent, band: band)
             }
             let stroke = originX + ink.minX ... originX + ink.maxX
-            var tall = band
-            tall.ascent = max(band.ascent, ink.maxY)
-            tall.descent = max(band.descent, -ink.minY)
+            let isTall = ink.maxY > band.ascent || -ink.minY > band.descent
             return Mark(
                 start: extent.lowerBound,
                 extent: min(extent.lowerBound, stroke.lowerBound)
                     ... max(extent.upperBound, stroke.upperBound),
-                band: band, overhang: tall == band ? nil : (stroke, tall)
+                band: band, overhang: isTall ? (stroke, Band(
+                    ascent: ink.maxY, descent: -ink.minY, offset: band.offset
+                )) : nil
             )
         }
     }
@@ -262,6 +261,7 @@ struct HwpDrawnLineInk {
     private mutating func append(
         _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
     ) {
+        guard band.height > 0 else { return }
         rects.append(Self.rect(extent, band: band, line: line))
     }
 

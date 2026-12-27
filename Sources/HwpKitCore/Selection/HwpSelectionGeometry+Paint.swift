@@ -54,7 +54,8 @@ extension HwpSelectionGeometry {
                     return (ordinal, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
-            case let .cover(cover) where cover.contains(point):
+            case let .cover(cover)
+                where !isCovered && cover.contains(point) && page.isOpaque(cover, at: point):
                 isCovered = true
             case .text, .cover:
                 continue
@@ -118,6 +119,8 @@ extension HwpSelectionGeometry {
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
+        /// 눌러 본 그림마다 비치는 자리 (binItemId) — 온통 불투명하면 nil이다.
+        private var opacities: [UInt32: HwpImageOpacity?] = [:]
 
         enum Item {
             /// 단위의 순번
@@ -183,6 +186,20 @@ extension HwpSelectionGeometry {
             return measured
         }
 
+        /// `cover`가 덮은 자리의 점을 정말 가리는가 — 그림의 비치는 자리로는 뒤의 글이 보인다 (PR 리뷰).
+        func isOpaque(_ cover: HwpPaintCover, at point: CGPoint) -> Bool {
+            guard let image = cover.image else { return true }
+            let opacity: HwpImageOpacity?
+            if let known = opacities[image.binItemId] {
+                opacity = known
+            } else {
+                opacity = imageStore.data(forBinItemId: image.binItemId)
+                    .flatMap(HwpImageAdapter().opacity)
+                opacities[image.binItemId] = .some(opacity)
+            }
+            return opacity?.covers(point, in: image.rect, style: image.style) ?? true
+        }
+
         /// `blockIndex`의 글과 칠 — 그려지는 차례
         func items(ofBlock blockIndex: Int) -> [Item] {
             if let cached = items[blockIndex] {
@@ -210,6 +227,8 @@ extension HwpSelectionGeometry {
 struct HwpPaintCover {
     private var rect: CGRect?
     private var paths: [CGPath] = []
+    /// 비치는 자리가 있을 수 있는 그림과 그것을 그린 자리
+    private(set) var image: (binItemId: UInt32, rect: CGRect, style: HwpImageRenderStyle?)?
 
     init?(_ command: HwpPaintCommand) {
         switch command {
@@ -229,8 +248,9 @@ struct HwpPaintCover {
             guard !paths.isEmpty else { return nil }
         case let .drawImage(_, drawn), let .drawPlaceholder(drawn, _):
             rect = drawn
-        case let .drawImageReference(_, drawn, _, clipRect):
+        case let .drawImageReference(binItemId, drawn, style, clipRect):
             rect = clipRect.map(drawn.intersection) ?? drawn
+            image = (binItemId, drawn, style)
         case .drawText, .hyperlink:
             return nil
         }

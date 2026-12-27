@@ -27,10 +27,12 @@ struct HwpTableCellPieces {
         /// 가장 낮은 줄 상자나 개체의 바닥
         let end: CGFloat
 
-        /// 이 조각에서 버린 여백(`droppingExhaustedMargins`)도 다음 조각에서는 다시 본다.
+        /// 이 조각에서 버린 여백(`droppingExhaustedMargins`)도 다음 조각에서는 다시 본다. 다음 조각은 온전한 위 여백 아래에서
+        /// 시작한다.
         func withMargins(of cell: HwpTableCellFrame) -> Bottom {
             var copy = self
             copy.placement = placement.withMargins(of: cell.contentPlacement)
+            copy.placement.remainingTopMargin = nil
             return copy
         }
     }
@@ -59,8 +61,11 @@ struct HwpTableCellPieces {
     }
 
     /// `sendsCrossing`이면 떠 있는 개체로 막힌 칸도 가른다 — 쪽 끝에 걸린 그 개체를 아래 조각으로 보낸다
-    /// (`HwpTableCellObjectDivider`).
-    init(_ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false) {
+    /// (`HwpTableCellObjectDivider`). `finishesRow`면 절단선 위에서 행이 적어도 하나 끝난다.
+    init(
+        _ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false,
+        finishesRow: Bool = false
+    ) {
         source = cell
         let mode: Mode = !sendsCrossing ? .fitting
             : cell.contentPlacement.isContinuation ? .advancing : .sending
@@ -87,13 +92,17 @@ struct HwpTableCellPieces {
         }
         var reader = HwpTableCellObjectReader(aligned)
         let objects = aligned.objects.indexed(by: &reader)
-        let columnHeight = limit - aligned.cellFrame.minY - placement.topMargin
-        // 거의 남지 않은 자리에서 제자리로 가르면 조금씩만 나아가 쪽이 폭주한다.
-        if mode == .advancing, columnHeight > HwpTableSplitter.droppedRowRemainder,
-           Self.startsBelow(limit, aligned.paragraphList, reader: reader)
-        {
+        let columnHeight = limit - aligned.cellFrame.minY - placement.leadingMargin
+        // 거의 남지 않은 자리에서 제자리로 가르면 조금씩만 나아가 쪽이 폭주한다. 행이 끝나는 조각은 그럴 일이 없으므로 글이
+        // 멀리 밀려난 줄이면 가르고, 조금 걸치는 보통 줄은 그대로 둔다.
+        let isNarrow = columnHeight <= HwpTableSplitter.droppedRowRemainder
+        if mode == .advancing, finishesRow || !isNarrow, Self.startsBelow(
+            isNarrow ? limit + HwpTableSplitter.droppedRowRemainder : limit,
+            aligned.paragraphList, reader: reader
+        ) {
             let split = Self.cutInPlace(
-                aligned, at: limit, columnHeight: columnHeight, pullsUp: false
+                aligned, at: max(limit, aligned.cellFrame.minY), columnHeight: columnHeight,
+                pullsUp: false
             )
             startsAboveCut = false
             top = topPiece(split.top.paragraphList, split.top.objects)
@@ -358,6 +367,7 @@ private extension HwpTableCellContentPlacement {
         var copy = self
         copy.topMargin = other.topMargin
         copy.bottomMargin = other.bottomMargin
+        copy.remainingTopMargin = other.remainingTopMargin
         return copy
     }
 }
@@ -367,7 +377,7 @@ private extension HwpTableCellFrame {
     /// 밖이나 여백 안에 한 줄씩만 놓이고, 여백만 담은 빈 조각이 상한까지 이어지기도 한다 (PR 리뷰). 한 줄이라도
     /// 들어가면 한글처럼 조각마다 여백을 지킨다. 한글은 안 들어가면 글을 그리지 않는다 (12.30 실측 2026-12-26).
     func droppingExhaustedMargins(cutAt cutY: CGFloat) -> HwpTableCellFrame {
-        let top = cellFrame.minY + contentPlacement.topMargin
+        let top = cellFrame.minY + contentPlacement.leadingMargin
         let limit = cutY - contentPlacement.bottomMargin - HwpTableSplitter.rowCutSlack
         guard limit - top <= HwpTableSplitter.droppedRowRemainder else { return self }
         if let first = paragraphList.first {
@@ -379,7 +389,8 @@ private extension HwpTableCellFrame {
         var placement = contentPlacement
         placement.topMargin = 0
         placement.bottomMargin = 0
-        return movingContents(by: -contentPlacement.topMargin).withContentPlacement(placement)
+        placement.remainingTopMargin = nil
+        return movingContents(by: -contentPlacement.leadingMargin).withContentPlacement(placement)
     }
 }
 

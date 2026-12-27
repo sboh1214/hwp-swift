@@ -36,7 +36,7 @@ struct HwpTableCellForcedCut {
 
     /// 칸 내용이 시작하는 자리 — 이 위에는 칸 여백뿐이다.
     var contentTop: CGFloat {
-        cell.cellFrame.minY + cell.contentPlacement.topMargin
+        cell.cellFrame.minY + cell.contentPlacement.leadingMargin
     }
 
     /// 문단이 위에서부터 차례로 놓였는가
@@ -110,6 +110,24 @@ struct HwpTableCellForcedCut {
         var bottom = HwpTableCellParagraphs([])
         var moved: MovedParagraphs
         var numbering: Numbering
+
+        /// 아래로 가는 문단들의 상단
+        var bottomTop: CGFloat? {
+            switch numbering {
+            case .suffix: bottom.first?.rect.minY
+            case .scattered: bottom.map(\.rect.minY).min()
+            }
+        }
+    }
+
+    /// 개체를 나눈 자리
+    private struct ObjectDivision {
+        let top: HwpTableCellObjects
+        let bottom: HwpTableCellObjects
+        /// 이어진 칸으로서 문서에서 떼는 몫
+        let continuedCount: Int
+        /// 아래로 가는 개체들의 상단
+        var bottomTop: CGFloat?
     }
 
     /// 아래 조각의 줄·문단 번호 (`HwpTableCellContentPlacement`)
@@ -135,15 +153,21 @@ struct HwpTableCellForcedCut {
             return placement
         }
         let offset = cell.contentPlacement.alignmentOffset
-        let top = cell.replacingContents(
+        let kept = cell.replacingContents(
             frame: frames.top, paragraphs: .init(division.top), objects: objects.top
-        ).withContentPlacement(placement(
+        )
+        // 쪽에 쌓이는 조각이 남은 칸 전체의 자리를 붙들지 않게 한다 (PR 리뷰).
+        let top = kept.withContentPlacement(placement(
             leaving: offset, whole: division.bottom.isEmpty && objects.bottom.isEmpty
-        ))
-        let below = placement(
+        ).limited(to: kept))
+        var below = placement(
             leaving: offset - frames.top.height,
             whole: division.top.isEmpty && objects.top.isEmpty
         )
+        // 위 여백은 앞 조각에 두고 왔다 — 온전히 있는 것으로 치면 다시 자를 때 내용을 조각 위로 올린다 (PR 리뷰).
+        below.remainingTopMargin = [division.bottomTop, objects.bottomTop].compactMap { $0 }.min().map {
+            min(max(0, $0 - below.alignmentOffset - frames.bottom.minY), below.topMargin)
+        }
         switch division.numbering {
         case let .suffix(line):
             let bottom = cell.replacingContents(
@@ -290,13 +314,15 @@ struct HwpTableCellForcedCut {
     /// 그리는 표도 그렇다 — 절단선이 그 문단 위로 올라가 있다. 앵커를 앞 조각에 두고 온 표는 그려진 자리로 본다.
     private mutating func divideObjects(
         at cutY: CGFloat, _ division: Division, columnHeight: CGFloat?
-    ) -> (top: HwpTableCellObjects, bottom: HwpTableCellObjects, continuedCount: Int) {
+    ) -> ObjectDivision {
         // 하나씩 아래로 옮긴 문단
         let movedParagraphs = division.moved.scattered == nil ? 0 : division.bottom.count
         guard !objects.isEmpty else {
-            return (objects, objects, HwpTableContinuationBudget.continuedCount(
-                slicedImages: 0, movedContents: movedParagraphs
-            ))
+            return ObjectDivision(
+                top: objects, bottom: objects, continuedCount: HwpTableContinuationBudget.continuedCount(
+                    slicedImages: 0, movedContents: movedParagraphs
+                )
+            )
         }
         var divider = Divider(
             cutY: cutY, columnHeight: columnHeight, moved: division.moved, reader: reader
@@ -306,19 +332,20 @@ struct HwpTableCellForcedCut {
         let images = divider.divided(objects.images)
         let shapes = divider.divided(objects.shapes)
         let textboxes = divider.divided(objects.textboxes)
-        return (
-            HwpTableCellObjects(
+        return ObjectDivision(
+            top: HwpTableCellObjects(
                 stackedTables: stackedTables.top, overlayTables: overlayTables.top,
                 images: images.top, shapes: shapes.top, textboxes: textboxes.top
             ),
-            HwpTableCellObjects(
+            bottom: HwpTableCellObjects(
                 stackedTables: stackedTables.bottom, overlayTables: overlayTables.bottom,
                 images: images.bottom, shapes: shapes.bottom, textboxes: textboxes.bottom
             ),
-            HwpTableContinuationBudget.continuedCount(
+            continuedCount: HwpTableContinuationBudget.continuedCount(
                 slicedImages: divider.slicedCount,
                 movedContents: divider.movedCount + movedParagraphs
-            )
+            ),
+            bottomTop: divider.bottomTop
         )
     }
 }
@@ -335,6 +362,8 @@ private struct Divider {
     private(set) var slicedCount = 0
     /// 통째로 넘기지 못하고 하나씩 아래로 옮긴 개체의 수
     private(set) var movedCount = 0
+    /// 아래로 보낸 것들의 상단
+    private(set) var bottomTop: CGFloat?
 
     mutating func divided<Object: HwpTableCellObject>(
         _ list: HwpTableCellObjectList<Object>
@@ -358,6 +387,7 @@ private struct Divider {
         var moved: [Object] = []
         for index in list.indices {
             if let rest = list.rest(from: index), movesAll(rest) {
+                noteBottom(rest.drawnTop)
                 return (kept, moved, list.dropping(index))
             }
             let object = list[index]
@@ -366,13 +396,21 @@ private struct Divider {
                 kept += [portions.top].compactMap { $0 }
                 moved += [portions.bottom].compactMap { $0 }
                 slicedCount += portions.top != nil && portions.bottom != nil ? 1 : 0
+                if portions.bottom != nil {
+                    noteBottom(place.drawnTop)
+                }
             } else if goesDown(place) {
                 moved.append(object)
+                noteBottom(place.drawnTop)
             } else {
                 kept.append(object)
             }
         }
         return (kept, moved, .init([]))
+    }
+
+    private mutating func noteBottom(_ top: CGFloat) {
+        bottomTop = min(bottomTop ?? top, top)
     }
 
     private func goesDown(_ place: HwpUncutCellObject) -> Bool {

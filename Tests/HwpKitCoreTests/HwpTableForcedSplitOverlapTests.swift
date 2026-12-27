@@ -112,6 +112,43 @@ import XCTest
             expect(placement.renumbered(3, below: { $0.paragraph == 1 ? $0 : nil })) == 0
         }
 
+        /// 쪽에 쌓이는 위 조각은 제 개체의 자리만 든다 (PR 리뷰) — 번호를 조각마다 새로 매기는 칸에서 남은 칸 전체의 자리를
+        /// 들면 쪽 수 × 개체 수만큼 쌓인다.
+        func testEmittedPiecesHoldOnlyTheirOwnPlaces() throws {
+            let count = 120
+            for isReversed in [true, false] {
+                let tops = (0 ..< count).map { CGFloat(isReversed ? count - 1 - $0 : $0) * 16 }
+                var row = try HwpTableForcedSplitTests.row(
+                    height: CGFloat(count) * 16,
+                    paragraphs: tops.enumerated().map { Self.paragraph($0, top: $1, lineCount: 1) },
+                    shapes: (tops + tops).map { CGRect(x: 0, y: $0, width: 5, height: 5) }
+                )
+                var placement = HwpTableCellContentPlacement()
+                for index in 0 ..< count {
+                    placement.lineObjects[index] = .init(paragraph: index, line: 0)
+                    placement.freeOverlays[count + index] = index
+                }
+                row = HwpTableRowFrame(
+                    rowFrame: row.rowFrame, cells: row.cells.map { $0.withContentPlacement(placement) }
+                )
+                var rows = HwpTableRows([row])
+                var held = 0
+                var drawn = 0
+                while !rows.isEmpty {
+                    let fill = HwpTableSplitter.fillSegment(rows: rows, remaining: 80)
+                    for cell in fill.segment.flatMap(\.cells) {
+                        held += cell.contentPlacement.lineObjects.count
+                            + cell.contentPlacement.freeOverlays.count
+                        drawn += cell.shapes.count
+                    }
+                    fill.advance(&rows)
+                }
+                expect(drawn).to(equal(2 * count), description: "거꾸로 \(isReversed)")
+                // 마지막 조각은 남은 칸을 그대로 든다.
+                expect(held).to(beLessThanOrEqualTo(4 * count), description: "거꾸로 \(isReversed)")
+            }
+        }
+
         /// 쪽마다 모두 다시 보는 문단은 문서의 몫에서 뗀다 — 거꾸로 놓인 문단 여럿이 쪽 수 × 문단 수만큼 들지 않는다.
         func testScatteredParagraphsCountTowardTheBudget() throws {
             let count = 1600

@@ -44,7 +44,7 @@ struct HwpTableCellObjectReader {
     init(_ cell: HwpTableCellFrame) {
         paragraphs = cell.paragraphList
         placement = cell.contentPlacement
-        let top = cell.cellFrame.minY + placement.topMargin
+        let top = cell.cellFrame.minY + placement.leadingMargin
         contentTop = paragraphs.first.map { first in
             first.rect.minY - first.spacingBefore <= top + 0.5 ? first.rect.minY : top
         } ?? top

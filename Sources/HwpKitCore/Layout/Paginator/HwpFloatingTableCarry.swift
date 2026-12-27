@@ -138,10 +138,18 @@ struct HwpFloatingTableCarry {
         /// 다음 쪽 단의 높이 — 있으면 거기에 통째로 들어갈 행은 빈 단에서도 자르지 않고 넘긴다.
         var nextPageHeight: CGFloat?
         /// 이 쪽의 각주에 겹쳐 쓰면 남는 높이 — 각주 때문에만 못 시작하는 묶음은 자르지 않고 각주 위에 겹쳐
-        /// 놓는다. 한글은 이월한 조각을 언제나 각주가 없을 때처럼 놓는다 (12.30 실측).
+        /// 놓는다. 겹쳐 놓는 조각에는 뒤 행도 각주가 없을 때처럼 담는다: 한글은 이월한 조각을 언제나 그렇게 놓는다 (12.30 실측).
         var roomOverNotes: CGFloat?
         /// 문서의 마지막 쪽에서 이 표가 뒤에 쓸 단들의 가장 큰 높이 — 이을 단이 없으면 0이다. 마지막 쪽이 아니면 nil이다.
         var laterRoom: CGFloat?
+    }
+
+    /// 이 표가 뒤에 쓸 자리들(`slots`)의 가장 큰 높이 (`Slot.laterRoom`) — 앞 내용이 있는 단에서는 바깥 여백을 버리지 않고, 빈
+    /// 단에서는 각주에 겹칠 수도 있다.
+    func largestRoom(in slots: some Sequence<Slot>) -> CGFloat {
+        slots.reduce(0) {
+            max($0, $1.isFresh ? $1.roomOverNotes ?? $1.room : $1.room - margins.vertical)
+        }
     }
 
     /// 표 조각을 강제로라도 놓을 만큼 빈 단인가 — 각주가 절반 넘게 차지한 단에서는 안 들어가는 행을 자르지
@@ -303,9 +311,8 @@ struct HwpFloatingTableCarry {
         let room = isExhausted ? slot.room : slot.room - margin
         if keepsLeast(from: room, in: overNotes) {
             let fits = HwpTableSplitter.fits(leastHeight(in: overNotes), in: overNotes - margin)
-            let kept = fits ? margin : 0
             return leastPiece(
-                over: overNotes - kept, above: slot.room - kept, repeatsHeader: repeatsHeader
+                in: fits ? overNotes - margin : overNotes, repeatsHeader: repeatsHeader
             ).map { ($0, fits) }
         }
         return forcedPiece(in: room, repeatsHeader: repeatsHeader).map { ($0, !isExhausted) }
@@ -351,7 +358,7 @@ struct HwpFloatingTableCarry {
     }
 
     /// 문서의 마지막 쪽에서 뒤 단에도 못 놓는 묶음은 넘기면 그려지지 않으므로, 여기 들어가는 행까지 갈라 놓는다 — 자리 차지
-    /// 표가 마지막 쪽에서 하는 것(`HwpPaginator.largestLaterRoom`·`finalPageFill`)과 같다. 빈 단은 `placement`가 여백을 버리는
+    /// 표가 마지막 쪽에서 하는 것(`HwpPaginator.finalPagePiece`·`finalPageFill`)과 같다. 빈 단은 `placement`가 여백을 버리는
     /// 것부터 본다.
     private mutating func lastPiece(in slot: Slot, repeatsHeader: Bool) -> Piece? {
         guard let laterRoom = slot.laterRoom else { return nil }
@@ -408,14 +415,12 @@ struct HwpFloatingTableCarry {
             && HwpTableSplitter.fits(height, in: taller)
     }
 
-    /// `keepsLeast`인 것을 `room` 높이에 놓은 조각 — 제목은 함께 들어갈 때만 되풀이한다. 각주에 겹치는 것은 그것뿐이고, 각주
-    /// 위까지(`clear`)는 뒤 행도 담는다 (PR 리뷰).
-    private mutating func leastPiece(
-        over room: CGFloat, above clear: CGFloat, repeatsHeader: Bool
-    ) -> Piece? {
+    /// `keepsLeast`인 것부터 `room` 높이에 놓은 조각 — 제목은 함께 들어갈 때만 되풀이한다. 각주에 겹쳐 놓을 때도 묶음처럼 뒤
+    /// 행까지 담는다 (PR 리뷰, `Slot.roomOverNotes`).
+    private mutating func leastPiece(in room: CGFloat, repeatsHeader: Bool) -> Piece? {
         let height = leastHeight(in: room)
         let repeats = repeatsHeader && HwpTableSplitter.fits(repeatedHeight + height, in: room)
-        return nextFill(room: max(height, clear - (repeats ? repeatedHeight : 0)), forced: true)
+        return nextFill(room: room - (repeats ? repeatedHeight : 0), forced: true)
             .map { Piece(fill: $0, repeatsHeader: repeats) }
     }
 

@@ -10,14 +10,14 @@ import XCTest
     /// 들어가는 병합 묶음 (PR 리뷰).
     final class HwpTablePageEndFinalPageTests: XCTestCase {
         private typealias Support = TablePageBreakSupport
-        private typealias Wrap = CoreHwp.HwpCommonCtrlTextWrap
+        typealias Wrap = CoreHwp.HwpCommonCtrlTextWrap
 
         /// 행 하나 — 높이(pt)와 각주의 줄 수
-        private typealias Row = (height: Int, note: Int)
+        typealias Row = (height: Int, note: Int)
         /// 병합 칸 하나 — 시작 행과 행 수
-        private typealias Span = (start: Int, count: Int)
+        typealias Span = (start: Int, count: Int)
 
-        private static func host(
+        static func host(
             _ rows: [Row], spans: [Span] = [], mode: UInt32 = 1, headerRowCount: Int = 0,
             wrap: Wrap = .topAndBottom, margin: CoreHwp.HWPUNIT16 = 0
         ) throws -> CoreHwp.HwpParagraph {
@@ -44,7 +44,7 @@ import XCTest
             }
         }
 
-        private static func pages(
+        static func pages(
             columns: Int = 1, maximumPages: Int? = nil, segments: Int? = nil,
             _ paragraphs: [CoreHwp.HwpParagraph]
         ) async throws -> [HwpPage] {
@@ -61,7 +61,7 @@ import XCTest
         }
 
         /// 조각마다 그린 행 번호
-        private static func rows(_ pages: [HwpPage]) -> [[Int]] {
+        static func rows(_ pages: [HwpPage]) -> [[Int]] {
             pages.flatMap { Support.tables(on: $0) }.map { piece in
                 piece.table.rows.flatMap(\.cells).flatMap(\.paragraphs).compactMap { paragraph in
                     let text = paragraph.attributedString.string
@@ -71,7 +71,7 @@ import XCTest
         }
 
         /// 표 조각이 각주 영역(구분선부터)을 덮은 가장 큰 높이
-        private static func overlap(_ pages: [HwpPage]) -> CGFloat {
+        static func overlap(_ pages: [HwpPage]) -> CGFloat {
             pages.map { page in
                 let top = page.blocks.compactMap { block -> CGFloat? in
                     guard case let .footnote(note)? = block.payload else { return nil }
@@ -176,6 +176,32 @@ import XCTest
                             }
                         }
                     }
+                }
+            }
+        }
+
+        /// 이월한 쪽에서 각주에 겹쳐야 놓이는 조각에는 뒤 행도 각주가 없을 때처럼 담는다 — 한글 12.30 실측 2026-12-28.
+        /// 쪽보다 큰 묶음을 갈라 첫 행부터 겹쳐 놓을 때도 같다 (PR 리뷰).
+        func testAPieceOverTheNotesIsFilledAsWithoutThem() async throws {
+            for (heights, spans, margin) in [
+                ([(150, 0), (15, 0), (15, 0)], [], 0), ([(150, 0), (15, 0), (15, 0)], [], 800),
+                ([(150, 0), (15, 0), (15, 0), (60, 0)], [(0, 4)], 0),
+            ] as [([Row], [Span], CoreHwp.HWPUNIT16)] {
+                for noteLines in [0, 3] {
+                    let host = try Self.host(
+                        heights, spans: spans, wrap: .inFrontOfText, margin: margin
+                    )
+                    // 앵커 쪽을 글로 채워 표와 각주가 함께 다음 쪽에 온다.
+                    let notes = noteLines == 0 ? [] : [try Support.noted(
+                        HwpSynthetic.textParagraph("참조"), lineCount: noteLines
+                    )]
+                    let pages = try await Self.pages(
+                        Support.lines("글", 9) + [host] + Support.lines("뒤", 3) + notes
+                    )
+                    let label = "\(heights.count)행, 여백 \(margin), 각주 \(noteLines)줄"
+                    expect(Support.notes(on: pages[1]).isEmpty)
+                        .to(equal(noteLines == 0), description: label)
+                    expect(Self.rows([pages[1]])).to(equal([[0, 1, 2]]), description: label)
                 }
             }
         }

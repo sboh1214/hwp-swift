@@ -129,6 +129,21 @@ public struct HwpImageAdapter {
         ))
     }
 
+    /// 그림의 비치는 자리 (`HwpImageOpacity`). 온통 불투명하거나 못 읽는 그림이면 nil이다.
+    func opacity(of bytes: Data) -> HwpImageOpacity? {
+        guard case .success = detectFormat(bytes),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let dimensions = Self.pixelDimensions(of: source),
+              !Self.exceedsPixelLimit(width: dimensions.0, height: dimensions.1),
+              let image = Self.orientedImage(source, maxPixelSize: HwpImageOpacity.maximumPixelsPerAxis)
+        else { return nil }
+        let swapsAxes = Self.orientation(of: source) >= 5
+        return HwpImageOpacity(
+            image, originalWidth: swapsAxes ? dimensions.1 : dimensions.0,
+            originalHeight: swapsAxes ? dimensions.0 : dimensions.1
+        )
+    }
+
     /// 소스의 선언된 픽셀 차원 (디코드 전). 없거나 0이면 nil.
     private static func pixelDimensions(of source: CGImageSource) -> (Int, Int)? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

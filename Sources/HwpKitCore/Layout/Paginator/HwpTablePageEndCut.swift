@@ -12,6 +12,9 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     var cellIndex: Int?
     var topMargin: CGFloat = 0
     var bottomMargin: CGFloat = 0
+    /// 쪽보다 큰 행을 그 자리에서 자른 아래 조각(`HwpTableCellForcedCut`)의 내용 위에 실제로 빈 높이 — 위 여백을 앞 조각에
+    /// 두고 와 내용이 조각 상단에 붙는다. `topMargin`을 넘지 않고, nil이면 `topMargin` 그대로다.
+    var remainingTopMargin: CGFloat?
     var alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
     /// 세로 정렬이 내용을 내린 양 (pt) — 위 정렬이면 0.
     var alignmentOffset: CGFloat = 0
@@ -31,6 +34,11 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     private(set) var isContinuation = false
     /// 감싼 링크를 개체에 고정했는가 (`HwpTableCellFrame.resolvedForCut`)
     fileprivate var isResolved = false
+
+    /// 내용 위에 놓인 위 여백
+    var leadingMargin: CGFloat {
+        remainingTopMargin ?? topMargin
+    }
 
     /// 칸 안의 줄 하나 — 몇 번째 문단의 몇 번째 줄인가.
     struct LinePosition: Sendable, Hashable, Comparable {
@@ -457,7 +465,9 @@ extension HwpTableSplitter {
                   cell.cellFrame.maxY > rows.rowFrame(at: boundary - 1).maxY + edgeTolerance
             else { break }
             guard row < boundary else { continue }
-            let pieces = HwpTableCellPieces(cell, cutAt: cutY, sendsCrossing: sendsCrossing)
+            let pieces = HwpTableCellPieces(
+                cell, cutAt: cutY, sendsCrossing: sendsCrossing, finishesRow: true
+            )
             if pieces.startsAboveCut || sendsCrossing {
                 spans.append(OpenSpan(row: row, cell: index, pieces: pieces))
             } else {

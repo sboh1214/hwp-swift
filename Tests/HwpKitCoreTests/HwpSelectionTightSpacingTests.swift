@@ -109,6 +109,63 @@ final class HwpSelectionTightSpacingTests: XCTestCase {
         }
     }
 
+    /// 줄 상자 밖으로 다 옮겨진 글자(글자 위치)나 그림자는 획의 자리만 차지한다 — 획의 위아래로 비치는 앞 문단의 글자를 고른다
+    /// (PR 리뷰).
+    func testTextMovedOutOfItsBoxDoesNotCoverTheLinesAround() throws {
+        for (name, lift) in [
+            ("Helvetica", 20), ("Menlo", 20), ("Helvetica", -20), ("Menlo", -20),
+        ] as [(String, Double)] {
+            for (label, added) in [
+                ("글자 위치", [HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: lift)]),
+                ("그림자", [
+                    HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                    HwpAttributedStringKey.shadowOffsetX: NSNumber(value: 0),
+                    HwpAttributedStringKey.shadowOffsetY: NSNumber(value: -lift),
+                ]),
+            ] as [(String, [NSAttributedString.Key: Any])] {
+                func text(_ string: String, _ added: [NSAttributedString.Key: Any]) -> NSAttributedString {
+                    NSAttributedString(string: string, attributes: [
+                        kCTFontAttributeName as NSAttributedString.Key:
+                            CTFontCreateWithName(name as CFString, 20, nil),
+                        HwpAttributedStringKey.baseFontSize: NSNumber(value: 20),
+                    ].merging(added) { $1 })
+                }
+                // 옮긴 글자가 놓이는 줄 — 위로 옮기면 앞 줄, 아래로 옮기면 뒤 줄이다. 'x'의 아래로는 'p'의 다리가, 위로는 'H'의
+                // 끝이 비친다.
+                let geometry = Order.geometry([Order.page([
+                    AnyHwpBlock(
+                        frame: CGRect(x: 50, y: lift > 0 ? 100 : 140, width: 300, height: 20), kind: .text,
+                        attributedString: text(lift > 0 ? "pppp" : "HHHH", [:])
+                    ),
+                    AnyHwpBlock(
+                        frame: CGRect(x: 50, y: 120, width: 300, height: 20), kind: .text,
+                        attributedString: text("xxxxxx", added)
+                    ),
+                ])])
+                let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+                let run = try XCTUnwrap((CTLineGetGlyphRuns(line.line) as? [CTRun])?.first)
+                let moved = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 1).first)
+                let bounds = CTLineGetImageBounds(moved.line, nil)
+                for glyph in 0 ..< 4 {
+                    let ink = CTRunGetImageBounds(run, nil, CFRange(location: glyph, length: 1))
+                    let point = CGPoint(
+                        x: line.baselineOrigin.x + ink.minX + 0.5,
+                        // 그 글자의 줄 상자 안이다.
+                        y: lift > 0
+                            ? min(line.baselineOrigin.y - ink.minY, line.boxTop + line.boxHeight) - 0.5
+                            : max(line.baselineOrigin.y - ink.maxY, line.boxTop) + 0.5
+                    )
+                    // 옮긴 획에서 1pt 넘게 떨어진 자리다.
+                    let rise = moved.baselineOrigin.y - lift - point.y
+                    expect(rise < bounds.minY - 1 || rise > bounds.maxY + 1)
+                        .to(beTrue(), description: "\(name) \(label) \(rise)")
+                    expect(geometry.position(nearest: point, pageIndex: 0)?.blockIndex)
+                        .to(equal(0), description: "\(name) \(label) \(lift) \(point)")
+                }
+            }
+        }
+    }
+
     /// 그림자의 사본도 그림자가 없는 자리(줄 안 개체, 그림자 없는 글)를 건너 이어지지 않는다 — 거기에는 뒤의 글이 비친다.
     func testShadowsAreNotJoinedOverUnshadowedParts() throws {
         for offset in [0, 6] as [Double] {
