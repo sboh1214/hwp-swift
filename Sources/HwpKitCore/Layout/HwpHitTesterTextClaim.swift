@@ -11,6 +11,9 @@ extension HwpHitTester {
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
         case yielding(HwpHitResult)
+        /// 표나 글상자가 제 프레임 밖에 그린 글과 개체의 claim — 아래의 블록이 표 캡션으로 답하면 이 claim이다.
+        /// 다른 것으로 답하면 캡션이 없는 문서와 같게 그 답이다.
+        case covering(HwpHitResult)
     }
 
     /// 양보 중인 글자 claim(`yielding` — 가장 위에서 양보를 시작한 블록의 것) 밑에서 처음 나온
@@ -104,8 +107,9 @@ extension HwpHitTester {
             textboxes: footnote.textboxes, nestedTables: footnote.nestedTables,
             at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         )
-        if case .miss = layers {
-            return false
+        switch layers {
+        case .miss, .raised: return false
+        case .found, .occluded: break
         }
         return true
     }

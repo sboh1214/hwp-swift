@@ -322,5 +322,42 @@ import XCTest
                 expect(captions.first?.outerFrame.height).to(equal(10), description: "\(direction)")
             }
         }
+
+        /// 표가 제 줄에 남고 줄의 수가 그대로여도, 큰 글자가 다음 줄로 넘어가 그 줄이 높아지면 뒤 문단이 내려간다.
+        func testLargeTextMovedToTheNextLinePushesTheNextParagraph() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            for spacing in [Int32(0), 600] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 25000, rowHeights: [4000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                ))
+                table.caption = Support.caption(.right, paragraphs: [try HwpSynthetic.textParagraph("옆")])
+                // 저장된 첫 줄은 표와 작은 글 열여섯 자와 큰 글 석 자까지다. 우리는 큰 글부터 둘째 줄이다.
+                var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 4000, width: 42520, spacing: spacing),
+                    .init(textIndex: 27, location: 4000 + spacing, height: 1000, width: 42520, spacing: spacing),
+                ], charCount: 37)
+                paragraph.paraText = CoreHwp.HwpParaText()
+                paragraph.paraText?.charArray = [.init(type: .extended, value: 11)]
+                    + (0 ..< 28).map { _ in .init(type: .char, value: 0xAC00) }
+                paragraph.ctrlHeaderArray = [.table(table)]
+                var shapes = CoreHwp.HwpParaCharShape()
+                (shapes.startingIndex, shapes.shapeId) = ([0, 24, 27], [0, 1, 0])
+                paragraph.paraCharShape = shapes
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([paragraph, HwpSynthetic.textParagraph("뒤")])],
+                    index: Shapes.index(shapes: [Shapes.shape(), Shapes.shape(size: 3000)])
+                )
+                let blocks = try XCTUnwrap(laid.document.pages.first).blocks.filter { $0.kind == .text }
+                let host = try XCTUnwrap(blocks.first { $0.attributedString?.string.contains("가") == true })
+                let next = try XCTUnwrap(blocks.first { $0.attributedString?.string == "뒤" })
+                let lines = HwpDrawnTextLayout.lines(
+                    attributedString: try XCTUnwrap(host.attributedString), origin: host.frame.origin,
+                    lineWidth: host.frame.width
+                )
+                expect(lines.count) == 2
+                // 표 줄 40pt와 그 줄 간격, 큰 글 줄 30pt.
+                expect(next.frame.minY - host.frame.minY).to(beGreaterThan(70), description: "\(spacing)")
+            }
+        }
     }
 #endif

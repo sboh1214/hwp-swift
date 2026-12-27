@@ -22,13 +22,20 @@ public struct HwpHitTester {
         // 논리 배열 위치 그대로다 (선택 좌표와 정합). 프레임 위 글자 claim은 곧바로 답하지
         // 않고 들고 내려가 아래 블록의 답이 링크인지 본다 (`BlockAnswer.yielding`, #233).
         var yielding: HwpHitResult?
+        // 아래의 캡션만 가리는 claim (`BlockAnswer.covering`).
+        var covering: HwpHitResult?
         for (index, block) in AnyHwpBlock.paintOrdered(page.blocks).reversed() {
             switch blockHit(block, index: index, at: point) {
             case nil:
                 continue
             case let .yielding(claim)?:
                 yielding = yielding ?? claim
+            case let .covering(claim)?:
+                covering = covering ?? yielding ?? claim
             case let .final(result)?:
+                if let covering, showsCaption(block, at: point) {
+                    return covering
+                }
                 return Self.resolve(result, under: yielding)
             }
         }
@@ -58,7 +65,7 @@ public struct HwpHitTester {
                 ) {
                 case let .found(url):
                     return .final(.hyperlink(url: url, blockIndex: index))
-                case .occluded:
+                case .occluded, .raised:
                     return footnoteClaim(footnote, of: block, index: index, at: point)
                 case .miss:
                     // 자격 영역은 bounding box라 투명한 틈까지 든다 — 그 틈은
@@ -81,16 +88,24 @@ public struct HwpHitTester {
             // 절반이 표 프레임 밖이고(#191), 그 선 위의 탭이 그냥 내려가면 위 문단의 링크가
             // 열린다 (R54 `자격 ⊇ 칠`). 프레임 밖으로 넘친 자식 개체(그림·도형·글상자)의
             // 가림(`containerLayerHit`의 `.occluded`)과 글상자 블록 자신의 테두리 바깥 절반은
-            // 표 캡션 말고는 아직 claim하지 않는다 — 각주 갈래(R45 #3)와 비대칭인 기존 격차로 #191 밖이다
+            // 표 캡션이거나 표 캡션 위(`.covering`)가 아니면 아직 claim하지 않는다 — 각주 갈래(R45 #3)와 비대칭인 기존 격차로 #191 밖이다
             // (R60·R63은 **이 블록의** 링크 폴백을 막는 근거이지 아래 블록 링크가 열려도 된다는
             // 뜻이 아니다).
             if tableBorderPaints(block, at: point) {
                 return .final(ownHit(for: block, index: index, at: point))
             }
             // 표 캡션은 프레임 밖에서도 칠한 자리를 갖는다 — 캡션 폭보다 넓은 그림이 표 밖의 본문을
-            // 덮을 수 있다.
+            // 덮을 수 있다. 위로 솟은 글자뿐이면 글자 claim처럼 앞 블록의 링크에 양보한다.
+            let layerHit = containerLayerHit(block: block, point: point)
             if captionPaints(block, at: point) {
-                return .final(ownHit(for: block, index: index, at: point))
+                let claim = ownHit(for: block, index: index, at: point)
+                if case .raised = layerHit {
+                    return .yielding(claim)
+                }
+                return .final(claim)
+            }
+            if case .occluded = layerHit {
+                return .covering(ownHit(for: block, index: index, at: point))
             }
             // 프레임 밖이라도 **이 블록의 글자가 칠해진 자리**면 링크가 없어도 이 블록이
             // claim한다 (R53의 텍스트 축, #200 리뷰 2차): slight-overflow·글자 위치로
@@ -133,6 +148,9 @@ public struct HwpHitTester {
         /// 링크 없는 **불투명** 층이 그 지점을 덮고 있다 — 아래 층 탐색을 멈춘다.
         /// 보이는 개체를 눌렀는데 그 밑에 숨은 링크가 열리면 안 된다 (R42 #2).
         case occluded
+        /// 캡션의 위로 솟은 글자만 그 지점에 있다 — 글자가 뒤 블록의 프레임 위로 솟았을 때(`textClaim`)처럼
+        /// 아래 층의 링크에는 지고, 링크가 없으면 `.occluded`와 같다.
+        case raised
         case miss
     }
 
@@ -144,6 +162,7 @@ public struct HwpHitTester {
         wrappedBy paragraphs: [HwpLaidOutParagraph],
         at point: CGPoint
     ) -> LayerHit {
+        var isRaised = false
         for layer in layers.reversed() {
             // 안쪽부터 본다 (위에 그려진 것이 이긴다). 자손이 가렸다고 바로
             // 반환하지 않고 `innerOccluded`로 미뤄, 이 층을 **감싼** 링크를
@@ -158,6 +177,8 @@ public struct HwpHitTester {
                     return .found(url)
                 case .occluded:
                     innerOccluded = true
+                case .raised:
+                    isRaised = true
                 case .miss:
                     break
                 }
@@ -178,6 +199,8 @@ public struct HwpHitTester {
                     return .found(url)
                 case .occluded:
                     innerOccluded = true
+                case .raised:
+                    isRaised = true
                 case .miss:
                     break
                 }
@@ -203,7 +226,7 @@ public struct HwpHitTester {
             guard innerOccluded || layer.paints(point) else { continue }
             return .occluded
         }
-        return .miss
+        return isRaised ? .raised : .miss
     }
 
     /// 필드 스팬 하이퍼링크(%hlk)를 링크 텍스트의 링크 rect(줄 클릭 띠)에서만 히트한다 —
@@ -318,19 +341,33 @@ public struct HwpHitTester {
     private func captionPaints(_ block: AnyHwpBlock, at point: CGPoint) -> Bool {
         switch block.payload {
         case let .textbox(textbox) where !textbox.paintsBackground:
-            guard case .occluded = containerLayerHit(block: block, point: point) else { return false }
-            return true
+            switch containerLayerHit(block: block, point: point) {
+            case .occluded, .raised: return true
+            case .found, .miss: return false
+            }
         case let .table(table):
             let local = CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY)
-            return table.rows.lazy.flatMap(\.cells).contains { nestedCaptionPaints(in: $0, at: local) }
+            return table.rows.lazy.flatMap(\.cells).contains { nestedCaptionPaints(in: $0.nestedTables, at: local) }
+        case let .footnote(footnote):
+            return nestedCaptionPaints(in: footnote.nestedTables, at: CGPoint(
+                x: point.x - block.frame.minX, y: point.y - block.frame.minY
+            ))
         default:
             return false
         }
     }
 
-    /// 칸에 든 안쪽 표의 캡션이 점을 칠했는가.
-    private func nestedCaptionPaints(in cell: HwpTableCellFrame, at point: CGPoint) -> Bool {
-        cell.nestedTables.contains { nested in
+    /// 점에 보이는 것이 표 캡션의 것인가. 본문에 놓인 캡션은 링크의 줄 띠까지 그렇다.
+    private func showsCaption(_ block: AnyHwpBlock, at point: CGPoint) -> Bool {
+        if case let .textbox(textbox) = block.payload {
+            return !textbox.paintsBackground
+        }
+        return captionPaints(block, at: point)
+    }
+
+    /// 칸이나 각주에 든 안쪽 표의 캡션이 점을 칠했는가.
+    private func nestedCaptionPaints(in tables: [HwpNestedTableFrame], at point: CGPoint) -> Bool {
+        tables.contains { nested in
             // 캡션의 링크를 칸의 글이 가렸을 수 있으므로, 링크가 열리는지가 아니라 칠했는지를 본다.
             if let caption = nested.caption, paintsContent(of: caption.textbox, at: CGPoint(
                 x: point.x - caption.rect.minX, y: point.y - caption.rect.minY
@@ -339,7 +376,7 @@ public struct HwpHitTester {
             }
             let local = CGPoint(x: point.x - nested.rect.minX, y: point.y - nested.rect.minY)
             return nested.table.rows.lazy.flatMap(\.cells)
-                .contains { nestedCaptionPaints(in: $0, at: local) }
+                .contains { nestedCaptionPaints(in: $0.nestedTables, at: local) }
         }
     }
 
@@ -354,7 +391,7 @@ public struct HwpHitTester {
             y: point.y - block.frame.minY
         )
         let cells = tableFrame.rows.flatMap(\.cells)
-        if cells.contains(where: { nestedCaptionPaints(in: $0, at: localPoint) }),
+        if cells.contains(where: { nestedCaptionPaints(in: $0.nestedTables, at: localPoint) }),
            let cell = cells.last(where: { hasContent($0, at: localPoint) })
         {
             return (cell.row, cell.column)
@@ -432,15 +469,21 @@ public struct HwpHitTester {
         let layers = HwpBlockContentWalker.layersInPaintOrder(
             images: images, shapes: shapes, textboxes: textboxes, nestedTables: nestedTables
         )
+        var isRaised = false
         switch layerHit(layers.inFrontOfText, wrappedBy: paragraphs, at: point) {
         case let .found(url):
             return .found(url)
         case .occluded:
             return .occluded
+        case .raised:
+            isRaised = true
         case .miss:
             break
         }
         if isCaption, let hit = lastParagraphHit(paragraphs, at: point) {
+            if case .occluded = hit, point.y < 0 {
+                return .raised
+            }
             return hit
         }
         if let url = spanAwareHyperlinkURL(in: paragraphs, listEnds: listEnds, at: point) {
@@ -452,7 +495,11 @@ public struct HwpHitTester {
         if paragraphsPaint(paragraphs, at: point) {
             return .occluded
         }
-        return layerHit(layers.behindText, wrappedBy: paragraphs, at: point)
+        let behind = layerHit(layers.behindText, wrappedBy: paragraphs, at: point)
+        if isRaised, case .miss = behind {
+            return .raised
+        }
+        return behind
     }
 
     /// 표를 셀 단위로 훑는다. 셀 안은 같은 컨테이너 규약이고, **채운 셀은 아래를
@@ -469,16 +516,21 @@ public struct HwpHitTester {
         // 그려질 수 있고 (R44 #2) 자격 영역(`footnoteContentFrame`)은 그 자리를
         // 이미 인정한다. `cellFrame`은 **셀 채움 가림 판정에만** 쓴다.
         let cells = table.rows.flatMap(\.cells)
+        var isRaised = false
         for cell in cells.reversed() {
-            let hit = cellContentHit(cell, at: point)
-            if case .miss = hit {
+            switch cellContentHit(cell, at: point) {
+            case .miss:
                 continue
+            case .raised:
+                isRaised = true
+            case let hit:
+                return hit
             }
-            return hit
         }
         // 채움뿐 아니라 **칸막이**도 칠이다 (R55) — 안 채운 셀의 테두리 선 위를 눌렀는데
         // 아래 블록 링크가 열리면 안 된다
-        return cells.contains { $0.paints(point) } ? .occluded : .miss
+        guard !cells.contains(where: { $0.paints(point) }) else { return .occluded }
+        return isRaised ? .raised : .miss
     }
 
     /// 셀 하나의 **내용** 층(중첩 표 → 개체·문단) — 채움·칸막이는 `tableHit`의 둘째 단계
@@ -492,15 +544,21 @@ public struct HwpHitTester {
                 .flatMap(HwpBlockContentWalker.nestedTableLayers),
             wrappedBy: cell.paragraphs, at: point
         )
-        if case .miss = nestedHit {
-            return containerHit(
+        switch nestedHit {
+        case .found, .occluded:
+            return nestedHit
+        case .raised, .miss:
+            let hit = containerHit(
                 paragraphs: cell.paragraphs,
                 images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
                 nestedTables: cell.nestedTables.filter(HwpBlockContentWalker.ordersWithObjects),
                 at: point
             )
+            if case .miss = hit {
+                return nestedHit
+            }
+            return hit
         }
-        return nestedHit
     }
 }
 

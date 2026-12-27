@@ -246,7 +246,8 @@ extension HwpParagraphLayout {
     }
 
     /// 저장된 줄 `segments`의 글을 지금 조판한 `lines`가 그 줄들을 넘치는가. 줄의 수가 그대로여도 개체가 낮은
-    /// 줄로 넘어가면 그렇다. 앞줄로 올라온 개체는 그 줄을 높이므로, 줄들의 아래 끝이 내려가면 그렇다.
+    /// 줄로 넘어가면 그렇다. 앞줄로 올라온 개체와 다음 줄로 넘어간 큰 글자는 그 줄을 높이므로, 줄들의 아래 끝이
+    /// 내려가도 그렇다.
     static func linesOutgrow(
         _ segments: Range<Int>, of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]
     ) -> Bool {
@@ -254,15 +255,20 @@ extension HwpParagraphLayout {
         guard let ctrls = paragraph.ctrlHeaderArray else { return false }
         let hosts = controlHostSegments(of: paragraph)
         var movesUp = false
+        var knowsHeights = true
         for (number, line) in lines.enumerated() {
             for anchor in line.inlineAnchors where anchor.width > 0 && ctrls.indices.contains(anchor.controlIndex) {
                 let saved = hosts?[anchor.controlIndex] ?? segments.upperBound - 1
                 guard segments.lowerBound + number <= saved else { return true }
                 movesUp = movesUp || segments.lowerBound + number < saved
+                if case let .table(table) = ctrls[anchor.controlIndex], !rowsHaveOwnCells(table) {
+                    // 우리 높이가 한글보다 큰 표가 든 줄은 그대로여도 저장된 줄보다 높다.
+                    knowsHeights = false
+                }
             }
         }
         let savedLines = paragraph.paraLineSeg.paraLineSegInternalArray[segments]
-        guard movesUp, let first = lines.first, let savedFirst = savedLines.first else { return false }
+        guard movesUp || knowsHeights, let first = lines.first, let savedFirst = savedLines.first else { return false }
         let bottom = lines.map { $0.origin.y + $0.boxHeight }.max() ?? 0
         let savedBottom = savedLines.map { Int($0.lineLocation) + Int($0.lineHeight) }.max() ?? 0
         return bottom - first.origin.y > CGFloat(savedBottom - Int(savedFirst.lineLocation)) / 100 + 0.5

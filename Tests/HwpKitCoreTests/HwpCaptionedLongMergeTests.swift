@@ -137,5 +137,33 @@ import XCTest
             expect(plain.first) == "제목0"
             expect(plain.dropFirst().first).to(beginWith("제목0제목1"))
         }
+
+        /// 행마다 갈려도 같은 단에 이어 놓은 행 옆까지 옆 캡션이 보인다.
+        func testSideCaptionIsShownBesideAllTheRowsInTheColumn() async throws {
+            let lines = try (0 ..< 5).map { try Support.bookmarked("캡션\($0)") }
+            for direction in [Support.Direction.left, .right] {
+                for alignment in [0, 1] {
+                    var table = try table(noteRow: 1, Support.caption(direction, paragraphs: lines))
+                    if alignment == 1 {
+                        // 합친 칸이 없는 같은 표.
+                        table.cellArray[0].header.cellProperty?.rowSpan = 1
+                        table.cellArray[0].header.cellProperty?.height = 2000
+                    }
+                    let host = Support.host(table, suffix: "")
+                    let pages = try await Support.pages([host])
+                    let captions = pages.map { page in
+                        page.blocks.compactMap { block -> [String]? in
+                            guard case let .textbox(textbox) = block.payload else { return nil }
+                            return textbox.paragraphs.map(\.attributedString.string)
+                        }
+                    }
+                    let expected = (0 ..< 5).map { "캡션\($0)" }
+                    expect(captions.first).to(equal([expected]), description: "\(direction) \(alignment)")
+                    expect(captions.dropFirst().allSatisfy(\.isEmpty)) == true
+                    let listed = try await Support.bookmarks([host])
+                    expect(listed).to(equal(expected), description: "\(direction) \(alignment)")
+                }
+            }
+        }
     }
 #endif

@@ -162,6 +162,8 @@ public actor HwpPaginator {
     }
 
     private var paragraphEntryFlow: ParagraphEntryFlow?
+    /// 마지막으로 놓은 옆 캡션 (`growSideCaption`).
+    private var placedSideCaption: PlacedSideCaption?
     /// 직전에 배치한 문단의 저작 아래 간격 (pt) — 다음 문단의 띠 계산이 읽는다 (#161).
     /// 밴드가 열리면 (새 페이지·새 단) 앞 문단은 다른 밴드의 것이므로 0으로 되돌린다.
     private var lastPlacedSpacingBottom: CGFloat = 0
@@ -5643,8 +5645,42 @@ private extension HwpPaginator {
             instanceId: instanceId
         )
         numbering?.recordSideCaption(caption)
+        if let caption, caption.isBesideTable {
+            let index = currentBlocks.count - 2
+            placedSideCaption = PlacedSideCaption(
+                blockIndex: caption.precedesTable ? index : index + 1,
+                tableRect: currentBlocks[caption.precedesTable ? index + 1 : index].frame,
+                pageIndex: cachedPages.count, columnFrame: currentColumnFrame
+            )
+        } else if caption == nil {
+            growSideCaption(of: original, instanceId: instanceId, numbering: numbering)
+        }
         contentHeightUsed += segmentHeight + (caption?.rooms.vertical ?? 0)
         markBandUsage()
+    }
+
+    /// 나누어 놓는 표의 첫 조각에 붙인 옆 캡션.
+    private struct PlacedSideCaption {
+        let blockIndex: Int
+        let tableRect: CGRect
+        let pageIndex: Int
+        let columnFrame: CGRect
+    }
+
+    /// 방금 놓은 조각이 옆 캡션이 붙은 첫 조각과 같은 단에 이어지면 거기까지 캡션을 보인다 — 한 단보다 긴 합친 칸이
+    /// 있는 표는 한 단에서도 행마다 갈려, 첫 조각의 높이로 자르면 표 옆에 자리가 남아도 글이 가려진다.
+    private func growSideCaption(
+        of table: HwpTableFrame, instanceId: UInt32, numbering: HwpNumberingScope.Container?
+    ) {
+        guard let caption = table.caption, caption.isBesideTable, let placed = placedSideCaption,
+              placed.pageIndex == cachedPages.count, placed.columnFrame == currentColumnFrame,
+              let bottom = currentBlocks.last?.frame.maxY
+        else { return }
+        var tableRect = placed.tableRect
+        tableRect.size.height = bottom - tableRect.minY
+        let grown = caption.fitting(tableHeight: tableRect.height)
+        currentBlocks[placed.blockIndex] = captionBlock(grown, beside: tableRect, instanceId: instanceId)
+        numbering?.recordSideCaption(grown)
     }
 
     // MARK: 개체 (글상자/도형/그림)

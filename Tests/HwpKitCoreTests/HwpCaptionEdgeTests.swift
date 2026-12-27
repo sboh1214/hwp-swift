@@ -265,5 +265,69 @@ import XCTest
                 expect(bottoms.max()).to(beLessThanOrEqualTo(0.5), description: "\(lines)")
             }
         }
+
+        private func link(at point: CGPoint, on page: HwpPage) -> String? {
+            guard case let .hyperlink(url, _)? = HwpHitTester().hit(page: page, point: point) else { return nil }
+            return url
+        }
+
+        /// 글자 위치를 올려 표의 마지막 줄 위에 그려진 캡션의 글은 그 줄의 링크에 진다.
+        func testRaisedCaptionYieldsToTheLinkInTheLastRow() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            var raised = try HwpSynthetic.textParagraph("올린 캡션 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            for (last, url) in [
+                (try Support.linked(link: "칸의 링크 글이다", url: "https://example.com/cell"), "https://example.com/cell"),
+                (try HwpSynthetic.textParagraph("칸의 링크 아닌 글"), nil),
+            ] as [(CoreHwp.HwpParagraph, String?)] {
+                let host = Support.host(HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.bottom, paragraphs: [raised], gap: 0),
+                    cell: [HwpSynthetic.textParagraph("앞"), last]
+                ), treatAsChar: false), suffix: "")
+                let nested = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[[host]]]
+                ), treatAsChar: false), suffix: "")
+                let note = try Support.noted("본문", note: [host])
+                for (name, host) in [("body", host), ("cell", nested), ("note", note)] {
+                    let laid = try await EditorFixture.lay(sections: [Support.section([host])], index: index)
+                    let page = try XCTUnwrap(laid.document.pages.first)
+                    var spot: CGPoint?
+                    for block in page.blocks {
+                        HwpBlockContentWalker.walkText(block: block) { attributed, rect, _ in
+                            guard attributed.string.contains("올린") else { return }
+                            spot = CGPoint(x: rect.minX + 12, y: rect.minY - 5)
+                        }
+                    }
+                    let point = try XCTUnwrap(spot)
+                    expect(self.link(at: point, on: page) == url).to(beTrue(), description: "\(name) \(url ?? "글")")
+                    expect(HwpHitTester().hit(page: page, point: point)).toNot(beNil(), description: name)
+                }
+            }
+        }
+
+        /// 저장된 높이보다 길어 표 밖으로 나간 칸의 글이 뒤에 놓인 캡션의 링크를 가린다.
+        func testTextBelowATableCoversTheCaptionLinkBehindIt() async throws {
+            let url = "https://example.com/caption"
+            for lines in [1, 5] {
+                var behind = HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom, paragraphs: [
+                    Support.linked(link: String(repeating: "캡", count: 20), url: url),
+                ], gap: 0)), treatAsChar: false, verticalOffset: 1000, textWrap: .inFrontOfText)
+                behind.commonCtrlProperty.zOrder = 1
+                var front = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [1000], cellParagraphs: [[[try HwpSynthetic.lineSegParagraph(
+                        String(repeating: "글", count: lines * 20), segments: [(location: 0, height: 1000)]
+                    )]]]
+                ), treatAsChar: false, textWrap: .inFrontOfText)
+                front.commonCtrlProperty.zOrder = 2
+                let pages = try await Support.pages([Support.host(behind, suffix: ""), Support.host(front, suffix: "")])
+                let page = try XCTUnwrap(pages.first)
+                let rect = try HwpCaptionGlyphHitTests.caption(on: page).rect
+                let point = CGPoint(x: rect.minX + 40, y: rect.midY)
+                expect(self.link(at: point, on: page) == (lines == 1 ? url : nil)).to(beTrue(), description: "\(lines)")
+            }
+        }
     }
 #endif
