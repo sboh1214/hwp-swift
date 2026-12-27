@@ -3101,26 +3101,32 @@ private extension HwpPaginator {
         var parentContainer: HwpPaginator.ContainerContext = .none
         /// 컨테이너가 그리지 않는 개체를 흐름이 놓는가. 각주와 미주 안은 아니다.
         var hasFlowFallback = true
+        /// 표의 캡션이나 거기 든 것의 안인가. `page`는 그것이 놓인 쪽이다.
+        var isInCaption = false
 
         /// `ordinal`번째 컨트롤이 실제로 그려진 쪽.
         func page(of ctrl: CoreHwp.HwpCtrlId, ordinal: Int) -> Int {
             if let placed = placedPages[ordinal] {
                 return placed
             }
-            return HwpPaginator.rendersInsideParent(ctrl, container: parentContainer)
+            // 캡션에 든 것은 흐름이 따로 놓을 때만 문단 끝의 쪽이다.
+            let staysInCaption = isInCaption && !HwpPaginator.flowPlaces(ctrl, inside: parentContainer)
+            return staysInCaption || HwpPaginator.rendersInsideParent(ctrl, container: parentContainer)
                 ? page : flowPage
         }
 
         /// `ctrl` 안 문단을 훑을 때의 문맥 — 서수 공간이 바뀌므로 `placedPages`는 비운다.
         func inside(
-            _ ctrl: CoreHwp.HwpCtrlId, as container: HwpPaginator.ContainerContext, page: Int
+            _ ctrl: CoreHwp.HwpCtrlId, as container: HwpPaginator.ContainerContext, page: Int,
+            isCaption: Bool
         ) -> Self {
             Self(
                 page: page,
                 flowPage: flowPage,
                 placedPages: [:],
                 parentContainer: container,
-                hasFlowFallback: hasFlowFallback && !HwpPaginator.isNote(ctrl)
+                hasFlowFallback: hasFlowFallback && !HwpPaginator.isNote(ctrl),
+                isInCaption: isInCaption || isCaption
             )
         }
     }
@@ -3151,6 +3157,7 @@ private extension HwpPaginator {
             {
                 // 글상자와 표의 캡션이 직접 그리지 않는 개체는 흐름이 놓는다. 각주와 미주에는 흐름이 없고, 흐름은
                 // 깊이 한도에서 멈춘다. 그 깊이의 글상자는 아래에서 보고하고 멈추므로 그때 여기 오는 것은 캡션뿐이다.
+                let page = pages.isInCaption ? pages.page : page
                 collectedUnsupported.append(
                     pages.hasFlowFallback ? Self.containerDepthElement(page: page)
                         : HwpUnsupportedElement(kind: .placeholder, page: page, hint: "각주·미주 안 중첩 개체")
@@ -3189,14 +3196,17 @@ private extension HwpPaginator {
             for (childIndex, nested) in children.enumerated() {
                 let scope = container?.paragraph(childIndex: childIndex)
                 // 쪽을 넘는 표의 캡션은 그것이 놓인 쪽으로 알린다.
-                let page = containers.isCaption(childIndex) ? container?.captionPage ?? page : page
+                let isCaption = containers.isCaption(childIndex)
+                let page = isCaption ? container?.captionPage ?? page : page
                 collectUnsupportedNumberingHeading(from: nested, page: page, number: scope?.number)
                 guard let nestedCtrls = nested.ctrlHeaderArray else { continue }
                 walkUnsupported(
                     ctrls: nestedCtrls,
-                    pages: pages.inside(ctrl, as: containers[childIndex], page: page),
+                    pages: pages.inside(
+                        ctrl, as: containers[childIndex], page: page, isCaption: isCaption
+                    ),
                     // 캡션 속 표는 흐름에 새로 놓이고 각주는 따로 조판되어, 표의 깊이를 처음부터 센다.
-                    tableDepth: containers.isCaption(childIndex) || Self.isNote(ctrl)
+                    tableDepth: isCaption || Self.isNote(ctrl)
                         ? 0 : isTable ? tableDepth + 1 : tableDepth,
                     containerDepth: containerDepth + 1,
                     numbering: scope
@@ -3967,7 +3977,7 @@ private extension HwpPaginator {
                 collectTableCellFootnotes(
                     cellsByRow: HwpTableLayout.cellRowIndex(for: table),
                     rows: nil,
-                    isCaptioned: table.caption != nil,
+                    isCaptioned: frame.caption != nil,
                     numbering: numbering?.tableCells(of: table)
                 )
                 // 줄 안에 놓인 표 뒤의 표를 띠로 되감으면 문서 순서가 뒤집힌다 (#161).
@@ -4543,7 +4553,7 @@ private extension HwpPaginator {
         collectTableCellFootnotes(
             cellsByRow: HwpTableLayout.cellRowIndex(for: table),
             rows: nil,
-            isCaptioned: table.caption != nil,
+            isCaptioned: frame.caption != nil,
             numbering: numbering?.tableCells(of: table)
         )
         // 흐름 커서를 띠로 되돌려 표를 놓고, 커서는 원래 자리와 표 아래 자리 중
@@ -5666,7 +5676,7 @@ private extension HwpPaginator {
 
     /// 나누어 놓는 표의 첫 조각에 붙인 옆 캡션.
     private struct PlacedSideCaption {
-        let blockIndex: Int
+        var blockIndex: Int
         let tableRect: CGRect
         let pageIndex: Int
         let columnFrame: CGRect
@@ -5684,7 +5694,11 @@ private extension HwpPaginator {
         var tableRect = placed.tableRect
         tableRect.size.height = bottom - tableRect.minY
         let grown = caption.fitting(tableHeight: tableRect.height)
-        currentBlocks[placed.blockIndex] = captionBlock(grown, beside: tableRect, instanceId: instanceId)
+        // 블록의 순서가 고르고 읽는 순서라, 오른쪽 캡션은 방금 놓은 조각 뒤로 옮긴다. 사이에는 이 표의 조각만 있다.
+        currentBlocks.remove(at: placed.blockIndex)
+        let blockIndex = caption.precedesTable ? placed.blockIndex : currentBlocks.count
+        currentBlocks.insert(captionBlock(grown, beside: tableRect, instanceId: instanceId), at: blockIndex)
+        placedSideCaption?.blockIndex = blockIndex
         numbering?.recordSideCaption(grown)
     }
 

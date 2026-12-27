@@ -214,6 +214,38 @@ import XCTest
             expect(tallCount) > 10
         }
 
+        /// 문단이 없어 그리지 않는 캡션은 각주의 순서를 바꾸지 않는다.
+        func testEmptyCaptionDoesNotReorderTheNotes() async throws {
+            typealias Notes = FootnoteContinuationSupport
+            for (treatAsChar, isSaved) in [(true, false), (false, false), (false, true)] {
+                var drawn: [[String]] = []
+                for caption in [nil, Support.caption(.top, paragraphs: [])] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: [2000, 2000],
+                        cellParagraphs: try (0 ..< 2).map { row in
+                            [[try Support.noted("칸\(row)", note: [
+                                try Notes.note(lines: ["각주 \(row)"], locations: [0]),
+                            ])]]
+                        }
+                    ), treatAsChar: treatAsChar)
+                    table.cellArray.reverse()
+                    table.caption = caption
+                    var host = Support.host(table, suffix: "")
+                    if isSaved {
+                        // 글줄 앞에 표의 띠를 비워 둔 저장본.
+                        var saved = try HwpSynthetic.lineSegParagraph("", segments: [(4400, 1000)])
+                        saved.paraText = host.paraText
+                        saved.ctrlHeaderArray = host.ctrlHeaderArray
+                        host = saved
+                    }
+                    let pages = try await Support.pages([host])
+                    drawn.append(pages.flatMap { Notes.footnoteBlocks(on: $0).map(Notes.text) })
+                }
+                expect(drawn[0].count) > 0
+                expect(drawn[1]).to(equal(drawn[0]), description: "\(treatAsChar) \(isSaved)")
+            }
+        }
+
         /// 칸이 행 순서로 저장되지 않은 표도 행 순서로 저장된 표와 같은 자리에서 나뉘고 각주의 순서도 같다.
         func testNotesFollowTheRowsWhateverTheStorageOrder() async throws {
             typealias Notes = FootnoteContinuationSupport

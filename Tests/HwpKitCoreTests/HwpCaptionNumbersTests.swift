@@ -124,6 +124,64 @@ import XCTest
             expect(self.numbers([Support.section(paragraphs)])) == [1, 30]
         }
 
+        /// `.hwp`의 묶음 개체는 하나로 세고, 묶인 글상자에 든 표와 새 번호는 따로 센다.
+        func testTablesInAGroupAreCounted() throws {
+            typealias Record = CoreHwp.HwpUnknownRecord
+            func record(_ tag: CoreHwp.HwpSectionTag, _ words: [UInt32] = [], _ children: [Record] = []) -> Record {
+                Record(
+                    tagId: tag.rawValue, level: 0,
+                    payload: words.reduce(into: Data()) { data, word in
+                        withUnsafeBytes(of: word.littleEndian) { data.append(contentsOf: $0) }
+                    },
+                    children: children
+                )
+            }
+            func object(
+                _ id: CoreHwp.HwpCommonCtrlId, _ category: UInt32, _ children: [Record] = []
+            ) -> Record {
+                record(.ctrlHeader, [id.rawValue, category << 26], children)
+            }
+            func paragraph(_ controls: [Record]) -> Record {
+                record(.paraHeader, [], controls)
+            }
+            func renumbering(_ number: UInt32) -> Record {
+                record(.ctrlHeader, [CoreHwp.HwpOtherCtrlId.newNumber.rawValue, 4, number])
+            }
+            // 앞의 표, 묶음, 뒤의 표, 뒤의 그림.
+            func numbers(_ controls: [Record]) throws -> [Int] {
+                var group = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+                group.commonCtrlProperty.propertyInfo.numberingCategoryRawValue = 1
+                group.shapeComponentArray[0].unknownChildren = [
+                    record(.shapeComponent, [], [record(.shapeComponent, [], [
+                        record(.listHeader), paragraph(controls),
+                    ])]),
+                ]
+                var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                shape.ctrlHeaderArray = [.genShapeObject(group)]
+                return self.numbers([Support.section([
+                    Support.host(try captioned()), shape, Support.host(try captioned()),
+                    Support.host(try captioned("그림 ", category: .figure, kind: 3)),
+                ])])
+            }
+            expect(try numbers([])) == [1, 2, 2]
+            expect(try numbers([object(.table, 2)])) == [1, 3, 2]
+            // 셋째 비트는 읽지 않는다.
+            expect(try numbers([object(.table, 6), object(.genShapeObject, 1)])) == [1, 3, 3]
+            // 칸에 든 것을 세고 캡션에 든 것을 센다. 저장본에는 캡션이 앞에 있다.
+            expect(try numbers([object(.table, 2, [
+                record(.listHeader), paragraph([renumbering(30)]),
+                record(.table), record(.listHeader), paragraph([renumbering(20)]),
+            ])])) == [1, 30, 2]
+            // 안쪽의 묶음도 하나로 세고 그 글상자로 내려간다.
+            expect(try numbers([object(.genShapeObject, 1, [
+                record(.shapeComponent, [], [record(.shapeComponent, [], [
+                    record(.listHeader), paragraph([object(.table, 2), object(.table, 2)]),
+                ])]),
+            ])])) == [1, 4, 3]
+            expect(try numbers([record(.ctrlHeader), record(.ctrlHeader, [CoreHwp.HwpCommonCtrlId.table.rawValue])]))
+                == [1, 2, 2]
+        }
+
         /// 번호를 찾느라 훑는 캡션도 걸음 상한에 든다.
         func testLookingForTheNumberIsBounded() throws {
             var paragraph = try HwpSynthetic.textParagraph("캡션")

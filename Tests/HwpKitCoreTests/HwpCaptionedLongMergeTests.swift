@@ -160,6 +160,11 @@ import XCTest
                     let expected = (0 ..< 5).map { "캡션\($0)" }
                     expect(captions.first).to(equal([expected]), description: "\(direction) \(alignment)")
                     expect(captions.dropFirst().allSatisfy(\.isEmpty)) == true
+                    // 블록의 순서가 고르고 읽는 순서다. 오른쪽 캡션이 행 사이에 끼지 않는다.
+                    let kinds = Support.placed(on: pages[0]).map(\.kind)
+                    expect(kinds.count).to(beGreaterThan(alignment == 0 ? 2 : 1))
+                    expect(kinds.firstIndex(of: .textbox))
+                        .to(equal(direction == .left ? 0 : kinds.count - 1), description: "\(direction) \(alignment)")
                     let listed = try await Support.bookmarks([host])
                     expect(listed).to(equal(expected), description: "\(direction) \(alignment)")
                 }

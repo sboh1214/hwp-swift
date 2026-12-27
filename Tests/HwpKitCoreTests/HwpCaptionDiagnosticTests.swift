@@ -1,4 +1,5 @@
 @testable import CoreHwp
+import Foundation
 @testable import HwpKitCore
 import Nimble
 import XCTest
@@ -50,6 +51,38 @@ import XCTest
                         expect(reported.map(\.page)).to(equal(holding), description: name)
                     }
                 }
+            }
+        }
+
+        /// 그리지 못하는 개체도 캡션이 있는 쪽으로 알린다. 흐름이 따로 놓는 표와 글상자는 그것이 놓인 쪽이다.
+        func testObjectInACaptionIsReportedWhereItWouldBe() async throws {
+            var caption = HwpSynthetic.paragraphWithInlineControl(prefix: "표", suffix: "")
+            let undrawn = CoreHwp.HwpCtrlId.notImplemented(CoreHwp.HwpCtrlHeader(
+                ctrlId: CoreHwp.HwpCommonCtrlId.rectangle.rawValue, rawPayload: Data()
+            ))
+            var nested = HwpSynthetic.paragraphWithInlineControl(prefix: "안쪽", suffix: "")
+            nested.ctrlHeaderArray = [undrawn]
+            var textbox = try HwpSynthetic.inlineTextboxObject(width: 5000, height: 2000, text: "")
+            textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [nested]
+            for (control, page) in [
+                (undrawn, 1),
+                (try XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: [nested])), 1),
+                (.genShapeObject(textbox), 3),
+                (.table(try Support.table(caption: nil, cell: [heading().0])), 3),
+            ] {
+                caption.ctrlHeaderArray = [control]
+                var table = HwpSynthetic.placed(try Support.table(
+                    rows: 80, caption: Support.caption(.top, paragraphs: [caption])
+                ), treatAsChar: false)
+                table.commonCtrlProperty.verticalOffset = 1000
+                let paginator = HwpPaginator(
+                    sections: [Support.section([Support.host(table, suffix: "")])],
+                    index: try heading().1, fontResolver: .testDeterministic
+                )
+                let pageCount = await paginator.totalPages()
+                expect(pageCount) == 3
+                let reported = await paginator.unsupportedElements()
+                expect(Set(reported.map(\.page))) == [page]
             }
         }
 

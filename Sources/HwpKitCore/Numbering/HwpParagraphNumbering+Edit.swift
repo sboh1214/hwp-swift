@@ -100,13 +100,14 @@ extension HwpParagraphNumbering {
         case heading(HwpParagraphPath, type: UInt32, level: UInt32, id: UInt16)
         case section(HwpParagraphPath, CoreHwp.HwpSectionDef)
         case object(
-            HwpCaptionNumbers.Owner, CoreHwp.HwpCommonCtrlNumberingCategory, hasCaption: Bool
+            HwpCaptionNumbers.Owner, CoreHwp.HwpCommonCtrlNumberingCategory, hasCaption: Bool,
+            grouped: [CoreHwp.HwpObjectNumberingStep]
         )
         case newNumber(CoreHwp.HwpAutoNumberKind, UInt16)
         case uninterpreted([CoreHwp.HwpObjectNumberingStep])
 
         var hasCaption: Bool {
-            if case .object(_, _, hasCaption: true) = self {
+            if case .object(_, _, hasCaption: true, _) = self {
                 return true
             }
             return false
@@ -132,7 +133,8 @@ extension HwpParagraphNumbering {
                 self = .uninterpreted(header.numberingSteps)
                 return
             }
-            guard let (property, _) = HwpTextRunBuilder.inlineObjectParts(of: control), let property
+            guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control),
+                  let property
             else { return nil }
             let hasCaption = if case let .table(table) = control {
                 table.caption?.hasObjectNumber == true
@@ -140,8 +142,9 @@ extension HwpParagraphNumbering {
                 false
             }
             let category = property.propertyInfo.countedCategory
-            guard hasCaption || category != .none else { return nil }
-            self = .object(owner, category, hasCaption: hasCaption)
+            let grouped = components.flatMap(\.groupedNumberingSteps)
+            guard hasCaption || category != .none || !grouped.isEmpty else { return nil }
+            self = .object(owner, category, hasCaption: hasCaption, grouped: grouped)
         }
     }
 

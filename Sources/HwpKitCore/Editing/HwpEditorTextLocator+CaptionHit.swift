@@ -38,9 +38,8 @@ extension HwpEditorTextLocator {
         case let .cell(cell):
             var known: [Int: CGSize] = [:]
             // 되풀이한 제목 행의 문단은 원본과 자리가 같아, 그대로 찾으면 앞 단에 있는 원본에 캐럿이 선다.
-            candidates = cell.paragraphs.filter {
-                !HwpSelectionGeometry.isRepeatedHeaderClone($0.attributedString)
-            }.flatMap { paragraph in
+            guard !cell.isRepeatedHeaderClone else { return nil }
+            candidates = cell.paragraphs.flatMap { paragraph in
                 let ordinals = paragraph.path.flatMap { ordinals[$0] } ?? []
                 for ordinal in ordinals {
                     known[ordinal] = paragraph.linesOutsideRect
@@ -173,10 +172,14 @@ private struct HwpEditorContainerFinder {
         indirect case throughCaption(Container)
     }
 
-    /// 표의 칸에 든 표 가운데 `isAroundCaption(of:origin:)`인 것이 있는가.
+    /// 표의 칸에 든 표 가운데 `isAroundCaption(of:origin:)`인 것이 있는가. 되풀이한 제목 행에서는 그런 표를 품은 칸
+    /// 전체를 센다 — 거기에는 캐럿을 두지 않는다.
     func isAroundCaption(in table: HwpTableFrame, origin: CGPoint) -> Bool {
-        table.rows.lazy.flatMap(\.cells).flatMap(\.nestedTables)
-            .contains { isAroundCaption(of: $0, origin: origin) }
+        table.rows.lazy.flatMap(\.cells).contains { cell in
+            cell.nestedTables.contains { isAroundCaption(of: $0, origin: origin) }
+                || cell.holdsCaptionedTable && cell.isRepeatedHeaderClone
+                && cell.cellFrame.offsetBy(dx: origin.x, dy: origin.y).contains(point)
+        }
     }
 
     /// 안쪽 표나 그 칸에 든 표의 캡션이 점에 놓였는가. 차례대로 겹쳐 그리는 표(`sharesObjectOrder`) 위도 센다.
@@ -417,5 +420,11 @@ private struct HwpEditorContainerFinder {
         tester.paragraphsPaint(
             cell.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         )
+    }
+}
+
+private extension HwpTableCellFrame {
+    var isRepeatedHeaderClone: Bool {
+        paragraphs.contains { HwpSelectionGeometry.isRepeatedHeaderClone($0.attributedString) }
     }
 }

@@ -81,11 +81,17 @@ import XCTest
                 guard case let .table(frame) = block.payload else { continue }
                 let cell = try XCTUnwrap(frame.rows.first?.cells.first)
                 expect(cell.nestedTables.first?.caption).toNot(beNil(), description: "\(offset)")
-                let nested = try XCTUnwrap(cell.nestedTables.first).boxRect
-                let caret = laid.locator.caret(at: CGPoint(
-                    x: block.frame.minX + 12, y: block.frame.minY + nested.midY
-                ), pageIndex: 0)
-                expect(caret == nil).to(equal(offset == 1), description: "\(offset)")
+                let nested = try XCTUnwrap(cell.nestedTables.first)
+                let caption = try XCTUnwrap(nested.caption).rect
+                // 제목 글, 안쪽 표의 칸, 표와 캡션 사이.
+                for y in [
+                    cell.cellFrame.minY + 4, nested.rect.midY, (nested.rect.maxY + caption.minY) / 2,
+                ] {
+                    let caret = laid.locator.caret(at: CGPoint(
+                        x: block.frame.minX + 12, y: block.frame.minY + y
+                    ), pageIndex: 0)
+                    expect(caret == nil).to(equal(offset == 1), description: "\(offset) \(y)")
+                }
                 // 되풀이되지 않는 행에는 선다.
                 let row = try XCTUnwrap(frame.rows.last?.rowFrame)
                 expect(laid.locator.caret(at: CGPoint(
@@ -158,6 +164,20 @@ import XCTest
             var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
             shape.ctrlHeaderArray = [.notImplemented(header)]
             base.sections[0].paragraph.insert(shape, at: 5)
+            // 번호 종류가 없는 `.hwp`의 묶음. 묶인 글상자에 표가 있다.
+            var group = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+            group.shapeComponentArray[0].unknownChildren = [CoreHwp.HwpUnknownRecord(
+                tagId: CoreHwp.HwpSectionTag.shapeComponent.rawValue, level: 0, payload: Data(), children: [.init(
+                    tagId: CoreHwp.HwpSectionTag.paraHeader.rawValue, level: 0, payload: Data(), children: [.init(
+                        tagId: CoreHwp.HwpSectionTag.ctrlHeader.rawValue, level: 0,
+                        payload: Data([UInt32(CoreHwp.HwpCommonCtrlId.table.rawValue), 2 << 26].flatMap { word in
+                            withUnsafeBytes(of: word.littleEndian, Array.init)
+                        })
+                    )]
+                )]
+            )]
+            shape.ctrlHeaderArray = [.genShapeObject(group)]
+            base.sections[0].paragraph.insert(shape, at: 3)
             let numbering = HwpParagraphNumbering.generate(
                 sections: base.sections, index: base.index
             )
