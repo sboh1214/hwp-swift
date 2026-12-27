@@ -31,30 +31,31 @@ extension HwpEditorTextLocator {
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
         // 저장된 줄보다 여러 줄로 나뉜 문단은 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다.
-        var overhangs: [Int: CGSize] = [:]
+        let overhang: (Int) -> CGSize
         switch captionedContainer(at: point, page: page) {
         case .notEditable, .caption, .throughCaption:
             return nil
         case let .cell(cell):
+            var known: [Int: CGSize] = [:]
             candidates = cell.paragraphs.flatMap { paragraph in
                 let ordinals = paragraph.path.flatMap { ordinals[$0] } ?? []
                 for ordinal in ordinals {
-                    overhangs[ordinal] = paragraph.linesOutsideRect
+                    known[ordinal] = paragraph.linesOutsideRect
                 }
                 return ordinals
             }
+            overhang = { [known] in known[$0] ?? .zero }
         case .body:
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
-            overhangs = Dictionary(uniqueKeysWithValues: candidates.map {
-                ($0, linesOutsideRect(ofUnit: $0, page: page))
-            })
+            // 조판해야 아는 것이라 볼 차례가 된 단위만 잰다.
+            overhang = { [self] in linesOutsideRect(ofUnit: $0, page: page, at: point) }
         }
         // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
         // 문단과 줄이다.
         for ordinal in candidates.reversed() {
             guard let line = paintedLine(
-                at: point, pageIndex: page, unitOrdinal: ordinal, overhang: overhangs[ordinal] ?? .zero
+                at: point, pageIndex: page, unitOrdinal: ordinal, overhang: overhang(ordinal)
             ) else { continue }
             return caret(
                 LineLocation(pageIndex: page, unitOrdinal: ordinal, lineIndex: line), atX: point.x
@@ -116,7 +117,7 @@ extension HwpEditorTextLocator {
                       finder.tester.textPaints(
                           text, in: block.frame, at: point,
                           overhang: pageIndex(page).textOrdinals[ObjectIdentifier(text)].map {
-                              linesOutsideRect(ofUnit: $0, page: page)
+                              linesOutsideRect(ofUnit: $0, page: page, at: point)
                           } ?? .zero
                       )
                 else { return nil }

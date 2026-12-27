@@ -265,6 +265,28 @@ import XCTest
             expect(geometry.lineCache.count) <= 3
         }
 
+        /// 캡션의 빈 자리로 비치는 본문을 눌러도 그 아래의 문단은 조판하지 않는다.
+        func testCaretUnderACaptionDoesNotLayOutTheParagraphsBelow() async throws {
+            let table = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .top, paragraphs: Array(repeating: HwpSynthetic.textParagraph("위"), count: 5), gap: 0
+            )), treatAsChar: false, textWrap: .inFrontOfText)
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([Support.host(table, suffix: "")] + (0 ..< 30).map {
+                    try HwpSynthetic.textParagraph("문단 \($0) \(text)")
+                })],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let geometry = laid.locator.geometry
+            let unit = try XCTUnwrap(geometry.units(forPage: 0).first {
+                $0.attributedString.string.hasPrefix("문단 1 ")
+            })
+            let point = CGPoint(x: unit.rect.minX + 100, y: unit.rect.midY)
+            let caption = try HwpCaptionGlyphHitTests.caption(on: XCTUnwrap(laid.document.pages.first)).rect
+            expect(caption.contains(point)).to(beTrue(), description: "\(caption) \(point)")
+            expect(try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)?.hasPrefix("문단 1 ")) == true
+            expect(geometry.lineCache.count) <= 12
+        }
+
         /// 캡션이 없는 큰 표에서는 칸마다 개체의 순서를 정하지 않는다.
         func testCaretInAPlainTableDoesNotOrderEveryCell() async throws {
             let laid = try await EditorFixture.lay(

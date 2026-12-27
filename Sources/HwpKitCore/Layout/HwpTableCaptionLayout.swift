@@ -594,22 +594,19 @@ extension HwpTableLayout {
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
             let scope = numbering?.paragraph(childIndex: firstChildIndex + offset)
             // 셀 문단과 같은 방식으로 잰다 — 저장된 줄 높이가 있으면 그것을 따른다.
-            var options = HwpParagraphMeasurer.Options(
-                controlReplacements: HwpTextRunBuilder.captionNumberReplacements(
-                    in: paragraph, number: numbering?.captionNumber
-                ),
-                preferCachedHeight: true, addHalfSpacingBefore: true, number: scope?.number
+            let replacements = HwpTextRunBuilder.captionNumberReplacements(
+                in: paragraph, number: numbering?.captionNumber
             )
-            var measured = measurer.measure(paragraph, width: width, options: options)
-            // 번호가 저장할 때와 달라져 줄이 늘었으면 저장된 높이가 모자란다.
-            if measured.cachedLineExtent != nil,
-               measured.frame.lines.count > paragraph.paraLineSeg.paraLineSegInternalArray.count,
-               options.controlReplacements
-               != HwpTextRunBuilder.captionNumberReplacements(in: paragraph, number: nil)
-            {
-                options.preferCachedHeight = false
-                measured = measurer.measure(paragraph, width: width, options: options)
-            }
+            // 번호가 저장할 때와 달라졌으면 저장된 줄은 다른 글의 것이다. 줄이 늘면 높이가 모자라고, 줄이 갈리는
+            // 자리가 달라지면 옆 캡션이 보일 글까지 자른다.
+            let options = HwpParagraphMeasurer.Options(
+                controlReplacements: replacements,
+                preferCachedHeight: replacements == HwpTextRunBuilder.captionNumberReplacements(
+                    in: paragraph, number: nil
+                ),
+                addHalfSpacingBefore: true, number: scope?.number
+            )
+            let measured = measurer.measure(paragraph, width: width, options: options)
             let spacingBefore = halfSpacingBefore(of: paragraph, index: index)
             let rect = CGRect(
                 x: 0, y: cursorY + spacingBefore,

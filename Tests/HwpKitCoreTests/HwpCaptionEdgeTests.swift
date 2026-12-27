@@ -238,5 +238,32 @@ import XCTest
                 expect(listed).to(equal(isDrawn ? ["캡션"] : []), description: "\(depth)")
             }
         }
+
+        /// 안쪽 표의 칸에 든 표의 캡션이 쪽 끝을 넘으면 안쪽 표를 통째로 다음 쪽으로 보낸다.
+        func testCaptionTwoTablesDeepIsNotLeftBelowThePage() async throws {
+            for lines in 40 ... 46 {
+                var paragraph = Support.host(
+                    HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)), treatAsChar: false),
+                    suffix: ""
+                )
+                for lines in [0, lines] {
+                    let above = try (0 ..< lines).map { try HwpSynthetic.textParagraph("줄\($0)") }
+                    paragraph = try Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 30000, rowHeights: [1000],
+                        cellParagraphs: [[above + [paragraph, HwpSynthetic.textParagraph("끝")]]]
+                    ), treatAsChar: false), suffix: "")
+                }
+                var bottoms: [CGFloat] = []
+                for page in try await Support.pages([paragraph]) {
+                    for block in page.blocks {
+                        guard case let .table(table) = block.payload else { continue }
+                        bottoms += table.rows.flatMap(\.cells).flatMap(\.nestedTables)
+                            .map { block.frame.minY + $0.boxRect.maxY - 56.68 - 742.68 }
+                    }
+                }
+                expect(bottoms.count).to(equal(1), description: "\(lines)")
+                expect(bottoms.max()).to(beLessThanOrEqualTo(0.5), description: "\(lines)")
+            }
+        }
     }
 #endif

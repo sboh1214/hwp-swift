@@ -303,5 +303,24 @@ import XCTest
                 expect(captions.last?.outerFrame.height) == 26
             }
         }
+
+        /// 저장할 때와 번호가 달라져 줄이 줄어든 캡션은 저장된 줄에서 자르지 않는다.
+        func testCaptionShrinksWhenItsNumberFitsOnTheLineAgain() async throws {
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                var caption = Support.numbered("표 ")
+                caption.paraLineSeg = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: 0, height: 1000, width: 2800),
+                    .init(textIndex: 2, location: 1600, height: 1000, width: 2800),
+                ]).paraLineSeg
+                caption.ctrlHeaderArray = [HwpSynthetic.autoNumberControl(kind: 4, number: 10)]
+                var table = HwpSynthetic.placed(try Support.table(caption: nil), treatAsChar: false)
+                table.caption = Support.caption(direction, paragraphs: [caption], width: 2800, gap: 0)
+                let captions = try await Support.pages([Support.host(table, suffix: "")]).flatMap(\.blocks)
+                    .compactMap { if case let .textbox(textbox) = $0.payload { textbox } else { nil } }
+                expect(captions.map { $0.paragraphs.map(\.attributedString.string) })
+                    .to(equal([["표 1"]]), description: "\(direction)")
+                expect(captions.first?.outerFrame.height).to(equal(10), description: "\(direction)")
+            }
+        }
     }
 #endif

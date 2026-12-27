@@ -229,7 +229,7 @@ extension HwpEditorTextLocator {
         var ordinals: [HwpParagraphPath: [Int]] = [:]
         /// 이 쪽의 모든 글(편집할 수 없는 글까지)과 그 단위. 쪽이 글을 붙들고 있으므로 신원이 겹치지 않는다.
         var textOrdinals: [ObjectIdentifier: Int] = [:]
-        /// 단위마다 줄이 제 자리 옆과 아래로 나가는 만큼 (`linesOutsideRect(ofUnit:page:)`). 물은 것만 있다.
+        /// 단위마다 줄이 제 자리 옆과 아래로 나가는 만큼 (`linesOutsideRect(ofUnit:page:at:)`). 물은 것만 있다.
         fileprivate var linesOutsideRect: [Int: CGSize] = [:]
         /// 이 쪽에 걸린 최상위 문단의 앞뒤 끝 — 문단이 놓인 쪽을 이진 탐색하는 열쇠
         var first: HwpParagraphKey?
@@ -257,12 +257,14 @@ extension HwpEditorTextLocator {
     }
 
     /// 단위의 줄이 제 자리 옆과 아래로 나가는 만큼. 저장된 높이로 놓인 본문 문단은 우리 줄이 더 많으면 아래로 나간다.
-    /// 조판해야 알므로 단위마다 한 번만 잰다.
-    func linesOutsideRect(ofUnit ordinal: Int, page: Int) -> CGSize {
+    /// 조판해야 알므로 단위마다 한 번만 재고, 글자가 점보다 아래에서 시작하는 단위는 재지 않는다.
+    func linesOutsideRect(ofUnit ordinal: Int, page: Int, at point: CGPoint) -> CGSize {
         if let known = pageIndex(page).linesOutsideRect[ordinal] {
             return known
         }
-        let rect = geometry.units(forPage: page)[ordinal].rect
+        let unit = geometry.units(forPage: page)[ordinal]
+        let rect = unit.rect
+        guard HwpHitTester.textBounds(rect, of: unit.attributedString).minY <= point.y else { return .zero }
         let bounds = geometry.drawnLines(pageIndex: page, unitOrdinal: ordinal).reduce(rect) {
             $0.union($1.selectionRect)
         }
