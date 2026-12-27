@@ -17,33 +17,25 @@ import XCTest
                 index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
             )
 
-            init(continues: Bool = false, notes: [CoreHwp.HwpParagraph]) throws {
+            init(notes: [CoreHwp.HwpParagraph]) throws {
                 cells = HwpTableLayout.cellRowIndex(for: HwpSynthetic.table(
                     cellWidth: 20000, rowHeights: Array(repeating: 100, count: notes.count),
                     cellParagraphs: try notes.map { [[try Support.noted("", note: [$0])]] }
                 ))
-                environment = .init(contentWidth: 400, footnoteShape: nil, continuesAtCacheBreaks: continues)
-            }
-
-            mutating func room(_ rows: ClosedRange<Int>) -> CGFloat {
-                coordinator.anticipatedTableCellFootnoteRoom(
-                    cellsByRow: cells, rows: rows, isCaptioned: true, environment: environment,
-                    childParagraphs: { _ in [] }
-                ).fresh
+                environment = .init(contentWidth: 400, footnoteShape: nil)
             }
 
             /// `visit`은 각주를 잴 때마다 불린다.
-            mutating func floor(
-                _ rows: ClosedRange<Int>, _ floor: HwpFootnoteCoordinator.TableNoteFloor,
-                visit: () -> Void = {}
+            mutating func room(
+                _ rows: ClosedRange<Int>, limit: CGFloat = .infinity, visit: () -> Void = {}
             ) -> CGFloat {
-                coordinator.minimumTableCellFootnoteHeight(
-                    cellsByRow: cells, rows: rows, floor: floor, environment: environment,
+                coordinator.anticipatedTableCellFootnoteRoom(
+                    cellsByRow: cells, rows: rows, isCaptioned: true, freshLimit: limit, environment: environment,
                     childParagraphs: { _ in
                         visit()
                         return []
-                    }, numbering: nil
-                )
+                    }
+                ).fresh
             }
         }
 
@@ -94,48 +86,25 @@ import XCTest
             }
         }
 
-        /// 하한은 어느 행들에서도 실제 번호로 잰 것을 넘지 않고, 어느 행부터 묻든 각주를 한 번씩만 잰다. 넓어진
-        /// 번호가 줄을 늘린 각주가 없으면 같다.
-        func testFloorMeasuresEachRowOnce() throws {
-            for length in [3, 38] {
-                var sample = try Sample(notes: (0 ..< 120).map {
-                    Support.numbered(String(repeating: "가", count: length + $0 % 10), kind: 1)
-                })
-                let floor = HwpFootnoteCoordinator.TableNoteFloor()
-                var heights: [ClosedRange<Int>: CGFloat] = [:]
-                var visits = 0
-                for start in stride(from: 0, to: 120, by: 7) {
-                    for rows in [start ... start, start ... 119] {
-                        heights[rows] = sample.floor(rows, floor) { visits += 1 }
+        /// 한도를 주면 넘은 데서 멈추고, 넘지 않으면 끝까지 잰 것과 같다.
+        func testNotesAreMeasuredOnlyUpToTheLimit() throws {
+            var sample = try Sample(notes: (0 ..< 120).map {
+                Support.numbered(String(repeating: "가", count: 38 + $0 % 10), kind: 1)
+            })
+            for rows in [0 ... 119, 40 ... 119, 90 ... 99] {
+                let whole = sample.room(rows)
+                for limit in [0, whole / 4, whole - 1, whole, whole + 1] {
+                    var visits = 0
+                    let room = sample.room(rows, limit: limit) { visits += 1 }
+                    if whole <= limit {
+                        expect(room) == whole
+                        expect(visits) == rows.count
+                    } else {
+                        expect(room) > limit
+                        // 한 줄짜리 각주도 10pt다.
+                        expect(visits).to(beLessThanOrEqualTo(Int(limit / 10) + 1), description: "\(rows) \(limit)")
                     }
                 }
-                expect(visits) == 120
-                var wrapped = 0
-                for (rows, height) in heights {
-                    let exact = sample.room(rows)
-                    expect(height).to(beLessThanOrEqualTo(exact + 0.01), description: "\(length) \(rows)")
-                    wrapped += exact > height + 0.01 ? 1 : 0
-                }
-                expect(wrapped > 0).to(equal(length == 38), description: "\(length)")
-            }
-        }
-
-        /// 다음 쪽으로 이어지는 각주 뒤의 각주는 이 쪽에 실리지 않으므로 하한에도 들지 않는다.
-        func testFloorStopsWhereANoteContinuesOnTheNextPage() throws {
-            for continues in [false, true] {
-                var sample = try Sample(continues: continues, notes: (0 ..< 8).map { row in
-                    try HwpSynthetic.lineSegParagraph(
-                        "각주", segments: row % 3 == 2 ? [(0, 1000), (0, 1000)] : [(0, 1000)]
-                    )
-                })
-                let floor = HwpFootnoteCoordinator.TableNoteFloor()
-                for start in 0 ..< 8 {
-                    let rows = start ... 7
-                    expect(sample.floor(rows, floor)).to(
-                        beCloseTo(sample.room(rows), within: 0.01), description: "\(continues) \(start)"
-                    )
-                }
-                expect(sample.room(0 ... 7) > sample.room(0 ... 2) + 1) == !continues
             }
         }
     }

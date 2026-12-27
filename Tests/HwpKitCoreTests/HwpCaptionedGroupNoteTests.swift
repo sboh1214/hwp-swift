@@ -190,15 +190,17 @@ import XCTest
             }
         }
 
-        /// 합친 칸이 한 행씩 어긋나 표 끝까지 이어져도, 행마다 남은 행의 각주를 다 다시 재지 않는다.
+        /// 합친 칸이 한 행씩 어긋나 표 끝까지 이어져도, 행마다 한 단을 채울 만큼의 각주만 잰다.
         func testNotesOfALongChainAreNotMeasuredFromEveryRow() async throws {
-            let count = 300
+            let count = 150
             var table = HwpSynthetic.placed(HwpSynthetic.table(
                 cellWidth: 5000, rowHeights: Array(repeating: 1000, count: count),
                 cellParagraphs: try (0 ..< count).map { row in
                     try (0 ..< 2).map { column in
-                        [try column == row % 2 ? Support.noted("", note: [HwpSynthetic.textParagraph("각주 \(row)")])
-                            : HwpSynthetic.textParagraph("")]
+                        // 각주는 열 줄이 넘어 160pt가 넘는다.
+                        [try column == row % 2 ? Support.noted("", note: [
+                            HwpSynthetic.textParagraph("\(row) " + String(repeating: "각주", count: 270)),
+                        ]) : HwpSynthetic.textParagraph("")]
                     }
                 }
             ), treatAsChar: false)
@@ -219,8 +221,8 @@ import XCTest
             )
             _ = try await paginator.page(at: 0)
             let measured = await paginator.footnoteCoordinator.footnoteHeightCache.count
-            // 하한이 가려내지 않으면 2만 번을 넘게 잰다.
-            expect(measured) < count * 4
+            // 단은 5000pt다. 묶음마다 끝까지 재면 만 번이 넘는다.
+            expect(measured) < count * 32
         }
     }
 #endif

@@ -74,13 +74,25 @@ extension HwpDrawnTextLayout {
     static func textRegions(
         of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
     ) -> [CGRect] {
-        lineTextRegions(of: drawnLines, in: attributedString).flatMap { $0 }
+        lineTextRegions(of: drawnLines, in: attributedString).flatMap(\.painted)
+    }
+
+    /// 줄 하나의 글자가 칠한 자리.
+    struct LineTextRegions {
+        /// 줄 상자.
+        var boxes: [CGRect]
+        /// 글자 위치로 옮겨진 글자의 밴드.
+        var moved: [CGRect]
+
+        var painted: [CGRect] {
+            boxes + moved
+        }
     }
 
     /// `textRegions(of:in:)`를 줄마다 나눈 것.
     static func lineTextRegions(
         of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
-    ) -> [[CGRect]] {
+    ) -> [LineTextRegions] {
         var holdsObjects = false
         attributedString.enumerateAttribute(
             HwpAttributedStringKey.inlineObjectHeight,
@@ -92,8 +104,10 @@ extension HwpDrawnTextLayout {
         }
         return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
             .map { line, bands in
-                let painted = line.paintedRects(bands: bands)
-                return holdsObjects ? line.textBoxes + painted.dropFirst() : painted
+                LineTextRegions(
+                    boxes: holdsObjects ? line.textBoxes : [line.selectionRect],
+                    moved: Array(line.paintedRects(bands: bands).dropFirst())
+                )
             }
     }
 

@@ -516,11 +516,13 @@ extension HwpTableSplitter {
     /// 재기준화해 (다중 페이지 row에서) 이후 분할에서도 라인 정보를 쓸 수 있게 한다.
     /// `heightIsMeasured`는 `rect.height`가 측정 줄 전진량에서 왔는지 — 그럴 때만 측정
     /// 줄 조각 표식을 달고(#166), 하위 문단에도 그 출처를 실어 다시 나뉠 때 같은 판정을 한다.
+    /// `isCaption`이면 링크 글이 잘려 나간 조각은 문단의 링크도 물려받지 않는다.
     static func paragraphFragment(
         of paragraph: HwpLaidOutParagraph,
         lines: ArraySlice<HwpLineFrame>,
         rect: CGRect,
-        heightIsMeasured: Bool
+        heightIsMeasured: Bool,
+        isCaption: Bool = false
     ) -> HwpLaidOutParagraph {
         let range = lines.dropFirst().reduce(lines[lines.startIndex].attributedRange) {
             NSUnionRange($0, $1.attributedRange)
@@ -556,7 +558,7 @@ extension HwpTableSplitter {
             frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
             rect: rect,
             paragraphId: paragraph.paragraphId,
-            hyperlinkURL: hyperlinkURL(of: paragraph, inFragment: sub),
+            hyperlinkURL: isCaption ? hyperlinkURL(of: paragraph, inFragment: sub) : paragraph.hyperlinkURL,
             heightIsMeasured: heightIsMeasured,
             path: paragraph.path
         )
@@ -674,8 +676,8 @@ extension HwpTableSplitter {
         }
     }
 
-    /// 조각이 물려받을 문단-레벨 링크. 링크 글(필드 스팬)이 다른 조각에만 있으면 없다 — 스팬 없는
-    /// 문단의 링크는 문단 전체로 번지므로 평문이 링크가 된다.
+    /// 자른 캡션 문단이 물려받을 링크. 링크 글(필드 스팬)이 잘려 나갔으면 없다 — 스팬 없는 문단의 링크는
+    /// 문단 전체로 번지므로 평문이 링크가 된다. 나뉜 칸의 문단은 종전대로 문단의 링크를 물려받는다.
     private static func hyperlinkURL(
         of paragraph: HwpLaidOutParagraph, inFragment fragment: NSAttributedString
     ) -> String? {

@@ -4694,7 +4694,7 @@ private extension HwpPaginator {
             var fit = ContinuationFit(
                 margins: margins, repeated: repeated, cursor: cursor, first: first.group,
                 caption: caption, captionRoom: releasesCaptionRoom ? 0 : caption.segmentRoom,
-                startsColumn: contentHeightUsed == 0, placed: placed
+                isFirstSegment: isFirstSegment, startsColumn: contentHeightUsed == 0, placed: placed
             )
             // 캡션이 있는 표는 이 단에 이어 놓을지 정하기 전에 온전한 단에서 무엇을 버릴지 본다.
             if fit.isCaptioned {
@@ -4747,7 +4747,10 @@ private extension HwpPaginator {
                 contentHeightUsed = max(contentHeightUsed, drawnTableBottom - currentColumnFrame.minY)
                 appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
             }
-            if fit.isCaptioned { record(&placed, drawsTable: true) }
+            if fit.isCaptioned {
+                // 한 단보다 긴 합친 칸에서 끝난 조각은 어림한 행을 다 싣지 못한 것이다.
+                record(&placed, bottom: drawnTableBottom, endsForNotes: segmentRows.count == room.maximumRowCount)
+            }
             consumeTableBottomMargin(margins)
             keepRowSpacing(after: segmentRows, before: rows[cursor...], isCaptioned: fit.isCaptioned)
             (isFirstSegment, caption.awaitsTop) = (false, false)
@@ -4904,7 +4907,6 @@ private extension HwpPaginator {
         let counts: [Int: Int]
         /// 셀 각주가 없다고 아는가. 세지 않은 표는 모른다.
         let isEmpty: Bool
-        let floor = HwpFootnoteCoordinator.TableNoteFloor()
         /// 셀 각주를 걷은 마지막 행 — 나뉜 행이 다음 조각에서 다시 걷혀 각주가 겹치지 않게 한다.
         var highestCollectedRow = Int.min
         /// 걷은 것으로 치고 아직 번호는 매기지 않은 각주의 수.
@@ -4982,9 +4984,9 @@ private extension HwpPaginator {
     ) -> (group: HwpTableRowGroups.Group, notes: HwpFootnoteCoordinator.TableNoteRoom)? {
         for group in groups.merged(at: rows.startIndex) {
             let limit = freshColumnHeight + HwpTableSplitter.fitTolerance - group.height
-            let rows = rows.prefix(group.count)
-            guard minimumNotes(of: rows, notes: notes) <= limit else { continue }
-            let room = anticipatedNotes(of: rows, notes: notes, isCaptioned: true)
+            let room = anticipatedNotes(
+                of: rows.prefix(group.count), notes: notes, isCaptioned: true, freshLimit: limit
+            )
             if room.fresh <= limit {
                 return (group, room)
             }
@@ -5169,17 +5171,20 @@ private extension HwpPaginator {
             var page = -1
             var column = 0
             var bottom: CGFloat = 0
-            /// 마지막으로 놓은 것이 표의 조각인가.
-            var isTable = false
+            /// 마지막으로 놓은 것이, 뒤 단의 각주 자리를 비우느라 끝낸 조각인가.
+            var endsForNotes = false
         }
 
         init(
             margins: TableFlowMargins, repeated: RepeatedHeader, cursor: Int, first: HwpTableRowGroups.Group,
-            caption: HwpTableSegmentCaption, captionRoom: CGFloat, startsColumn: Bool, placed: Placed
+            caption: HwpTableSegmentCaption, captionRoom: CGFloat, isFirstSegment: Bool, startsColumn: Bool,
+            placed: Placed
         ) {
+            // 캡션이 없는 표는 종전대로 첫 조각 뒤로는 제목 행 사이에서도 제목을 모두 반복한다.
+            let headerRowCount = caption.isPresent || isFirstSegment ? repeated.rows.count : 0
             self.init(
                 margins: margins, repeated: repeated, first: first,
-                headerRowsLeft: max(0, repeated.rows.count - cursor),
+                headerRowsLeft: max(0, headerRowCount - cursor),
                 isCaptioned: caption.isPresent, captionRoom: captionRoom, laterCaptionRoom: caption.rooms.bottom,
                 startsColumn: startsColumn, placed: placed
             )
@@ -5453,9 +5458,8 @@ private extension HwpPaginator {
         func holdsMoreInLaterColumns() -> Bool {
             guard let plan, laterColumnCount > 0, contentHeightUsed > 0 else { return false }
             // 뒤 단의 각주 자리를 비우느라 끝낸 조각 아래에 다음 행을 이으면 그 자리가 없어진다.
-            let continuesSegment = fit.placed.isTable && fit.placed.page == cachedPages.count
+            return fit.placed.endsForNotes && fit.placed.page == cachedPages.count
                 && fit.placed.column == columnIndex
-            return continuesSegment
                 || plan.segment(room: remaining, noteRoom: noteRoom(besides: fit), skipsColumn: true) == nil
         }
         if remaining + fit.tolerance - fit.omittedHeaderHeight - reserved.here
@@ -5523,21 +5527,24 @@ private extension HwpPaginator {
         return max(0, bottom - placed.bottom) + HwpTableSplitter.fitTolerance
     }
 
-    /// 이 쪽에 마지막으로 놓은 표의 조각에서 행 아래로 나간 줄까지의 아래 끝.
+    /// 이 쪽에 마지막으로 놓은 표의 조각에서 행 아래로 나간 줄까지의 아래 끝. 가르지 못한 합친 칸이 다음 조각의
+    /// 행까지 내려간 몫은 글과 개체가 있는 데까지만 센다.
     private var drawnTableBottom: CGFloat {
         guard let block = currentBlocks.last(where: { $0.kind == .table }),
               case let .table(table) = block.payload
         else { return 0 }
-        return block.frame.minY + HwpTableSplitter.drawnHeight(of: table.rows)
+        return block.frame.minY + HwpTableSplitter.drawnHeight(of: table.rows, countingOverhang: false)
     }
 
-    /// 방금 놓은 것의 단과 아래 끝을 적는다. `drawsTable`이면 표의 조각에서 행 아래로 나간 줄까지 본다.
-    private func record(_ placed: inout ContinuationFit.Placed, drawsTable: Bool = false) {
-        let cursor = currentColumnFrame.minY + contentHeightUsed
-        let bottom = drawsTable ? max(cursor, drawnTableBottom) : cursor
+    /// 방금 놓은 것의 단과 아래 끝을 적는다. `bottom`은 흐름의 커서보다 더 내려간 자리다.
+    private func record(
+        _ placed: inout ContinuationFit.Placed, bottom: CGFloat = 0, endsForNotes: Bool = false
+    ) {
+        let bottom = max(currentColumnFrame.minY + contentHeightUsed, bottom)
         placed = .init(
             page: cachedPages.count, column: columnIndex,
-            bottom: placed.page == cachedPages.count ? max(placed.bottom, bottom) : bottom, isTable: drawsTable
+            bottom: placed.page == cachedPages.count ? max(placed.bottom, bottom) : bottom,
+            endsForNotes: endsForNotes
         )
     }
 
@@ -6436,6 +6443,7 @@ private extension HwpPaginator {
         rows: ClosedRange<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int,
+        freshLimit: CGFloat,
         numbering: HwpNumberingScope.TableCells?
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !isInsideCaption else { return .init() }
@@ -6444,6 +6452,7 @@ private extension HwpPaginator {
             rows: rows,
             isCaptioned: isCaptioned,
             unnumberedCount: unnumberedCount,
+            freshLimit: freshLimit,
             environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:),
             numbering: numbering
@@ -6451,25 +6460,17 @@ private extension HwpPaginator {
     }
 
     /// `rows`의 셀 각주가 예약할 높이 — 사본으로 시산만 한다(상태 불변). 이미 수집한 행 이후분만 세고,
-    /// 셀 각주가 없으면 0.
+    /// 셀 각주가 없으면 0. 온전한 단에서 `freshLimit`을 넘으면 넘은 데까지만 잰다.
     private func anticipatedNotes(
-        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool
+        of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool,
+        freshLimit: CGFloat = .infinity
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows),
               notes.counts.isEmpty || uncollected.contains(where: { notes.counts[$0] ?? 0 > 0 })
         else { return .init() }
         return anticipatedTableCellFootnoteRoom(
             cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
-            unnumberedCount: notes.unnumberedCount, numbering: notes.numbering
-        )
-    }
-
-    /// 캡션이 있는 표의 `rows`의 셀 각주가 새 쪽에서 적어도 예약할 높이. 셀 각주가 없으면 0.
-    private func minimumNotes(of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes) -> CGFloat {
-        guard !isInsideCaption, !notes.isEmpty, let uncollected = notes.uncollected(in: rows) else { return 0 }
-        return footnoteCoordinator.minimumTableCellFootnoteHeight(
-            cellsByRow: notes.cellsByRow, rows: uncollected, floor: notes.floor, environment: noteEnvironment,
-            childParagraphs: Self.noteParagraphs(of:), numbering: notes.numbering
+            unnumberedCount: notes.unnumberedCount, freshLimit: freshLimit, numbering: notes.numbering
         )
     }
 

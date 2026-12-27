@@ -92,9 +92,24 @@ extension HwpTableSplitter {
             && !unsplittable.contains { $0.minY < cut - 0.5 && $0.maxY > cut + 0.5 }
     }
 
-    /// 표의 조각에서 행 아래로 나간 줄까지의 높이.
-    static func drawnHeight(of rows: [HwpTableRowFrame]) -> CGFloat {
+    /// 표의 조각에서 행 아래로 나간 줄까지의 높이. `countingOverhang`이 거짓이면, 합친 칸이 이 조각의 행보다 더
+    /// 내려간 몫은 그 칸의 글과 개체가 있는 데까지만 센다.
+    static func drawnHeight(of rows: [HwpTableRowFrame], countingOverhang: Bool = true) -> CGFloat {
         guard let top = rows.first?.rowFrame.minY else { return 0 }
-        return rows.reduce(0) { max($0, drawnBottom(of: $1) - top) }
+        let bottom = countingOverhang ? .infinity
+            : (rows.map(\.rowFrame.maxY).max() ?? top) + fitTolerance
+        return rows.reduce(0) { height, row in
+            guard spannedBottom(of: row) > bottom else { return max(height, drawnBottom(of: row) - top) }
+            return row.cells.reduce(max(height, drawnBottom(of: row, countingMergedCells: false) - top)) {
+                $1.rowSpan > 1 ? max($0, contentBottom(of: $1) - top) : $0
+            }
+        }
+    }
+
+    /// 칸에 든 글과 개체의 아래 끝. 빈 칸이면 칸의 위 끝이다.
+    private static func contentBottom(of cell: HwpTableCellFrame) -> CGFloat {
+        let objects = cell.images.map(\.rect.maxY) + cell.shapes.map(\.rect.maxY)
+            + cell.textboxes.map(\.rect.maxY) + cell.nestedTables.map(\.boxRect.maxY)
+        return (cell.paragraphs.map(drawnBottom(of:)) + objects).max() ?? cell.cellFrame.minY
     }
 }

@@ -15,13 +15,13 @@ import XCTest
         /// 못 들어간다. `savedLines`가 2면 표 뒤의 글 `tail`자를 둘째 줄로 저장했다. `last`는 글 뒤에 붙인 표다.
         private func host(
             _ table: CoreHwp.HwpTable, lead: Int = 22, tail: Int = 0, last: CoreHwp.HwpCtrlId? = nil,
-            savedLines: Int = 1, at location: Int32 = 0
+            savedLines: Int = 1, spacing: Int32 = 600, at location: Int32 = 0
         ) throws -> CoreHwp.HwpParagraph {
             func text(_ count: Int) -> [CoreHwp.HwpChar] {
                 Array(repeating: .init(type: .char, value: 0xAC00), count: count)
             }
             var host = try HwpSynthetic.columnCacheParagraph("", segments: [
-                Segment(textIndex: 0, location: location, height: 2000, width: 42520),
+                Segment(textIndex: 0, location: location, height: 2000, width: 42520, spacing: spacing),
                 Segment(textIndex: UInt32(lead + 8), location: location + 2600, height: 1000, width: 42520),
             ].prefix(savedLines).map { $0 })
             let marker = CoreHwp.HwpChar(type: .extended, value: 11)
@@ -182,6 +182,19 @@ import XCTest
                 expect(ends.next - ends.top).to(
                     beCloseTo(caption == nil ? 16 : 42, within: 0.01), description: "\(caption == nil)"
                 )
+            }
+        }
+
+        /// 각주의 끝 문단은 마지막 줄의 줄 간격을 빼고 쌓는다. 저장된 줄 간격이 넓어 저장된 높이가 더 크더라도, 줄이
+        /// 늘어 글이 그 줄 간격으로 내려왔으면 저장된 높이를 쓰지 않는다.
+        func testTextPushedIntoTheLastLineSpacingOfANoteIsNotCovered() async throws {
+            for (caption, height) in [(Support.caption(.right), CGFloat(36)), (nil, 20)] {
+                let paragraph = try host(table(caption), lead: 1, tail: 22, spacing: 4000)
+                let blocks = try await Support.pages([Support.noted("본문", note: [paragraph])])
+                    .flatMap(\.blocks).filter { $0.kind == .footnote }
+                // 표가 든 줄 26pt와 글 10pt다. 캡션이 없으면 한 줄이다.
+                let note = try XCTUnwrap(blocks.first)
+                expect(note.frame.height).to(beCloseTo(height, within: 0.01), description: "\(caption == nil)")
             }
         }
 

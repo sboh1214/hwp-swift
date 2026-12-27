@@ -336,7 +336,8 @@ extension HwpFootnoteLayout {
 
     /// 줄 캐시가 낡았으면 캐시 높이 대신 CT 높이로 잰 결과 (`HwpParagraphLayout.lineCacheIsStale`). 표를 실은 캐시 줄이
     /// 그 표보다 낮으면 표 줄이 커지며 아래 줄이 모두 내려간다 (#214 리뷰). 캡션 있는 표가 든 문단의 줄이 저장된
-    /// 줄을 넘치는지는 조판해야 안다. 그때는 CT 높이가 더 클 때만 쓴다.
+    /// 줄을 넘치는지는 조판해야 안다. 그때는 CT 높이가 더 클 때만 쓴다 — 각주의 끝 문단은 마지막 줄의 줄 간격을 빼고
+    /// 쌓으므로(`stackingHeight`) 줄 상자의 아래 끝으로도 견준다.
     private static func trustingFreshCache(
         of paragraph: CoreHwp.HwpParagraph, tableHeights: [Int: CGFloat],
         layOut: (_ preferCachedHeight: Bool) -> HwpParagraphMeasurer.Result
@@ -346,7 +347,12 @@ extension HwpFootnoteLayout {
             paragraph, inlineTableHeights: tableHeights, lines: measured.frame.lines
         ) else { return measured }
         let remeasured = layOut(false)
-        return remeasured.frame.totalHeight > measured.frame.totalHeight ? remeasured : measured
+        let savedGap = HwpFootnoteCacheLines.lines(of: paragraph).map {
+            HwpFootnoteCacheLines.trailingSpacing(of: $0, in: $0.indices)
+        } ?? 0
+        let (saved, laidOut) = (measured.frame.totalHeight, remeasured.frame.totalHeight)
+        return laidOut > saved || laidOut - stackTrailingGap(of: remeasured) > saved - savedGap + 0.01
+            ? remeasured : measured
     }
 
     /// 이어지는 조각의 측정 — 원본 조판에서 앞 쪽에 실린 줄 뒤를 잘라 내고 높이는 그 줄들의

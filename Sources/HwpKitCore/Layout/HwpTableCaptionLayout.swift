@@ -214,7 +214,7 @@ struct HwpTableCaptionFrame: Hashable {
                 x: paragraph.rect.minX, y: paragraph.rect.minY,
                 width: paragraph.rect.width, height: max(0, last.bottom - paragraph.rect.minY)
             ),
-            heightIsMeasured: paragraph.heightIsMeasured
+            heightIsMeasured: paragraph.heightIsMeasured, isCaption: true
         ))
         // 우리 줄의 가운데서 잘랐으면 남은 글로 줄을 다시 잰다 — 가운데·오른쪽 정렬의 짧아진 줄은 옮겨 간다.
         let endsWithLine = paragraph.frame.lines.contains {
