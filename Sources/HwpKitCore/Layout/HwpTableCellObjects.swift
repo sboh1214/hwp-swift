@@ -187,6 +187,8 @@ struct HwpUncutCellObject {
     var isFree = false
     /// 앞 조각에서 잘라 이은 줄 안 그림인가 (`HwpTableCellContentPlacement.isLineRemainder`)
     var isLineRemainder = false
+    /// 그려진 상단
+    let drawnTop: CGFloat
     /// 쪽보다 큰 행을 그 자리에서 자를 때(`HwpTableCellForcedCut`) 절단선과 견주는 자리 — 절단선이 여기거나 이보다
     /// 위면 통째로 아래 조각에 간다. 그림은 보이는 상단, 잘라 그릴 수 없는 도형·글상자는 가운데다.
     let cutTop: CGFloat
@@ -227,7 +229,7 @@ extension HwpNestedTableFrame: HwpTableCellObject {
                 line: overlay?.paragraph.map(reader.placement.firstLine(ofParagraph:))
             ),
             bottom: contentBottom, drawnBottom: contentBottom, overlaps: isOverlay,
-            cutTop: rect.minY
+            drawnTop: rect.minY, cutTop: rect.minY
         )
     }
 
@@ -308,7 +310,8 @@ struct HwpTableCellObjectReader {
             anchor: HwpTableCellObjectAnchor(top: rect.minY, line: line ?? overlay),
             bottom: min(rect.maxY, line.map { end(of: $0.paragraph) } ?? rect.maxY),
             drawnBottom: rect.maxY, isInLine: line != nil, isFree: overlay != nil,
-            isLineRemainder: line == nil && placement.isLineRemainder(order), cutTop: cutTop
+            isLineRemainder: line == nil && placement.isLineRemainder(order),
+            drawnTop: rect.minY, cutTop: cutTop
         )
     }
 

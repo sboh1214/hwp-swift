@@ -1068,7 +1068,9 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
      밀어내면(`startsBelow`) 내용 차례 대신 강제 절단과 같은 함수로 제자리에서 가르고(`cutInPlace`), 남은 것은 절단선과의
      거리를 지켜 그 줄이 놓일 조각까지 잇는다. 줄째 위에 두면 글이 쪽 밖에 그려져 사라진다. 온통 절단선 아래에 놓인 줄 안
      개체(바깥 여백이 쪽보다 큰 그림)도 줄이 위에 남아도 아래로 보내고, 자를 수 없는 단보다 큰 도형·글상자는 더 많이 보이는
-     조각에 둔다(`Divider.columnHeight`). **칸 여백이 이어진 조각을 다 차지하면**(첫 줄도 안 들어가면) 그 조각에서만 여백을
+     조각에 둔다(`Divider.columnHeight` — 하나씩 볼 때와 뒤를 한데 볼 때가 같은 셈(`isBelowCut`)을 쓴다, PR 리뷰: 어림이 갈리면 줄
+     간격이 좁아 단의 맨 위 가까이에서 시작한 뒤 줄의 개체까지 함께 내려가 윗부분이 잘린다. 가드는
+     `HwpTableForcedOversizedObjectTests`). **칸 여백이 이어진 조각을 다 차지하면**(첫 줄도 안 들어가면) 그 조각에서만 여백을
      버린다(`droppingExhaustedMargins`, PR 리뷰): 조각마다 여백을 되살리면 글은 하나도 안 나가고 빈 쪽이 조각 상한까지
      이어진다. 한 줄이라도 들어가면 한글처럼 조각마다 지킨다 — 한글은 안 들어가면 그 글을 그리지 않는다(실측 2026-12-26,
      두 단 문서 12종). 가드는 `HwpTableForcedSpanLineTests`.
@@ -1147,7 +1149,9 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
      같다**: 되풀이할 조각은 없지만 한글은 보통 행이면 가를 표를 통째로 다음 단에 놓는다(실측, 자리 차지·글
      앞으로 × 나눔 두 방식). 다음 쪽에 들어가는지는 이 쪽의 각주
      예약을 빼지 않은 본문 높이로 보고, 뒤 단이 같은 각주에 걸리면 쪽까지 넘긴다
-     (`advanceColumn(fitting:)`). **앞 쪽에서 이어진 각주가 있는 쪽은 맨 위여도 빈 쪽이 아니다**(`isOnBlankPage`):
+     (`advanceColumn(fitting:)` — 드는 높이에 바깥 여백과 되풀이할 제목은 넣지 않는다, PR 리뷰: 빈 단에서는 안 들어가면
+     버리므로, 넣으면 여백 없이 들어갈 뒤 단을 건너뛰어 쪽을 하나 더 쓴다. '나누지 않음' 표도 같다. 가드는
+     `HwpTablePageEndColumnCapacityTests`). **앞 쪽에서 이어진 각주가 있는 쪽은 맨 위여도 빈 쪽이 아니다**(`isOnBlankPage`):
      각주만 아니면 들어갈 제목·병합 묶음과 셀 단위 행은 그 쪽을 비우고 각주가 끝난 쪽에서 시작한다. 한글도 그 단에
      각주만 남기고 다음 단에 통째로 놓는다(실측). 다만 한글은 다음 단에 각주가 더 남아 있어도 표를 먼저 놓고 각주를 표
      아래 남은 자리에 들어가는 만큼만 싣는데, 우리는 각주가 다 끝난 쪽까지 간다(남은 격차). 셀 단위 나눔은 쪽의 마지막 단이면 **제 각주까지** 들어가는 마지막 행에서
@@ -1562,7 +1566,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   것마다 후보를 따로 셈하면 새 칠이 늘 때마다 빠진다. 새로 덧그리는 속성을 더하면 `isAdorned`의 목록에도 넣는다(가드
   `HwpSelectionReachTests`). 거기에 누름 판정과 같은 여유(`HwpHitTester.textBounds`)와 줄 상자
   밖으로 삐친 획의 몫(`includingOverhang`)을 더한다. 쪽을 처음 누를 때 그 쪽의 글을 한 번 조판하는 값이다. 고른 단위의 줄을 글자의 획으로 찾는 것은 옮겨진
-  글자가 있을 때뿐이다(`shiftedLineIndex` — 보통 긴 문단의 획을 모두 재면 누름이 느리다). 누름은 줄 상자로, 선택은 칠해진 글자로 판정하기 때문이다. 글을 끄는 동안 점마다 묻으므로
+  글자가 있을 때뿐이다(`shiftedLineIndex` — 그런 글인지는 쪽을 처음 누를 때 단위마다 한 번만 보아 적어 둔다(`shiftedUnits`). 보통 긴 문단의 획을 모두 재면 누름이 느리다). 누름은 줄 상자로, 선택은 칠해진 글자로 판정하기 때문이다. 글을 끄는 동안 점마다 묻으므로
   그리기 목록과 글이 닿는 자리는 쪽마다 한 번만 만든다(`PaintedPage`) — 최근 8쪽만 들고 있고 단위 캐시와 함께 덜어 낸다(`evictUnits`). 칸의 빈 자리처럼 표의 글 단위가 없는 곳은 종전대로 아래 본문이다. 가드는
   `HwpSelectionPaintOrderTests`·`HwpSelectionInkTests`·`HwpSelectionTallLineInkTests`·`HwpSelectionOverflowInkTests`·`HwpSelectionDecorationInkTests`,
   렌더러와의 대조는 `HwpSelectionInkRenderTests`(HwpKitNativeTests — 칠해진 화소가 모두 이 자리 안에 있다).

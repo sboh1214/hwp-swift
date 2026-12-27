@@ -108,6 +108,8 @@ struct HwpTableCellObjectExtent {
         var drawnBottom: CGFloat
         /// 칸의 높이에 드는 가장 낮은 바닥 (`HwpUncutCellObject.bottom`)
         fileprivate var bottom: CGFloat
+        /// 가장 높은 그려진 상단
+        fileprivate var drawnTop: CGFloat
         /// 가장 높은 `HwpUncutCellObject.cutTop`
         fileprivate var cutTop: CGFloat
     }
@@ -129,8 +131,15 @@ struct HwpTableCellObjectExtent {
     private(set) var overlaps = false
     /// 칸이 담지 않는 겹침 개체들의 가장 앞 앵커 문단 — 나누기 전 칸에서의 순번
     private(set) var freeParagraph = Int.max
+    /// 나머지 가운데 칸이 담는 것들의 가장 높은 그려진 상단
+    private var restDrawnTop = CGFloat.greatestFiniteMagnitude
     /// 나머지 가운데 칸이 담는 것들의 가장 높은 `HwpUncutCellObject.cutTop`
     private var restCutTop = CGFloat.greatestFiniteMagnitude
+
+    /// 칸이 담는 것들의 가장 높은 그려진 상단
+    var drawnTop: CGFloat {
+        min(restDrawnTop, lines?.drawnTop ?? .greatestFiniteMagnitude)
+    }
 
     /// 칸이 담는 것들의 가장 높은 `HwpUncutCellObject.cutTop`
     var cutTop: CGFloat {
@@ -152,19 +161,22 @@ struct HwpTableCellObjectExtent {
                 freeParagraph = min(freeParagraph, owner?.paragraph ?? .min)
             } else {
                 heldBottom = max(heldBottom, object.bottom)
+                restDrawnTop = min(restDrawnTop, object.drawnTop)
                 restCutTop = min(restCutTop, object.cutTop)
             }
             return
         }
         var own = Lines(
             paragraph: owner.paragraph, drawnBottom: object.drawnBottom, bottom: object.bottom,
-            cutTop: object.cutTop
+            drawnTop: object.drawnTop, cutTop: object.cutTop
         )
         if let lines, lines.paragraph == owner.paragraph {
             own.drawnBottom = max(own.drawnBottom, lines.drawnBottom)
             own.bottom = max(own.bottom, lines.bottom)
+            own.drawnTop = min(own.drawnTop, lines.drawnTop)
             own.cutTop = min(own.cutTop, lines.cutTop)
         } else if let lines {
+            restDrawnTop = min(restDrawnTop, lines.drawnTop)
             restCutTop = min(restCutTop, lines.cutTop)
             bottom = max(bottom, lines.bottom)
             heldBottom = max(heldBottom, lines.bottom)
@@ -178,11 +190,13 @@ struct HwpTableCellObjectExtent {
         copy.anchorTop += deltaY
         copy.heldBottom += deltaY
         copy.bottom += deltaY
+        copy.restDrawnTop += deltaY
         copy.restCutTop += deltaY
         if let lines {
             let rise = lift?.line.paragraph == lines.paragraph ? lift?.distance ?? 0 : 0
             copy.lines?.drawnBottom += deltaY - rise
             copy.lines?.bottom += deltaY - rise
+            copy.lines?.drawnTop += deltaY - rise
             copy.lines?.cutTop += deltaY - rise
         }
         return copy

@@ -377,8 +377,13 @@ private struct Divider {
         if place.isFree {
             return followsAnchor
         }
-        let cutTop = min(place.cutTop, place.anchor.top + (columnHeight ?? .infinity) / 2)
-        return cutTop >= cutY || place.overlaps && followsAnchor
+        return isBelowCut(place.cutTop, drawnTop: place.drawnTop) || place.overlaps && followsAnchor
+    }
+
+    /// 절단선 아래에 실을 자리인가. 단보다 큰 개체는 가운데가 절단선 아래여도 위에 남을 수 있다. 하나씩 볼 때와 한데 볼 때가
+    /// 같이 쓴다 — 따로 어림하면 단의 맨 위 가까이에서 시작한 뒤 줄의 개체가 함께 내려간다 (PR 리뷰).
+    private func isBelowCut(_ cutTop: CGFloat, drawnTop: CGFloat) -> Bool {
+        min(cutTop, drawnTop + (columnHeight ?? .infinity) / 2) >= cutY
     }
 
     /// 한데 본 것들이 모두 온전히 아래로 가는 것이 확실한가 (`goesDown`).
@@ -387,13 +392,10 @@ private struct Divider {
         let first = reader.placement
             .undroppedPosition(.init(paragraph: moved.first, line: 0)).paragraph
         if rest.overlaps {
-            return rest.cutTop >= cutY
+            return isBelowCut(rest.cutTop, drawnTop: rest.drawnTop)
                 || rest.line?.paragraph ?? .max >= first && rest.anchorTop >= moved.top - 0.5
         }
-        guard rest.cutTop >= cutY, rest.freeParagraph >= first else { return false }
-        // 단보다 큰 개체는 가운데가 절단선 아래여도 위에 남을 수 있다 — 첫 줄에 있거나 단 안에서 시작하는 것뿐이다.
-        let firstLine = reader.placement.undroppedPosition(.init(paragraph: 0, line: 0))
-        return columnHeight == nil
-            || rest.anchorTop >= cutY && rest.line.map { $0 > firstLine } ?? true
+        return rest.freeParagraph >= first
+            && isBelowCut(rest.cutTop, drawnTop: rest.drawnTop)
     }
 }

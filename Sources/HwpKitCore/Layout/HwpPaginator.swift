@@ -4913,14 +4913,13 @@ private extension HwpPaginator {
         let groupHeight = HwpTableSplitter.unsplittableHeight(
             rows, headerRowCount: headerRowCount, limit: pageHeight
         )
-        let groupOnFreshPage = groupHeight + fit.allowance(beside: groupHeight, in: pageHeight)
         let defersGroup = !isOnBlankPage && !HwpTableSplitter.fits(groupHeight, in: remaining)
-            && HwpTableSplitter.fits(groupOnFreshPage, in: pageHeight)
+            && HwpTableSplitter.fits(groupHeight, in: pageHeight)
         if defersGroup
             || contentHeightUsed > 0
             && !HwpTableSplitter.fits(HwpTableSplitter.minimumRowHeight(rows), in: remaining)
         {
-            advanceColumn { _ in groupOnFreshPage }
+            advanceColumn { _ in groupHeight }
             // 넘긴 단·쪽의 용량으로 여백·제목 행 반복을 다시 잰다 — 새 쪽은 각주 예약이 다르다
             // (앞 쪽 값을 쓰면 앞 문단 각주만큼 덜 채우거나, 여백과 만나 들어갈 행을 자른다).
             refitContinuation(&fit, rows: rows)
@@ -4970,6 +4969,8 @@ private extension HwpPaginator {
 
     /// 다음 단으로 넘긴다. 이 쪽의 각주 때문에(또는 단이 짧아서) 뒤 단에도 안 들어가고 빈 쪽에는 들어가면 거기까지
     /// 넘긴다. `needed`는 드는 높이다 — 셀 각주의 몫은 빈 쪽(참)과 각주가 이미 있을 수 있는 지금 쪽(거짓)이 다르다.
+    /// 바깥 여백과 되풀이할 제목은 넣지 않는다: 빈 단에서는 안 들어가면 버리므로(`ContinuationFit.refit`), 넣으면 들어갈
+    /// 단을 건너뛴다 (PR 리뷰).
     private func advanceColumn(fitting needed: (_ onFreshPage: Bool) -> CGFloat) {
         let fitsFreshPage = HwpTableSplitter.fits(
             needed(true), in: currentPageGeometry.contentFrame.height
@@ -5603,10 +5604,8 @@ private extension HwpPaginator {
         if !HwpTableSplitter.fits(needed, in: tableContentHeight),
            !isFresh || !isOnBlankPage && HwpTableSplitter.fits(height, in: pageHeight)
         {
-            let margins = HwpTableSplitter.fits(height + margins.total, in: pageHeight)
-                ? margins.total : 0
             advanceColumn {
-                margins + ($0 ? height : tableHeight + anticipatedNotes(onFreshPage: false))
+                $0 ? height : tableHeight + anticipatedNotes(onFreshPage: false)
             }
         }
         // 목적지 용량으로 여백을 다시 잰다 — 원자 단위가 표 전체라 첫 행 기준 폴백
@@ -5675,14 +5674,6 @@ private extension HwpPaginator {
                 fittedColumn = column
             }
             fit(rows: rows, capacity: capacity)
-        }
-
-        /// 빈 쪽(`page`)에 `height`를 놓을 때 미리 차감할 몫 — 제목과 함께는 안 들어가면 `refit`이 제목을, 여백과
-        /// 함께도 안 들어가면 여백까지 뺀다.
-        func allowance(beside height: CGFloat, in page: CGFloat) -> CGFloat {
-            [(offersHeader ? repeatedHeight : 0) + offeredMargins.total, offeredMargins.total].first {
-                HwpTableSplitter.fits(height + $0, in: page)
-            } ?? 0
         }
 
         /// 아직 넘기지 않은 빈 단(`capacity`)에 놓는다면 맞출 값.
@@ -5842,9 +5833,7 @@ private extension HwpPaginator {
         }
         // `height`까지 담은 행들을 제 각주와 함께 빈 단에 놓는 데 드는 높이 — 새 쪽에는 이 쪽의 각주가 없다.
         func needed(_ height: CGFloat, onFreshPage: Bool) -> CGFloat {
-            let withNotes = height
-                + anticipated(height, sharesPage: false, onFreshPage: onFreshPage)
-            return withNotes + fit.allowance(beside: withNotes, in: freshPage)
+            height + anticipated(height, sharesPage: false, onFreshPage: onFreshPage)
         }
         // 갈리지 않게 옮기는 첫 묶음. 제 각주까지는 빈 쪽에도 안 들어가면 어디서든 행 경계에서 병합 칸을 가르므로
         // (`fillWholeRows`) 첫 행만 지킨다.

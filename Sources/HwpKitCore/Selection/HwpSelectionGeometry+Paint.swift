@@ -71,8 +71,7 @@ extension HwpSelectionGeometry {
     /// 옮겨진 글자가 있을 때만 잰다 — 긴 보통 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
     func shiftedLineIndex(at point: CGPoint, unitOrdinal: Int, pageIndex: Int) -> Int? {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
-        guard HwpDrawnTextLayout.carriesGlyphOffset(page.units[unitOrdinal].attributedString)
-        else { return nil }
+        guard page.shiftedUnits.contains(unitOrdinal) else { return nil }
         return page.inks(ofUnit: unitOrdinal).lastIndex { $0.contains(point) }
     }
 
@@ -106,6 +105,8 @@ extension HwpSelectionGeometry {
         /// 글꼴의 크기로 어림하지 않는다 (PR 리뷰): 보통 글은 줄째로 획의 자리를 얻고, 장식·그림자처럼 덧그리는 것이 있는
         /// 글은 칠한 자리(`inks(ofUnit:)`)를 모두 재어 합친다 — 따로 셈하면 칠이 하나 늘 때마다 후보에서 빠진다.
         let reaches: [CGRect]
+        /// 글자 위치·첨자로 옮겨진 글자가 있는 단위들 — 끄는 점마다 긴 문단의 글자 모양을 모두 훑지 않게 적어 둔다 (PR 리뷰).
+        let shiftedUnits: Set<Int>
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
@@ -148,6 +149,7 @@ extension HwpSelectionGeometry {
             self.units = units
             self.lines = lines
             var measured: [Int: [HwpDrawnLineInk]] = [:]
+            var shifted: Set<Int> = []
             reaches = units.indices.map { ordinal in
                 let text = units[ordinal].attributedString
                 let reach = HwpHitTester.textBounds(
@@ -157,11 +159,15 @@ extension HwpSelectionGeometry {
                 guard HwpDrawnLine.isAdorned(text) else {
                     return lines[ordinal].reduce(reach) { $0.union($1.glyphBounds) }
                 }
+                if HwpDrawnTextLayout.carriesGlyphOffset(text) {
+                    shifted.insert(ordinal)
+                }
                 let inks = lines[ordinal].map { HwpDrawnLineInk(line: $0, in: text) }
                 measured[ordinal] = inks
                 return inks.flatMap(\.rects).reduce(reach) { $0.union($1) }
             }
             lineInks = measured
+            shiftedUnits = shifted
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
         }
 
