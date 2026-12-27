@@ -67,12 +67,12 @@ extension HwpTableSplitter {
     }
 
     /// 문단이 그리는 줄의 아래 끝. 고정 줄 간격에서 큰 개체가 든 줄은 문단보다 아래로 내려간다. 저장된 높이보다 우리
-    /// 줄이 많은 문단은 글꼴이 달라 생긴 것이므로 저장된 높이를 따른다.
+    /// 줄이 많은 문단은 글꼴이 달라 생긴 것이므로 저장된 줄을 따른다. 어느 쪽이든 마지막 줄의 줄 간격은 세지 않는다.
     static func drawnBottom(of paragraph: HwpLaidOutParagraph) -> CGFloat {
         let lines = paragraph.frame.lines
         guard let first = lines.first, let last = lines.last,
               paragraph.heightIsMeasured || last.origin.y - first.origin.y < paragraph.rect.height - 0.5
-        else { return paragraph.rect.maxY }
+        else { return paragraph.rect.maxY - paragraph.frame.trailingGap }
         return paragraph.rect.minY + (lines.map { $0.origin.y - first.origin.y + $0.boxHeight }.max() ?? 0)
     }
 

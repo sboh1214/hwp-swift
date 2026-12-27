@@ -65,6 +65,8 @@ extension HwpTableSplitter {
         var rect = paragraph.rect
         if let line = paragraph.frame.lines.first, line.boxHeight > 0 {
             rect.size.height = line.boxHeight
+        } else {
+            rect.size.height -= paragraph.frame.trailingGap
         }
         return rect
     }

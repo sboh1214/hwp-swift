@@ -62,7 +62,7 @@ struct HwpOutlineCollector {
         }
     }
 
-    /// 순회가 내려온 깊이. 조판의 세 카운터를 따라 센다.
+    /// 순회가 내려온 깊이. 조판의 네 카운터를 따라 센다.
     struct Depth {
         /// 표가 아닌 컨테이너.
         var container = 0
@@ -70,16 +70,18 @@ struct HwpOutlineCollector {
         var table = 0
         /// 흐름 (`appendNestedControlBlocks`) — 표와 컨테이너를 가리지 않는다.
         var flow = 0
+        /// 각주 수집 (`HwpFootnoteCoordinator.collectFootnotes`) — 흐름에 놓인 표마다 처음부터 센다.
+        var note = 0
 
         /// 각주와 미주는 어느 칸에 달려도 따로 조판되어, 그 안의 표는 깊이를 처음부터 센다.
         func descending(into ctrl: CoreHwp.HwpCtrlId) -> Depth {
             switch ctrl {
             case .table:
-                Depth(container: container, table: table + 1, flow: flow + 1)
+                Depth(container: container, table: table + 1, flow: flow + 1, note: note + 1)
             case .footnote, .endnote:
-                Depth(container: container + 1, table: 0, flow: flow + 1)
+                Depth(container: container + 1, table: 0, flow: flow + 1, note: note + 1)
             default:
-                Depth(container: container + 1, table: table, flow: flow + 1)
+                Depth(container: container + 1, table: table, flow: flow + 1, note: note + 1)
             }
         }
     }
@@ -348,7 +350,7 @@ private extension HwpOutlineCollector {
                 // 컨테이너가 그리지 않는 자리(캡션·글상자)의 표는 흐름에 새로 놓여 조판이 깊이를 처음부터
                 // 센다 (`appendTableBlocks`).
                 if !context.containerDraws {
-                    depth.table = 0
+                    (depth.table, depth.note) = (0, 0)
                 }
                 guard depth.table <= HwpTableLayout.maximumNestingDepth else { continue }
             } else {
@@ -359,6 +361,9 @@ private extension HwpOutlineCollector {
                 // 최심 글상자의 문단을 방문하지 않아 그 안 앵커가 조용히 빠진다
                 // (실측: 4겹 글상자의 가장 안쪽 텍스트는 렌더되는데 목록은 비었다).
                 guard depth.container <= Self.maximumContainerDepth else { continue }
+                // 거두지 않은 각주는 쪽에 실리지 않는다.
+                guard !Self.isNote(ctrl) || depth.note <= HwpFootnoteCoordinator.maximumDepth
+                else { continue }
             }
             // 표 셀·각주 안 개체는 `HwpParagraphObjectCollector`가 전 컴포넌트를
             // 그린다 — 그 문맥을 자식에게 알려야 순회 범위가 렌더와 같아진다.
@@ -433,6 +438,13 @@ private extension HwpOutlineCollector {
             containerDraws: false, hasFlowFallback: current.hasFlowFallback,
             drawsNotes: current.drawsNotes
         )
+    }
+
+    static func isNote(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
+        switch ctrl {
+        case .footnote, .endnote: true
+        default: false
+        }
     }
 
     static func isTable(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {

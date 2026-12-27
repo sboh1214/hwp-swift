@@ -599,11 +599,13 @@ extension HwpTableLayout {
             // 라벨이 한쪽에만 붙으면 줄바꿈·높이가 갈린다 (#158).
             textBuilder.inlineTableLineBoxes = PlacedCellContent
                 .lineBoxes(holding: content.nestedTables)
+            var frame = content.frame
+            frame.trailingGap = content.trailingGap
             let paragraph = HwpLaidOutParagraph(
                 attributedString: textBuilder.build(
                     paragraph: content.paragraph, number: content.numbering?.number
                 ),
-                frame: content.frame,
+                frame: frame,
                 rect: rect,
                 paragraphId: content.paragraph.paraHeader.paraId,
                 hyperlinkURL: content.paragraph.hyperlinkURL,

@@ -4,6 +4,9 @@ import CoreHwp
 // MARK: - 셀 각주가 예약할 높이 (표의 조각 크기를 정하기 전에 잰다)
 
 extension HwpFootnoteCoordinator {
+    /// 각주를 찾아 내려가는 컨테이너의 깊이. 본문 문단이 0, 흐름에 놓인 표의 칸이 1이다.
+    static let maximumDepth = 3
+
     /// 셀 각주가 예약할 높이. 쪽의 첫 각주에는 구분선이, 뒤 각주에는 사이 간격이 붙어 쪽마다 다르다.
     struct TableNoteRoom {
         /// 지금 쪽에서.

@@ -168,6 +168,7 @@ public struct HwpHitTester {
                     images: textbox.textbox.images,
                     shapes: textbox.textbox.shapes,
                     textboxes: [], nestedTables: [],
+                    isCaption: !textbox.textbox.paintsBackground,
                     at: CGPoint(
                         x: point.x - textbox.rect.minX,
                         y: point.y - textbox.rect.minY
@@ -393,7 +394,8 @@ public struct HwpHitTester {
             containerHit(
                 paragraphs: textbox.paragraphs,
                 images: textbox.images, shapes: textbox.shapes,
-                textboxes: [], nestedTables: [], at: localPoint
+                textboxes: [], nestedTables: [],
+                isCaption: !textbox.paintsBackground, at: localPoint
             )
         case let .footnote(footnote):
             containerHit(
@@ -422,6 +424,7 @@ public struct HwpHitTester {
         shapes: [HwpCellShape],
         textboxes: [HwpCellTextbox],
         nestedTables: [HwpNestedTableFrame],
+        isCaption: Bool = false,
         at point: CGPoint
     ) -> LayerHit {
         // 표도 같은 평면·정렬에 합류한다 (R47 #1) — 따로 앞세우면 글 뒤로 표를
@@ -436,6 +439,9 @@ public struct HwpHitTester {
             return .occluded
         case .miss:
             break
+        }
+        if isCaption, let hit = lastParagraphHit(paragraphs, at: point) {
+            return hit
         }
         if let url = spanAwareHyperlinkURL(in: paragraphs, listEnds: listEnds, at: point) {
             return .found(url)
@@ -507,20 +513,44 @@ extension HwpHitTester {
         in paragraphs: [HwpLaidOutParagraph], listEnds: Bool, at point: CGPoint
     ) -> String? {
         for (index, paragraph) in paragraphs.enumerated() {
-            let regions = HwpDrawnTextLayout.hyperlinkRegions(
-                attributedString: paragraph.attributedString,
-                origin: paragraph.rect.origin,
-                lineWidth: paragraph.rect.width,
-                listEnd: index < paragraphs.count - 1 || !listEnds ? .followed : .end
-            )
-            if !regions.isEmpty {
-                if let url = regions.first(where: { $0.rect.contains(point) })?.url {
-                    return url
-                }
-                continue
-            }
-            if let url = paragraph.hyperlinkURL, paragraph.rect.contains(point) {
+            if let url = hyperlinkURL(
+                of: paragraph, isLast: index == paragraphs.count - 1 && listEnds, at: point
+            ) {
                 return url
+            }
+        }
+        return nil
+    }
+
+    /// 문단 하나의 링크.
+    private func hyperlinkURL(
+        of paragraph: HwpLaidOutParagraph, isLast: Bool, at point: CGPoint
+    ) -> String? {
+        let regions = HwpDrawnTextLayout.hyperlinkRegions(
+            attributedString: paragraph.attributedString,
+            origin: paragraph.rect.origin,
+            lineWidth: paragraph.rect.width,
+            listEnd: isLast ? .end : .followed
+        )
+        guard regions.isEmpty else {
+            return regions.first { $0.rect.contains(point) }?.url
+        }
+        return paragraph.rect.contains(point) ? paragraph.hyperlinkURL : nil
+    }
+
+    /// 캡션에서 이 점에 가장 나중에 그린 문단의 답. 저장된 줄보다 여러 줄로 나뉜 문단은 다음 문단에 겹쳐 그려진다.
+    /// 문단의 위로 솟은 글자는 종전대로 앞 문단의 링크 줄 띠에 진다 (#233).
+    private func lastParagraphHit(
+        _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint
+    ) -> LayerHit? {
+        for (index, paragraph) in paragraphs.enumerated().reversed()
+            where paragraph.rect.minY <= point.y
+        {
+            if let url = hyperlinkURL(of: paragraph, isLast: index == paragraphs.count - 1, at: point) {
+                return .found(url)
+            }
+            if paragraphsPaint([paragraph], at: point) {
+                return .occluded
             }
         }
         return nil

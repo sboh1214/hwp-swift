@@ -346,7 +346,7 @@ extension HwpFootnoteCoordinator {
                 }
                 continue
             }
-            guard depth < 3 else { continue }
+            guard depth < Self.maximumDepth else { continue }
             // 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
             if case .table = ctrl, !state.walksTables {
                 continue
@@ -431,7 +431,7 @@ extension HwpFootnoteCoordinator {
     private static func nestedFootnoteCount(
         in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, walksTables: Bool = false, depth: Int = 0
     ) -> Int {
-        guard depth < 3 else { return 0 }
+        guard depth < maximumDepth else { return 0 }
         return childParagraphs(ctrl).reduce(0) { count, nested in
             count + footnoteCount(
                 in: nested.0, childParagraphs: childParagraphs, walksTables: walksTables, depth: depth + 1

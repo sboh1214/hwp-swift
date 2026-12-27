@@ -261,7 +261,7 @@ struct HwpFootnoteCoordinator {
             for ordinal in ordinals where ctrls.indices.contains(ordinal) {
                 let ctrl = ctrls[ordinal]
                 collectDirectNote(ctrl, ordinal: ordinal)
-                guard depth < 3 else { continue }
+                guard depth < Self.maximumDepth else { continue }
                 if !includeTableCells, case .table = ctrl {
                     continue
                 }
@@ -278,7 +278,7 @@ struct HwpFootnoteCoordinator {
             if inFragment {
                 collectDirectNote(ctrl, ordinal: ordinal)
             }
-            guard depth < 3 else { continue }
+            guard depth < Self.maximumDepth else { continue }
             if !includeTableCells, case .table = ctrl {
                 continue
             }

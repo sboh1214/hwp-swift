@@ -5563,7 +5563,9 @@ private extension HwpPaginator {
         of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?
     ) {
         guard let caption = frame.caption else { return }
-        let room = caption.rooms.vertical - HwpTableSplitter.fitTolerance
+        // 표에 겹치게 놓는 음수 간격은 붙여 놓을 때만 쓴다.
+        let height = max(caption.rooms.vertical, caption.textbox.outerFrame.height)
+        let room = height - HwpTableSplitter.fitTolerance
         while hasFresherColumn, contentHeightUsed + room > effectiveContentHeight,
               contentHeightUsed > 0 || room <= freshColumnHeight
         {
@@ -5574,12 +5576,13 @@ private extension HwpPaginator {
         // 높이 0인 표 옆에 놓는 셈이다 — 위 캡션은 그 위, 아래 캡션은 그 아래에 자리를 쓴다.
         let tableRect = CGRect(
             x: flowTableBoxOriginX(anchor, width: width),
-            y: currentColumnFrame.minY + contentHeightUsed + caption.rooms.top,
+            y: currentColumnFrame.minY + contentHeightUsed
+                + (caption.direction == .bottom ? height - caption.rooms.bottom : caption.rooms.top),
             width: width, height: 0
         )
         currentBlocks.append(captionBlock(caption, beside: tableRect, instanceId: instanceId))
         bandHasNonTextContent = true
-        contentHeightUsed += caption.rooms.vertical
+        contentHeightUsed += height
         markBandUsage()
     }
 
