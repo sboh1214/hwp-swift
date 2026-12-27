@@ -33,7 +33,7 @@ final class HwpSelectionReachTests: XCTestCase {
     }
 
     /// 결합 부호나 오른쪽에서 왼쪽으로 가는 글의 자간이 글자의 폭보다 좁으면 진행 폭이 음수다 — 음영과 밑줄은 거꾸로 간
-    /// 자리에 그려진다. 글자는 위로 옮겨 띄운다.
+    /// 자리에 그려진다. 글자는 위로 옮겨 띄우므로, 떠난 자리에서 밑줄은 그은 선만 칠한 자리다.
     func testDecorationsOfANegativeAdvanceArePicked() throws {
         for (key, block) in [
             (HwpAttributedStringKey.shadeColor, 0), (HwpAttributedStringKey.underlineStyle, 0),
@@ -55,8 +55,17 @@ final class HwpSelectionReachTests: XCTestCase {
                     CGFloat(CTRunGetTypographicBounds($0, CFRange(), nil, nil, nil))
                 }.min() ?? 0
                 expect(width).to(beLessThan(-20))
+                let underline = runs.lazy.compactMap { run in
+                    HwpRunDecorationLines.underline(
+                        .underlineBelow, of: HwpRunDecorationLines.attributes(of: run),
+                        reference: HwpDrawnTextLayout.underlineReference(
+                            of: line.line, endsParagraph: line.endsParagraph
+                        )
+                    )?.extent(width: -width)
+                }.first
+                let above = underline.map { ($0.lowerBound + $0.upperBound) / 2 } ?? 4
                 return CGPoint(
-                    x: line.baselineOrigin.x + width / 2, y: line.baselineOrigin.y - 4
+                    x: line.baselineOrigin.x + width / 2, y: line.baselineOrigin.y - above
                 )
             }
             expect(picked).to(equal(block), description: "\(String(describing: key))")

@@ -104,11 +104,13 @@ final class HwpSelectionTallLineInkTests: XCTestCase {
         }
     }
 
-    /// 낮은 빈칸의 장식도 그려진 자리까지다 — 밑줄은 줄에서 가장 큰 글자의 상자를 따르고 음영은 제 글꼴의 높이다.
+    /// 낮은 빈칸의 장식도 그려진 자리만이다 — 밑줄은 줄에서 가장 큰 글자의 상자를 따라 멀리(−19…−15pt, 글자 위는
+    /// 85…89pt) 그어지고 그 사이는 비어 있다. 음영은 제 글꼴의 높이다.
     func testDecoratedBlanksBesideATallGlyphArePickedWhereTheyArePainted() throws {
         for (key, above, block) in [
-            (HwpAttributedStringKey.underlineStyle, -12, 0), (HwpAttributedStringKey.underlineStyle, 60, 1),
-            (HwpAttributedStringKey.underlineAboveStyle, 60, 0),
+            (HwpAttributedStringKey.underlineStyle, -17, 0), (HwpAttributedStringKey.underlineStyle, -10, 1),
+            (HwpAttributedStringKey.underlineStyle, 60, 1), (HwpAttributedStringKey.underlineAboveStyle, 87, 0),
+            (HwpAttributedStringKey.underlineAboveStyle, 60, 1),
             (HwpAttributedStringKey.shadeColor, 4, 0), (HwpAttributedStringKey.shadeColor, 60, 1),
         ] as [(NSAttributedString.Key, CGFloat, Int)] {
             let blank = NSMutableAttributedString(attributedString: Order.text("W          W"))

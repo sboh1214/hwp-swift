@@ -259,21 +259,19 @@ struct HwpFloatingTableCarry {
     private mutating func placement(
         in slot: Slot, repeatsHeader: Bool
     ) -> (piece: Piece, keepsMargins: Bool)? {
-        // 여백이 단을 거의 다 차지하면 버린다 — 자투리마다 자른 조각만 내면 쪽이 폭주한다. 그 자투리에 통째로
-        // 들어가는 행이 있으면 한글처럼 여백을 지킨다 (12.30 실측).
-        let inside = slot.room - margins.vertical
-        let keepsMargins = !slot.isFresh || inside >= HwpTableSplitter.droppedRowRemainder
-            || nextFill(room: inside, forced: false).map(\.consumed) ?? 0 > 0
-        let margin = keepsMargins ? margins.vertical : 0
-        if let piece = piece(in: slot.room - margin, repeatsHeader: repeatsHeader) {
-            return (piece, keepsMargins)
+        let margin = margins.vertical
+        let isExhausted = slot.isFresh && exhaustsMargins(in: slot.room)
+        if !isExhausted,
+           let piece = piece(in: slot.room - margin, repeatsHeader: repeatsHeader)
+        {
+            return (piece, true)
         }
         guard slot.isFresh else { return nil }
         // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같으면 이 단에 놓는다 (PR 리뷰, 한글 12.30
-        // 실측 2026-12-26).
-        let dropsMargins = table.tableProperty.pageBreakMode != .none
+        // 실측 2026-12-26). 이 단의 여백이 다한 것도 다음 쪽을 먼저 본다 (PR 리뷰).
+        let dropsMargins = table.tableProperty.pageBreakMode != .none || isExhausted
         if dropsMargins,
-           slot.nextPageHeight.map({ !starts(in: $0 - margin) }) ?? true,
+           slot.nextPageHeight.map({ exhaustsMargins(in: $0) || !starts(in: $0 - margin) }) ?? true,
            let piece = piece(in: slot.room, repeatsHeader: repeatsHeader)
         {
             return (piece, false)
@@ -283,22 +281,32 @@ struct HwpFloatingTableCarry {
             return !starts(in: next) && !keepsFirstRow(from: slot.room, in: next)
         }) ?? true else { return nil }
         let overNotes = slot.roomOverNotes ?? slot.room
-        if let piece = piece(in: overNotes - margin, repeatsHeader: repeatsHeader) {
-            return (piece, keepsMargins)
+        if !exhaustsMargins(in: overNotes),
+           let piece = piece(in: overNotes - margin, repeatsHeader: repeatsHeader)
+        {
+            return (piece, true)
         }
         if dropsMargins, let piece = piece(in: overNotes, repeatsHeader: repeatsHeader) {
             return (piece, false)
         }
-        if keepsFirstRow(from: slot.room - margin, in: overNotes) {
+        let room = isExhausted ? slot.room : slot.room - margin
+        if keepsFirstRow(from: room, in: overNotes) {
             let fits = HwpTableSplitter.fits(
                 HwpTableSplitter.minimumRowHeight(rows), in: overNotes - margin
             )
             return firstRowPiece(
                 over: fits ? overNotes - margin : overNotes, repeatsHeader: repeatsHeader
-            ).map { ($0, fits && keepsMargins) }
+            ).map { ($0, fits) }
         }
-        return forcedPiece(in: slot.room - margin, repeatsHeader: repeatsHeader)
-            .map { ($0, keepsMargins) }
+        return forcedPiece(in: room, repeatsHeader: repeatsHeader).map { ($0, !isExhausted) }
+    }
+
+    /// 바깥 여백이 `room` 높이의 단을 거의 다 차지하는가 — 그러면 여백을 버린다: 자투리마다 자른 조각만 내면 쪽이
+    /// 폭주한다. 그 자투리에 통째로 들어가는 행이 있으면 한글처럼 여백을 지킨다 (12.30 실측).
+    private mutating func exhaustsMargins(in room: CGFloat) -> Bool {
+        let inside = room - margins.vertical
+        return inside < HwpTableSplitter.droppedRowRemainder
+            && nextFill(room: inside, forced: false).map(\.consumed) ?? 0 == 0
     }
 
     /// `room` 높이에 놓을 조각. 한글은 이어지는 조각마다 언제나 제목을 되풀이한다 — 각주에 겹치거나 단을 넘쳐도 그렇다

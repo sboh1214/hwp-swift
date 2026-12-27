@@ -116,9 +116,6 @@ struct HwpDrawnLineInk {
             let strokes = HwpRunDecorationLines.strokes(
                 of: attributes[index], reference: reference, msWordFont: fonts[index]
             )
-            let band = decorationBand(
-                of: runs[index], attributes[index], width: bounds.width, strokes: strokes
-            )
             // 점선·물결은 잇닿은 run들에 걸쳐 한 번에 그려지고, 끝의 원·물결은 그 폭을 조금 넘는다.
             let shaped = spans[index].map { span in
                 span.width > minimumWidth
@@ -126,7 +123,11 @@ struct HwpDrawnLineInk {
                     : []
             } ?? []
             guard bounds.width > minimumWidth else { return shaped }
-            return [rect(bounds.minX ... bounds.maxX, band: band, line: line)] + shaped
+            // 줄을 키운 개체 옆의 밑줄은 글자에서 멀리 그어진다 — 그 사이는 빈자리라 띠를 선까지 늘리지 않는다 (PR 리뷰).
+            let lines = strokes.compactMap { $0.extent(width: bounds.width) }
+                .map { Band(ascent: $0.upperBound, descent: -$0.lowerBound) }
+            let bands = (decorationBand(of: runs[index], attributes[index]).map { [$0] } ?? []) + lines
+            return bands.map { rect(bounds.minX ... bounds.maxX, band: $0, line: line) } + shaped
         }
     }
 
@@ -134,27 +135,26 @@ struct HwpDrawnLineInk {
     /// 거꾸로 간 자리에 칠해진다 (PR 리뷰).
     private static let minimumWidth: CGFloat = 0.001
 
-    /// 장식한 run의 띠 — 글꼴의 높이에서 음영과 선들이 그려지는 자리까지다. 줄 안 개체의 표식도 개체의 높이가 아니라
-    /// 글꼴의 높이다 (`HwpPageLayer.shadeBounds`).
+    /// 장식한 run의 띠 — 글꼴의 높이와 음영이다. 선들은 따로 센다. 음영이 없으면 줄 안 개체의 표식과 옮겨진 글자가 떠난
+    /// 자리에는 선 말고 칠한 것이 없다. 음영은 표식에도 개체의 높이가 아니라 글꼴의 높이로 칠해진다
+    /// (`HwpPageLayer.shadeBounds`).
     private static func decorationBand(
-        of run: CTRun, _ attributes: [NSAttributedString.Key: Any], width: CGFloat,
-        strokes: [HwpRunDecorationLines.Stroke]
-    ) -> Band {
+        of run: CTRun, _ attributes: [NSAttributedString.Key: Any]
+    ) -> Band? {
+        let drawsGlyphs = HwpDrawnTextLayout.drawsGlyphs(run)
+        guard attributes[HwpAttributedStringKey.shadeColor] != nil else {
+            let offset = attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber
+            return drawsGlyphs && offset?.doubleValue ?? 0 == 0 ? band(of: run) : nil
+        }
         let font = HwpRunDecorationLines.runFont(attributes)
         var band = band(of: run)
-        if !HwpDrawnTextLayout.drawsGlyphs(run), let font {
+        if !drawsGlyphs, let font {
             band = Band(ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
         }
-        if attributes[HwpAttributedStringKey.shadeColor] != nil {
-            let size = font.map(CTFontGetSize) ?? band.height
-            let descent = size * HwpRunDecorationLines.shadeDescentRatio
-            band.descent = max(band.descent, descent)
-            band.ascent = max(band.ascent, size - descent)
-        }
-        for extent in strokes.compactMap({ $0.extent(width: width) }) {
-            band.ascent = max(band.ascent, extent.upperBound)
-            band.descent = max(band.descent, -extent.lowerBound)
-        }
+        let size = font.map(CTFontGetSize) ?? band.height
+        let descent = size * HwpRunDecorationLines.shadeDescentRatio
+        band.descent = max(band.descent, descent)
+        band.ascent = max(band.ascent, size - descent)
         return band
     }
 

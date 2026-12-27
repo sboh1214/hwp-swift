@@ -14,7 +14,7 @@ final class HwpSelectionDecorationInkTests: XCTestCase {
     /// 앞 글은 뒤 글보다 `leading`만큼 오른쪽에 있다.
     static func picked(
         _ front: NSAttributedString, width: CGFloat = 300, leading: CGFloat = 0,
-        at point: (HwpDrawnLine) -> CGPoint
+        at point: (HwpDrawnLine) throws -> CGPoint
     ) throws -> Int? {
         func geometry(backgroundY: CGFloat) -> HwpSelectionGeometry {
             Order.geometry([Order.page([
@@ -32,7 +32,7 @@ final class HwpSelectionDecorationInkTests: XCTestCase {
         let line = try XCTUnwrap(
             geometry(backgroundY: 0).drawnLines(pageIndex: 0, unitOrdinal: 0).first
         )
-        let point = point(line)
+        let point = try point(line)
         return geometry(backgroundY: point.y).position(nearest: point, pageIndex: 0)?.blockIndex
     }
 

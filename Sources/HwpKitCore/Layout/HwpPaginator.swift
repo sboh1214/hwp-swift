@@ -4928,11 +4928,14 @@ private extension HwpPaginator {
         // 자리를 찾던 중에 취소됐으면 버려질 쪽을 채워 보지 않는다.
         guard !isCutShort else { return (.init(segment: [], consumed: 0), nil) }
         // 후보 행의 셀 각주 예약 높이를 미리 반영해 세그먼트를 맞춘다 (#6).
-        remaining = remainingAfterCellNotes(
-            remaining, rows: rows, fit: &fit, headerRowCount: headerRowCount, notes: notes
-        )
+        if notes.holdsNotes {
+            remaining = remainingAfterCellNotes(
+                remaining, rows: rows, fit: &fit, headerRowCount: headerRowCount, notes: notes
+            )
+        }
+        let room = tableContentHeight - contentHeightUsed - fit.headerAllowance
         let fill = HwpTableSplitter.fillWholeRows(rows: rows, remaining: remaining) { group in
-            keepsWhole(group, of: rows, fit: fit, notes: notes)
+            keepsWhole(group, of: rows, in: room, notes: notes)
         }
         return (fill, HwpTableSplitter.lastRow(of: fill))
     }
@@ -4942,14 +4945,14 @@ private extension HwpPaginator {
     /// 한글은 묶음을 높이로만 옮긴다 — 이 단의 남은 자리보다 크면 각주가 얼마든 통째로 다음 단에서 시작한다 (12.30 실측
     /// 2026-12-26). 높이는 들어가는데 제 각주까지는 안 들어가면, 각주와 함께 빈 쪽에 들어가는 묶음만 옮긴다: 아니면 다음
     /// 쪽에서도 갈린다. 되풀이할 제목과 여백은 묶음과 함께 안 들어가면 빠지므로 세지 않는다.
+    /// `room`은 `rows`를 놓을 단에서 각주를 비우기 전의 높이다.
     private func keepsWhole(
-        _ group: HwpTableRows, of rows: HwpTableRows, fit: ContinuationFit, notes: TableCellNotes
+        _ group: HwpTableRows, of rows: HwpTableRows, in room: CGFloat, notes: TableCellNotes
     ) -> Bool {
         let pageHeight = currentPageGeometry.contentFrame.height
         guard let first = rows.first, let start = group.first,
               let height = HwpTableSplitter.mergedGroupHeight(group, limit: pageHeight)
         else { return false }
-        let room = tableContentHeight - contentHeightUsed - fit.headerAllowance
         guard HwpTableSplitter.fits(
             start.rowFrame.minY - first.rowFrame.minY + height, in: room
         ) else { return true }
@@ -5800,8 +5803,8 @@ private extension HwpPaginator {
     /// - 쪽의 마지막 단이면 **제 각주까지** 들어가는 마지막 행에서 끝내고 나머지를 각주와 함께 다음 쪽으로 넘긴다.
     ///   들어갈 수 있는 행 전부의 각주를 비우고 덜 채우면, 뒤 행의 큰 각주 때문에 반복할 제목 행이 빈 쪽에서도 갈리고
     ///   남긴 자리에 되풀이한 제목과 다음 행이 또 놓인다 (PR 리뷰).
-    /// - 뒤에 단이 있으면 들어갈 행 전부와 뒤 단으로 미룰 병합 묶음의 각주를 비운다 — 같은 쪽의 뒤 단에 놓일 행들이다.
-    ///   그러느라 첫 묶음이 갈리면 마지막 단처럼 제 각주까지만 본다.
+    /// - 뒤에 단이 있으면 이 쪽의 단들에 놓일 행 전부의 각주를 비운다 (`heightSparingNotes`). 그러느라 첫 묶음이
+    ///   갈리면 마지막 단처럼 제 각주까지만 본다.
     /// - 비워 둔 자리보다 큰 각주가 뒤 단에 오면 그 행부터 다음 쪽에 놓는다 (`noteRoom`) — 앞 단의 조각을 덮지 않게.
     private func remainingAfterCellNotes(
         _ remaining: CGFloat, rows: HwpTableRows, fit: inout ContinuationFit,
@@ -5814,26 +5817,24 @@ private extension HwpPaginator {
                 max(0, currentPageGeometry.contentFrame.maxY - footnoteReservedHeight - $0)
             } ?? .greatestFiniteMagnitude
         }
-        func anticipated(
-            _ remaining: CGFloat, sharesPage: Bool, onFreshPage: Bool = false
-        ) -> CGFloat {
-            claimedNotesHeight(onFreshPage: onFreshPage) {
+        func anticipated(_ remaining: CGFloat, onFreshPage: Bool = false) -> CGFloat {
+            let room = tableContentHeight - contentHeightUsed - fit.headerAllowance
+            return claimedNotesHeight(onFreshPage: onFreshPage) {
                 anticipatedNotesForNextSegment(
-                    notes, remainingRows: rows, remaining: remaining, sharesPage: sharesPage,
-                    onFreshPage: onFreshPage,
-                    keepsGroup: { keepsWhole($0, of: rows, fit: fit, notes: notes) }
+                    notes, remainingRows: rows, remaining: remaining, onFreshPage: onFreshPage,
+                    keepsGroup: { keepsWhole($0, of: rows, in: room, notes: notes) }
                 )
             }
         }
         // `height`까지 담은 행들이 제 각주와 함께 이 단에 들어가는가.
         func fitsWithOwnNotes(_ height: CGFloat, in remaining: CGFloat) -> Bool {
-            let own = anticipated(height, sharesPage: false)
+            let own = anticipated(height)
             return HwpTableSplitter.fits(height + own, in: remaining)
                 && HwpTableSplitter.fits(own, in: noteRoom)
         }
         // `height`까지 담은 행들을 제 각주와 함께 빈 단에 놓는 데 드는 높이 — 새 쪽에는 이 쪽의 각주가 없다.
         func needed(_ height: CGFloat, onFreshPage: Bool) -> CGFloat {
-            height + anticipated(height, sharesPage: false, onFreshPage: onFreshPage)
+            height + anticipated(height, onFreshPage: onFreshPage)
         }
         // 갈리지 않게 옮기는 첫 묶음. 제 각주까지는 빈 쪽에도 안 들어가면 어디서든 행 경계에서 병합 칸을 가르므로
         // (`fillWholeRows`) 첫 행만 지킨다.
@@ -5850,11 +5851,14 @@ private extension HwpPaginator {
         // 행을 담을 높이 — 첫 묶음과 제 각주가 이 단에 안 들어가면 nil.
         func settled(in remaining: CGFloat) -> CGFloat? {
             if !isInLastColumn {
-                let shared = anticipated(remaining, sharesPage: true)
-                if HwpTableSplitter.fits(shared, in: noteRoom),
-                   HwpTableSplitter.fits(group, in: remaining - shared)
+                let shared = heightSparingNotes(
+                    rows, remaining: remaining, firstGroup: group, fit: fit,
+                    headerRowCount: headerRowCount, notes: notes
+                )
+                if HwpTableSplitter.fits(shared.notes, in: noteRoom),
+                   HwpTableSplitter.fits(group, in: shared.height)
                 {
-                    return remaining - shared
+                    return shared.height
                 }
             }
             let heights = cutsSpan
@@ -5863,27 +5867,139 @@ private extension HwpPaginator {
             return heights.lastFitting { fitsWithOwnNotes($0, in: remaining) }
         }
         var remaining = remaining
-        guard anticipated(remaining, sharesPage: !isInLastColumn) > 0 else { return remaining }
+        guard !isInLastColumn || anticipated(remaining) > 0 else { return remaining }
         if let height = settled(in: remaining) {
             return height
         }
+        guard anticipated(remaining) > 0 else { return remaining }
         // 제목이나 여백만 빼면 빈 단에 들어가는 묶음은 각주가 없을 때처럼 제자리에 둔다.
         let fitsHere = contentHeightUsed == 0
             && fitsWithOwnNotes(group, in: tableContentHeight)
         let defersGroup = !isOnBlankPage && !fitsHere
             && HwpTableSplitter.fits(needed(group, onFreshPage: true), in: freshPage)
-        if !HwpTableSplitter.fits(anticipated(group, sharesPage: false), in: noteRoom) {
+        if !HwpTableSplitter.fits(anticipated(group), in: noteRoom) {
             advancePage()
         } else if defersGroup || contentHeightUsed > 0 {
             advanceColumn { needed(group, onFreshPage: $0) }
         }
         // 빈 단에서 묶음과 제 각주가 제목·여백 때문에 안 들어가는 것이면 제자리에서 다시 맞춘다.
-        let ownNotes = anticipated(group, sharesPage: false)
+        let ownNotes = anticipated(group)
         refitContinuation(&fit, rows: rows, reserved: ownNotes)
         remaining = tableContentHeight - contentHeightUsed - fit.headerAllowance
         // 첫 행이 제 각주까지는 빈 쪽에도 안 들어갈 때만 그 행을 가른다.
         return settled(in: remaining)
-            ?? max(1, remaining - anticipated(firstRow, sharesPage: false))
+            ?? max(1, remaining - anticipated(firstRow))
+    }
+
+    /// '셀 단위로 나눔' 표가 이 단(`remaining` 높이)과 이 쪽의 뒤 단들에 놓을 행들의 각주 높이(`notes`)와, 그만큼 비우고 이
+    /// 단에 행을 담을 높이 — 각주는 쪽 전체 폭이라 앞 단도 비워야 뒤 단의 행이 제 각주와 함께 이 쪽에 놓인다.
+    ///
+    /// 비우는 만큼 뒤 행이 다음 쪽으로 밀리므로, 제 각주까지 비우고도 이 쪽에 놓이는 마지막 각주 행을 찾는다. 이 단에 들어갈
+    /// 행까지만 세면 뒤 단에서 시작하는 행이 제 각주 때문에 다음 쪽으로 가고 그 단이 빈다 (PR 리뷰). 그 다음 각주 행은 이
+    /// 쪽 어디에도 못 놓이므로 이 단에도 담지 않는다. `firstGroup`은 이 단에 적어도 담을 높이다.
+    private func heightSparingNotes(
+        _ rows: HwpTableRows, remaining: CGFloat, firstGroup: CGFloat, fit: ContinuationFit,
+        headerRowCount: Int, notes: TableCellNotes
+    ) -> (height: CGFloat, notes: CGFloat) {
+        func height(through row: Int) -> CGFloat {
+            claimedNotesHeight(onFreshPage: false) { notesHeight(notes, through: row) }
+        }
+        func heightHere(reserving reserved: CGFloat) -> CGFloat {
+            wholeRowsHeight(
+                rows, room: remaining, reserving: reserved, bottomMargin: fit.margins.bottom,
+                notes: notes
+            )
+        }
+        func reaches(_ row: Int) -> Bool {
+            let reserved = height(through: row)
+            let here = heightHere(reserving: reserved)
+            return HwpTableSplitter.fits(firstGroup, in: here) && lastWholeRowOnThisPage(
+                rows, height: here, room: remaining, reserving: reserved, fit: fit,
+                headerRowCount: headerRowCount, notes: notes
+            ) >= row
+        }
+        guard let first = rows.first else { return (remaining, 0) }
+        let last = lastWholeRowOnThisPage(
+            rows, height: remaining, room: remaining, reserving: 0, fit: fit,
+            headerRowCount: headerRowCount, notes: notes
+        )
+        guard let candidates = notes.uncollectedRows(through: last), height(through: last) > 0
+        else { return (remaining, 0) }
+        let noted = notes.notedRows(in: candidates)
+        let placed = Self.partition(0 ..< noted.count) { reaches(noted[$0]) }
+        let reserved = placed > 0 ? height(through: noted[placed - 1]) : 0
+        let here = heightHere(reserving: reserved)
+        guard placed < noted.count, rows.indices.contains(noted[placed]) else {
+            return (here, reserved)
+        }
+        let aboveNext = rows.rowFrame(at: noted[placed]).minY - first.rowFrame.minY
+        return (min(here, aboveNext), reserved)
+    }
+
+    /// 각주 자리로 `reserved`를 비우는 쪽의 한 단에서 행을 담을 높이 (`room` — 여백·제목을 뺀, 각주를 비우기 전의 높이).
+    /// 뒤 단에 올 각주는 조각만 안 덮으면 되므로 아래 바깥 여백과는 겹쳐도 되고(`noteRoom`과 같다), 이 단에 담은 행의
+    /// 각주는 여백 아래에 놓인다.
+    private func wholeRowsHeight(
+        _ rows: HwpTableRows, room: CGFloat, reserving reserved: CGFloat, bottomMargin: CGFloat,
+        notes: TableCellNotes
+    ) -> CGFloat {
+        guard bottomMargin > 0, reserved > 0, let top = rows.first?.rowFrame.minY else {
+            return room - reserved
+        }
+        let height = min(room, room + bottomMargin - reserved)
+        let fill = HwpTableSplitter.fillWholeRows(rows: rows, remaining: height) {
+            keepsWhole($0, of: rows, in: room, notes: notes)
+        }
+        let own = claimedNotesHeight(onFreshPage: false) {
+            notesHeight(notes, through: HwpTableSplitter.lastRow(of: fill) ?? -1)
+        }
+        let used = HwpTableSplitter.extent(of: fill.segment) - top
+        return HwpTableSplitter.fits(used + own, in: room) ? height : room - reserved
+    }
+
+    /// 각주 자리로 `reserved`를 비우면 이 단(`height`까지 담는다)과 이 쪽의 뒤 단들에 놓이는 마지막 행 — 뒤 단은 조각
+    /// 루프(`nextWholeRowFill`)처럼 여백·제목 반복을 그 단에 맞추고, 묶음이 안 들어가면 다음 쪽으로 넘긴다.
+    /// `room`은 이 단에서 각주를 비우기 전의 높이다.
+    private func lastWholeRowOnThisPage(
+        _ rows: HwpTableRows, height: CGFloat, room: CGFloat, reserving reserved: CGFloat,
+        fit: ContinuationFit, headerRowCount: Int, notes: TableCellNotes
+    ) -> Int {
+        var rest = rows
+        var headerRowCount = headerRowCount
+        var margins = fit.margins
+        var lastRow = -1
+        func place(height: CGFloat, room: CGFloat) {
+            let left = rest
+            let fill = HwpTableSplitter.fillWholeRows(rows: left, remaining: height) {
+                keepsWhole($0, of: left, in: room, notes: notes)
+            }
+            lastRow = max(lastRow, HwpTableSplitter.lastRow(of: fill) ?? -1)
+            headerRowCount = max(0, headerRowCount - fill.consumed)
+            fill.advance(&rest)
+        }
+        place(height: height, room: room)
+        for capacity in laterColumnHeights(notes: reserved) where !rest.isEmpty {
+            let fit = ContinuationFit(
+                margins: margins, repeatsHeader: fit.repeatedHeight > 0 && headerRowCount == 0,
+                repeatedHeight: fit.repeatedHeight, movesGroups: true,
+                unplacedHeaderRows: headerRowCount
+            ).refitted(rows: rest, capacity: capacity)
+            let pageHeight = currentPageGeometry.contentFrame.height
+            let group = HwpTableSplitter.unsplittableHeight(
+                rest, headerRowCount: headerRowCount, limit: pageHeight
+            )
+            let room = capacity + reserved - fit.headerAllowance
+            let height = wholeRowsHeight(
+                rest, room: room, reserving: reserved, bottomMargin: fit.margins.bottom,
+                notes: notes
+            )
+            guard HwpTableSplitter.fits(group, in: height)
+                || !HwpTableSplitter.fits(group, in: pageHeight)
+            else { break }
+            margins = fit.margins
+            place(height: height, room: room)
+        }
+        return lastRow
     }
 
     /// 세그먼트 표 프레임 산출 (제목 줄 반복 포함)은 HwpTableSplitter에 위임하고,
@@ -6744,26 +6860,17 @@ private extension HwpPaginator {
     /// 다음 세그먼트에 들어갈 후보 행들의 셀 각주가 예약할 높이 — 사본으로
     /// 시산만 한다(상태 불변). 이미 수집한 행 이후분만 세고, 셀 각주가 없으면 0.
     ///
-    /// `keepsGroup`이 참인 병합 묶음은 가르지 않고 넘긴다. 넘긴 행이 같은 쪽의 뒤 단에 놓이면(`sharesPage`) 그
-    /// 묶음의 각주까지 끝 행까지 다 센다. `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다.
+    /// `keepsGroup`이 참인 병합 묶음은 가르지 않고 넘긴다. `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다.
     private func anticipatedNotesForNextSegment(
         _ notes: TableCellNotes, remainingRows: HwpTableRows, remaining: CGFloat,
-        sharesPage: Bool = false, onFreshPage: Bool = false,
-        keepsGroup: (HwpTableRows) -> Bool = { _ in false }
+        onFreshPage: Bool = false, keepsGroup: (HwpTableRows) -> Bool = { _ in false }
     ) -> CGFloat {
-        var maxRow = -1
         let trial = HwpTableSplitter.fillWholeRows(
-            rows: remainingRows, remaining: remaining
-        ) { group in
-            guard keepsGroup(group) else { return false }
-            if sharesPage {
-                let rows = group.prefix(HwpTableSplitter.mergedGroup(group).rowCount)
-                maxRow = rows.lazy.flatMap(\.cells).map(\.row).max() ?? maxRow
-            }
-            return true
-        }
-        maxRow = max(maxRow, HwpTableSplitter.lastRow(of: trial) ?? -1)
-        return notesHeight(notes, through: maxRow, onFreshPage: onFreshPage)
+            rows: remainingRows, remaining: remaining, keepsGroup: keepsGroup
+        )
+        return notesHeight(
+            notes, through: HwpTableSplitter.lastRow(of: trial) ?? -1, onFreshPage: onFreshPage
+        )
     }
 
     // MARK: 미주 (문서/구역 끝)
