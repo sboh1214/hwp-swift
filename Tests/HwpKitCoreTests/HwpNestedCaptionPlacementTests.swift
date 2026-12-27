@@ -130,6 +130,20 @@ import XCTest
             }
         }
 
+        /// 앞 쪽에 다 그린 그림이 있어도 안쪽 여백만으로 쪽을 늘리지 않는다.
+        func testImageDrawnOnTheFirstPageDoesNotTakeAnotherPage() async throws {
+            var picture = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            picture.ctrlHeaderArray = [.genShapeObject(
+                HwpSynthetic.inlinePictureObject(width: 3000, height: 3000, binItemId: 1)
+            )]
+            var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            host.ctrlHeaderArray = [.table(try inner(height: 640))]
+            let fragments = try await fragments([[picture, host]], innerMargin: 500)
+            expect(fragments.count) == 1
+            expect(fragments.first?.nested.count) == 1
+            expect(fragments.first?.cells.first?.images.count) == 1
+        }
+
         /// 글 앞에 놓여 행보다 아래로 나간 표가 저작 높이로 남은 행을 없애지 않는다.
         func testFloatingTableDoesNotEndTheRow() async throws {
             var saved = try HwpSynthetic.lineSegParagraph("", segments: [(0, 1000)])

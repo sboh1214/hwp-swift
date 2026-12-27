@@ -51,6 +51,23 @@ import XCTest
             }
         }
 
+        /// 옆 캡션의 폭보다 큰 음수 간격은 캡션을 표의 가장자리까지만 끌어당긴다 — 자리를 비우지 않은 곳에 놓지 않는다.
+        func testSideCaptionWithALargeNegativeGapStaysInTheTableBox() async throws {
+            for direction in [Support.Direction.left, .right] {
+                for gap in [CoreHwp.HWPUNIT16(-4000), -1000, -400, 800] {
+                    let (table, caption) = try await Support.single([Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(
+                            direction, paragraphs: [try HwpSynthetic.textParagraph("옆")], width: 1000, gap: gap
+                        )), treatAsChar: false
+                    ))])
+                    // 폭 10pt인 캡션.
+                    let outside = max(0, 10 + CGFloat(gap) / 100)
+                    let edge = direction == .left ? table.frame.minX - outside : table.frame.maxX + outside - 10
+                    expect(caption.frame.minX).to(beCloseTo(edge, within: 0.01), description: "\(direction) \(gap)")
+                }
+            }
+        }
+
         /// 간격이 음수인 캡션도 따로 놓으면 단 밖으로 나가지 않는다.
         func testDetachedCaptionWithANegativeGapStaysInTheColumn() async throws {
             for direction in [Support.Direction.top, .bottom] {

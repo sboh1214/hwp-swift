@@ -3188,6 +3188,8 @@ private extension HwpPaginator {
             let containers = ChildContainers(of: ctrl)
             for (childIndex, nested) in children.enumerated() {
                 let scope = container?.paragraph(childIndex: childIndex)
+                // 쪽을 넘는 표의 캡션은 그것이 놓인 쪽으로 알린다.
+                let page = containers.isCaption(childIndex) ? container?.captionPage ?? page : page
                 collectUnsupportedNumberingHeading(from: nested, page: page, number: scope?.number)
                 guard let nestedCtrls = nested.ctrlHeaderArray else { continue }
                 walkUnsupported(
@@ -4320,7 +4322,7 @@ private extension HwpPaginator {
             frame, caption: frame.caption, height: frame.flowBlockHeight, boxOrigin: position,
             instanceId: table.commonCtrlProperty.instanceId
         )
-        numbering?.recordSideCaption(caption)
+        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
         return true
     }
 
@@ -4346,7 +4348,7 @@ private extension HwpPaginator {
             instanceId: table.commonCtrlProperty.instanceId,
             paintPlane: Self.floatingPaintPlane(info), zOrder: table.commonCtrlProperty.zOrder
         )
-        numbering?.recordSideCaption(caption)
+        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
         return true
     }
 
@@ -4707,7 +4709,7 @@ private extension HwpPaginator {
                 )
             }
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, placed: &placed)
+                detachCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering, placed: &placed)
                 continue
             }
             let remaining = remainingForSegment(rows: rows[cursor...], fit: &fit)
@@ -4717,7 +4719,7 @@ private extension HwpPaginator {
                 remaining, rows: rows[cursor...], groups: groups, fit: &fit, notes: cellNotes
             )
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, placed: &placed)
+                detachCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering, placed: &placed)
                 continue
             }
             let segment = takeSegment(
@@ -4747,7 +4749,7 @@ private extension HwpPaginator {
             )
             if placement == .detached {
                 contentHeightUsed = max(contentHeightUsed, drawnTableBottom - currentColumnFrame.minY)
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering)
             }
             if fit.isCaptioned {
                 // 한 단보다 긴 합친 칸에서 끝난 조각은 어림한 행을 다 싣지 못한 것이다.
@@ -5090,7 +5092,7 @@ private extension HwpPaginator {
                 )
             caption.awaitsTop = caption.awaitsTop && awaitsTop
             if caption.awaitsTop, !caption.reservesRoom {
-                appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, placed: &placed)
+                detachCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering, placed: &placed)
                 notes = anticipatedNotes()
                 awaitsTop = false
                 caption.awaitsTop = false
@@ -5137,7 +5139,7 @@ private extension HwpPaginator {
         )
         if placement == .detached {
             contentHeightUsed = max(contentHeightUsed, drawnTableBottom - currentColumnFrame.minY)
-            appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
+            appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering)
         }
         consumeTableBottomMargin(margins)
         return page
@@ -5550,19 +5552,21 @@ private extension HwpPaginator {
         )
     }
 
+    /// 표가 이어질 때 캡션을 떼어 놓고, 그것이 끝난 자리를 적는다.
+    private func detachCaption(
+        of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?,
+        numbering: HwpNumberingScope.Container?, placed: inout ContinuationFit.Placed
+    ) {
+        appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering)
+        record(&placed)
+    }
+
     /// 위·아래 캡션을 표 조각에 붙이지 않고 흐름에 따로 놓는다 — 캡션과 표의 한 줄이 한 단에 함께
     /// 안 들어갈 때다. 남은 자리에 안 들어가면 단을 넘긴다. 빈 단보다 긴 캡션은 나누지 않으므로
     /// 넘친 줄이 단 아래로 나간다.
     private func appendDetachedCaption(
         of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?,
-        placed: inout ContinuationFit.Placed
-    ) {
-        appendDetachedCaption(of: frame, instanceId: instanceId, anchor: anchor)
-        record(&placed)
-    }
-
-    private func appendDetachedCaption(
-        of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?
+        numbering: HwpNumberingScope.Container?
     ) {
         guard let caption = frame.caption else { return }
         // 표에 겹치게 놓는 음수 간격은 붙여 놓을 때만 쓴다.
@@ -5583,6 +5587,7 @@ private extension HwpPaginator {
             width: width, height: 0
         )
         currentBlocks.append(captionBlock(caption, beside: tableRect, instanceId: instanceId))
+        numbering?.recordCaptionPage(cachedPages.count + 1)
         bandHasNonTextContent = true
         contentHeightUsed += height
         markBandUsage()
@@ -5644,7 +5649,7 @@ private extension HwpPaginator {
             sideRoom: original.captionRooms.left,
             instanceId: instanceId
         )
-        numbering?.recordSideCaption(caption)
+        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
         if let caption, caption.isBesideTable {
             let index = currentBlocks.count - 2
             placedSideCaption = PlacedSideCaption(

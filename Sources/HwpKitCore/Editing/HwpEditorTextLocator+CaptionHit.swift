@@ -37,7 +37,10 @@ extension HwpEditorTextLocator {
             return nil
         case let .cell(cell):
             var known: [Int: CGSize] = [:]
-            candidates = cell.paragraphs.flatMap { paragraph in
+            // 되풀이한 제목 행의 문단은 원본과 자리가 같아, 그대로 찾으면 앞 단에 있는 원본에 캐럿이 선다.
+            candidates = cell.paragraphs.filter {
+                !HwpSelectionGeometry.isRepeatedHeaderClone($0.attributedString)
+            }.flatMap { paragraph in
                 let ordinals = paragraph.path.flatMap { ordinals[$0] } ?? []
                 for ordinal in ordinals {
                     known[ordinal] = paragraph.linesOutsideRect

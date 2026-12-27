@@ -75,7 +75,23 @@ struct HwpNumberingScope {
 
         /// 이 컨트롤이 표일 때 캡션에서 보인 몫. 다 보였거나 아직 조판하지 않았으면 nil이다.
         var visibleCaption: HwpSideCaptionLog.Visible? {
-            sideCaptions?[owner]
+            sideCaptions?[owner]?.visible
+        }
+
+        /// 이 컨트롤이 흐름에 놓인 표일 때 캡션이 놓인 쪽 (1부터).
+        var captionPage: Int? {
+            sideCaptions?[owner]?.page
+        }
+
+        /// 표나 표의 조각과 함께 놓은 캡션.
+        func recordPlacedCaption(_ frame: HwpTableCaptionFrame?, page: Int) {
+            guard frame != nil else { return }
+            recordSideCaption(frame)
+            recordCaptionPage(page)
+        }
+
+        func recordCaptionPage(_ page: Int) {
+            sideCaptions?.recordPage(page, of: owner)
         }
 
         func recordSideCaption(_ frame: HwpTableCaptionFrame?) {

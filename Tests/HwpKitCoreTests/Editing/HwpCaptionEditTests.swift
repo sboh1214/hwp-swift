@@ -59,6 +59,41 @@ import XCTest
             }
         }
 
+        /// 캡션이 있는 표를 품은 제목 행이 옆 단에 되풀이되면, 되풀이된 칸에는 캐럿이 서지 않는다.
+        func testCaretDoesNotEnterARepeatedHeaderHoldingACaptionedTable() async throws {
+            let table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 15000, rowHeights: Array(repeating: 6000, count: 16),
+                property: 2 | 1 << 2, headerRowCount: 1,
+                cellParagraphs: try (0 ..< 16).map { row in
+                    [row == 0 ? [try HwpSynthetic.textParagraph("제목"), try captioned()]
+                        : [try HwpSynthetic.textParagraph("칸 \(row)")]]
+                }
+            ), treatAsChar: false)
+            var band = try HwpSynthetic.textParagraph("새 단")
+            band.ctrlHeaderArray = [.column(HwpSynthetic.column(count: 2, spacing: 1000))]
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([band, Support.host(table, suffix: "")])],
+                index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let tables = laid.document.pages[0].blocks.filter { $0.kind == .table }
+            expect(tables.count) == 2
+            for (offset, block) in tables.enumerated() {
+                guard case let .table(frame) = block.payload else { continue }
+                let cell = try XCTUnwrap(frame.rows.first?.cells.first)
+                expect(cell.nestedTables.first?.caption).toNot(beNil(), description: "\(offset)")
+                let nested = try XCTUnwrap(cell.nestedTables.first).boxRect
+                let caret = laid.locator.caret(at: CGPoint(
+                    x: block.frame.minX + 12, y: block.frame.minY + nested.midY
+                ), pageIndex: 0)
+                expect(caret == nil).to(equal(offset == 1), description: "\(offset)")
+                // 되풀이되지 않는 행에는 선다.
+                let row = try XCTUnwrap(frame.rows.last?.rowFrame)
+                expect(laid.locator.caret(at: CGPoint(
+                    x: block.frame.minX + 12, y: block.frame.minY + row.midY
+                ), pageIndex: 0)).toNot(beNil(), description: "\(offset)")
+            }
+        }
+
         /// 칸 안에서 겹치는 표는 위에 그려진 표의 칸을 누른다. 위에 그려진 캡션은 글이 있는 자리만 아래 표를
         /// 가린다.
         func testCaretEntersTheTableDrawnOnTop() async throws {

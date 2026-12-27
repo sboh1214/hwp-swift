@@ -548,7 +548,8 @@ extension HwpTableLayout {
         case .left:
             originX = -rooms.left
         case .right:
-            originX = tableSize.width + gap
+            // 비우는 자리(`rooms`)가 0에서 멈추듯 캡션도 표의 가장자리에서 멈춘다.
+            originX = tableSize.width + max(gap, -width)
         }
         let frame = HwpTableCaptionFrame(
             direction: property.direction,

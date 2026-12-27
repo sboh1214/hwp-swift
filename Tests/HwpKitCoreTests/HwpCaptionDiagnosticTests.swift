@@ -1,0 +1,86 @@
+@testable import CoreHwp
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 표 캡션에 든 것을 알리는 진단의 쪽.
+    final class HwpCaptionDiagnosticTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        /// 번호 정의가 없어 진단에 오르는 개요 문단과 그 문단 모양.
+        private func heading() throws -> (CoreHwp.HwpParagraph, HwpIndex) {
+            var heading = try HwpSynthetic.textParagraph("개요")
+            heading.paraHeader = try HwpSynthetic.outlineParaHeader(paraShapeId: 1, paraStyleId: 0)
+            return (heading, HwpSynthetic.outlineIndex(
+                paraShapes: [1: HwpSynthetic.outlineParaShape(levelRawValue: 0)]
+            ))
+        }
+
+        /// 쪽을 넘는 표의 캡션에 든 문단은 표의 첫 조각이나 문단의 끝이 아니라 캡션이 그려진 쪽으로 알린다.
+        func testProblemInACaptionIsReportedOnThePageHoldingTheCaption() async throws {
+            let (heading, index) = try heading()
+            for direction in [Support.Direction.top, .bottom, .left] {
+                for (captionLines, trailing) in [(1, 0), (1, 90), (60, 0), (60, 90)] {
+                    for precedesText in [true, false] {
+                        var table = HwpSynthetic.placed(try Support.table(
+                            rows: 80, caption: Support.caption(direction, paragraphs: [heading]
+                                + (1 ..< captionLines).map { try HwpSynthetic.textParagraph("줄 \($0)") })
+                        ), treatAsChar: false)
+                        if !precedesText {
+                            table.commonCtrlProperty.verticalOffset = 1000
+                        }
+                        // 표 뒤에 이어지는 같은 문단의 글.
+                        let host = Support.host(table, suffix: String(repeating: "뒤에 오는 글 ", count: trailing * 6))
+                        let paginator = HwpPaginator(
+                            sections: [Support.section([host])], index: index, fontResolver: .testDeterministic
+                        )
+                        var holding: [Int] = []
+                        var pageCount = 0
+                        while let page = try await paginator.page(at: pageCount) {
+                            pageCount += 1
+                            if Support.placed(on: page).contains(where: { $0.kind == .textbox }) {
+                                holding.append(pageCount)
+                            }
+                        }
+                        let name = "\(direction) \(captionLines) \(trailing) \(precedesText)"
+                        expect(pageCount).to(beGreaterThan(1), description: name)
+                        expect(holding.count).to(equal(1), description: name)
+                        let reported = await paginator.unsupportedElements()
+                        expect(reported.map(\.page)).to(equal(holding), description: name)
+                    }
+                }
+            }
+        }
+
+        /// 표가 쪽을 채워 글이 다음 쪽으로 간 문단에서 이어 조판해도 캡션의 쪽을 잊지 않는다.
+        func testPageOfTheCaptionSurvivesACheckpoint() async throws {
+            let (heading, index) = try heading()
+            var checked = 0
+            for rows in 60 ..< 80 {
+                let table = HwpSynthetic.placed(try Support.table(
+                    rows: rows, caption: Support.caption(.bottom, paragraphs: [heading])
+                ), treatAsChar: false)
+                let sections = [Support.section([Support.host(table, suffix: "뒤에 오는 글")])]
+                func paginator() -> HwpPaginator {
+                    HwpPaginator(
+                        sections: sections, index: index, fontResolver: .testDeterministic,
+                        imageStore: HwpImageStore(), shared: HwpPaginatorSharedInput(absoluteCacheMode: false)
+                    )
+                }
+                let first = try await paginator().advancePage(stop: HwpLayoutStopToken())
+                // 표는 두 쪽에 걸치고 글만 셋째 쪽으로 가는 행 수를 고른다.
+                guard first.end == .page, first.pages.count == 2, first.unsupported.isEmpty,
+                      let checkpoint = first.checkpoints.last
+                else { continue }
+                expect(checkpoint.state.tablesPlacedBeforeText) == [0: 1]
+                let resumed = paginator()
+                await resumed.resume(from: checkpoint, pages: first.pages)
+                let second = try await resumed.advancePage(stop: HwpLayoutStopToken())
+                expect(second.unsupported.map(\.page)).to(equal([2]), description: "\(rows)")
+                checked += 1
+            }
+            expect(checked) > 0
+        }
+    }
+#endif

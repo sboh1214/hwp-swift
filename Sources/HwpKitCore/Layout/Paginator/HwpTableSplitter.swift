@@ -393,7 +393,8 @@ extension HwpTableSplitter {
                 width: image.rect.width,
                 height: min(image.rect.maxY, band.maxY) - max(image.rect.minY, band.minY)
             )
-        guard visible.height > 0.5 else { return nil }
+        // `CGRect.height`는 음수를 양수로 바꾼다.
+        guard visible.size.height > 0.5 else { return nil }
         if visible.minY <= image.rect.minY + 0.5, visible.maxY >= image.rect.maxY - 0.5 {
             return image
         }

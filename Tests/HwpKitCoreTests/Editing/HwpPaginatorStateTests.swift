@@ -179,11 +179,11 @@ import XCTest
 
         private static func sideCaptions(
             inParagraph index: Int
-        ) -> [HwpCaptionNumbers.Owner: HwpSideCaptionLog.Visible] {
+        ) -> HwpSideCaptionLog.Entries {
             let table = HwpCaptionNumbers.Owner(
                 host: HwpParagraphPath(sectionIndex: 0, paragraphIndex: index), controlIndex: 0
             )
-            return [table: .init(paragraphCount: 1, hiddenControls: [])]
+            return [table: .init(visible: .init(paragraphCount: 1, hiddenControls: []))]
         }
 
         private func document() throws -> EditedDocument {
