@@ -61,6 +61,14 @@ public struct AnyHwpBlock: HwpBlock, @unchecked Sendable, Hashable {
     public let paintPlane: HwpBlockPaintPlane
     /// 겹치는 개체의 z-순서 (Send Backward/Forward) — 같은 평면 안 정렬 기준 (#9).
     public let zOrder: Int32
+    /// 글의 줄이 `frame` 옆과 아래로 나가는 만큼. 조판해야 알므로 처음 물을 때 한 번만 재고 사본이 함께 쓴다. 글과
+    /// `frame`에서 정해지는 값이라 동등성에는 들지 않는다.
+    var linesOutsideFrame: CGSize {
+        guard let attributedString, let overflow else { return .zero }
+        return overflow.measured(attributedString, in: frame)
+    }
+
+    private let overflow: HwpTextOverflow?
 
     public init(
         frame: CGRect,
@@ -85,6 +93,7 @@ public struct AnyHwpBlock: HwpBlock, @unchecked Sendable, Hashable {
         self.role = role
         self.paintPlane = paintPlane
         self.zOrder = zOrder
+        overflow = attributedString == nil ? nil : HwpTextOverflow()
     }
 
     /// 반복 표 머리행 클론 표식. `attributedString` 의 **속성**이라 문자열

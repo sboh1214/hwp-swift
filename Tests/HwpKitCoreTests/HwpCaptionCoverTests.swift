@@ -110,8 +110,10 @@ import XCTest
             ]
         }
 
-        private func hit(_ blocks: [AnyHwpBlock], x: CGFloat = 100, y: CGFloat) -> HwpHitResult? {
-            HwpHitTester().hit(page: HwpPage(
+        private func hit(
+            _ blocks: [AnyHwpBlock], x: CGFloat = 100, y: CGFloat, by tester: HwpHitTester = HwpHitTester()
+        ) -> HwpHitResult? {
+            tester.hit(page: HwpPage(
                 size: CGSize(width: 595, height: 842), margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0),
                 blocks: blocks, pageNumber: 1
             ), point: CGPoint(x: x, y: y))
@@ -246,6 +248,58 @@ import XCTest
                 expect(self.hit(blocks, x: 90, y: 170))
                     .to(equal(.text(blockIndex: 1, characterIndex: nil)), description: caption.name)
                 expect(self.hit(blocks, x: 160, y: 170))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+            }
+        }
+
+        /// 저장된 높이보다 길어 프레임 아래로 나간 본문의 글도 캡션을 가린다. 캡션까지 닿지 않는 문단은 한 번 재고 나면
+        /// 누를 때마다 다시 조판하지 않는다.
+        func testBodyTextBelowItsFrameCoversTheCaptionWithoutLayingOutTheRest() {
+            func body(_ text: String, x: CGFloat = 50, y: CGFloat, height: CGFloat) -> AnyHwpBlock {
+                AnyHwpBlock(
+                    frame: CGRect(x: x, y: y, width: 100, height: height), kind: .text,
+                    attributedString: NSAttributedString(string: text, attributes: [
+                        NSAttributedString.Key(kCTFontAttributeName as String):
+                            CTFontCreateWithName("Menlo" as CFString, 10, nil),
+                    ])
+                )
+            }
+            let long = body(String(repeating: "글", count: 160), y: 130, height: 16)
+            let lines = HwpDrawnTextLayout.textLineRegions(
+                attributedString: long.attributedString ?? NSAttributedString(), origin: long.frame.origin,
+                lineWidth: long.frame.width
+            )
+            // 캡션 위에서 끝나는 문단과 다른 단의 문단.
+            let short = (0 ..< 5).map { body("짧은 글", y: CGFloat($0) * 16, height: 16) }
+                + (0 ..< 5).map { body("짧은 글", x: 300, y: CGFloat($0) * 16, height: 16) }
+            for caption in captions() {
+                let blocks = [caption.block] + short + [long]
+                for y in stride(from: captionFrame.minY + 1, to: captionFrame.maxY, by: 2) {
+                    let isCovered = lines.contains { $0.contains(CGPoint(x: 100, y: y)) }
+                    expect(self.hit(blocks, y: y)).to(equal(
+                        isCovered ? .text(blockIndex: blocks.count - 1, characterIndex: nil)
+                            : .hyperlink(url: captionURL, blockIndex: 0)
+                    ), description: "\(caption.name) \(y)")
+                }
+                var laidOut: [String] = []
+                var tester = HwpHitTester()
+                tester.laidOutLines = { text, _ in
+                    laidOut.append(text.string)
+                    return nil
+                }
+                expect(self.hit(blocks, x: 200, y: 170, by: tester))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+                expect(laidOut.filter { $0 == "짧은 글" }.count).to(equal(0), description: caption.name)
+            }
+        }
+
+        /// 테두리 색이 없는 그림은 테두리를 긋지 않으므로 프레임만 가린다.
+        func testImageWithoutABorderColorCoversOnlyItsFrame() {
+            let image = block(coverFrame, .image, .image(HwpImageBlockInfo(
+                binItemId: 1, borderColor: nil, borderWidth: 40
+            )))
+            for caption in captions() {
+                expect(self.hit([caption.block, image], y: 160))
                     .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
             }
         }

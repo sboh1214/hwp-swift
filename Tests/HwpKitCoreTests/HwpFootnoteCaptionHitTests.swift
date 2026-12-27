@@ -101,28 +101,30 @@ import XCTest
             }
         }
 
-        /// 본문에 놓인 캡션의 빈 자리로 비치는, 각주 밖으로 나간 칸의 글.
-        func testNoteTextSeenThroughABodyCaptionIsNotEditable() async throws {
-            var front = try floating(.inFrontOfText, height: 1000, text: "앞", caption: Support.caption(
-                .top, paragraphs: (0 ..< 8).map { _ in try HwpSynthetic.textParagraph("위") }, gap: 0
-            ))
-            front.commonCtrlProperty.verticalOffset = 60000
-            let note = try floating(.topAndBottom, height: 9000, text: String(repeating: "밑글", count: 200))
-            let laid = try await lay(Support.host(note, suffix: ""), front: front)
-            let placed = try tables(in: laid)
-            let caption = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .textbox }).frame
-            let cell = try XCTUnwrap(placed.nested.first).rect
-                .offsetBy(dx: placed.origin.x, dy: placed.origin.y)
-            expect(placed.body.contains(cell)).to(beTrue(), description: "\(cell) \(placed.body)")
-            func caret(atY y: CGFloat) -> HwpEditorCaret? {
-                laid.locator.caret(at: CGPoint(x: placed.note.maxX + 40, y: y), pageIndex: 0)
+        /// 본문에 놓인 캡션의 빈 자리로 비치거나 그 캡션 위에 놓인, 각주 밖으로 나간 칸의 글.
+        func testNoteTextOverOrUnderABodyCaptionIsNotEditable() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText, .behindText] {
+                var table = try floating(wrap, height: 1000, text: "앞", caption: Support.caption(
+                    .top, paragraphs: (0 ..< 8).map { _ in try HwpSynthetic.textParagraph("위") }, gap: 0
+                ))
+                table.commonCtrlProperty.verticalOffset = 60000
+                let note = try floating(.topAndBottom, height: 9000, text: String(repeating: "밑글", count: 200))
+                let laid = try await lay(Support.host(note, suffix: ""), front: table)
+                let placed = try tables(in: laid)
+                let caption = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .textbox }).frame
+                let cell = try XCTUnwrap(placed.nested.first).rect
+                    .offsetBy(dx: placed.origin.x, dy: placed.origin.y)
+                expect(placed.body.contains(cell)).to(beTrue(), description: "\(cell) \(placed.body)")
+                func caret(atY y: CGFloat) -> HwpEditorCaret? {
+                    laid.locator.caret(at: CGPoint(x: placed.note.maxX + 40, y: y), pageIndex: 0)
+                }
+                let ys = Array(stride(from: cell.minY + 1, to: min(cell.maxY, caption.maxY), by: 2))
+                expect(ys.count).to(beGreaterThanOrEqualTo(5), description: "\(caption) \(cell)")
+                expect(ys.compactMap(caret)).to(beEmpty(), description: "\(wrap)")
+                // 칸 위에서는 본문의 표가 비친다.
+                expect(caption.minY) < cell.minY - 2
+                expect(caret(atY: cell.minY - 2) == nil).to(beFalse(), description: "\(wrap)")
             }
-            let ys = Array(stride(from: cell.minY + 1, to: min(cell.maxY, caption.maxY), by: 2))
-            expect(ys.count).to(beGreaterThanOrEqualTo(5), description: "\(caption) \(cell)")
-            expect(ys.compactMap(caret)).to(beEmpty())
-            // 칸 위에서는 본문의 표가 비친다.
-            expect(caption.minY) < cell.minY - 2
-            expect(caret(atY: cell.minY - 2)).toNot(beNil())
         }
 
         /// 칸 밖으로 옮겨져 제 표의 캡션 자리에 그려진 글자.

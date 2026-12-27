@@ -107,11 +107,17 @@ extension HwpEditorTextLocator {
         let isOnBodyText = bodyUnits.contains { $0.rect.contains(point) }
         let blocks = AnyHwpBlock.paintOrdered(geometry.document.pages[page].blocks)
             .reversed().filter { $0.block.role == .body }
-        // 앞에서부터 `count`개 가운데 점에 글자를 칠한 맨 위의 것. 조판해야 알므로 캡션을 만났을 때만 본다.
+        // 앞에서부터 `count`개 가운데 점에 글자를 칠한 맨 위의 것. 조판해야 알므로 캡션을 만났을 때만 본다. 각주의
+        // 자리 밖으로 나간 각주의 표도 캡션 앞에 놓였으면 밑의 본문이 아니라 각주를 누른 것이다.
         func paintedText(above count: Int) -> HwpEditorContainerFinder.Container? {
             blocks.prefix(count).lazy.compactMap { [self] index, block in
                 if case let .table(table) = block.payload {
                     return finder.paintedText(in: table, origin: block.frame.origin)
+                }
+                if case .footnote = block.payload {
+                    guard let found = finder.container(in: block, isUnderCaption: true) else { return nil }
+                    if case .caption(isPainted: false) = found { return nil }
+                    return .notEditable
                 }
                 guard let text = HwpBlockContentWalker.plainText(of: block),
                       finder.tester.textPaints(

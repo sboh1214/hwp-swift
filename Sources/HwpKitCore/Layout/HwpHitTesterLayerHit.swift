@@ -87,17 +87,18 @@ extension HwpHitTester {
         case let .shape(geometry):
             isPainted = geometry.paints(local)
         case let .image(image):
-            isPainted = Self.strokeBounds(block.frame, borderWidth: image.borderWidth).contains(point)
+            isPainted = Self.strokeBounds(
+                block.frame, borderWidth: image.borderColor == nil ? 0 : image.borderWidth
+            ).contains(point)
         case .table, .textbox, .footnote:
             return containerOverflowHit(block, index: index, at: point)
         case nil:
             // 저장된 줄보다 여러 줄로 나뉜 문단은 프레임 아래로, 단보다 넓은 글자는 옆으로 이어진다.
-            guard let plain = HwpBlockContentWalker.plainText(of: block), textPaints(
-                plain, in: block.frame, at: point, overhang: CGSize(
-                    width: max(0, point.x - block.frame.maxX, block.frame.minX - point.x) + 1,
-                    height: max(0, point.y - block.frame.maxY) + 1
-                )
-            ) else { return nil }
+            // 얼마나 나가는지는 조판해야 알므로, 점보다 아래에서 시작하는 문단은 재지 않는다.
+            guard let plain = HwpBlockContentWalker.plainText(of: block),
+                  Self.textBounds(block.frame, of: plain).minY <= point.y,
+                  textPaints(plain, in: block.frame, at: point, overhang: block.linesOutsideFrame)
+            else { return nil }
             guard local.y >= 0 else {
                 return textClaim(ownHit(for: block, index: index, at: point), of: block, at: point)
             }
