@@ -148,7 +148,7 @@ import XCTest
                 record(.ctrlHeader, [CoreHwp.HwpOtherCtrlId.newNumber.rawValue, 4, number])
             }
             // 앞의 표, 묶음, 뒤의 표, 뒤의 그림.
-            func numbers(_ controls: [Record]) throws -> [Int] {
+            func numbers(_ controls: [Record], isBroken: Bool = false) throws -> [Int] {
                 var group = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
                 group.commonCtrlProperty.propertyInfo.numberingCategoryRawValue = 1
                 group.shapeComponentArray[0].unknownChildren = [
@@ -158,6 +158,14 @@ import XCTest
                 ]
                 var shape = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
                 shape.ctrlHeaderArray = [.genShapeObject(group)]
+                if isBroken {
+                    // 공통 속성이 잘린 묶음.
+                    shape.ctrlHeaderArray = [.container(CoreHwp.HwpShapeControl(
+                        ctrlId: .container, commonCtrlProperty: nil, rawPayload: Data(), rawTrailing: Data(),
+                        shapeComponentArray: group.shapeComponentArray, eqEditArray: [], eqEditRecords: [],
+                        ctrlDataRecords: [], unknownChildren: []
+                    ))]
+                }
                 return self.numbers([Support.section([
                     Support.host(try captioned()), shape, Support.host(try captioned()),
                     Support.host(try captioned("그림 ", category: .figure, kind: 3)),
@@ -165,6 +173,7 @@ import XCTest
             }
             expect(try numbers([])) == [1, 2, 2]
             expect(try numbers([object(.table, 2)])) == [1, 3, 2]
+            expect(try numbers([object(.table, 2)], isBroken: true)) == [1, 3, 1]
             // 셋째 비트는 읽지 않는다.
             expect(try numbers([object(.table, 6), object(.genShapeObject, 1)])) == [1, 3, 3]
             // 칸에 든 것을 세고 캡션에 든 것을 센다. 저장본에는 캡션이 앞에 있다.

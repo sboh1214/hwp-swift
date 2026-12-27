@@ -133,15 +133,14 @@ extension HwpParagraphNumbering {
                 self = .uninterpreted(header.numberingSteps)
                 return
             }
-            guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control),
-                  let property
+            guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control)
             else { return nil }
             let hasCaption = if case let .table(table) = control {
                 table.caption?.hasObjectNumber == true
             } else {
                 false
             }
-            let category = property.propertyInfo.countedCategory
+            let category = property?.propertyInfo.countedCategory ?? .none
             var grouped: [CoreHwp.HwpObjectNumberingStep] = []
             for component in components {
                 _ = component.visitGroupedObjects { step in
@@ -168,6 +167,8 @@ extension HwpParagraphNumbering {
         for paragraphIndex in range {
             let path = HwpParagraphPath(sectionIndex: edit.section, paragraphIndex: paragraphIndex)
             for control in paragraphs[paragraphIndex].ctrlHeaderArray ?? [] {
+                budget -= 1
+                guard budget > 0 else { return nil }
                 if case let .section(sectionDef) = control {
                     marks.append(.section(path, sectionDef))
                 }
@@ -181,6 +182,7 @@ extension HwpParagraphNumbering {
         return marks
     }
 
+    /// 문단과 컨트롤을 하나씩 센다.
     private static let maximumInspectedParagraphs = 4096
 
     /// 컨테이너 안 문단까지 내려간다. 깊이는 파서의 중첩 한도로 묶여 있다.
@@ -201,6 +203,8 @@ extension HwpParagraphNumbering {
             }
         }
         for (controlIndex, control) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+            budget -= 1
+            guard budget > 0 else { return }
             if let mark = Mark(
                 control, owner: .init(host: path, controlIndex: controlIndex), budget: &budget
             ) {

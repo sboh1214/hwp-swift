@@ -335,10 +335,10 @@ private extension HwpParagraphNumbering {
                 }
                 return
             }
-            guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control),
-                  let property
+            guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control)
             else { return }
-            let number = objectCounter.count(property.propertyInfo.countedCategory)
+            // 공통 속성이 잘린 묶음은 세지 못해도 그 글상자에 든 것은 센다.
+            let number = objectCounter.count(property?.propertyInfo.countedCategory ?? .none)
             for component in components {
                 let isDone = component.visitGroupedObjects { numberingStep in
                     guard step() else { return false }
