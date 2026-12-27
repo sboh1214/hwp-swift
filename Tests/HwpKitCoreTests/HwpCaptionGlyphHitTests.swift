@@ -372,19 +372,30 @@ import XCTest
         static func index(
             scaleX: UInt8 = 100, position: Int8 = 0, size: Int32 = 1000
         ) throws -> HwpIndex {
+            try index(shapes: [shape(scaleX: scaleX, position: position, size: size)])
+        }
+
+        /// 자리가 곧 번호인 글자 모양들을 담은 색인.
+        static func index(shapes: [CoreHwp.HwpCharShape]) -> HwpIndex {
+            HwpIndex(
+                charShapes: Dictionary(uniqueKeysWithValues: shapes.enumerated().map { (UInt32($0), $1) }),
+                paraShapes: [:], borderFills: [:], tabDefs: [:], styles: [:],
+                bullets: [:], numberings: [:], binData: [:], faceNamesKorean: [:],
+                faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
+                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+        }
+
+        static func shape(
+            scaleX: UInt8 = 100, position: Int8 = 0, size: Int32 = 1000
+        ) throws -> CoreHwp.HwpCharShape {
             var data = Data(count: 14) // faceId
             for value in [scaleX, 0, 100, UInt8(bitPattern: position)] { // 장평, 자간, 상대 크기, 글자 위치
                 data.append(contentsOf: [UInt8](repeating: value, count: 7))
             }
             withUnsafeBytes(of: size.littleEndian) { data.append(contentsOf: $0) }
             data.append(Data(count: 4 + 2 + 16)) // 속성, 그림자 간격, 색
-            let shape = try CoreHwp.HwpCharShape.load(data, CoreHwp.HwpVersion(5, 0, 1, 0))
-            return HwpIndex(
-                charShapes: [0: shape], paraShapes: [:], borderFills: [:], tabDefs: [:], styles: [:],
-                bullets: [:], numberings: [:], binData: [:], faceNamesKorean: [:],
-                faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
-                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
-            )
+            return try CoreHwp.HwpCharShape.load(data, CoreHwp.HwpVersion(5, 0, 1, 0))
         }
     }
 #endif

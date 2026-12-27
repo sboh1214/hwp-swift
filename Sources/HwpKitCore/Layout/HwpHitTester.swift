@@ -539,20 +539,21 @@ extension HwpHitTester {
     }
 
     /// 캡션에서 이 점에 가장 나중에 그린 문단의 답. 저장된 줄보다 여러 줄로 나뉜 문단은 다음 문단에 겹쳐 그려진다.
-    /// 문단의 위로 솟은 글자는 종전대로 앞 문단의 링크 줄 띠에 진다 (#233).
+    /// 문단의 위로 솟은 글자는 종전대로 앞 문단의 링크 줄 띠에 진다 (#233). 링크가 아닌 앞 글에는 이긴다.
     private func lastParagraphHit(
         _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint
     ) -> LayerHit? {
-        for (index, paragraph) in paragraphs.enumerated().reversed()
-            where paragraph.rect.minY <= point.y
-        {
-            if let url = hyperlinkURL(of: paragraph, isLast: index == paragraphs.count - 1, at: point) {
-                return .found(url)
-            }
-            if paragraphsPaint([paragraph], at: point) {
-                return .occluded
+        var raised: LayerHit?
+        for (index, paragraph) in paragraphs.enumerated().reversed() {
+            let url = hyperlinkURL(of: paragraph, isLast: index == paragraphs.count - 1, at: point)
+            guard url != nil || paragraphsPaint([paragraph], at: point) else { continue }
+            let hit = url.map(LayerHit.found) ?? .occluded
+            if paragraph.rect.minY > point.y {
+                raised = raised ?? hit
+            } else {
+                return url == nil ? raised ?? hit : hit
             }
         }
-        return nil
+        return raised
     }
 }

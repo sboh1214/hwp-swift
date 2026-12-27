@@ -118,6 +118,81 @@ import XCTest
             }
         }
 
+        /// 글자 위치를 올려 앞 문단의 글 위에 그려진 캡션의 링크도 눌린다. 앞 문단의 링크에는 진다.
+        func testRaisedLinkOverThePreviousParagraphOpens() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            var raised = try Support.linked(link: "올린 링크 글", url: "https://example.com/raised")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            for (name, first, url) in [
+                ("plain", try HwpSynthetic.textParagraph("앞 문단의 글이다"), "https://example.com/raised"),
+                ("linked", try Support.linked(link: "앞 문단의 링크다", url: "https://example.com/first"),
+                 "https://example.com/first"),
+            ] {
+                let table = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                    .bottom, paragraphs: [first, raised]
+                )), treatAsChar: false)
+                let nested = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: [2000], cellParagraphs: [[[Support.host(table, suffix: "")]]]
+                ), treatAsChar: false)
+                for host in [Support.host(table, suffix: ""), Support.host(nested, suffix: "")] {
+                    let laid = try await EditorFixture.lay(sections: [Support.section([host])], index: index)
+                    let page = try XCTUnwrap(laid.document.pages.first)
+                    var spot: CGPoint?
+                    for block in page.blocks {
+                        HwpBlockContentWalker.walkText(block: block) { attributed, rect, _ in
+                            guard attributed.string.contains("올린") else { return }
+                            spot = CGPoint(x: rect.minX + 14, y: rect.minY - 8)
+                        }
+                    }
+                    let point = try XCTUnwrap(spot)
+                    expect(Support.linkRects(on: page, url: "https://example.com/raised")
+                        .contains { $0.contains(point) }) == true
+                    var opened: String?
+                    if case let .hyperlink(found, _)? = HwpHitTester().hit(page: page, point: point) {
+                        opened = found
+                    }
+                    expect(opened).to(equal(url), description: name)
+                }
+            }
+        }
+
+        /// 고정 줄 간격 줄에 놓인 표가 그 줄보다 높아도 칸은 마지막 문단까지만 자란다 (한글 12.30 실측: 26pt).
+        func testInlineTableOnAFixedLineDoesNotGrowTheCell() async throws {
+            let index = HwpSynthetic.outlineIndex(paraShapes: [0: CoreHwp.HwpParaShape(
+                hwpxProperty1: 0, marginLeft: 0, marginRight: 0, indent: 0, paragraphSpacingTop: 0,
+                paragraphSpacingBottom: 0, lineSpacing: 3200, tabDefId: 0, numberingOrBulletId: 0,
+                borderFillId: 0, borderSpacingLeft: 0, borderSpacingRight: 0, borderSpacingTop: 0,
+                borderSpacingBottom: 0, property3: 1, lineSpacing2: 3200
+            )])
+            for direction in [Support.Direction.top, .bottom] {
+                var heights: [CGFloat] = []
+                for others in 0 ... 1 {
+                    // 표는 40pt, 캡션의 자리는 18pt다.
+                    let inner = HwpSynthetic.placed(
+                        try Support.table(rows: 2, caption: Support.caption(direction)), treatAsChar: true
+                    )
+                    let rest = try (0 ..< others).map { _ in try HwpSynthetic.textParagraph("뒤") }
+                    let outer = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 30000, rowHeights: [282, 1000],
+                        cellParagraphs: [[[Support.host(inner, suffix: "")] + rest], [[]]]
+                    ), treatAsChar: false)
+                    let laid = try await EditorFixture.lay(
+                        sections: [Support.section([Support.host(outer, suffix: "")])], index: index
+                    )
+                    let table = laid.document.pages[0].blocks.lazy.compactMap { block -> HwpTableFrame? in
+                        guard case let .table(table) = block.payload else { return nil }
+                        return table
+                    }.first
+                    heights.append(try XCTUnwrap(table).rows[0].rowFrame.height)
+                }
+                expect(heights[0]).to(beCloseTo(58, within: 0.5), description: "\(direction)")
+                expect(heights[1]).to(beCloseTo(26, within: 0.5), description: "\(direction)")
+            }
+        }
+
         /// 거두지 않는 깊이의 각주에 든 표의 캡션은 그려지지 않으므로 탐색 목록에도 없다.
         func testNotesTooDeepToCollectAreNotListed() async throws {
             for depth in 1 ... 5 {
