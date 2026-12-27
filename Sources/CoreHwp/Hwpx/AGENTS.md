@@ -449,7 +449,7 @@ property 비트 실측 표본·양 모드 보존·부재 시 무변경),
 캡션의 "표 1"은 앞선 개체를 센 값이라, 해석하지 않는 도형(`hp:rect`·`hp:container` 등)도 세어야 뒤
 번호가 맞다. `HwpxObjectNumberingMapper`가 강등되는 도형에서 번호에 미치는 몫(도형 자신, 그 안의 개체와
 새 번호)만 뽑아 `HwpCtrlHeader.numberingSteps`에 둔다. 묶음은 한 번 세고 그 안의 도형은 세지 않지만,
-글상자 속 표는 센다(한글 12.30 실측). `.hwp`의 묶음도 같은 순서로 센다(`HwpShapeComponent.groupedNumberingSteps`) — 한쪽을 고치면
+글상자 속 표는 센다(한글 12.30 실측). `.hwp`의 묶음도 같은 순서로 센다(`HwpShapeComponent.visitGroupedObjects`) — 한쪽을 고치면
 다른 쪽도 고친다. 본문 매퍼가 읽는 자리(첫 `hp:subList` → `hp:p` → `hp:run` → 개체나
 `hp:ctrl`)만 내려간다 — 낯선 요소에 싸였거나 `hp:run` 밖에 놓인 표와 새 번호는 본문도 읽지 않는다.
 글 목록과 묶음을 한 겹으로 세어 `maxNestingDepth`보다 깊은 것은 진단 트리처럼 자른다(던지지 않는다). 해석하는 개체(그림·OLE·수식 등)의 캡션에 든 표나 새 번호는 아직 세지
