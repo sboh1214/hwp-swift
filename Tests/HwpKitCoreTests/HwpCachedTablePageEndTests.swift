@@ -216,7 +216,7 @@ import XCTest
         }
 
         /// 글이 없어도 탭의 점선이 그려지는 앵커 줄은 덮지 않는다. 채움이 없는 탭만 든 줄은 빈 줄이다 — 탭 자리마다
-        /// 채움이 달라, 렌더러처럼 탭이 실제로 닿은 자리의 것을 본다 (PR 리뷰).
+        /// 채움이 달라, 렌더러처럼 탭이 실제로 닿은 자리의 것을 본다 (PR 리뷰). 점선은 글자 위치를 옮겨도 그려진다.
         func testTabLeaderOfTheAnchorLineIsNotCovered() async throws {
             for (fills, tabCount, covers) in [
                 ([UInt8(3)], 1, false), ([0], 1, true), ([0, 3], 1, true), ([0, 3], 2, false),
@@ -232,11 +232,15 @@ import XCTest
                 let tabs = Array(
                     repeating: CoreHwp.HwpChar(type: .inline, value: 9), count: tabCount
                 )
-                let isCovered = try await Self.coversAnchorLine(
-                    of: tabs, tabDef: CoreHwp.HwpTabDef(&reader)
-                )
-                expect(isCovered)
-                    .to(equal(covers), description: "채움 \(fills), 탭 \(tabCount)개")
+                let tabDef = try CoreHwp.HwpTabDef(&reader)
+                for location in [Int8(0), 30, -30] {
+                    let isCovered = try await Self.coversAnchorLine(
+                        of: tabs, tabDef: tabDef, charShape: Self.charShape(location: location)
+                    )
+                    expect(isCovered).to(
+                        equal(covers), description: "채움 \(fills), 탭 \(tabCount)개, 글자 위치 \(location)"
+                    )
+                }
             }
         }
 
@@ -284,7 +288,8 @@ import XCTest
 
         /// 따로 주지 않으면 장식이 없는 글자 모양
         private static func charShape(
-            baseSize: Int32 = 1000, property: CoreHwp.HwpCharShapeProperty? = nil,
+            baseSize: Int32 = 1000, location: Int8 = 0,
+            property: CoreHwp.HwpCharShapeProperty? = nil,
             shade: CoreHwp.HwpColor = CoreHwp.HwpColor(255, 255, 255)
         ) -> CoreHwp.HwpCharShape {
             var plain = CoreHwp.HwpCharShapeProperty()
@@ -294,7 +299,7 @@ import XCTest
                 faceScaleX: Array(repeating: 100, count: 7),
                 faceSpacing: Array(repeating: 0, count: 7),
                 faceRelativeSize: Array(repeating: 100, count: 7),
-                faceLocation: Array(repeating: 0, count: 7),
+                faceLocation: Array(repeating: location, count: 7),
                 baseSize: baseSize, property: property ?? plain,
                 shadowIntervalX: 0, shadowIntervalY: 0,
                 faceColor: CoreHwp.HwpColor(), underlineColor: CoreHwp.HwpColor(),

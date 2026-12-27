@@ -308,11 +308,18 @@ extension HwpTableSplitter {
     /// '셀 단위로 나눔' 표의 조각 — 행을 자르지 않고 담는다 (`fillSegment`). 옮길 자리가 없어 가운데에서 끝내는 병합
     /// 묶음은 들어가는 마지막 행 경계에서 병합 칸만 가른다: 조각 밖으로 뻗은 몫은 각주나 쪽 밖을 덮고 다음 조각에서
     /// 사라진다. 한글은 묶음을 통째로 두어 쪽 밖으로 넘친다 (12.30 실측).
+    ///
+    /// 묶어서 옮기는 제목 행(`headerRowCount`개)이 들어가는 자리면 그 안에서 시작하는 묶음 앞에서는 끝내지 않는다 — 제목을
+    /// 함께 두려고 넘긴 자리에서 제목이 갈린다.
     static func fillWholeRows(
-        rows: HwpTableRows, remaining: CGFloat,
+        rows: HwpTableRows, remaining: CGFloat, headerRowCount: Int = 0,
         keepsGroup: (HwpTableRows) -> Bool
     ) -> SegmentFill {
-        let fill = fillSegment(rows: rows, remaining: remaining, keepsGroup: keepsGroup)
+        let keepsHeader = headerRowCount > 1
+            && headerHeight(rows.prefix(headerRowCount), in: remaining) != nil
+        let fill = fillSegment(rows: rows, remaining: remaining) {
+            !(keepsHeader && $0.startIndex < rows.startIndex + headerRowCount) && keepsGroup($0)
+        }
         guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY,
               extent(of: fill.segment) > bottom + edgeTolerance
         else { return fill }

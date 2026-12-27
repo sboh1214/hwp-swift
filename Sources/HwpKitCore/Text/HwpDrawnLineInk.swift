@@ -5,8 +5,9 @@ import Foundation
 /// 한 줄에 칠해진 자리 (페이지 좌표). 줄 상자가 아니라 그린 것만 센다 — 줄의 빈자리에는 뒤에 놓인 글이 비쳐 보인다.
 ///
 /// 글자의 자리는 (진행 폭 ∪ 획의 폭) × 제 글꼴의 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리다. 줄의
-/// 높이로 재면 옆의 큰 개체나 큰 글자가 키운 빈자리까지 그 글자의 것이 된다 (PR 리뷰). 기울인 글자나
-/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 쌓인 결합 부호처럼 획이 글꼴의 높이를
+/// 높이로 재면 옆의 큰 개체나 큰 글자가 키운 빈자리까지 그 글자의 것이 된다 (PR 리뷰). 글꼴의 높이가 줄 상자보다 크면
+/// 줄 상자까지다 — 줄 간격이 100%면 그 바깥의 빈자리는 이웃 문단의 글자 위에 놓인다. 기울인 글자나
+/// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 쌓인 결합 부호처럼 획이 그 높이를
 /// 넘으면 그 글자의 자리만 획까지 는다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
 /// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
 /// 않는다 — 개체는 제 그리기 명령이 칠한다 (PR 리뷰).
@@ -43,7 +44,7 @@ struct HwpDrawnLineInk {
         let start: CGFloat
         let extent: ClosedRange<CGFloat>?
         let band: Band
-        /// 획이 글꼴의 높이를 넘는 글자의 자리
+        /// 획이 띠의 높이를 넘는 글자의 자리
         var overhang: (extent: ClosedRange<CGFloat>, band: Band)?
     }
 
@@ -68,7 +69,7 @@ struct HwpDrawnLineInk {
             rects += HwpGlyphAdornments.emphasisDots(
                 of: run, attributes: attributes, lineOrigin: CGPoint(x: line.baselineOrigin.x, y: 0)
             ).map { $0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY) }
-            var band = Self.band(of: run)
+            var band = Self.band(of: run, in: line)
             band.copies = HwpGlyphAdornments.copyOffsets(of: attributes)
             band.offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
                 .map { CGFloat($0.doubleValue) } ?? 0
@@ -85,11 +86,16 @@ struct HwpDrawnLineInk {
         join(marks.sorted { $0.start < $1.start }, line: line)
     }
 
-    private static func band(of run: CTRun) -> Band {
+    /// 글꼴의 높이 — 줄 상자를 넘는 몫은 뺀다.
+    private static func band(of run: CTRun, in line: HwpDrawnLine) -> Band {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil)
-        return Band(ascent: ascent, descent: descent)
+        let anchor = line.baselineOrigin.y - line.boxTop
+        return Band(
+            ascent: min(ascent, max(0, anchor)),
+            descent: min(descent, max(0, line.boxHeight - anchor))
+        )
     }
 
     /// 글자 장식이 칠하는 자리 — 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
@@ -126,7 +132,8 @@ struct HwpDrawnLineInk {
             // 줄을 키운 개체 옆의 밑줄은 글자에서 멀리 그어진다 — 그 사이는 빈자리라 띠를 선까지 늘리지 않는다 (PR 리뷰).
             let lines = strokes.compactMap { $0.extent(width: bounds.width) }
                 .map { Band(ascent: $0.upperBound, descent: -$0.lowerBound) }
-            let bands = (decorationBand(of: runs[index], attributes[index]).map { [$0] } ?? []) + lines
+            let bands = (decorationBand(of: runs[index], attributes[index], in: line).map { [$0] } ?? [])
+                + lines
             return bands.map { rect(bounds.minX ... bounds.maxX, band: $0, line: line) } + shaped
         }
     }
@@ -136,18 +143,20 @@ struct HwpDrawnLineInk {
     private static let minimumWidth: CGFloat = 0.001
 
     /// 장식한 run의 띠 — 글꼴의 높이와 음영이다. 선들은 따로 센다. 음영이 없으면 줄 안 개체의 표식과 옮겨진 글자가 떠난
-    /// 자리에는 선 말고 칠한 것이 없다. 음영은 표식에도 개체의 높이가 아니라 글꼴의 높이로 칠해진다
+    /// 자리에는 선 말고 칠한 것이 없다. 탭의 점선은 글자가 옮겨져도 제자리에 그려진다. 음영은 표식에도 개체의 높이가 아니라 글꼴의 높이로 칠해진다
     /// (`HwpPageLayer.shadeBounds`).
     private static func decorationBand(
-        of run: CTRun, _ attributes: [NSAttributedString.Key: Any]
+        of run: CTRun, _ attributes: [NSAttributedString.Key: Any], in line: HwpDrawnLine
     ) -> Band? {
         let drawsGlyphs = HwpDrawnTextLayout.drawsGlyphs(run)
         guard attributes[HwpAttributedStringKey.shadeColor] != nil else {
             let offset = attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber
-            return drawsGlyphs && offset?.doubleValue ?? 0 == 0 ? band(of: run) : nil
+            let paints = drawsGlyphs && offset?.doubleValue ?? 0 == 0
+                || HwpTabLeader.span(of: run, attributes: attributes) != nil
+            return paints ? band(of: run, in: line) : nil
         }
         let font = HwpRunDecorationLines.runFont(attributes)
-        var band = band(of: run)
+        var band = band(of: run, in: line)
         if !drawsGlyphs, let font {
             band = Band(ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
         }
