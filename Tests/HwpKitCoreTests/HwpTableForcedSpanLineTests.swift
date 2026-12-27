@@ -36,10 +36,11 @@ import XCTest
             }
         }
 
-        /// 위 여백 때문에 절단선 아래에 놓인 줄 안 개체도 절단선과의 거리를 지킨 채 다음 조각에 온다.
+        /// 위 여백 때문에 절단선 아래에 놓인 줄 안 개체도 절단선과의 거리를 지킨 채 다음 조각에 온다. 0.5pt도 안
+        /// 보이게 걸친 것도 같다.
         func testObjectsBelowTheCutAreCarried() throws {
             for kind in ObjectKind.allCases {
-                for margin in [21000, 32000] as [CoreHwp.HWPUNIT16] {
+                for margin in [19970, 21000, 32000] as [CoreHwp.HWPUNIT16] {
                     for suffix in ["", "가"] {
                         var object = try kind.object(height: 1000)
                         object.commonCtrlProperty.marginArray = [0, 0, margin, 0]

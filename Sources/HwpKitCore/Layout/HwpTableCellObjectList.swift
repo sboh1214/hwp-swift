@@ -125,6 +125,8 @@ struct HwpTableCellObjectExtent {
     private(set) var heldBottom = -CGFloat.greatestFiniteMagnitude
     /// 나머지의, 칸이 담지 않는 것까지 센 가장 낮은 바닥
     private(set) var bottom = -CGFloat.greatestFiniteMagnitude
+    /// 나머지의 가장 낮은 그려진 바닥 (`HwpUncutCellObject.drawnBottom`)
+    private var restDrawnBottom = -CGFloat.greatestFiniteMagnitude
     /// 앞 조각에서 잘라 이은 줄 안 그림이 있는가
     private(set) var holdsLineRemainder = false
     /// 겹쳐 그리는 중첩 표들인가 (`HwpUncutCellObject.overlaps`)
@@ -139,6 +141,11 @@ struct HwpTableCellObjectExtent {
     /// 칸이 담는 것들의 가장 높은 그려진 상단
     var drawnTop: CGFloat {
         min(restDrawnTop, lines?.drawnTop ?? .greatestFiniteMagnitude)
+    }
+
+    /// 가장 낮은 그려진 바닥
+    var drawnBottom: CGFloat {
+        max(restDrawnBottom, lines?.drawnBottom ?? -.greatestFiniteMagnitude)
     }
 
     /// 칸이 담는 것들의 가장 높은 `HwpUncutCellObject.cutTop`
@@ -157,6 +164,7 @@ struct HwpTableCellObjectExtent {
         }
         guard object.isInLine, let owner, owner.paragraph <= lines?.paragraph ?? .max else {
             bottom = max(bottom, object.bottom)
+            restDrawnBottom = max(restDrawnBottom, object.drawnBottom)
             if object.isFree {
                 freeParagraph = min(freeParagraph, owner?.paragraph ?? .min)
             } else {
@@ -179,6 +187,7 @@ struct HwpTableCellObjectExtent {
             restDrawnTop = min(restDrawnTop, lines.drawnTop)
             restCutTop = min(restCutTop, lines.cutTop)
             bottom = max(bottom, lines.bottom)
+            restDrawnBottom = max(restDrawnBottom, lines.drawnBottom)
             heldBottom = max(heldBottom, lines.bottom)
         }
         lines = own
@@ -190,6 +199,7 @@ struct HwpTableCellObjectExtent {
         copy.anchorTop += deltaY
         copy.heldBottom += deltaY
         copy.bottom += deltaY
+        copy.restDrawnBottom += deltaY
         copy.restDrawnTop += deltaY
         copy.restCutTop += deltaY
         if let lines {

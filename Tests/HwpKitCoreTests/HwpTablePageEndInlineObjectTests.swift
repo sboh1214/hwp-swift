@@ -84,32 +84,47 @@ import XCTest
             }
         }
 
-        /// 캐시보다 아래로 그려진 줄의 개체도 문단째 남거나 문단째 옮겨진다 — 그려진 자리로만 가르면 남은
-        /// 문단의 도형이 다음 조각으로 간다.
-        func testInlineObjectFollowsItsWholeParagraph() throws {
-            for (index, remaining) in [(0, CGFloat(28)), (1, 14)] {
+        /// 캐시보다 아래로 그려진 줄의 개체도 제 줄을 따라간다 — 그려진 자리로만 가르면 남은 문단의 도형이 다음 조각으로 간다.
+        /// 저장본의 줄이 들어가는 문단은 통째로 남되, 그 개체가 쪽 끝 아래에 그려지면 우리 줄에서 갈린다.
+        func testInlineObjectFollowsItsLineInAnOverrunningParagraph() throws {
+            struct Case {
+                let marked: Int
+                let index: Int
+                let remaining: CGFloat
+                /// 조각마다 그 문단의 줄 수
+                let lines: [Int]
+            }
+            for expected in [
+                Case(marked: 0, index: 0, remaining: 28, lines: [8, 0]),
+                Case(marked: 7, index: 0, remaining: 28, lines: [2, 6]),
+                Case(marked: 7, index: 1, remaining: 14, lines: [0, 8]),
+            ] {
                 var paragraphs = [
-                    try Self.paragraph(marked: 7, cachedLines: 1),
+                    try Self.paragraph(marked: expected.marked, cachedLines: 1),
                     try HwpSynthetic.textParagraph("뒤"), try HwpSynthetic.textParagraph("끝"),
                 ]
-                paragraphs.swapAt(0, index)
+                paragraphs.swapAt(0, expected.index)
                 let rows = try Self.rows(paragraphs)
                 let whole = rows[0].cells[0]
-                let fill = try XCTUnwrap(
-                    HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: remaining)
-                )
+                let fill = try XCTUnwrap(HwpTableSplitter.fillToPageEnd(
+                    rows: rows[...], remaining: expected.remaining
+                ))
                 let pieces = [fill.segment[0], try XCTUnwrap(fill.replacement)].map(\.cells[0])
-                let label = "\(index)번째 문단"
-                expect(pieces.map { Self.paragraphTop($0) != nil })
-                    .to(equal(index == 0 ? [true, false] : [false, true]), description: label)
+                let label = "\(expected)"
+                expect(pieces.map { $0.paragraphs.filter {
+                    $0.attributedString.string.contains("가")
+                }.reduce(0) { $0 + $1.frame.lines.count } })
+                    .to(equal(expected.lines), description: label)
+                let piece = expected.marked < expected.lines[0] ? 0 : 1
                 expect(pieces.map { Self.shapes($0).count })
-                    .to(equal(index == 0 ? [1, 0] : [0, 1]), description: label)
-                let original = try XCTUnwrap(Self.shapes(whole).first)
-                expect(Self.shapes(pieces[index]).first.map {
-                    $0.minY - (Self.paragraphTop(pieces[index]) ?? 0)
-                }).to(beCloseTo(
-                    original.minY - whole.paragraphs[index].rect.minY, within: 0.01
-                ), description: label)
+                    .to(equal(piece == 0 ? [1, 0] : [0, 1]), description: label)
+                // 줄은 문단 상단에서 16pt마다 선다.
+                let original = try XCTUnwrap(Self.shapes(whole).first).minY
+                    - whole.paragraphs[expected.index].rect.minY
+                let dropped = CGFloat(piece == 0 ? 0 : expected.lines[0]) * 16
+                expect(Self.shapes(pieces[piece]).first.map {
+                    $0.minY - (Self.paragraphTop(pieces[piece]) ?? 0)
+                }).to(beCloseTo(original - dropped, within: 0.01), description: label)
             }
         }
 

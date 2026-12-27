@@ -147,17 +147,27 @@ struct HwpTableCellObjects: Sendable, Hashable {
         )
     }
 
-    /// 개체들의 가장 낮은 바닥 — 칸이 담는 것들(`held`)과 담지 않는 겹침 개체까지(`all`).
-    func bottoms(by reader: inout HwpTableCellObjectReader) -> (held: CGFloat, all: CGFloat) {
-        guard let lists else { return (-.greatestFiniteMagnitude, -.greatestFiniteMagnitude) }
-        let bottoms = [
-            reader.bottoms(of: lists.stackedTables), reader.bottoms(of: lists.overlayTables),
-            reader.bottoms(of: lists.images), reader.bottoms(of: lists.shapes),
-            reader.bottoms(of: lists.textboxes),
-        ]
-        return bottoms.dropFirst().reduce(bottoms[0]) {
-            (max($0.held, $1.held), max($0.all, $1.all))
-        }
+    /// 개체들의 가장 낮은 바닥
+    func bottoms(by reader: inout HwpTableCellObjectReader) -> HwpTableCellObjectBottoms {
+        guard let lists else { return HwpTableCellObjectBottoms() }
+        var bottoms = reader.bottoms(of: lists.stackedTables)
+        bottoms.add(reader.bottoms(of: lists.overlayTables))
+        bottoms.add(reader.bottoms(of: lists.images))
+        bottoms.add(reader.bottoms(of: lists.shapes))
+        bottoms.add(reader.bottoms(of: lists.textboxes))
+        return bottoms
+    }
+
+    /// `index`번째 문단의 줄에 놓인 개체들의 가장 낮은 그려진 바닥. 없으면 음의 최댓값이다. 가를 차례로 늘어놓은 목록만 본다.
+    func drawnLineBottom(
+        ofParagraph index: Int, by reader: inout HwpTableCellObjectReader
+    ) -> CGFloat {
+        guard let lists else { return -.greatestFiniteMagnitude }
+        return max(
+            reader.drawnLineBottom(ofParagraph: index, in: lists.images.lined),
+            reader.drawnLineBottom(ofParagraph: index, in: lists.shapes.lined),
+            reader.drawnLineBottom(ofParagraph: index, in: lists.textboxes.lined)
+        )
     }
 }
 
@@ -278,82 +288,6 @@ extension HwpCellTextbox: HwpTableCellObject {
 
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
         reader.object(drawnIn: rect, order: sourceOrder, cutTop: rect.midY)
-    }
-}
-
-/// 칸 하나의 개체들이 딸린 자리와 바닥을 읽는다.
-struct HwpTableCellObjectReader {
-    let paragraphs: HwpTableCellParagraphs
-    let placement: HwpTableCellContentPlacement
-    /// 칸 내용이 시작하는 자리. 이어진 조각은 앞 문단의 개체가 첫 문단보다 위에 놓일 수 있다.
-    let contentTop: CGFloat
-    /// 줄이 상자 밖에 그려지는 문단의 바닥 — 줄 안 개체가 있는 문단만 한 번씩 잰다.
-    private var ends: [Int: CGFloat] = [:]
-
-    init(_ cell: HwpTableCellFrame) {
-        paragraphs = cell.paragraphList
-        placement = cell.contentPlacement
-        let top = cell.cellFrame.minY + placement.topMargin
-        contentTop = paragraphs.first.map { first in
-            first.rect.minY - first.spacingBefore <= top + 0.5 ? first.rect.minY : top
-        } ?? top
-    }
-
-    /// 그려진 개체의 자리 — 줄 안 개체는 제 줄에, 칸이 담지 않는 겹침 개체는 앵커 문단에, 나머지는 그려진 상단에
-    /// 딸린다.
-    mutating func object(
-        drawnIn rect: CGRect, order: Int, cutTop: CGFloat
-    ) -> HwpUncutCellObject {
-        let overlay = placement.overlayPosition(of: order)
-        let line = placement.linePosition(of: order)
-        return HwpUncutCellObject(
-            anchor: HwpTableCellObjectAnchor(top: rect.minY, line: line ?? overlay),
-            bottom: min(rect.maxY, line.map { end(of: $0.paragraph) } ?? rect.maxY),
-            drawnBottom: rect.maxY, isInLine: line != nil, isFree: overlay != nil,
-            isLineRemainder: line == nil && placement.isLineRemainder(order),
-            drawnTop: rect.minY, cutTop: cutTop
-        )
-    }
-
-    /// `index`번째 문단의 줄 안 개체가 칸의 높이에 드는 끝
-    private mutating func end(of index: Int) -> CGFloat {
-        if let end = ends[index] {
-            return end
-        }
-        let end = paragraphs.indices ~= index && paragraphs[index].overrunsCache
-            ? paragraphs[index].lastLineBottom : .greatestFiniteMagnitude
-        ends[index] = end
-        return end
-    }
-
-    /// `list`의 가장 낮은 바닥 — 칸이 담는 것들(`held`)과 담지 않는 것까지(`all`).
-    mutating func bottoms(
-        of list: HwpTableCellObjectList<some HwpTableCellObject>
-    ) -> (held: CGFloat, all: CGFloat) {
-        let lined = bottoms(of: list.lined)
-        let placed = bottoms(of: list.placed)
-        return (max(lined.held, placed.held), max(lined.all, placed.all))
-    }
-
-    private mutating func bottoms(
-        of list: HwpTableCellContentList<some HwpTableCellObject>
-    ) -> (held: CGFloat, all: CGFloat) {
-        var held = -CGFloat.greatestFiniteMagnitude
-        var all = -CGFloat.greatestFiniteMagnitude
-        for index in list.indices {
-            if let rest = list.rest(from: index) {
-                let line = rest.lines.map {
-                    min($0.drawnBottom, end(of: placement.firstLine(ofParagraph: $0.paragraph).paragraph))
-                } ?? -CGFloat.greatestFiniteMagnitude
-                return (max(held, line, rest.heldBottom), max(all, line, rest.bottom))
-            }
-            let object = list[index].uncut(in: &self)
-            all = max(all, object.bottom)
-            if !object.isFree {
-                held = max(held, object.bottom)
-            }
-        }
-        return (held, all)
     }
 }
 
@@ -621,7 +555,8 @@ struct HwpTableCellObjectDivider {
     private mutating func crossing<Object: HwpTableCellObject>(
         _ object: Object, at place: HwpUncutCellObject
     ) -> Share<Object>? {
-        guard !place.isFree, place.bottom > cutY + 0.5 else { return nil }
+        guard !place.isFree, (place.isInLine ? place.drawnBottom : place.bottom) > cutY + 0.5
+        else { return nil }
         let isContinuation = reader.placement.isContinuation
         let isInLine = place.isInLine || place.isLineRemainder
         if isInLine {
@@ -634,8 +569,8 @@ struct HwpTableCellObjectDivider {
                   detached.uncut(in: &reader).anchor.top <= reader.contentTop + 0.5
             else { return Share(sent: detached) }
         }
-        // 위 여백 때문에 온통 쪽 끝 아래에 있는 개체는 자를 수 없는 것이라도 보낸다 (PR 리뷰).
-        guard place.anchor.top < cutY else { return Share(sent: object, isInLine: isInLine) }
+        // 위 여백 때문에 온통(0.5pt도 안 보이게) 쪽 끝 아래에 있는 개체는 자를 수 없는 것이라도 보낸다 (PR 리뷰).
+        guard place.anchor.top < cutY - 0.5 else { return Share(sent: object, isInLine: isInLine) }
         guard let portions = object.portions(at: cutY), let sent = portions.bottom else { return nil }
         return Share(kept: portions.top, sent: sent, isInLine: isInLine)
     }

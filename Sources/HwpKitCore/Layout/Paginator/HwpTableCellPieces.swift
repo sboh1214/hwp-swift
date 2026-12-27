@@ -231,7 +231,9 @@ struct HwpTableCellPieces {
         _ paragraphs: HwpTableCellParagraphs, objects: HwpTableCellObjects,
         reader: HwpTableCellObjectReader, limit: CGFloat, mode: Mode
     ) -> Division {
-        /// 앞 문단의 개체가 맨 위에 있으면 그 개체가 조각을 채우므로 뒤 내용은 안 들어가는 대로 넘긴다.
+        var reader = reader
+        let cutY = limit + reader.placement.bottomMargin + HwpTableSplitter.rowCutSlack
+        // 앞 문단의 개체가 맨 위에 있으면 그 개체가 조각을 채우므로 뒤 내용은 안 들어가는 대로 넘긴다.
         func staysAtTop(_ rect: CGRect) -> Bool {
             mode == .advancing && rect.minY <= reader.contentTop + 0.5
         }
@@ -295,8 +297,11 @@ struct HwpTableCellPieces {
                 guard blankLine <= limit || keepsFirstLine else { return movingWhole }
             } else {
                 let lines = paragraph.remainingLines
+                // 저장본의 줄보다 아래까지 그려지는 문단은 줄에 놓인 개체가 쪽 끝을 넘을 때만 그려지는 자리로 본다.
+                let losesObject = paragraph.overrunsCache
+                    && objects.drawnLineBottom(ofParagraph: index, by: &reader) > cutY + 0.5
                 if let fitting = paragraph.fittingLines(
-                    lines, limit: limit, minimum: keepsFirstLine ? 1 : 0
+                    lines, limit: limit, minimum: keepsFirstLine ? 1 : 0, cutsOverrun: losesObject
                 ) {
                     if fitting.count > 0 {
                         let pieces = HwpTableSplitter.fragments(
@@ -489,12 +494,14 @@ extension HwpLaidOutParagraph {
     ///
     /// 줄 전진량의 합이 캐시 높이보다 크면 자리는 그 비율로 줄인다 — 더한 값 그대로 자르면 문단 바닥을
     /// 넘어 아래 조각의 높이가 음수가 된다.
+    ///
+    /// `cutsOverrun`이면 캐시의 마지막 줄 상자가 들어가도 우리 줄에서 가른다 — 넘친 줄의 개체가 쪽 밖에 그려진다.
     fileprivate func fittingLines(
-        _ lines: HwpParagraphRemainder, limit: CGFloat, minimum: Int
+        _ lines: HwpParagraphRemainder, limit: CGFloat, minimum: Int, cutsOverrun: Bool
     ) -> (count: Int, bottom: CGFloat, drawnBottom: CGFloat)? {
         let lowest = overrunsCache
             ? lastLineBottom : max(lastLineBottom, rect.minY + lines.upperBoxBottom(from: minimum))
-        guard lowest > limit else { return nil }
+        guard cutsOverrun || lowest > limit else { return nil }
         let fitting = lines.fitting(limit: limit - rect.minY, minimum: minimum)
         return (
             fitting.count, rect.minY + lines.compressed(fitting.height, into: rect.height),
@@ -527,15 +534,20 @@ private extension HwpTableCellFrame {
         placement.alignmentOffset = 0
         if placement.alignment != .top, !paragraphList.isEmpty || !objects.isEmpty {
             var reader = HwpTableCellObjectReader(self)
+            let objects = objects.bottoms(by: &reader)
             // 문단은 표를 놓을 때처럼 마지막 줄 상자 아래까지다 (#193). 차례대로 놓이지 않은 조각은 가장 낮은 문단까지다.
             let bottom = max(
                 paragraphList.scatteredExtent?.bottom ?? paragraphList.last?.lastLineBottom
                     ?? cellFrame.minY,
-                objects.bottoms(by: &reader).all
+                objects.all
             )
             let slack = cellFrame.maxY - placement.bottomMargin - bottom
             if slack > 0.5 {
-                placement.alignmentOffset = placement.alignment == .center ? slack / 2 : slack
+                // 저장본의 줄보다 아래에 그려진 개체를 조각 밖으로 내리지 않는다.
+                placement.alignmentOffset = min(
+                    placement.alignment == .center ? slack / 2 : slack,
+                    max(0, cellFrame.maxY - objects.drawn)
+                )
             }
         }
         return movingContents(by: placement.alignmentOffset).withContentPlacement(placement)
