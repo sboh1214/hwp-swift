@@ -48,7 +48,7 @@ struct HwpCaptionNumbers: Sendable, Hashable {
 ///   번호(DocInfo)는 첫 개체의 번호다.
 /// - 도형과 묶음 개체도 하나로 센다. 우리가 해석하지 않는 HWPX 개체는 파서가 남긴 몫
 ///   (`HwpCtrlHeader.numberingSteps`)으로 센다. `.hwp`의 묶인 도형은 레코드로 남아 있어 거기서
-///   센다(`HwpShapeComponent.groupedNumberingSteps`).
+///   센다(`HwpShapeComponent.visitGroupedObjects`).
 /// - 새 번호 지정 컨트롤은 **다음** 개체의 번호를 정한다. 캡션 안에 있어도 그 캡션을 지닌
 ///   개체의 번호는 바뀌지 않는다.
 struct HwpObjectNumberCounter {

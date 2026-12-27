@@ -329,7 +329,10 @@ private extension HwpParagraphNumbering {
                 return
             }
             if case let .notImplemented(header) = control {
-                _ = count(header.numberingSteps)
+                for numberingStep in header.numberingSteps {
+                    guard step() else { return }
+                    objectCounter.apply(numberingStep)
+                }
                 return
             }
             guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control),
@@ -337,7 +340,14 @@ private extension HwpParagraphNumbering {
             else { return }
             let number = objectCounter.count(property.propertyInfo.countedCategory)
             for component in components {
-                guard count(component.groupedNumberingSteps) else { return }
+                let isDone = component.visitGroupedObjects { numberingStep in
+                    guard step() else { return false }
+                    if let numberingStep {
+                        objectCounter.apply(numberingStep)
+                    }
+                    return true
+                }
+                guard isDone else { return }
             }
             guard case let .table(table) = control, let caption = table.caption,
                   showsObjectNumber(caption)
@@ -347,15 +357,6 @@ private extension HwpParagraphNumbering {
                 return
             }
             captions.append(number, for: owner)
-        }
-
-        /// 해석하지 않은 것의 몫을 센다. 걸음 상한이나 취소에서 멈추면 false다.
-        private mutating func count(_ steps: [CoreHwp.HwpObjectNumberingStep]) -> Bool {
-            for numberingStep in steps {
-                guard step() else { return false }
-                objectCounter.apply(numberingStep)
-            }
-            return true
         }
 
         /// `HwpCaption.hasObjectNumber`와 같은 답을 걸음으로 세며 구한다 — 번호 없는 캡션이 책갈피

@@ -203,6 +203,32 @@ import XCTest
             expect(isTruncated(limit: 2100)) == false
         }
 
+        /// 묶음에서 훑는 레코드도, 번호에 미치는 몫이 없어도 걸음 상한에 든다.
+        func testLookingIntoAGroupIsBounded() {
+            typealias Record = CoreHwp.HwpUnknownRecord
+            func record(_ tag: CoreHwp.HwpSectionTag, _ children: [Record] = []) -> Record {
+                Record(tagId: tag.rawValue, level: 0, payload: Data(), children: children)
+            }
+            let paragraph = record(.paraHeader, Array(repeating: record(.ctrlHeader), count: 500))
+            for textbox in [
+                [paragraph, paragraph], Array(repeating: record(.paraHeader), count: 1000),
+                Array(repeating: record(.listHeader), count: 1000),
+            ] {
+                var group = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+                group.shapeComponentArray[0].unknownChildren = [record(.shapeComponent, textbox)]
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                host.ctrlHeaderArray = [.genShapeObject(group)]
+                func isTruncated(limit: Int) -> Bool {
+                    HwpParagraphNumbering.generate(
+                        sections: [Support.section([host])], index: HwpIndex(from: CoreHwp.HwpFile()),
+                        maximumEntries: 100, maximumVisitedNodes: limit
+                    ).isTruncated
+                }
+                expect(isTruncated(limit: 900)) == true
+                expect(isTruncated(limit: 1100)) == false
+            }
+        }
+
         /// 모양과 꾸밈은 자동 번호 자신의 것이다 (모양 2 = 로마 대문자).
         func testNumberKeepsItsShapeAndDecoration() async throws {
             var paragraph = Support.numbered("표 ")

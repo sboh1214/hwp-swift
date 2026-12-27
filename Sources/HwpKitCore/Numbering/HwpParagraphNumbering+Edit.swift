@@ -121,7 +121,7 @@ extension HwpParagraphNumbering {
         }
 
         /// 컨트롤이 개체 번호에 미치는 몫. 없으면 nil.
-        init?(_ control: CoreHwp.HwpCtrlId, owner: HwpCaptionNumbers.Owner) {
+        init?(_ control: CoreHwp.HwpCtrlId, owner: HwpCaptionNumbers.Owner, budget: inout Int) {
             if case let .newNumber(other) = control {
                 guard let info = other.newNumberInfo, info.kind.objectCategory != nil
                 else { return nil }
@@ -142,7 +142,16 @@ extension HwpParagraphNumbering {
                 false
             }
             let category = property.propertyInfo.countedCategory
-            let grouped = components.flatMap(\.groupedNumberingSteps)
+            var grouped: [CoreHwp.HwpObjectNumberingStep] = []
+            for component in components {
+                _ = component.visitGroupedObjects { step in
+                    budget -= 1
+                    if let step {
+                        grouped.append(step)
+                    }
+                    return budget > 0
+                }
+            }
             guard hasCaption || category != .none || !grouped.isEmpty else { return nil }
             self = .object(owner, category, hasCaption: hasCaption, grouped: grouped)
         }
@@ -192,7 +201,9 @@ extension HwpParagraphNumbering {
             }
         }
         for (controlIndex, control) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
-            if let mark = Mark(control, owner: .init(host: path, controlIndex: controlIndex)) {
+            if let mark = Mark(
+                control, owner: .init(host: path, controlIndex: controlIndex), budget: &budget
+            ) {
                 marks.append(mark)
             }
             let children = HwpPaginator.childParagraphSequence(of: control)
