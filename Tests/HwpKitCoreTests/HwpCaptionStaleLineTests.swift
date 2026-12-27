@@ -198,6 +198,55 @@ import XCTest
             }
         }
 
+        /// 칸의 끝 문단도 마지막 줄의 줄 간격을 빼고 쌓는다. 줄이 늘어 글이 그 줄 간격으로 내려왔으면 칸이 그 글까지 담는다.
+        func testTextPushedIntoTheLastLineSpacingOfACellStaysInTheCell() async throws {
+            for (caption, height) in [(Support.caption(.right), CGFloat(36)), (nil, 20)] {
+                let paragraph = try host(table(caption), lead: 1, tail: 22, spacing: 4000)
+                let table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 42500, rowHeights: [2000, 1000],
+                    cellParagraphs: [[[paragraph]], [[try HwpSynthetic.textParagraph("뒤")]]]
+                ), treatAsChar: false)
+                let rows = try await Support.pages([Support.host(table)]).flatMap(\.blocks)
+                    .compactMap { block -> [HwpTableRowFrame]? in
+                        guard case let .table(frame) = block.payload else { return nil }
+                        return frame.rows
+                    }
+                // 표가 든 줄 26pt와 글 10pt다. 캡션이 없으면 한 줄이다.
+                expect(rows.first?.first?.rowFrame.height).to(
+                    beCloseTo(height, within: 0.01), description: "\(caption == nil)"
+                )
+            }
+        }
+
+        /// 둘째 줄에 저장된 표 둘 가운데 앞의 것이 글이 있는 첫 줄로 올라오면, 줄의 수가 그대로여도 저장된 높이를 쓰지
+        /// 않는다.
+        func testParagraphAfterATableMovedToTheLineBeforeIsNotCovered() async throws {
+            var table = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 15000, rowHeights: [4000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+            ))
+            table.caption = Support.caption(.right)
+            for lead in [10, 22] {
+                let places = try await placed(advance: 6200) { location in
+                    var host = try HwpSynthetic.columnCacheParagraph("", segments: [
+                        Segment(textIndex: 0, location: location, height: 1000, width: 42520),
+                        Segment(textIndex: UInt32(lead), location: location + 1600, height: 4000, width: 42520),
+                    ])
+                    let marker = CoreHwp.HwpChar(type: .extended, value: 11)
+                    host.paraText = CoreHwp.HwpParaText()
+                    host.paraText?.charArray = Array(repeating: .init(type: .char, value: 0xAC00), count: lead)
+                        + [marker, marker]
+                    host.ctrlHeaderArray = [.table(table), .table(table)]
+                    return host
+                }
+                for (name, ends) in places {
+                    // 글 86pt 옆에는 표 하나(208pt)가 들어가 두 줄이 다 46pt가 된다. 190pt 옆에도 그렇다.
+                    expect(ends.next - ends.top).to(
+                        beCloseTo(92, within: 0.01), description: "\(name) \(lead) \(ends)"
+                    )
+                }
+            }
+        }
+
         /// 줄에 자리가 없는 떠 있는 표나 문단이 없는 캡션 때문에 저장된 높이를 버리지 않는다.
         func testSavedHeightStaysWhenNoCaptionWidensTheLine() async throws {
             func advances(

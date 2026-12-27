@@ -553,9 +553,12 @@ extension HwpTableSplitter {
             columnWidth: rect.width
         )
         let continued = range.location + range.length < paragraph.attributedString.length
+        var frame = HwpParagraphFrame(totalHeight: rect.height, lines: rebased)
+        // 문단의 끝이 든 조각은 마지막 줄의 줄 간격도 이어받는다.
+        frame.trailingGap = continued ? 0 : paragraph.frame.trailingGap
         return HwpLaidOutParagraph(
             attributedString: continued ? markedAsContinuedFragment(sub) : sub,
-            frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
+            frame: frame,
             rect: rect,
             paragraphId: paragraph.paragraphId,
             hyperlinkURL: isCaption ? hyperlinkURL(of: paragraph, inFragment: sub) : paragraph.hyperlinkURL,

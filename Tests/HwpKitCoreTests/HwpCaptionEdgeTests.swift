@@ -193,6 +193,32 @@ import XCTest
             }
         }
 
+        /// 저장된 줄보다 우리 줄이 많은 칸의 뒤 조각도 마지막 줄의 줄 간격을 빼고 쪽에 들어가면 더 나누지 않는다.
+        func testRestOfACellThatFitsWithoutItsLineSpacingIsNotSplit() async throws {
+            let count = 92
+            for (last, pieces) in [(Int32(1800), 2), (2200, 2), (2400, 3)] {
+                // 저장된 줄은 네 글자, 폭이 25pt인 칸의 우리 줄은 두 글자다.
+                let paragraph = try HwpSynthetic.columnCacheParagraph(
+                    String(repeating: "가", count: count * 4), segments: (0 ..< count).map {
+                        .init(
+                            textIndex: UInt32($0 * 4), location: Int32($0 * 1600),
+                            height: $0 == count - 1 ? last : 1000, width: 4000
+                        )
+                    }
+                )
+                for caption in [Support.caption(.right), nil] {
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 2500, rowHeights: [1000], cellParagraphs: [[[paragraph]]]
+                    ), treatAsChar: false)
+                    table.caption = caption
+                    let heights = try await Support.pages([Support.host(table, suffix: "")])
+                        .flatMap(\.blocks).filter { $0.kind == .table }.map(\.frame.height)
+                    // 첫 조각은 46줄 736pt다. 둘째 조각은 줄 간격을 빼고 738pt, 742pt, 744pt가 남고 한 쪽은 742.68pt다.
+                    expect(heights.count).to(equal(pieces), description: "\(last) \(caption == nil) \(heights)")
+                }
+            }
+        }
+
         /// 거두지 않는 깊이의 각주에 든 표의 캡션은 그려지지 않으므로 탐색 목록에도 없다.
         func testNotesTooDeepToCollectAreNotListed() async throws {
             for depth in 1 ... 5 {

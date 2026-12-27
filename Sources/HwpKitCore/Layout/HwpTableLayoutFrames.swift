@@ -61,10 +61,15 @@ extension HwpTableLayout {
                 lineOrigins = Self.savedOrigins(
                     of: nestedTables, anchors: anchors, height: height, trailingGap: trailingGap
                 )
+                let bottom = Self.savedBottom(of: nestedTables, at: lineOrigins, measured: measured)
                 outgrowsSavedLines = nestedTables.contains { $0.isHeldByLine && $0.savedLineHeight <= 0 }
-                    || Self.outgrowsSavedLines(
-                        nestedTables, at: lineOrigins, measured: measured, height: height
-                    )
+                    || bottom.map { $0 > height + 0.5 } ?? true
+                // 줄이 늘어 마지막 줄 간격으로 내려온 글도 칸이 담는다.
+                if let bottom, HwpParagraphLayout.linesOutgrow(
+                    paragraph.paraLineSeg.paraLineSegInternalArray.indices, of: paragraph, lines: frame.lines
+                ) {
+                    trailingGap = min(trailingGap, height - bottom)
+                }
             }
             for nested in nestedTables {
                 guard let origin = lineOrigins[nested.controlIndex] else { continue }
@@ -128,12 +133,11 @@ extension HwpTableLayout {
             })
         }
 
-        /// 칸이 좁거나 글꼴이 달라 우리 줄이 저장된 줄보다 많은데, 저장된 높이 `height`에는 그 자리가 없어 줄에
-        /// 놓은 표가 앞뒤의 글이나 표와 겹치거나 뒤 글줄이 문단 밖으로 나가는가.
-        private static func outgrowsSavedLines(
-            _ tables: [PlacedNestedTable], at origins: [Int: CGPoint],
-            measured: HwpParagraphMeasurer.Result, height: CGFloat
-        ) -> Bool {
+        /// 저장된 자리에 놓은 표와 우리 줄의 글의 아래 끝. 칸이 좁거나 글꼴이 달라 우리 줄이 저장된 줄보다 많아
+        /// 줄에 놓은 표가 앞뒤의 글이나 표와 겹치면 nil이다.
+        private static func savedBottom(
+            of tables: [PlacedNestedTable], at origins: [Int: CGPoint], measured: HwpParagraphMeasurer.Result
+        ) -> CGFloat? {
             let text = measured.attributed.string as NSString
             let ownIndexes = Set(tables.map(\.controlIndex))
             let held = Dictionary(uniqueKeysWithValues: tables.map { ($0.controlIndex, $0) })
@@ -155,7 +159,7 @@ extension HwpTableLayout {
                     box.top < boxBottom - 0.5
                         || box.top < min(line.origin.y, bottom) - 0.5
                 }) {
-                    return true
+                    return nil
                 }
                 boxBottom = boxes.reduce(boxBottom) { max($0, $1.top + $1.table.boxHeight) }
                 bottom = max(bottom, boxBottom)
@@ -165,7 +169,7 @@ extension HwpTableLayout {
                     )
                 }
             }
-            return bottom > height + 0.5
+            return bottom
         }
 
         /// 우리가 조판한 줄에 놓는 표와 캡션의 왼쪽 위.
