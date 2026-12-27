@@ -1,0 +1,232 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 앞에 놓인 블록이 제 프레임 밖에 그린 것이 뒤에 놓인 캡션을 가리는지.
+    final class HwpCaptionCoverTests: XCTestCase {
+        private typealias Support = TableCaptionSupport
+
+        private let black = HwpRGBColor(red: 0, green: 0, blue: 0)
+        private let captionURL = "https://example.com/caption"
+        /// 캡션의 자리와, 앞에 놓인 블록의 프레임. 블록은 캡션 위에서 끝난다.
+        private let captionFrame = CGRect(x: 50, y: 150, width: 200, height: 40)
+        private let coverFrame = CGRect(x: 50, y: 100, width: 100, height: 50)
+
+        private func shape(_ rect: CGRect) -> HwpCellShape {
+            HwpCellShape(
+                rect: rect, geometry: geometry(CGRect(origin: .zero, size: rect.size)), paintsBehindText: false,
+                zOrder: 0, sourceOrder: 0, controlInstanceId: 1
+            )
+        }
+
+        private func geometry(_ rect: CGRect) -> HwpShapeGeometry {
+            HwpShapeGeometry(
+                path: CGPath(rect: rect, transform: nil), fillColor: black.cgColor, strokeColor: nil, strokeWidth: 0
+            )
+        }
+
+        private func textbox(
+            _ size: CGSize, isCaption: Bool = false, border: CGFloat = 0, shapes: [HwpCellShape] = []
+        ) -> HwpTextboxFrame {
+            var textbox = HwpTextboxFrame(
+                outerFrame: CGRect(origin: .zero, size: size), paragraphs: [],
+                borderColor: black, borderWidth: border, fillColor: nil, shapes: shapes
+            )
+            textbox.hasBackground = !isCaption
+            return textbox
+        }
+
+        private func table(
+            _ size: CGSize, rows: Int = 1, shapes: [HwpCellShape] = [], nestedTables: [HwpNestedTableFrame] = []
+        ) -> HwpTableFrame {
+            let height = size.height / CGFloat(rows)
+            return HwpTableFrame(
+                outerFrame: CGRect(origin: .zero, size: size),
+                rows: (0 ..< rows).map { row in
+                    let rect = CGRect(x: 0, y: CGFloat(row) * height, width: size.width, height: height)
+                    return HwpTableRowFrame(rowFrame: rect, cells: [HwpTableCellFrame(
+                        cellFrame: rect, row: row, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: [],
+                        borders: .uniform(width: 0, color: black), fillColor: nil,
+                        nestedTables: row == rows - 1 ? nestedTables : [], shapes: row == rows - 1 ? shapes : []
+                    )])
+                },
+                borderColor: black, borderWidth: 0
+            )
+        }
+
+        private func block(_ frame: CGRect, _ kind: HwpBlockKind, _ payload: HwpBlockPayload) -> AnyHwpBlock {
+            AnyHwpBlock(frame: frame, kind: kind, payload: payload)
+        }
+
+        /// 빈 자리까지 링크로 감싼 캡션. 본문에 놓인 것과 표의 칸에 든 것과 각주에 든 것이다.
+        private func captions() -> [(name: String, block: AnyHwpBlock)] {
+            let caption = textbox(captionFrame.size, isCaption: true)
+            var captioned = table(CGSize(width: 200, height: 50))
+            captioned.caption = HwpTableCaptionFrame(
+                direction: .bottom, textbox: caption, rooms: .init(left: 0, right: 0, top: 0, bottom: 40), originX: 0,
+                verticalAlignment: .top, lines: [], inlineObjects: [:]
+            )
+            let nested = HwpNestedTableFrame(
+                rect: CGRect(x: 0, y: 0, width: 200, height: 50), table: captioned, controlInstanceId: 2,
+                wrapperURL: captionURL
+            )
+            let outer = CGRect(x: 50, y: 100, width: 200, height: 100)
+            return [
+                ("body", AnyHwpBlock(
+                    frame: captionFrame, kind: .textbox, hyperlinkURL: captionURL, payload: .textbox(caption)
+                )),
+                ("cell", block(outer, .table, .table(table(outer.size, nestedTables: [nested])))),
+                ("note", block(outer, .footnote, .footnote(HwpFootnoteBlock(
+                    frame: outer, paragraphs: [], number: 1, separatorLine: .zero, nestedTables: [nested]
+                )))),
+            ]
+        }
+
+        /// 프레임 아래의 캡션까지 그린 블록들.
+        private func covers() -> [(name: String, block: AnyHwpBlock, result: HwpHitResult)] {
+            let beyond = CGRect(x: 0, y: 0, width: 100, height: 80)
+            let size = coverFrame.size
+            return [
+                ("shape", block(coverFrame, .shape, .shape(geometry(beyond))), .shape(blockIndex: 1)),
+                ("image", block(coverFrame, .image, .image(HwpImageBlockInfo(
+                    binItemId: 1, borderColor: black, borderWidth: 40
+                ))), .image(blockIndex: 1)),
+                ("textbox", block(coverFrame, .textbox, .textbox(textbox(size, border: 40))), .shape(blockIndex: 1)),
+                (
+                    "textbox child", block(coverFrame, .textbox, .textbox(textbox(size, shapes: [shape(beyond)]))),
+                    .shape(blockIndex: 1)
+                ),
+                (
+                    "cell child", block(coverFrame, .table, .table(table(size, rows: 2, shapes: [shape(beyond)]))),
+                    .table(blockIndex: 1, row: 1, col: 0)
+                ),
+            ]
+        }
+
+        private func hit(_ blocks: [AnyHwpBlock], x: CGFloat = 100, y: CGFloat) -> HwpHitResult? {
+            HwpHitTester().hit(page: HwpPage(
+                size: CGSize(width: 595, height: 842), margins: HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0),
+                blocks: blocks, pageNumber: 1
+            ), point: CGPoint(x: x, y: y))
+        }
+
+        func testWhatIsDrawnOverACaptionCoversItsLink() {
+            for caption in captions() {
+                for cover in covers() {
+                    let name = "\(caption.name) \(cover.name)"
+                    // 덮인 자리와, 같은 캡션의 덮이지 않은 자리.
+                    expect(self.hit([caption.block, cover.block], y: 160))
+                        .to(equal(cover.result), description: name)
+                    expect(self.hit([caption.block, cover.block], x: 200, y: 160))
+                        .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: name)
+                    // 뒤에 놓인 것은 가리지 않는다.
+                    expect(self.hit([cover.block, caption.block], y: 160))
+                        .to(equal(.hyperlink(url: captionURL, blockIndex: 1)), description: name)
+                }
+            }
+        }
+
+        /// 캡션이 아닌 링크는 종전대로 열린다. 캡션이 그 링크의 뒤에 있어도 그렇다.
+        func testOtherLinksStayOpenUnderWhatIsDrawnOutsideItsFrame() {
+            let url = "https://example.com/text"
+            let text = AnyHwpBlock(
+                frame: captionFrame, kind: .text, attributedString: NSAttributedString(string: "링크"),
+                hyperlinkURL: url
+            )
+            for cover in covers() {
+                expect(self.hit([text, cover.block], y: 160))
+                    .to(equal(.hyperlink(url: url, blockIndex: 0)), description: cover.name)
+                let caption = AnyHwpBlock(
+                    frame: captionFrame, kind: .textbox, payload: .textbox(textbox(
+                        captionFrame.size, isCaption: true, shapes: [shape(CGRect(x: 0, y: 0, width: 200, height: 40))]
+                    ))
+                )
+                guard case let .hyperlink(found, _)? = hit([caption, text, cover.block], y: 160) else {
+                    fail(cover.name)
+                    continue
+                }
+                expect(found).to(equal(url), description: cover.name)
+            }
+        }
+
+        /// 저장된 높이보다 길어 표 밖으로 나간 칸의 글은 몇째 줄이든 뒤에 놓인 캡션의 링크를 가린다. 줄 사이는
+        /// 비친다.
+        func testEveryLineBelowATableCoversTheCaptionLinkBehindIt() async throws {
+            var coveredCount = 0
+            for offset in stride(from: Int32(3000), through: 11000, by: 2000) {
+                var behind = HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom, paragraphs: [
+                    Support.linked(link: String(repeating: "캡", count: 20), url: captionURL),
+                ], gap: 0)), treatAsChar: false, verticalOffset: offset, textWrap: .inFrontOfText)
+                behind.commonCtrlProperty.zOrder = 1
+                var front = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [500, 500], cellParagraphs: [
+                        [[try HwpSynthetic.textParagraph("첫 줄")]],
+                        [[try HwpSynthetic.lineSegParagraph(
+                            String(repeating: "글", count: 160), segments: [(location: 0, height: 1000)]
+                        )]],
+                    ]
+                ), treatAsChar: false, textWrap: .inFrontOfText)
+                front.commonCtrlProperty.zOrder = 2
+                let pages = try await Support.pages([
+                    Support.host(behind, suffix: ""), Support.host(front, suffix: ""),
+                ])
+                let page = try XCTUnwrap(pages.first)
+                var lines: [CGRect] = []
+                for block in page.blocks {
+                    HwpBlockContentWalker.walkText(block: block) { attributed, rect, _ in
+                        guard attributed.string.contains("글글") else { return }
+                        lines = HwpDrawnTextLayout.textLineRegions(
+                            attributedString: attributed, origin: rect.origin, lineWidth: rect.width
+                        )
+                    }
+                }
+                let rect = try HwpCaptionGlyphHitTests.caption(on: page).rect
+                for y in stride(from: rect.minY + 1, to: rect.maxY, by: 2) {
+                    let point = CGPoint(x: rect.minX + 40, y: y)
+                    let isCovered = lines.contains { $0.contains(point) }
+                    coveredCount += isCovered ? 1 : 0
+                    let hit = HwpHitTester().hit(page: page, point: point)
+                    switch hit {
+                    case .table(_, 1, 0)? where isCovered, .hyperlink(captionURL, _)? where !isCovered: break
+                    default: fail("\(offset) \(y) \(String(describing: hit))")
+                    }
+                }
+            }
+            expect(coveredCount) > 10
+        }
+
+        /// 글자 위치를 올려 위 캡션 위에 그려진 칸의 글은 캡션의 링크에 지고, 링크가 아닌 캡션의 글에는 이긴다.
+        func testRaisedCellTextYieldsToTheLinkInTheCaptionAbove() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            for isLinked in [true, false] {
+                let caption = try isLinked
+                    ? Support.linked(link: "캡션의 링크 글이다", url: captionURL)
+                    : HwpSynthetic.textParagraph("캡션의 링크 아닌 글")
+                let laid = try await EditorFixture.lay(sections: [Support.section([Support.host(
+                    HwpSynthetic.placed(try Support.table(
+                        caption: Support.caption(.top, paragraphs: [caption], gap: 0), cell: [raised]
+                    ), treatAsChar: false), suffix: ""
+                )])], index: index)
+                let page = try XCTUnwrap(laid.document.pages.first)
+                let table = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+                let hit = HwpHitTester().hit(
+                    page: page, point: CGPoint(x: table.frame.minX + 12, y: table.frame.minY - 4)
+                )
+                if isLinked {
+                    guard case .hyperlink(captionURL, _)? = hit else { return fail(String(describing: hit)) }
+                } else {
+                    guard case .table(_, 0, 0)? = hit else { return fail(String(describing: hit)) }
+                }
+            }
+        }
+    }
+#endif

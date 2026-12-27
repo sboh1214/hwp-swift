@@ -137,10 +137,9 @@ public enum HwpBlockContentWalker {
             case .image, .textbox:
                 occludes(point)
             case let .shape(shape):
-                occludes(point) || Self.strokePaints(
-                    shape.geometry,
-                    at: CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY)
-                )
+                // 테두리 선은 페인터가 긋는 그 선(`HwpShapeGeometry.strokedPath`)이다. 자격 계산과 **같은
+                // 경로**를 봐야 자격이 상위집합이 된다 (R64).
+                shape.geometry.paints(CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY))
             case let .nestedTable(nested):
                 // 셀 채움과 **칸막이**가 칠이다 (R55) — 안 채운 표라도 테두리 선
                 // 위의 탭은 이 표를 가리키므로 감싼 `%hlk`가 열려야 한다
@@ -148,14 +147,6 @@ public enum HwpBlockContentWalker {
                     x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
                 ))
             }
-        }
-
-        /// 테두리 선 위인지 — 페인터가 긋는 그 선(`HwpShapeGeometry.strokedPath`)이다.
-        /// 자격 계산과 **같은 경로**를 봐야 자격이 상위집합이 된다 (R64).
-        private static func strokePaints(
-            _ geometry: HwpShapeGeometry, at localPoint: CGPoint
-        ) -> Bool {
-            geometry.strokedPath?.contains(localPoint) ?? false
         }
 
         /// 이 층이 차지하는 영역 — **감싼 링크는 이 rect의 것**이다 (R60).

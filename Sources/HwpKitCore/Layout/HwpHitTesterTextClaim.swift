@@ -7,13 +7,17 @@ extension HwpHitTester {
     /// 블록 하나가 그 점에 내는 답 (`hit(page:point:)`의 한 칸).
     enum BlockAnswer {
         /// 이 블록이 답한다 — 위에 양보 중인 글자 claim이 없으면 그대로 결과다.
-        case final(HwpHitResult)
+        case final(HwpHitResult, inCaption: Bool = false)
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
-        case yielding(HwpHitResult)
-        /// 표나 글상자가 제 프레임 밖에 그린 글과 개체의 claim — 아래의 블록이 표 캡션으로 답하면 이 claim이다.
-        /// 다른 것으로 답하면 캡션이 없는 문서와 같게 그 답이다.
-        case covering(HwpHitResult)
+        case yielding(HwpHitResult, inCaption: Bool = false)
+
+        /// 표 캡션이 낸 답인가.
+        var isInCaption: Bool {
+            switch self {
+            case let .final(_, inCaption), let .yielding(_, inCaption): inCaption
+            }
+        }
     }
 
     /// 양보 중인 글자 claim(`yielding` — 가장 위에서 양보를 시작한 블록의 것) 밑에서 처음 나온

@@ -98,6 +98,11 @@ public struct HwpShapeGeometry: @unchecked Sendable {
         )
     }
 
+    /// 도형-로컬 점을 칠했는가 — 채운 안쪽이나 테두리 선 위다.
+    func paints(_ point: CGPoint) -> Bool {
+        fillColor != nil && path.contains(point) || strokedPath?.contains(point) ?? false
+    }
+
     // MARK: - Public path helpers (testability)
 
     /// CGRect에서 사각형 CGPath를 생성한다.
