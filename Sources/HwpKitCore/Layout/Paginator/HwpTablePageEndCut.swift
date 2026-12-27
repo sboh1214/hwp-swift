@@ -340,8 +340,7 @@ extension HwpTableSplitter {
     static func forcedPageEndFill(
         rows: HwpTableRows, remaining: CGFloat
     ) -> SegmentFill {
-        fillToPageEnd(rows: rows, remaining: remaining)
-            ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
+        fillWithoutGroups(rows: rows, remaining: remaining)
             ?? fillSegment(rows: rows, remaining: remaining)
     }
 
@@ -351,33 +350,69 @@ extension HwpTableSplitter {
     ///
     /// 묶어서 옮기는 제목 행(`headerRowCount`개)이 들어가는 자리면 그 안에서 시작하는 묶음 앞에서는 끝내지 않는다 — 제목을
     /// 함께 두려고 넘긴 자리에서 제목이 갈린다.
+    ///
+    /// 담은 행들 바로 뒤에서 묶음이 시작하면 그것도 묻는다 — 넘겨도 갈릴 묶음(`GroupFate.cut`)은 여기서부터 가른다.
     static func fillWholeRows(
         rows: HwpTableRows, remaining: CGFloat, headerRowCount: Int = 0,
-        keepsGroup: (HwpTableRows) -> Bool
+        fate: (HwpTableRows) -> GroupFate
     ) -> SegmentFill {
         let keepsHeader = headerRowCount > 1
             && headerHeight(rows.prefix(headerRowCount), in: remaining) != nil
         let fill = fillSegment(rows: rows, remaining: remaining) {
-            !(keepsHeader && $0.startIndex < rows.startIndex + headerRowCount) && keepsGroup($0)
+            !(keepsHeader && $0.startIndex < rows.startIndex + headerRowCount) && fate($0) == .moved
         }
-        guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY,
-              extent(of: fill.segment) > bottom + edgeTolerance
+        guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY
         else { return fill }
-        let whole = rows.prefix { fits($0.rowFrame.maxY - top, in: remaining) }
-        return forcedPageEndFill(
-            rows: rows, remaining: whole.last.map { $0.rowFrame.maxY - top } ?? remaining
-        )
+        // 첫 행의 병합 칸이 어느 경계에서도 못 보이면 그래도 가장 아래 경계다.
+        let whole = rowBottoms(rows, within: remaining).last
+            ?? rows.rowBottoms(within: remaining).last
+        if extent(of: fill.segment) <= bottom + edgeTolerance {
+            guard fill.rest == nil, fill.consumed < rows.count, let whole, whole > bottom - top,
+                  fate(rows.dropFirst(fill.consumed)) == .cut
+            else { return fill }
+        }
+        // 행 경계에서는 첫 행의 칸이 한 줄도 못 보이면 쪽 끝에서 가른다 — 빈 띠만 남기고 글과 각주가 갈린다 (PR 리뷰).
+        return whole.flatMap { fillToPageEnd(rows: rows, remaining: $0) }
+            ?? fillToPageEnd(rows: rows, remaining: remaining)
+            ?? forcedPageEndFill(rows: rows, remaining: whole ?? remaining)
+    }
+
+    /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥 (`HwpTableRows.rowBottoms(within:)`) — 첫 행의 병합 칸이 한 줄도 못 보이는
+    /// 앞쪽 경계는 뺀다. 어디서도 못 보이면 비어 있다.
+    static func rowBottoms(_ rows: HwpTableRows, within height: CGFloat) -> [CGFloat] {
+        let bottoms = rows.rowBottoms(within: height)
+        guard let first = rows.first, first.cells.contains(where: { $0.rowSpan > 1 }) else {
+            return bottoms
+        }
+        let blocked = bottoms.lastFitting { bottom in
+            first.cells.contains { blocksStart($0, of: first, at: first.rowFrame.minY + bottom) }
+        }
+        return blocked.map { blocked in bottoms.filter { $0 > blocked } } ?? bottoms
+    }
+
+    /// 이 조각에 다 안 들어가는 병합 묶음을 어떻게 하는가.
+    enum GroupFate {
+        /// 묶음 앞에서 끝낸다 — 넘긴 자리에 통째로 들어간다.
+        case moved
+        /// 넘겨도 갈린다 — 이 조각에서 행 경계로 가른다.
+        case cut
+        /// 빈 쪽보다 크다 — 담은 행들과 이어졌으면 여기서 가르고, 따로 시작하면 다음 조각에 맡긴다.
+        case tooTall
+    }
+
+    /// 제목 묶음을 풀고, 이 자리에서 시작하지 못하는 병합 칸은 빈 칸으로 세워서라도 쪽 끝까지 채운 조각. 첫 행의 첫 줄도
+    /// 안 들어가면 nil이다.
+    static func fillWithoutGroups(rows: HwpTableRows, remaining: CGFloat) -> SegmentFill? {
+        fillToPageEnd(rows: rows, remaining: remaining)
+            ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
     }
 
     /// 뒤가 없는 '셀 단위로 나눔' 조각 — 남긴 행은 그려지지 않으므로, 병합 칸이 조각을 넘어도 제 높이가 들어가는 행은 모두 담고
     /// 병합 칸을 그 끝에서 가른다. 거기서 시작하지 못하는 병합 칸은 빈 칸으로 세운다.
     static func fillLastRows(rows: HwpTableRows, remaining: CGFloat) -> SegmentFill {
-        guard let top = rows.first?.rowFrame.minY,
-              let last = rows.prefix(while: { fits($0.rowFrame.maxY - top, in: remaining) }).last,
-              let fill = fillToPageEnd(
-                  rows: rows, remaining: last.rowFrame.maxY - top, cutsBlockedSpans: true
-              )
-        else { return fillWholeRows(rows: rows, remaining: remaining) { _ in false } }
+        guard let whole = rowBottoms(rows, within: remaining).last,
+              let fill = fillToPageEnd(rows: rows, remaining: whole, cutsBlockedSpans: true)
+        else { return fillWholeRows(rows: rows, remaining: remaining) { _ in .cut } }
         return fill
     }
 

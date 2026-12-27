@@ -39,8 +39,11 @@ extension HwpTableSplitter {
         rows.lazy.flatMap(\.cells).map(\.row).max()
     }
 
+    /// 첫 행의 높이 — 한 행처럼 이어진 행(`HwpTableRows.unitEnd(at:)`)까지다.
     static func minimumRowHeight(_ rows: HwpTableRows) -> CGFloat {
-        rows.isEmpty ? 1 : rows.rowFrame(at: rows.startIndex).height
+        guard let first = rows.indices.first else { return 1 }
+        let end = rows.unitEnd(at: first)
+        return rows.rowFrame(at: end).maxY - rows.rowFrame(at: first).minY
     }
 
     /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
@@ -95,35 +98,6 @@ extension HwpTableSplitter {
             headerHeight(rows.prefix(headerRowCount), in: limit) ?? .greatestFiniteMagnitude
         )
         return fits(start, in: limit) ? start : minimumRowHeight(rows)
-    }
-
-    /// 첫 행부터 각 행까지 담는 데 드는 높이(병합 칸 포함) 가운데 `lower`부터 `upper`까지의 것 — 오름차순이고
-    /// `lower` 자신이 맨 앞이다.
-    static func rowExtents(
-        _ rows: HwpTableRows, from lower: CGFloat, through upper: CGFloat
-    ) -> [CGFloat] {
-        guard let first = rows.indices.first, lower <= upper else { return [] }
-        let top = rows.rowFrame(at: first).minY
-        var heights = [lower]
-        for row in rows.indices {
-            let height = max(heights[heights.count - 1], rows.extent(at: row) - top)
-            guard height <= upper else { break }
-            heights.append(height)
-        }
-        return heights
-    }
-
-    /// 첫 행부터 각 행의 바닥까지의 높이 가운데 `upper`까지의 것 — 뒤 행까지 뻗은 병합 칸은 세지 않는다. 오름차순이다.
-    static func rowBottoms(_ rows: HwpTableRows, through upper: CGFloat) -> [CGFloat] {
-        guard let first = rows.indices.first else { return [] }
-        let top = rows.rowFrame(at: first).minY
-        var heights: [CGFloat] = []
-        for row in rows.indices {
-            let height = rows.rowFrame(at: row).maxY - top
-            guard fits(height, in: upper) else { break }
-            heights.append(height)
-        }
-        return heights
     }
 
     /// 반복 제목 행들의 높이. 병합 칸이 본문 행까지 뻗으면 그 바닥까지 센다 — `segmentFrame`이 붙이는

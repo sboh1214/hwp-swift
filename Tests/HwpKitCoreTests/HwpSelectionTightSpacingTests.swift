@@ -56,6 +56,89 @@ final class HwpSelectionTightSpacingTests: XCTestCase {
         }
     }
 
+    /// 뒤 문단의 글자가 위로 옮겨졌거나 그림자가 위로 졌어도, 그 글꼴의 빈 윗부분은 앞 문단의 글자를 덮지 않는다 (PR 리뷰).
+    func testLettersUnderALiftedParagraphArePicked() throws {
+        func lifted(by lift: Double) -> [(String, CGFloat, [NSAttributedString.Key: Any])] {
+            [
+                ("첨자", 0.64, [HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 4.4)]),
+                ("글자 위치", 1, [HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: lift)]),
+                ("그림자", 1, [
+                    HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                    HwpAttributedStringKey.shadowOffsetX: NSNumber(value: 0),
+                    HwpAttributedStringKey.shadowOffsetY: NSNumber(value: -lift),
+                ]),
+            ]
+        }
+        for name in ["Menlo", "Helvetica", "Apple SD Gothic Neo"] {
+            for lift in [1, 2, 3] as [Double] {
+                for (label, scale, added) in lifted(by: lift) {
+                    func text(
+                        _ string: String, scale: CGFloat = 1, _ added: [NSAttributedString.Key: Any] = [:]
+                    ) -> NSAttributedString {
+                        NSAttributedString(string: string, attributes: [
+                            kCTFontAttributeName as NSAttributedString.Key:
+                                CTFontCreateWithName(name as CFString, 10 * scale, nil),
+                            HwpAttributedStringKey.baseFontSize: NSNumber(value: 10),
+                        ].merging(added) { $1 })
+                    }
+                    let texts = [text("pqgy"), text("xnxnxn", scale: scale, added)]
+                    let geometry = Order.geometry([Order.page(texts.enumerated().map { index, text in
+                        AnyHwpBlock(
+                            frame: CGRect(x: 50, y: 100 + CGFloat(index) * 10, width: 300, height: 10),
+                            kind: .text, attributedString: text
+                        )
+                    })])
+                    let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+                    let run = try XCTUnwrap((CTLineGetGlyphRuns(line.line) as? [CTRun])?.first)
+                    let below = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 1).first)
+                    let shift = (added[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)?.doubleValue
+                    // 뒤 문단의 획(그림자 포함)이 시작하는 자리 — 그 위는 앞 문단만 칠한다.
+                    let top = below.baselineOrigin.y - CTLineGetImageBounds(below.line, nil).maxY
+                        - (shift ?? lift)
+                    for glyph in 0 ..< 4 {
+                        // 기준선 아래로 내려간 획
+                        let ink = CTRunGetImageBounds(run, nil, CFRange(location: glyph, length: 1))
+                        let bottom = min(line.baselineOrigin.y - ink.minY, 110, top) - 0.2
+                        guard bottom > line.baselineOrigin.y - ink.maxY else { continue }
+                        let point = CGPoint(x: line.baselineOrigin.x + ink.midX, y: bottom)
+                        expect(geometry.position(nearest: point, pageIndex: 0)?.blockIndex)
+                            .to(equal(0), description: "\(name) \(label) \(lift) \(point)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// 그림자의 사본도 그림자가 없는 자리(줄 안 개체, 그림자 없는 글)를 건너 이어지지 않는다 — 거기에는 뒤의 글이 비친다.
+    func testShadowsAreNotJoinedOverUnshadowedParts() throws {
+        for offset in [0, 6] as [Double] {
+            let shadowed = Ink.attributes([
+                HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                HwpAttributedStringKey.shadowOffsetX: NSNumber(value: offset),
+                HwpAttributedStringKey.shadowOffsetY: NSNumber(value: 40),
+            ])
+            for (label, middle) in [
+                ("개체", LineBoxFixtures.objectMarker(width: 8, height: 5, attributes: shadowed)),
+                ("그림자 없는 개체", LineBoxFixtures.objectMarker(width: 8, height: 5, attributes: Ink.attributes())),
+                ("그림자 없는 글", NSAttributedString(string: "H", attributes: Ink.attributes())),
+            ] {
+                let front = NSMutableAttributedString(string: "HH", attributes: shadowed)
+                front.append(middle)
+                front.append(NSAttributedString(string: "HH", attributes: shadowed))
+                for (index, block) in [(1, 0), (2, 1), (3, 0)] {
+                    let picked = try Ink.picked(front) { line in
+                        let ends = [index, index + 1].map { CTLineGetOffsetForStringIndex(line.line, $0, nil) }
+                        return CGPoint(
+                            x: line.baselineOrigin.x + (ends[0] + ends[1]) / 2 + offset,
+                            y: line.baselineOrigin.y + 40 - 3
+                        )
+                    }
+                    expect(picked).to(equal(block), description: "\(label) \(index)번째, 옮김 \(offset)")
+                }
+            }
+        }
+    }
+
     /// 탭의 점선은 글자 위치·첨자를 따라가지 않고 줄의 베이스라인에 그려진다.
     func testTheLeaderOfAShiftedTabIsPicked() throws {
         for offset in [0, 3, -3, 12] as [Double] {

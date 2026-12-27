@@ -6,7 +6,8 @@ import Foundation
 ///
 /// 글자의 자리는 (진행 폭 ∪ 획의 폭) × 제 글꼴의 높이고, 글자 위치·첨자로 옮겨진 글자는 그 상자를 옮긴 자리다. 줄의
 /// 높이로 재면 옆의 큰 개체나 큰 글자가 키운 빈자리까지 그 글자의 것이 된다 (PR 리뷰). 글꼴의 높이가 줄 상자보다 크면
-/// 줄 상자까지다 — 줄 간격이 100%면 그 바깥의 빈자리는 이웃 문단의 글자 위에 놓인다. 기울인 글자나
+/// 줄 상자까지다 — 줄 간격이 100%면 그 바깥의 빈자리는 이웃 문단의 글자 위에 놓인다. 옮겨진 글자와 그림자·양각의 사본은
+/// 옮긴 자리에서 줄 상자까지다 (PR 리뷰). 기울인 글자나
 /// 자간이 좁은 글자는 진행 폭 밖에 그려지고, 진행 폭이 0 이하일 수도 있다 (PR 리뷰). 쌓인 결합 부호처럼 획이 그 높이를
 /// 넘으면 그 글자의 자리만 획까지 는다 (PR 리뷰). 사이가 글자 높이 이하인 글자들은
 /// 잇는다: 낱말 사이의 빈칸은 줄의 일부고, 길게 늘어놓은 빈칸은 빈자리다. 채움 없는 탭과 줄 안 개체의 표식은 좁아도 잇지
@@ -30,8 +31,6 @@ struct HwpDrawnLineInk {
         var descent: CGFloat
         /// 글자 위치 (양수 = 위)
         var offset: CGFloat = 0
-        /// 그림자·양각의 사본이 옮겨진 양
-        var copies: [CGVector] = []
 
         var height: CGFloat {
             ascent + descent
@@ -54,47 +53,62 @@ struct HwpDrawnLineInk {
         let shift = line.stringRange.location - CTLineGetStringRange(line.line).location
         let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
         rects = Self.decorationRects(of: line)
-        var marks: [Mark] = []
+        // 글자들과, 그림자·양각이 옮겨 그리는 사본들. 사본이 없는 run은 그 층에서 빈틈이다.
+        var layers: [(marks: [Mark], shift: CGFloat)] = [([], 0)]
         for run in runs {
             let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             guard let extent = line.advance(of: run) else { continue }
-            guard HwpDrawnTextLayout.drawsGlyphs(run) else {
-                if extent.lowerBound < extent.upperBound {
-                    marks.append(Mark(
-                        start: extent.lowerBound, extent: nil, band: Band(ascent: 0, descent: 0)
-                    ))
-                }
-                continue
+            let drawsGlyphs = HwpDrawnTextLayout.drawsGlyphs(run)
+            let copies = drawsGlyphs ? [.zero] + HwpGlyphAdornments.copyOffsets(of: attributes) : []
+            for layer in layers.indices.dropFirst(copies.count)
+                where extent.lowerBound < extent.upperBound
+            {
+                layers[layer].marks.append(Mark(
+                    start: extent.lowerBound + layers[layer].shift, extent: nil,
+                    band: Band(ascent: 0, descent: 0)
+                ))
             }
+            guard drawsGlyphs else { continue }
             rects += HwpGlyphAdornments.emphasisDots(
                 of: run, attributes: attributes, lineOrigin: CGPoint(x: line.baselineOrigin.x, y: 0)
             ).map { $0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY) }
-            var band = Self.band(of: run, in: line)
-            band.copies = HwpGlyphAdornments.copyOffsets(of: attributes)
-            band.offset = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
+            let raised = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
                 .map { CGFloat($0.doubleValue) } ?? 0
-            marks += Self.marks(of: run, band: band, line: line) { index in
-                let location = index + shift
-                guard location >= 0, location < text.length else { return nil }
-                return text.character(at: location)
+            for (layer, copy) in copies.enumerated() {
+                if layer == layers.count {
+                    layers.append(([], 0))
+                }
+                layers[layer].shift = copy.dx
+                let band = Self.band(of: run, in: line, offset: raised - copy.dy)
+                let originX = line.baselineOrigin.x + copy.dx
+                layers[layer].marks += Self.marks(of: run, band: band, originX: originX) { index in
+                    let location = index + shift
+                    guard location >= 0, location < text.length else { return nil }
+                    return text.character(at: location)
+                }
             }
         }
-        isShifted = marks.contains { $0.band.offset != 0 }
-        for overhang in marks.compactMap(\.overhang) {
-            append(overhang.extent, band: overhang.band, line: line)
+        isShifted = layers[0].marks.contains { $0.band.offset != 0 }
+        for (marks, _) in layers {
+            for overhang in marks.compactMap(\.overhang) {
+                append(overhang.extent, band: overhang.band, line: line)
+            }
+            join(marks.sorted { $0.start < $1.start }, line: line)
         }
-        join(marks.sorted { $0.start < $1.start }, line: line)
     }
 
-    /// 글꼴의 높이 — 줄 상자를 넘는 몫은 뺀다.
-    private static func band(of run: CTRun, in line: HwpDrawnLine) -> Band {
+    /// 글꼴의 높이 — 위로 `offset`만큼 옮긴 자리에서 줄 상자를 넘는 몫은 뺀다.
+    private static func band(
+        of run: CTRun, in line: HwpDrawnLine, offset: CGFloat = 0
+    ) -> Band {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &ascent, &descent, nil)
-        let anchor = line.baselineOrigin.y - line.boxTop
+        let anchor = line.baselineOrigin.y - line.boxTop - offset
         return Band(
             ascent: min(ascent, max(0, anchor)),
-            descent: min(descent, max(0, line.boxHeight - anchor))
+            descent: min(descent, max(0, line.boxHeight - anchor)),
+            offset: offset
         )
     }
 
@@ -172,7 +186,7 @@ struct HwpDrawnLineInk {
 
     /// run의 글리프들 — 빈칸은 뺀다.
     private static func marks(
-        of run: CTRun, band: Band, line: HwpDrawnLine,
+        of run: CTRun, band: Band, originX: CGFloat,
         character: (CFIndex) -> unichar?
     ) -> [Mark] {
         let count = CTRunGetGlyphCount(run)
@@ -186,7 +200,7 @@ struct HwpDrawnLineInk {
         // 글리프 위치는 글꼴 매트릭스(장평) 적용 전 좌표고 진행 폭은 적용 후다.
         let matrix = CTRunGetTextMatrix(run)
         return (0 ..< count).compactMap { glyph in
-            let start = line.baselineOrigin.x + positions[glyph].applying(matrix).x
+            let start = originX + positions[glyph].applying(matrix).x
             let end = start + advances[glyph].width
             let character = character(indices[glyph])
             if character == 9 {
@@ -200,7 +214,7 @@ struct HwpDrawnLineInk {
             guard !ink.isNull, ink.width > 0 else {
                 return Mark(start: extent.lowerBound, extent: extent, band: band)
             }
-            let stroke = line.baselineOrigin.x + ink.minX ... line.baselineOrigin.x + ink.maxX
+            let stroke = originX + ink.minX ... originX + ink.maxX
             var tall = band
             tall.ascent = max(band.ascent, ink.maxY)
             tall.descent = max(band.descent, -ink.minY)
@@ -230,7 +244,6 @@ struct HwpDrawnLineInk {
                 }
                 if current.extent.upperBound < extent.lowerBound {
                     var between = current.band
-                    between.copies = []
                     between.ascent = min(between.ascent, mark.band.ascent)
                     between.descent = min(between.descent, mark.band.descent)
                     append(current.extent.upperBound ... extent.lowerBound, band: between, line: line)
@@ -249,9 +262,7 @@ struct HwpDrawnLineInk {
     private mutating func append(
         _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
     ) {
-        let rect = Self.rect(extent, band: band, line: line)
-        rects.append(rect)
-        rects += band.copies.map { rect.offsetBy(dx: $0.dx, dy: $0.dy) }
+        rects.append(Self.rect(extent, band: band, line: line))
     }
 
     private static func rect(

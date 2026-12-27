@@ -16,9 +16,54 @@ struct HwpTableRows: RandomAccessCollection, Sendable {
     /// 지난번에 첫 행이 시작하지 못하게 막은 칸 — 다시 물을 때 그 칸부터 본다 (`HwpTableSplitter.notingBlockingCell`).
     private var blocking: (row: Int, cell: Int)?
 
-    init(_ rows: [HwpTableRowFrame]) {
+    /// 행마다 그 행과 이어진 마지막 행 (`unitEnd(at:)`) — 이어진 행이 없으면 빈 배열이다.
+    private let unitEnds: [Int]
+
+    /// `joinsCovered`면 병합 칸들이 다 덮은 행을 앞 행과 잇는다 — 행 경계에서만 가르는 '셀 단위로 나눔' 표다.
+    init(_ rows: [HwpTableRowFrame], joinsCovered: Bool = false) {
         base = rows
         range = rows.indices
+        unitEnds = joinsCovered ? Self.unitEnds(of: rows) : []
+    }
+
+    private static func unitEnds(of rows: [HwpTableRowFrame]) -> [Int] {
+        guard rows.dropFirst().contains(where: \.cells.isEmpty) else { return [] }
+        // 칸이 끝나는 행 바로 뒤의 행들
+        let borders = Set(rows.lazy.flatMap(\.cells).map { $0.row + $0.rowSpan })
+        var bottom = -CGFloat.greatestFiniteMagnitude
+        let isCovered = rows.enumerated().map { index, row in
+            defer { bottom = Swift.max(bottom, row.extent) }
+            return row.cells.isEmpty && !borders.contains(index)
+                && bottom > row.rowFrame.minY + HwpTableSplitter.edgeTolerance
+        }
+        var ends = Array(rows.indices)
+        for row in rows.indices.dropLast().reversed() where isCovered[row + 1] {
+            ends[row] = ends[row + 1]
+        }
+        return ends
+    }
+
+    /// `position`행과 한 행처럼 이어진 마지막 행 — 시작하는 칸 없이 병합 칸들이 다 덮은 행은 앞 행과 갈리지 않는다. 그 사이의
+    /// 경계는 어느 칸의 것도 아니고, 앞 행의 높이는 내용과 상관없이 1pt가 되기도 한다 (PR 리뷰).
+    func unitEnd(at position: Int) -> Int {
+        unitEnds.isEmpty ? position : Swift.min(unitEnds[position], endIndex - 1)
+    }
+
+    /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥 — 이어진 행들(`unitEnd(at:)`)은 마지막 행의 바닥만이다. 첫 행의 상단부터
+    /// 재며 오름차순이다.
+    func rowBottoms(within height: CGFloat) -> [CGFloat] {
+        guard let first = indices.first else { return [] }
+        let top = rowFrame(at: first).minY
+        var bottoms: [CGFloat] = []
+        var row = first
+        while row < endIndex {
+            let end = unitEnd(at: row)
+            let bottom = rowFrame(at: end).maxY - top
+            guard HwpTableSplitter.fits(bottom, in: height) else { break }
+            bottoms.append(bottom)
+            row = end + 1
+        }
+        return bottoms
     }
 
     var startIndex: Int {
