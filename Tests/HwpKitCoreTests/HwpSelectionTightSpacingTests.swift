@@ -79,4 +79,32 @@ final class HwpSelectionTightSpacingTests: XCTestCase {
             }
         }
     }
+
+    /// 글자가 없는 자리의 음영은 글자 크기만큼(기준선 아래 0.15배까지)이다 — 줄 안 개체의 표식과, 옮겨진 글자가 떠난 자리.
+    /// 글꼴의 아래 높이가 그보다 커도 음영 아래로는 뒤의 글이 비친다 (PR 리뷰).
+    func testABareShadeIsPickedOnlyWhereItIsPainted() throws {
+        for name in ["Menlo", "Helvetica", "Apple SD Gothic Neo", "Times New Roman"] {
+            let attributes: [NSAttributedString.Key: Any] = [
+                kCTFontAttributeName as NSAttributedString.Key:
+                    CTFontCreateWithName(name as CFString, 40, nil),
+                HwpAttributedStringKey.baseFontSize: NSNumber(value: 40),
+                HwpAttributedStringKey.shadeColor: CGColor(gray: 0.8, alpha: 1),
+            ]
+            let shifted = attributes.merging([
+                HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 60),
+            ]) { $1 }
+            for (label, front) in [
+                ("개체", LineBoxFixtures.objectMarker(width: 80, height: 60, attributes: attributes)),
+                ("옮긴 글자", NSAttributedString(string: "HHH", attributes: shifted)),
+            ] {
+                // 음영은 40pt다: 기준선 위 34, 아래 6.
+                for (rise, block) in [(-7, 1), (-5, 0), (10, 0), (33, 0), (35, 1)] as [(CGFloat, Int)] {
+                    let picked = try Ink.picked(front) { line in
+                        CGPoint(x: line.baselineOrigin.x + 30, y: line.baselineOrigin.y - rise)
+                    }
+                    expect(picked).to(equal(block), description: "\(name) \(label) 위로 \(rise)pt")
+                }
+            }
+        }
+    }
 }

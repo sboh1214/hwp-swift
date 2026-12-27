@@ -329,6 +329,18 @@ extension HwpTableSplitter {
         )
     }
 
+    /// 뒤가 없는 '셀 단위로 나눔' 조각 — 남긴 행은 그려지지 않으므로, 병합 칸이 조각을 넘어도 제 높이가 들어가는 행은 모두 담고
+    /// 병합 칸을 그 끝에서 가른다. 거기서 시작하지 못하는 병합 칸은 빈 칸으로 세운다.
+    static func fillLastRows(rows: HwpTableRows, remaining: CGFloat) -> SegmentFill {
+        guard let top = rows.first?.rowFrame.minY,
+              let last = rows.prefix(while: { fits($0.rowFrame.maxY - top, in: remaining) }).last,
+              let fill = fillToPageEnd(
+                  rows: rows, remaining: last.rowFrame.maxY - top, cutsBlockedSpans: true
+              )
+        else { return fillWholeRows(rows: rows, remaining: remaining) { _ in false } }
+        return fill
+    }
+
     /// 행들이 차지하는 바닥 — 뒤 행까지 뻗은 병합 칸을 함께 센다.
     static func extent(of rows: some Collection<HwpTableRowFrame>) -> CGFloat {
         rows.reduce(-CGFloat.greatestFiniteMagnitude) { max($0, $1.extent) }

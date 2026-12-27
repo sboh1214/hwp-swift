@@ -142,29 +142,25 @@ struct HwpDrawnLineInk {
     /// 거꾸로 간 자리에 칠해진다 (PR 리뷰).
     private static let minimumWidth: CGFloat = 0.001
 
-    /// 장식한 run의 띠 — 글꼴의 높이와 음영이다. 선들은 따로 센다. 음영이 없으면 줄 안 개체의 표식과 옮겨진 글자가 떠난
-    /// 자리에는 선 말고 칠한 것이 없다. 탭의 점선은 글자가 옮겨져도 제자리에 그려진다. 음영은 표식에도 개체의 높이가 아니라 글꼴의 높이로 칠해진다
-    /// (`HwpPageLayer.shadeBounds`).
+    /// 장식한 run의 띠 — 글꼴의 높이와 음영이다. 선들은 따로 센다. 줄 안 개체의 표식과 옮겨진 글자가 떠난 자리에는 글자가
+    /// 없으므로 음영만이고 (글꼴의 높이가 아니라 글자 크기만큼 칠해진다 — `HwpPageLayer.shadeBounds`, PR 리뷰), 음영도 없으면
+    /// 선 말고 칠한 것이 없다. 탭의 점선은 글자가 옮겨져도 제자리에 그려진다.
     private static func decorationBand(
         of run: CTRun, _ attributes: [NSAttributedString.Key: Any], in line: HwpDrawnLine
     ) -> Band? {
-        let drawsGlyphs = HwpDrawnTextLayout.drawsGlyphs(run)
+        let offset = attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber
+        let paints = HwpDrawnTextLayout.drawsGlyphs(run) && offset?.doubleValue ?? 0 == 0
+            || HwpTabLeader.span(of: run, attributes: attributes) != nil
+        let glyphs = band(of: run, in: line)
         guard attributes[HwpAttributedStringKey.shadeColor] != nil else {
-            let offset = attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber
-            let paints = drawsGlyphs && offset?.doubleValue ?? 0 == 0
-                || HwpTabLeader.span(of: run, attributes: attributes) != nil
-            return paints ? band(of: run, in: line) : nil
+            return paints ? glyphs : nil
         }
-        let font = HwpRunDecorationLines.runFont(attributes)
-        var band = band(of: run, in: line)
-        if !drawsGlyphs, let font {
-            band = Band(ascent: CTFontGetAscent(font), descent: CTFontGetDescent(font))
-        }
-        let size = font.map(CTFontGetSize) ?? band.height
+        let size = HwpRunDecorationLines.runFont(attributes).map(CTFontGetSize) ?? glyphs.height
         let descent = size * HwpRunDecorationLines.shadeDescentRatio
-        band.descent = max(band.descent, descent)
-        band.ascent = max(band.ascent, size - descent)
-        return band
+        let shade = Band(ascent: size - descent, descent: descent)
+        return paints ? Band(
+            ascent: max(glyphs.ascent, shade.ascent), descent: max(glyphs.descent, shade.descent)
+        ) : shade
     }
 
     /// run의 글리프들 — 빈칸은 뺀다.

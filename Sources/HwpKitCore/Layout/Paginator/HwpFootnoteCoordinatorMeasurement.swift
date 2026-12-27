@@ -293,10 +293,12 @@ extension HwpFootnoteCoordinator {
     /// `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다 (PR 리뷰) — 쪽의 첫 각주에는 구분선의 몫이 붙고, 이 쪽의
     /// 각주가 갈려 더 못 싣는 것은 다음 쪽과 상관없다. 번호도 그 쪽의 것이다: 라벨의 폭이 다르면 줄 수가 갈린다.
     ///
+    /// `rows`는 함께 실을 행들의 묶음을 실리는 차례로 늘어놓은 것이다 — 번호는 묶음마다 칸이 저장된 차례로 매긴다.
+    ///
     /// `earlierRows`는 `rows`보다 먼저 실려 번호를 가져갈 행들이다 — 높이는 세지 않는다.
     mutating func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
+        rows: [ClosedRange<Int>],
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil,
@@ -314,7 +316,7 @@ extension HwpFootnoteCoordinator {
             )
         }
         var body: CGFloat = 0
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
+        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) }) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated()
                 where !state.stopped
             {

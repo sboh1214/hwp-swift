@@ -28,14 +28,16 @@ import XCTest
 
         /// 9번부터 매기는 각주. `restarts`면 쪽마다 새로 시작한다.
         private static func pages(
-            restarts: Bool, _ body: [CoreHwp.HwpParagraph]
+            restarts: Bool, columns: Int = 1, _ body: [CoreHwp.HwpParagraph]
         ) async throws -> [HwpPage] {
+            let section = CoreHwp.HwpCtrlId.section(HwpSynthetic.sectionDef(
+                pageHeight: 30000, footnoteNumberingMode: restarts ? 2 : 1,
+                footnoteStartingNumber: 9
+            ))
+            let column = CoreHwp.HwpCtrlId.column(HwpSynthetic.column(count: columns, spacing: 1134))
             let paginator = HwpPaginator(
                 sections: [HwpSynthetic.section(
-                    firstParagraphControls: [.section(HwpSynthetic.sectionDef(
-                        pageHeight: 30000, footnoteNumberingMode: restarts ? 2 : 1,
-                        footnoteStartingNumber: 9
-                    ))],
+                    firstParagraphControls: columns > 1 ? [section, column] : [section],
                     bodyParagraphs: body
                 )],
                 index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
@@ -106,6 +108,32 @@ import XCTest
                     rowHeights: rowHeights, notes: [3: Self.borderlineNote], spans: [1, 2]
                 )])
                 expect(Self.rowCounts(alone)).to(equal([1, 3]), description: "\(height)")
+            }
+        }
+
+        /// 각주는 조각마다 실리고 그 안에서만 칸이 저장된 차례다 — 뒤 단에 놓일 행의 칸이 먼저 저장돼 있어도 번호는 앞 단의
+        /// 행이 먼저 받는다. 한꺼번에 재면 `9)`와 `10)`이 뒤바뀌어 비우는 자리가 한 줄 어긋난다 (PR 리뷰).
+        func testNotesOfLaterColumnsAreMeasuredInTheOrderTheyArePlaced() async throws {
+            for height in stride(from: CoreHwp.HWPUNIT(2000), through: 3000, by: 50) {
+                for (first, second) in [("앞", Self.borderlineNote), (Self.borderlineNote, "앞")] {
+                    for later in 8 ... 11 {
+                        var host = try Self.host(
+                            rowHeights: Array(repeating: height, count: 16),
+                            notes: [0: first, later: second], spans: []
+                        )
+                        let ordered = try await Self.pages(restarts: false, columns: 2, [host])
+                        guard case var .table(table)? = host.ctrlHeaderArray?.first else {
+                            return fail("표가 없다")
+                        }
+                        table.cellArray.reverse()
+                        host.ctrlHeaderArray = [.table(table)]
+                        let reversed = try await Self.pages(restarts: false, columns: 2, [host])
+                        expect(Self.rowCounts(reversed)).to(
+                            equal(Self.rowCounts(ordered)),
+                            description: "\(height), \(later)행, 앞 각주 \(first.count)자"
+                        )
+                    }
+                }
             }
         }
     }

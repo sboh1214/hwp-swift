@@ -45,6 +45,17 @@ struct HwpTableContinuationBudget {
         headerCells -= count
     }
 
+    /// 글 앞·뒤로 표의 남은 `rows`를 더 이을 수 있는가.
+    func continuesFloating(_ rows: HwpTableRows) -> Bool {
+        floatingFragments > 0 && continues(rows)
+    }
+
+    /// 글 앞·뒤로 표의 이어지는 조각 하나를 냈다 (`charge`).
+    mutating func chargeFloating(_ rows: HwpTableRows, headerCells count: Int) {
+        floatingFragments -= 1
+        charge(rows, headerCells: count)
+    }
+
     /// 이어지는 조각 하나의 테두리를 무늬 그대로 그릴 수 있는가 — `header`를 되풀이하고 `rows`의 앞에서 `segment`를 담은 것이다.
     ///
     /// 점선·물결은 조각마다 경로를 새로 만든다: 0.1mm 이중 물결은 쪽 높이 한 변에 점이 3만 개라, 열이 촘촘한 큰 행 하나가 쪽마다
