@@ -257,10 +257,7 @@ extension HwpTableLayout {
         let overlaysFloat: Bool
 
         init(_ contents: [PlacedCellContent], from top: CGFloat) {
-            func isCaptioned(_ table: PlacedNestedTable) -> Bool {
-                table.frame.caption != nil
-            }
-            let overlaysFloat = contents.contains { $0.nestedTables.contains(where: isCaptioned) }
+            let overlaysFloat = contents.contains { $0.nestedTables.contains(where: \.holdsCaption) }
             self.overlaysFloat = overlaysFloat
             bottom = top
             var cursorY = top
@@ -275,12 +272,12 @@ extension HwpTableLayout {
                 // 캡션이 있는 표는 줄 간격을 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다. 줄
                 // 간격이 글자보다 좁으면 줄 상자가 문단 아래로 나가므로 그만큼 더 내린다.
                 let textBottom = cursorY - (overlaysFloat ? content.trailingGap : 0)
-                var tablesTop = flowing.contains(where: isCaptioned) ? textBottom : cursorY
+                var tablesTop = flowing.contains(where: \.holdsCaption) ? textBottom : cursorY
                 if !flowing.isEmpty {
                     cursorY = max(cursorY, tablesTop) + height
                     // 한글이 다음 문단을 내려 비워 둔 자리가 있으면 거기에 놓는다.
                     let earliest = content.isBlank ? paragraphTop : tablesTop
-                    if flowing.contains(where: isCaptioned), contents.indices.contains(index + 1),
+                    if flowing.contains(where: \.holdsCaption), contents.indices.contains(index + 1),
                        let distance = content.savedDistance(to: contents[index + 1]),
                        paragraphTop + distance < cursorY,
                        paragraphTop + distance - height >= earliest - 0.5
@@ -290,8 +287,8 @@ extension HwpTableLayout {
                     }
                     bottom = tablesTop + height
                 }
-                let holdsCaptioned = content.nestedTables.contains { $0.isHeldByLine && isCaptioned($0) }
-                if captionedBottom != nil || holdsCaptioned || flowing.contains(where: isCaptioned) {
+                let holdsCaptioned = content.nestedTables.contains { $0.isHeldByLine && $0.holdsCaption }
+                if captionedBottom != nil || holdsCaptioned || flowing.contains(where: \.holdsCaption) {
                     captionedBottom = bottom
                 }
                 var flowTop = tablesTop

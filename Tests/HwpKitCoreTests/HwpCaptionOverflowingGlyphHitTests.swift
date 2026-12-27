@@ -241,11 +241,17 @@ import XCTest
                     paragraph, HwpSynthetic.textParagraph(String(repeating: "본문", count: 200)),
                 ])], index: index)
                 let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
-                // 캡션 아래쪽에 본문 첫 줄이 걸친다.
-                let clicked = try HwpCaptionGlyphHitTests.clickedText(
-                    at: CGPoint(x: caption.midX, y: caption.maxY - 1), in: laid
-                )
-                expect(clicked == nil).to(equal(isFilled), description: "\(depth) \(clicked ?? "")")
+                // 캡션에 걸친 본문 줄.
+                let units = laid.locator.geometry.units(forPage: 0)
+                let ordinal = try XCTUnwrap(units.firstIndex { $0.attributedString.string.hasPrefix("본문") })
+                let points = laid.locator.geometry.drawnLines(pageIndex: 0, unitOrdinal: ordinal)
+                    .map { $0.selectionRect.intersection(caption) }.filter { $0.height > 1 }
+                    .map { CGPoint(x: caption.midX, y: $0.midY) }
+                expect(points).toNot(beEmpty(), description: "\(depth) \(caption)")
+                for point in points {
+                    let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
+                    expect(clicked == nil).to(equal(isFilled), description: "\(depth) \(clicked ?? "")")
+                }
             }
         }
 

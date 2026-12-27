@@ -6,6 +6,8 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
+    import CoreText
+
     /// 앞에 놓인 블록이 제 프레임 밖에 그린 것이 뒤에 놓인 캡션을 가리는지.
     final class HwpCaptionCoverTests: XCTestCase {
         private typealias Support = TableCaptionSupport
@@ -16,9 +18,9 @@ import XCTest
         private let captionFrame = CGRect(x: 50, y: 150, width: 200, height: 40)
         private let coverFrame = CGRect(x: 50, y: 100, width: 100, height: 50)
 
-        private func shape(_ rect: CGRect) -> HwpCellShape {
+        private func shape(_ rect: CGRect, isBehind: Bool = false) -> HwpCellShape {
             HwpCellShape(
-                rect: rect, geometry: geometry(CGRect(origin: .zero, size: rect.size)), paintsBehindText: false,
+                rect: rect, geometry: geometry(CGRect(origin: .zero, size: rect.size)), paintsBehindText: isBehind,
                 zOrder: 0, sourceOrder: 0, controlInstanceId: 1
             )
         }
@@ -30,10 +32,11 @@ import XCTest
         }
 
         private func textbox(
-            _ size: CGSize, isCaption: Bool = false, border: CGFloat = 0, shapes: [HwpCellShape] = []
+            _ size: CGSize, isCaption: Bool = false, border: CGFloat = 0,
+            paragraphs: [HwpLaidOutParagraph] = [], shapes: [HwpCellShape] = []
         ) -> HwpTextboxFrame {
             var textbox = HwpTextboxFrame(
-                outerFrame: CGRect(origin: .zero, size: size), paragraphs: [],
+                outerFrame: CGRect(origin: .zero, size: size), paragraphs: paragraphs,
                 borderColor: black, borderWidth: border, fillColor: nil, shapes: shapes
             )
             textbox.hasBackground = !isCaption
@@ -225,6 +228,57 @@ import XCTest
                     guard case .hyperlink(captionURL, _)? = hit else { return fail(String(describing: hit)) }
                 } else {
                     guard case .table(_, 0, 0)? = hit else { return fail(String(describing: hit)) }
+                }
+            }
+        }
+
+        /// 단보다 넓어 옆으로 나간 본문 글자도 뒤에 놓인 캡션의 링크를 가린다. 위로 솟은 자리는 그 링크에 진다.
+        func testBodyGlyphWiderThanItsColumnCoversTheCaptionLinkBehindIt() {
+            let glyph = AnyHwpBlock(
+                frame: CGRect(x: 50, y: 145, width: 15, height: 60), kind: .text,
+                attributedString: NSAttributedString(string: "글", attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String):
+                        CTFontCreateWithName("Menlo" as CFString, 60, nil),
+                ])
+            )
+            for caption in captions() {
+                let blocks = [caption.block, glyph]
+                expect(self.hit(blocks, x: 90, y: 170))
+                    .to(equal(.text(blockIndex: 1, characterIndex: nil)), description: caption.name)
+                expect(self.hit(blocks, x: 160, y: 170))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+            }
+        }
+
+        /// 위로 솟은 캡션 글자 뒤에 캡션의 도형이 깔려 있으면 그 아래의 링크는 가려진다.
+        func testObjectBehindARaisedCaptionHidesTheLinkBeneath() {
+            let beneath = AnyHwpBlock(
+                frame: CGRect(x: 50, y: 100, width: 200, height: 50), kind: .text,
+                attributedString: NSAttributedString(string: "링크"), hyperlinkURL: "https://example.com/beneath"
+            )
+            for hasShape in [true, false] {
+                for url in [captionURL, nil] {
+                    var attributes: [NSAttributedString.Key: Any] = [
+                        NSAttributedString.Key(kCTFontAttributeName as String):
+                            CTFontCreateWithName("Menlo" as CFString, 10, nil),
+                        HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 10),
+                    ]
+                    attributes[HwpAttributedStringKey.hyperlink] = url
+                    let raised = HwpLaidOutParagraph(
+                        attributedString: NSAttributedString(string: "솟은 캡션 글", attributes: attributes),
+                        frame: HwpParagraphFrame(totalHeight: 16, lines: []),
+                        rect: CGRect(x: 0, y: 0, width: 200, height: 16), paragraphId: 1
+                    )
+                    let caption = AnyHwpBlock(frame: captionFrame, kind: .textbox, payload: .textbox(textbox(
+                        captionFrame.size, isCaption: true, paragraphs: [raised],
+                        shapes: hasShape ? [shape(CGRect(x: 0, y: -30, width: 200, height: 40), isBehind: true)] : []
+                    )))
+                    let point = CGPoint(x: 60, y: 144)
+                    let expected: HwpHitResult = hasShape
+                        ? url.map { .hyperlink(url: $0, blockIndex: 1) } ?? .shape(blockIndex: 1)
+                        : .hyperlink(url: "https://example.com/beneath", blockIndex: 0)
+                    expect(self.hit([beneath, caption], x: point.x, y: point.y))
+                        .to(equal(expected), description: "\(hasShape) \(url ?? "")")
                 }
             }
         }

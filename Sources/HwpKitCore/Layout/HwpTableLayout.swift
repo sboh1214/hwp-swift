@@ -469,7 +469,8 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
-            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar && frame.caption != nil
+            let holdsCaption = frame.holdsCaption
+            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar && holdsCaption
             let line = isInline ? lines?[controlIndex] : nil
             let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
             // 제 칸이 없는 행이 있는 표는 우리 높이가 한글보다 커 줄과 견주지 않는다 (본문과 같다).
@@ -494,6 +495,7 @@ extension HwpTableLayout {
                 savedLineHeight: holdingLine?.height ?? 0,
                 growsCell: info.treatAsChar
                     || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),
+                holdsCaption: holdsCaption,
                 isBehindText: !info.treatAsChar && info.textWrap == .behindText,
                 zOrder: nested.commonCtrlProperty.zOrder
             )

@@ -49,6 +49,14 @@ extension HwpHitTester {
             case .raised, .miss: upper
             }
         }
+
+        /// 이 층이 답하지 않거나 솟은 글자뿐이면 바로 아래층 `lower`까지 본 답.
+        func above(_ lower: @autoclosure () -> LayerHit) -> LayerHit {
+            switch self {
+            case .found, .occluded: self
+            case .raised, .miss: lower().under(self)
+            }
+        }
     }
 
     /// 표 캡션이 답한 점에서 그 위에 그린 블록들(`above`, 그리는 순서)의 답. `blockHit`이 답하지 않는 자리도
@@ -83,11 +91,17 @@ extension HwpHitTester {
         case .table, .textbox, .footnote:
             return containerOverflowHit(block, index: index, at: point)
         case nil:
-            // 저장된 줄보다 여러 줄로 나뉜 문단은 프레임 아래로 이어진다.
-            guard local.y >= 0, let plain = HwpBlockContentWalker.plainText(of: block) else { return nil }
-            isPainted = textPaints(plain, in: block.frame, at: point, overhang: CGSize(
-                width: 0, height: max(0, point.y - block.frame.maxY + 1)
-            ))
+            // 저장된 줄보다 여러 줄로 나뉜 문단은 프레임 아래로, 단보다 넓은 글자는 옆으로 이어진다.
+            guard let plain = HwpBlockContentWalker.plainText(of: block), textPaints(
+                plain, in: block.frame, at: point, overhang: CGSize(
+                    width: max(0, point.x - block.frame.maxX, block.frame.minX - point.x) + 1,
+                    height: max(0, point.y - block.frame.maxY) + 1
+                )
+            ) else { return nil }
+            guard local.y >= 0 else {
+                return textClaim(ownHit(for: block, index: index, at: point), of: block, at: point)
+            }
+            isPainted = true
         default:
             isPainted = false
         }

@@ -49,5 +49,52 @@ import XCTest
                 }
             }
         }
+
+        /// 캡션이 없는 표를 한 겹 거쳐 든 캡션 표도 칸이 담는다. 저장된 줄에 들어가는 표는 그 줄에 놓인다.
+        func testCellHoldsATableWhoseCellHoldsACaptionedTable() async throws {
+            func host(
+                _ table: CoreHwp.HwpTable, isInline: Bool, height: Int32
+            ) throws -> CoreHwp.HwpParagraph {
+                var host = try HwpSynthetic.cachedInlineControlParagraph(segments: [(location: 0, height: height)])
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(table, treatAsChar: isInline))]
+                return host
+            }
+            func shrunk(_ table: CoreHwp.HwpTable) -> CoreHwp.HwpTable {
+                var table = table
+                table.cellArray[0].header.cellProperty?.height = 100
+                return table
+            }
+            for direction in [Support.Direction.top, .bottom] {
+                for (isInline, height) in [(true, Int32(6000)), (true, 1000), (false, 1000)] {
+                    let name = "\(direction) \(isInline) \(height)"
+                    let inner = try host(
+                        Support.table(caption: Support.caption(direction)), isInline: false, height: 1000
+                    )
+                    let middle = try host(
+                        shrunk(Support.table(caption: nil, cell: [inner])), isInline: isInline, height: height
+                    )
+                    let after = try HwpSynthetic.lineSegParagraph(
+                        "다음", segments: [(location: height + 600, height: 1000)]
+                    )
+                    let outer = HwpSynthetic.placed(
+                        shrunk(try Support.table(caption: nil, cell: [middle, after])), treatAsChar: false
+                    )
+                    let pages = try await Support.pages([Support.host(outer)])
+                    let cell = try XCTUnwrap(pages.flatMap(\.blocks).lazy.compactMap { block -> HwpTableCellFrame? in
+                        guard case let .table(frame) = block.payload else { return nil }
+                        return frame.rows.first?.cells.first
+                    }.first)
+                    let table = try XCTUnwrap(cell.nestedTables.first)
+                    // 줄 상자 10pt와 표 20pt, 캡션 18pt.
+                    expect(table.rect.height).to(beCloseTo(48, within: 0.01), description: name)
+                    let next = try XCTUnwrap(cell.paragraphs.last).rect
+                    expect(next.minY).to(beGreaterThanOrEqualTo(table.rect.maxY - 0.01), description: name)
+                    expect(cell.cellFrame.maxY).to(beGreaterThanOrEqualTo(next.minY + 10 - 0.01), description: name)
+                    // 줄에 놓이면 줄 66pt와 다음 줄 10pt, 아래에 쌓으면 줄 16pt와 표 48pt, 다음 줄 10pt다.
+                    expect(cell.cellFrame.height)
+                        .to(beCloseTo(height == 6000 ? 76 : 74, within: 0.01), description: name)
+                }
+            }
+        }
     }
 #endif

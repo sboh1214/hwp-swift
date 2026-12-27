@@ -441,19 +441,14 @@ public struct HwpHitTester {
         let layers = HwpBlockContentWalker.layersInPaintOrder(
             images: images, shapes: shapes, textboxes: textboxes, nestedTables: nestedTables
         )
-        let front = layerHit(layers.inFrontOfText, wrappedBy: paragraphs, at: point)
-        let hit = switch front {
-        case .found, .occluded:
-            front
-        case .raised, .miss:
-            // 링크 없는 전경 글자도 **칠해진 것**이다 — 그 위의 탭이 글 뒤로 개체의
-            // 링크를 열면 페인트 역순 규약이 깨진다 (R54). 줄 사이 여백·짧은 줄의 빈
-            // 오른쪽은 아무것도 안 칠하므로 그대로 뒤 층으로 내려간다.
-            (
-                textHit(paragraphs, listEnds: listEnds, isCaption: isCaption, at: point)
-                    ?? layerHit(layers.behindText, wrappedBy: paragraphs, at: point)
-            ).under(front)
-        }
+        // 링크 없는 전경 글자도 **칠해진 것**이다 — 그 위의 탭이 글 뒤로 개체의
+        // 링크를 열면 페인트 역순 규약이 깨진다 (R54). 줄 사이 여백·짧은 줄의 빈
+        // 오른쪽은 아무것도 안 칠하므로 그대로 뒤 층으로 내려간다.
+        let hit = layerHit(layers.inFrontOfText, wrappedBy: paragraphs, at: point).above(
+            textHit(paragraphs, listEnds: listEnds, isCaption: isCaption, at: point).above(
+                layerHit(layers.behindText, wrappedBy: paragraphs, at: point)
+            )
+        )
         return isCaption ? hit.markedInCaption : hit
     }
 
@@ -493,39 +488,33 @@ public struct HwpHitTester {
         // `ordersWithObjects`). 셀 페인터(`walkListedTable`)가 나머지 표를 모든 개체
         // **뒤에** 그리므로, 그 순서를 그대로 따라 최상단으로 먼저 훑는다. 모든 표를
         // 정렬에 넣는 각주(R47 #1)와 갈린다.
-        let nestedHit = layerHit(
+        layerHit(
             cell.nestedTables.filter { !HwpBlockContentWalker.ordersWithObjects($0) }
                 .flatMap(HwpBlockContentWalker.nestedTableLayers),
             wrappedBy: cell.paragraphs, at: point
-        )
-        switch nestedHit {
-        case .found, .occluded:
-            return nestedHit
-        case .raised, .miss:
-            return containerHit(
-                paragraphs: cell.paragraphs,
-                images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
-                nestedTables: cell.nestedTables.filter(HwpBlockContentWalker.ordersWithObjects),
-                at: point
-            ).under(nestedHit)
-        }
+        ).above(containerHit(
+            paragraphs: cell.paragraphs,
+            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+            nestedTables: cell.nestedTables.filter(HwpBlockContentWalker.ordersWithObjects),
+            at: point
+        ))
     }
 }
 
 extension HwpHitTester {
-    /// 컨테이너의 글이 이 점에 내는 답. 글이 없으면 nil이다.
+    /// 컨테이너의 글이 이 점에 내는 답.
     private func textHit(
         _ paragraphs: [HwpLaidOutParagraph], listEnds: Bool, isCaption: Bool, at point: CGPoint
-    ) -> LayerHit? {
-        guard seesText else { return nil }
+    ) -> LayerHit {
+        guard seesText else { return .miss }
         if isCaption {
-            guard let hit = lastParagraphHit(paragraphs, at: point) else { return nil }
+            guard let hit = lastParagraphHit(paragraphs, at: point) else { return .miss }
             return point.y < 0 ? .raised(hit.url) : hit
         }
         if let url = spanAwareHyperlinkURL(in: paragraphs, listEnds: listEnds, at: point) {
             return .found(url, inCaption: false)
         }
-        return paragraphsPaint(paragraphs, at: point) ? .occluded(inCaption: false) : nil
+        return paragraphsPaint(paragraphs, at: point) ? .occluded(inCaption: false) : .miss
     }
 
     /// 문단 목록에서 링크를 찾는다 — 필드 스팬이 있으면 **스팬 링크 rect에서만**,

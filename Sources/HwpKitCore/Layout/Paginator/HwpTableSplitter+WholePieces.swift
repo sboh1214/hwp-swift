@@ -13,7 +13,14 @@ extension HwpTableRowFrame {
 extension HwpTableCellFrame {
     /// 안쪽 표의 칸에 든 표도 본다 — 그 캡션이 쪽 끝에 걸쳐도 안쪽 표를 통째로 보내야 한다.
     var holdsCaptionedTable: Bool {
-        nestedTables.contains { $0.table.caption != nil || $0.table.rows.contains(where: \.holdsCaptionedTable) }
+        nestedTables.contains(where: \.table.holdsCaption)
+    }
+}
+
+extension HwpTableFrame {
+    /// 이 표나 칸에 든 표에 캡션이 있는가.
+    var holdsCaption: Bool {
+        caption != nil || rows.contains(where: \.holdsCaptionedTable)
     }
 }
 
