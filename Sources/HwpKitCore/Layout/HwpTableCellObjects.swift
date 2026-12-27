@@ -131,17 +131,15 @@ struct HwpTableCellObjects: Sendable, Hashable {
         )
     }
 
-    /// 목록을 새로 만든 사본 — 문단 번호가 바뀐 칸에서는 물려받은 차례와 한데 본 값이 낡는다. 겹쳐 그리는 표의 앵커
-    /// 문단은 `renumber`로 고쳐 적는다.
-    func relisted(renumber: (Int) -> Int) -> HwpTableCellObjects {
+    /// 목록을 새로 만든 사본 — 문단 번호가 바뀐 칸에서는 물려받은 차례와 한데 본 값이 낡는다. 중첩 표의 앵커 문단은
+    /// `renumber`로 고쳐 적는다.
+    func relisted(
+        renumber: (HwpNestedTableFrame) -> HwpNestedTableFrame
+    ) -> HwpTableCellObjects {
         guard let lists else { return self }
         return HwpTableCellObjects(
-            stackedTables: .init(lists.stackedTables.array),
-            overlayTables: .init(lists.overlayTables.array.map { table in
-                var copy = table
-                copy.overlay?.paragraph = table.overlay?.paragraph.map(renumber)
-                return copy
-            }),
+            stackedTables: .init(lists.stackedTables.array.map(renumber)),
+            overlayTables: .init(lists.overlayTables.array.map(renumber)),
             images: .init(lists.images.array), shapes: .init(lists.shapes.array),
             textboxes: .init(lists.textboxes.array)
         )
@@ -177,7 +175,7 @@ struct HwpTableCellObjects: Sendable, Hashable {
 struct HwpTableCellObjectAnchor {
     let top: CGFloat
     /// 딸린 줄 — 줄 안 개체는 제 줄(`HwpTableCellContentPlacement.linePosition(of:)`)이고, 겹침 개체와 겹쳐 그리는
-    /// 중첩 표는 앵커 문단의 첫 줄이다. nil이면 그려진 상단(`top`)으로 가린다.
+    /// 중첩 표는 앵커 문단의 첫 줄, 쌓인 중첩 표는 앵커 문단의 줄들 뒤다. nil이면 그려진 상단(`top`)으로 가린다.
     var line: HwpTableCellContentPlacement.LinePosition?
 }
 
@@ -235,8 +233,7 @@ extension HwpNestedTableFrame: HwpTableCellObject {
     func uncut(in reader: inout HwpTableCellObjectReader) -> HwpUncutCellObject {
         HwpUncutCellObject(
             anchor: HwpTableCellObjectAnchor(
-                top: anchorTop,
-                line: overlay?.paragraph.map(reader.placement.firstLine(ofParagraph:))
+                top: anchorTop, line: reader.placement.anchorPosition(of: self)
             ),
             bottom: contentBottom, drawnBottom: contentBottom, overlaps: isOverlay,
             drawnTop: rect.minY, cutTop: rect.minY
@@ -247,6 +244,7 @@ extension HwpNestedTableFrame: HwpTableCellObject {
         var copy = self
         copy.overlay?.paragraph = nil
         copy.overlay?.offsetY = 0
+        copy.stackedParagraph = nil
         return copy
     }
 }
@@ -330,11 +328,16 @@ struct HwpTableCellLineLift {
 struct HwpTableCellCut {
     /// 아래로 가는 내용이 시작하는 자리
     private(set) var start: CGFloat
-    /// 아래로 가는 첫 줄 — 문단 안에서 갈랐으면 그 문단의 줄이다.
+    /// 아래로 가는 첫 줄 — 문단 안에서 갈랐으면 그 문단의 줄이고, 글을 위에 두고 그 아래에 쌓인 표부터 보내면 그 표다.
     let line: HwpTableCellContentPlacement.LinePosition
     /// 문단 안에서 갈랐으면, 아래로 가는 첫 줄이 **그려진** 자리. 저장본 줄 캐시가 우리 줄들보다 낮으면
     /// `start`는 그 비율로 줄인 자리라 이보다 위다.
     var firstLine: CGFloat?
+
+    /// 위 조각에 두고 오는 문단 수와, 그 다음 문단에서 두고 오는 줄 수
+    var dropped: (paragraphs: Int, lines: Int) {
+        line.stackedTable == nil ? (line.paragraph, line.line) : (max(0, line.paragraph + 1), 0)
+    }
 
     /// 가른 문단의 줄 안 개체를 줄과 함께 옮기려면 나머지 내용보다 더 올려야 하는 양
     var lineLift: CGFloat {
@@ -363,14 +366,16 @@ struct HwpTableCellCut {
     }
 
     /// 위에 남는 `object`가 가른 자리나 쪽 끝(`cutY`)을 넘는가. 줄 안 개체는 제 줄이 이미 들어갔으므로 쪽 끝만
-    /// 본다 — 줄 간격이 글자보다 좁으면 다음 줄이 시작하는 자리보다 아래까지 그려진다.
+    /// 본다 — 줄 간격이 글자보다 좁으면 다음 줄이 시작하는 자리보다 아래까지 그려진다. 딸린 문단을 아는 중첩 표도 그렇다 —
+    /// 뒤 문단이 음수 문단 간격으로 그 옆에 올라와 있을 수 있다.
     func isCrossed(by object: HwpUncutCellObject, cutY: CGFloat) -> Bool {
         guard !object.isFree else { return false }
         if object.isInLine {
             let isCut = firstLine != nil && object.anchor.line?.paragraph == line.paragraph
             return (isCut ? object.drawnBottom : object.bottom) > cutY + 0.5
         }
-        return object.bottom > (object.overlaps ? cutY : min(start, cutY)) + 0.5
+        let isAnchored = object.overlaps || object.anchor.line != nil
+        return object.bottom > (isAnchored ? cutY : min(start, cutY)) + 0.5
     }
 }
 

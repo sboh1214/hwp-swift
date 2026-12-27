@@ -18,7 +18,7 @@ import Foundation
 /// 줄마다 한 번 푼 `HwpDecorationLineGeometry.UnderlineReference`에서 자리·두께를 잰다.
 /// 취소선만 run 단위다.
 public enum HwpRunDecorationLines {
-    /// 음영 상자(글꼴 크기의 정사각형 높이)가 베이스라인 아래로 내려오는 몫 (라운드 7 실측, `HwpPageLayer.shadeBounds`)
+    /// 음영 상자(글꼴 크기의 정사각형 높이)가 베이스라인 아래로 내려오는 몫 (라운드 7 실측, `shadeBounds`)
     public static let shadeDescentRatio: CGFloat = 0.15
 
     /// 이 run이 한글 2007 호환 문서(표 55 대상 프로그램 1, `HWP200X`)의 것인지.

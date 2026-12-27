@@ -430,6 +430,7 @@ extension HwpTableLayout {
                 controlIndex: nested.controlIndex,
                 paragraphId: nested.paragraphId
             )
+            placed.stackedParagraph = nested.overlay == nil ? paragraph.index : nil
             placed.overlay = nested.overlay.map {
                 HwpNestedTableFrame.Overlay(
                     paragraph: paragraph.index,

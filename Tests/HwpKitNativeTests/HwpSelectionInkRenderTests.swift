@@ -49,7 +49,7 @@ final class HwpSelectionInkRenderTests: XCTestCase {
     private static func missed(_ text: NSAttributedString) throws -> CGRect? {
         let rects = HwpDrawnTextLayout.lines(attributedString: text, origin: origin, lineWidth: 160)
             .flatMap { HwpDrawnLineInk(line: $0, in: text).rects }
-            // 화소 가장자리의 번짐과 메모 괄호의 획
+            // 화소 가장자리의 번짐
             .map { $0.insetBy(dx: -0.5, dy: -0.5) }
         let points = try paintedPoints(text)
         expect(points.count).to(beGreaterThan(30))
@@ -177,6 +177,23 @@ final class HwpSelectionInkRenderTests: XCTestCase {
                         .to(beNil(), description: "\(label) \(name) 글자 위치 \(offset)")
                 }
             }
+        }
+    }
+
+    /// 메모 앵커의 괄호는 잇닿은 run들을 묶은 높이다 — 작은 글자 쪽 괄호는 그 글자의 음영보다 훨씬 높다 (PR 리뷰).
+    func testMemoBracketsAroundMixedFontSizesAreInTheInk() throws {
+        let gray = CGColor(gray: 0.6, alpha: 1)
+        for sizes in [[10, 36], [36, 10], [10, 36, 10], [8, 12, 40, 6]] as [[CGFloat]] {
+            let text = NSMutableAttributedString()
+            for size in sizes {
+                text.append(NSAttributedString(string: "xg", attributes: Self.base([
+                    kCTFontAttributeName as NSAttributedString.Key:
+                        CTFontCreateWithName("Menlo" as CFString, size, nil),
+                    HwpAttributedStringKey.shadeColor: gray,
+                    HwpAttributedStringKey.memoAnchorStroke: gray,
+                ])))
+            }
+            expect(try Self.missed(text)).to(beNil(), description: "\(sizes)")
         }
     }
 

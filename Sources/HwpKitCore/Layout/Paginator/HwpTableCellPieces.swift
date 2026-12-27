@@ -142,7 +142,7 @@ struct HwpTableCellPieces {
             return Bottom(
                 paragraphs: division.bottom, objects: divided.bottom,
                 placement: placement.dropping(
-                    paragraphs: cut.line.paragraph, lines: cut.line.line
+                    paragraphs: cut.dropped.paragraphs, lines: cut.dropped.lines
                 ),
                 // 아무것도 못 싣고 넘어가면 첫 문단이 맨 위에 와야 다음 조각이 나아간다.
                 start: isStuck ? start : min(start, highest),
@@ -237,27 +237,26 @@ struct HwpTableCellPieces {
         func staysAtTop(_ rect: CGRect) -> Bool {
             mode == .advancing && rect.minY <= reader.contentTop + 0.5
         }
-        // `index`번째 문단까지에 딸린 표인가 — 쌓인 표는 다음 문단(상단 `nextTop`)보다 위에 있다.
-        func belongs(_ table: HwpNestedTableFrame, through index: Int, before nextTop: CGFloat) -> Bool {
-            table.overlay?.paragraph.map {
-                reader.placement.firstLine(ofParagraph: $0).paragraph <= index
-            } ?? (table.anchorTop < nextTop - 0.5)
-        }
-        var stacks = NestedTableCursor(objects.stackedTables.placed, limit: limit)
+        // 제자리로 자를 때 저만 내려온 표는 앵커를 알아도 따로 있다.
+        var stacks = NestedTableCursor(
+            [objects.stackedTables.lined, objects.stackedTables.placed],
+            placement: reader.placement, limit: limit
+        )
         var overlays = [objects.overlayTables.lined, objects.overlayTables.placed]
-            .map { NestedTableCursor($0, limit: limit) }
+            .map { NestedTableCursor([$0], placement: reader.placement, limit: limit) }
         // 앞 조각에 두고 온 문단의 표가 첫 문단보다 위에 쌓여 있으면 그 표들도 위에서부터 담는다. 남은 문단이 없으면
         // 쌓인 표가 모두 그렇다.
         let firstTop = paragraphs.first?.rect.minY ?? .greatestFiniteMagnitude
         var keepsLeadingTable = false
         for index in overlays.indices {
-            overlays[index].skip { belongs($0, through: -1, before: firstTop) }
+            overlays[index].skip { reader.placement.has($0, through: -1, before: firstTop) }
         }
-        while let table = stacks.next(where: { belongs($0, through: -1, before: firstTop) }) {
+        while let table = stacks.next(where: {
+            reader.placement.has($0, through: -1, before: firstTop)
+        }) {
             guard table.contentBottom <= limit || (!keepsLeadingTable && staysAtTop(table.rect)) else {
                 return Division(
-                    top: .init([]), bottom: paragraphs,
-                    cut: HwpTableCellCut(start: table.rect.minY, line: .init(paragraph: 0, line: 0)),
+                    top: .init([]), bottom: paragraphs, cut: reader.placement.cut(before: table, paragraph: 0),
                     keepsLeadingTable: keepsLeadingTable
                 )
             }
@@ -267,12 +266,12 @@ struct HwpTableCellPieces {
             let nextTop = index + 1 < paragraphs.count
                 ? paragraphs[index + 1].rect.minY : .greatestFiniteMagnitude
             let blockedStack = stacks.firstBlocked {
-                belongs($0, through: index, before: nextTop)
-            }?.rect.minY
+                reader.placement.has($0, through: index, before: nextTop)
+            }
             var isBlocked = blockedStack != nil
             for kind in overlays.indices {
                 let blocked = overlays[kind].firstBlocked {
-                    belongs($0, through: index, before: nextTop)
+                    reader.placement.has($0, through: index, before: nextTop)
                 }
                 isBlocked = isBlocked || blocked != nil
             }
@@ -329,9 +328,7 @@ struct HwpTableCellPieces {
                 return Division(
                     top: .init(Array(paragraphs.prefix(index + 1))),
                     bottom: paragraphs.dropping(index + 1),
-                    cut: HwpTableCellCut(
-                        start: blockedStack, line: .init(paragraph: index + 1, line: 0)
-                    ),
+                    cut: reader.placement.cut(before: blockedStack, paragraph: index + 1),
                     keepsLeadingTable: keepsLeadingTable
                 )
             }
@@ -341,6 +338,19 @@ struct HwpTableCellPieces {
 }
 
 private extension HwpTableCellContentPlacement {
+    /// `index`번째 문단까지에 딸린 표인가 — 앵커를 모르는 표는 다음 문단(상단 `nextTop`)보다 위에 있는가로 본다.
+    func has(_ table: HwpNestedTableFrame, through index: Int, before nextTop: CGFloat) -> Bool {
+        anchorPosition(of: table).map { $0.paragraph <= index } ?? (table.anchorTop < nextTop - 0.5)
+    }
+
+    /// 쌓인 표부터 아래로 보내는 자리. 앵커를 모르는 표는 상단(`start`)으로 가른다.
+    func cut(before table: HwpNestedTableFrame, paragraph: Int) -> HwpTableCellCut {
+        HwpTableCellCut(
+            start: table.rect.minY,
+            line: anchorPosition(of: table) ?? .init(paragraph: paragraph, line: 0)
+        )
+    }
+
     /// 위·아래 여백만 `other`의 것으로 바꾼 사본
     func withMargins(
         of other: HwpTableCellContentPlacement
@@ -375,27 +385,46 @@ private extension HwpTableCellFrame {
 
 /// 문단과 나란히 위에서부터 짚어 가는 중첩 표들 — 문단마다 처음부터 훑으면 문단 많은 칸이 쪽마다 이차가 된다.
 private struct NestedTableCursor {
-    private let tables: HwpTableCellContentList<HwpNestedTableFrame>
+    private let lists: [HwpTableCellContentList<HwpNestedTableFrame>]
+    private let placement: HwpTableCellContentPlacement
     private let limit: CGFloat
-    private var index = 0
+    private var indices: [Int]
 
-    init(_ tables: HwpTableCellContentList<HwpNestedTableFrame>, limit: CGFloat) {
-        self.tables = tables
+    init(
+        _ lists: [HwpTableCellContentList<HwpNestedTableFrame>],
+        placement: HwpTableCellContentPlacement, limit: CGFloat
+    ) {
+        self.lists = lists
+        self.placement = placement
         self.limit = limit
+        indices = lists.map { _ in 0 }
     }
 
-    /// `belongs`인 다음 표. 없으면 nil.
+    /// `belongs`인 다음 표 — 여러 목록이면 앞에 딸린 것부터다. 없으면 nil.
     mutating func next(where belongs: (HwpNestedTableFrame) -> Bool) -> HwpNestedTableFrame? {
-        guard index < tables.count else { return nil }
-        let table = tables[index]
-        guard belongs(table) else { return nil }
-        index += 1
-        return table
+        var first: (list: Int, table: HwpNestedTableFrame)?
+        for list in lists.indices where indices[list] < lists[list].count {
+            let table = lists[list][indices[list]]
+            guard belongs(table), first.map({ precedes(table, $0.table) }) ?? true else { continue }
+            first = (list, table)
+        }
+        guard let first else { return nil }
+        indices[first.list] += 1
+        return first.table
+    }
+
+    private func precedes(_ table: HwpNestedTableFrame, _ other: HwpNestedTableFrame) -> Bool {
+        guard let line = placement.anchorPosition(of: table),
+              let otherLine = placement.anchorPosition(of: other)
+        else { return table.anchorTop < other.anchorTop }
+        return line < otherLine
     }
 
     /// `belongs`인 표들을 지난다.
     mutating func skip(while belongs: (HwpNestedTableFrame) -> Bool) {
-        index = tables.end(from: index, while: belongs)
+        for list in lists.indices {
+            indices[list] = lists[list].end(from: indices[list], while: belongs)
+        }
     }
 
     /// `belongs`인 표들을 지나고, 그 가운데 안 들어가는 첫 표를 낸다. 그 뒤의 표는 하나씩 보지 않는다 — 긴 문단에

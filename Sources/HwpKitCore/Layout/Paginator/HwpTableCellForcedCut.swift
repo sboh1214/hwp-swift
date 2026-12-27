@@ -154,10 +154,14 @@ struct HwpTableCellForcedCut {
             func position(
                 _ line: HwpTableCellContentPlacement.LinePosition
             ) -> HwpTableCellContentPlacement.LinePosition? {
-                guard places.indices.contains(line.paragraph), let place = places[line.paragraph],
-                      line.line >= place.lines
+                guard places.indices.contains(line.paragraph), let place = places[line.paragraph]
                 else { return nil }
-                return .init(paragraph: place.paragraph, line: line.line - place.lines)
+                var moved = line
+                moved.paragraph = place.paragraph
+                if line.stackedTable == nil {
+                    moved.line -= place.lines
+                }
+                return moved.line < 0 ? nil : moved
             }
             let bottom = cell.replacingContents(
                 frame: frames.bottom, paragraphs: division.bottom,

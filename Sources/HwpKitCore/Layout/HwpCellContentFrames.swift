@@ -33,6 +33,9 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 칸 문단에 **겹쳐 그리는** 표(`HwpTableLayout.NestedOverlay`)의 자리 — 문단 아래에 쌓는 표면 nil이다.
     /// 겹쳐 그리는 표만 칸 개체의 페인트 평면·정렬에 든다.
     var overlay: Overlay?
+    /// 문단 아래에 쌓은 표가 딸린 문단 — 나누기 전 칸에서의 순번. 뒤 문단이 음수 문단 간격으로 표만큼 올라오면 자리로는
+    /// 가릴 수 없다 (PR 리뷰). 앵커를 두고 저만 온 표와 손으로 만든 표는 nil이고, 제 상단으로 가른다.
+    var stackedParagraph: Int?
 
     struct Overlay: Sendable, Hashable {
         /// 나누기 전 칸에서 앵커 문단의 순번. 앵커를 앞 조각에 두고 저만 온 표면 nil이다.

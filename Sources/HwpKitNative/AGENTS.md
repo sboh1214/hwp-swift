@@ -194,7 +194,7 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   그대로이고 삽입 밑줄(`drawTrackInsertUnderlineIfNeeded`)은 아래 밑줄과 같은 줄 기준에 색만
   다르다 (첨자 삭제선은 #258이 60–250pt로 실측해 첨자 취소선과 같은 자리다; 첨자 삽입 밑줄 표본은 없다). 갈래 판정·산식 선택과 run 묶음·줄 끝 자리는
   `HwpRunDecorationLines`(HwpKitCore), 산식은 전부 `HwpDecorationLineGeometry`가 낸다. 강조점과 그림자·양각의 사본이 놓이는 자리는
-  `HwpGlyphAdornments`가 낸다. **렌더러에 자리 셈을 두지 않는다**(PR 리뷰) — 글 선택(`HwpDrawnLineInk`)이 같은 함수로 칠한 자리를 세므로,
+  `HwpGlyphAdornments`가, 음영 상자와 메모 앵커 범위는 `HwpRunDecorationLines`의 `shadeBounds`·`memoAnchors`가 낸다. **렌더러에 자리 셈을 두지 않는다**(PR 리뷰) — 글 선택(`HwpDrawnLineInk`)이 같은 함수로 칠한 자리를 세므로,
   여기서 따로 셈하면 보이는 밑줄을 눌러도 뒤의 글이 골라진다. 가드: `HwpSelectionInkRenderTests`(칠해진 화소가 모두 글 선택의 자리 안에 있다). 새 장식을 더할 때는 (1) 어느
   원점을 받는지 (2) 첨자 키를 더하는지 (3) 크기 기준이 run인지 줄인지, 기본 크기인지 run 글꼴
   크기인지를 실측으로 정할 것 — 비율은 `HwpDecorationLineGeometryTests`(+`+Script`·`+Compat`·
@@ -229,7 +229,7 @@ macOS 페이지 레이어는 `HwpFlippedContentView` (isFlipped=true, NSScrollVi
   재드로가 main의 약 3배로 느려졌던 것을(#260 리뷰 실측) 바로잡으며 main보다도 빨라졌다 (릴리스, 8초 반복 수:
   Helvetica 10pt −5% 밑줄 문서 main 81 · 리뷰 전 26.5 · 이후 116회, 헌법주석 100–119쪽 18.5 · 15.5 · 56.5회).
   메모 괄호 패스는 메모 앵커 run이 있는 줄에서만 돈다. 메모 앵커 괄호도 run마다 세우면 글자마다
-  섰으므로 **줄 안에서 잇닿은 앵커 run을 한 범위로 묶어** 양 끝에만 세운다(`drawMemoAnchorBrackets`, 두 앵커가
+  섰으므로 **줄 안에서 잇닿은 앵커 run을 한 범위로 묶어** 양 끝에만 세운다(`HwpRunDecorationLines.memoAnchors`, 두 앵커가
   틈 없이 붙으면 한 쌍으로 보인다 — 한글도 범위 양 끝의 괄호다). 장식 경계(`HwpRunDecorationLines.runBounds`)와 강조점은 run 위치에
   **글꼴 행렬을 씌운다** — `CTRunGetPositions`는 행렬 적용 전 좌표라 장평 50% run이 줄 24pt 자리에서 시작하면
   48pt로 읽힌다(실측). 줄 머리 run만 0이라 맞았는데, 장평 글자열이 글자마다 run이 되며 드러났다

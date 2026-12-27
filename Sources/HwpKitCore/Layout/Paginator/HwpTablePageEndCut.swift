@@ -36,16 +36,39 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     struct LinePosition: Sendable, Hashable, Comparable {
         var paragraph: Int
         var line: Int
+        /// 줄이 아니라 문단 아래에 쌓인 중첩 표면 그 원본 순서 — 제 문단의 모든 줄보다 뒤, 다음 문단보다 앞이다.
+        var stackedTable: Int?
+
+        /// 위에 두고 온 `dropped` 다음에 오는 자리. `dropped`가 문단 중간이면 그 문단의 줄 번호만 당긴다.
+        func dropping(_ dropped: LinePosition) -> LinePosition {
+            var copy = self
+            copy.paragraph -= dropped.paragraph
+            if copy.paragraph == 0, stackedTable == nil {
+                copy.line -= dropped.line
+            }
+            return copy
+        }
+
+        /// `dropping(_:)`의 역
+        func undropping(_ dropped: LinePosition) -> LinePosition {
+            var copy = self
+            copy.paragraph += dropped.paragraph
+            if paragraph == 0, stackedTable == nil {
+                copy.line += dropped.line
+            }
+            return copy
+        }
 
         static func < (lhs: LinePosition, rhs: LinePosition) -> Bool {
-            (lhs.paragraph, lhs.line) < (rhs.paragraph, rhs.line)
+            (lhs.paragraph, lhs.stackedTable ?? -1, lhs.line)
+                < (rhs.paragraph, rhs.stackedTable ?? -1, rhs.line)
         }
     }
 
     /// 줄 안 개체가 이 조각에서 놓인 줄. 줄 안 개체가 아니거나 그 줄이 앞 조각에 있으면 nil.
     func linePosition(of order: Int) -> LinePosition? {
         guard let line = lineObjects[order], line >= dropped else { return nil }
-        return position(of: line)
+        return line.dropping(dropped)
     }
 
     /// 겹침 개체가 이 조각에서 딸린 줄 — 앵커 문단의 첫 줄이다. 칸이 담는 개체면 nil.
@@ -55,14 +78,21 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
 
     /// 나누기 전 칸의 `paragraph`번째 문단의 첫 줄이 이 조각에서 놓인 자리. 앞 조각에 두고 왔으면 첫 줄보다 앞이다.
     func firstLine(ofParagraph paragraph: Int) -> LinePosition {
-        position(of: LinePosition(paragraph: paragraph, line: 0))
+        LinePosition(paragraph: paragraph, line: 0).dropping(dropped)
     }
 
-    private func position(of line: LinePosition) -> LinePosition {
-        let paragraph = line.paragraph - dropped.paragraph
-        return LinePosition(
-            paragraph: paragraph, line: paragraph == 0 ? line.line - dropped.line : line.line
-        )
+    /// 중첩 표가 이 조각에서 딸린 자리 — 겹쳐 그리는 표는 앵커 문단의 첫 줄, 쌓인 표는 앵커 문단의 줄들 뒤다. 앵커를 모르면
+    /// nil이다.
+    func anchorPosition(of table: HwpNestedTableFrame) -> LinePosition? {
+        table.overlay?.paragraph.map(firstLine(ofParagraph:))
+            ?? stackedPosition(of: table)?.dropping(dropped)
+    }
+
+    /// 쌓인 중첩 표가 나누기 전 칸에서 딸린 자리
+    private func stackedPosition(of table: HwpNestedTableFrame) -> LinePosition? {
+        table.stackedParagraph.map {
+            LinePosition(paragraph: $0, line: 0, stackedTable: table.sourceOrder)
+        }
     }
 
     /// 앞 조각에 있는 줄의 개체인가 — 쪽보다 큰 그림을 잘라 이은 나머지가 그렇다.
@@ -72,10 +102,7 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
 
     /// 이 조각의 줄이 나누기 전 칸에서 놓인 자리 (`linePosition(of:)`의 역).
     func undroppedPosition(_ position: LinePosition) -> LinePosition {
-        LinePosition(
-            paragraph: dropped.paragraph + position.paragraph,
-            line: position.paragraph == 0 ? dropped.line + position.line : position.line
-        )
+        position.undropping(dropped)
     }
 
     /// 앞 문단 `paragraphs`개와 그 다음 문단의 앞줄 `lines`개를 다른 조각에 두고 온 조각의 자리.
@@ -92,7 +119,7 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
         var copy = self
         copy.freeOverlays = freeOverlays.mapValues { renumbered($0, below: below) }
         copy.lineObjects = lineObjects.mapValues { line in
-            Self.renumbered(line < dropped ? nil : below(position(of: line)))
+            Self.renumbered(line < dropped ? nil : below(line.dropping(dropped)))
         }
         // 0번은 두고 온 문단이다.
         copy.dropped = LinePosition(paragraph: 1, line: 0)
@@ -104,6 +131,19 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     func renumbered(_ paragraph: Int, below: (LinePosition) -> LinePosition?) -> Int {
         let line = firstLine(ofParagraph: paragraph)
         return Self.renumbered(line.paragraph < 0 || line.line < 0 ? nil : below(line)).paragraph
+    }
+
+    /// `renumbered(below:)`가 중첩 표의 앵커 문단을 고쳐 적은 사본
+    func renumbered(
+        _ table: HwpNestedTableFrame, below: (LinePosition) -> LinePosition?
+    ) -> HwpNestedTableFrame {
+        var copy = table
+        copy.overlay?.paragraph = table.overlay?.paragraph.map { renumbered($0, below: below) }
+        copy.stackedParagraph = stackedPosition(of: table).map { stacked in
+            let position = stacked.dropping(dropped)
+            return Self.renumbered(position.paragraph < 0 ? nil : below(position)).paragraph
+        }
+        return copy
     }
 
     private static func renumbered(_ line: LinePosition?) -> LinePosition {

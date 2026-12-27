@@ -115,7 +115,13 @@ struct HwpDrawnLineInk {
         let spans = HwpRunDecorationLines.lineShapeSpans(
             of: runs, attributes: attributes, lineOrigin: origin, lineEnd: lineEnd
         )
-        return runs.indices.flatMap { index -> [CGRect] in
+        // 메모 앵커의 괄호는 잇닿은 run들 가운데 가장 큰 음영만큼 높다.
+        let brackets = HwpRunDecorationLines.memoAnchors(
+            of: runs, attributes: attributes, lineOrigin: origin, lineEnd: lineEnd
+        ).flatMap(\.brackets).map {
+            $0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY)
+        }
+        return brackets + runs.indices.flatMap { index -> [CGRect] in
             guard HwpDrawnLine.isDecorated(runs[index]) else { return [] }
             var bounds = HwpRunDecorationLines.runBounds(of: runs[index], lineOrigin: origin)
             lineEnd?.adjust(&bounds)
@@ -143,7 +149,7 @@ struct HwpDrawnLineInk {
     private static let minimumWidth: CGFloat = 0.001
 
     /// 장식한 run의 띠 — 글꼴의 높이와 음영이다. 선들은 따로 센다. 줄 안 개체의 표식과 옮겨진 글자가 떠난 자리에는 글자가
-    /// 없으므로 음영만이고 (글꼴의 높이가 아니라 글자 크기만큼 칠해진다 — `HwpPageLayer.shadeBounds`, PR 리뷰), 음영도 없으면
+    /// 없으므로 음영만이고 (글꼴의 높이가 아니라 글자 크기만큼 칠해진다 — `HwpRunDecorationLines.shadeBounds`, PR 리뷰), 음영도 없으면
     /// 선 말고 칠한 것이 없다. 탭의 점선은 글자가 옮겨져도 제자리에 그려진다.
     private static func decorationBand(
         of run: CTRun, _ attributes: [NSAttributedString.Key: Any], in line: HwpDrawnLine
@@ -155,9 +161,10 @@ struct HwpDrawnLineInk {
         guard attributes[HwpAttributedStringKey.shadeColor] != nil else {
             return paints ? glyphs : nil
         }
-        let size = HwpRunDecorationLines.runFont(attributes).map(CTFontGetSize) ?? glyphs.height
-        let descent = size * HwpRunDecorationLines.shadeDescentRatio
-        let shade = Band(ascent: size - descent, descent: descent)
+        let bounds = HwpRunDecorationLines.shadeBounds(
+            of: run, attributes: attributes, lineOrigin: .zero
+        )
+        let shade = Band(ascent: bounds.maxY, descent: -bounds.minY)
         return paints ? Band(
             ascent: max(glyphs.ascent, shade.ascent), descent: max(glyphs.descent, shade.descent)
         ) : shade
