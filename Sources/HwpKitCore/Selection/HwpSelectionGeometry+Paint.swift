@@ -55,7 +55,7 @@ extension HwpSelectionGeometry {
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
             case let .cover(cover)
-                where !isCovered && cover.contains(point) && page.isOpaque(cover, at: point):
+                where !isCovered && cover.contains(point) && isOpaque(cover, at: point):
                 isCovered = true
             case .text, .cover:
                 continue
@@ -74,6 +74,22 @@ extension HwpSelectionGeometry {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
         guard page.shiftedUnits.contains(unitOrdinal) else { return nil }
         return page.inks(ofUnit: unitOrdinal).lastIndex { $0.contains(point) }
+    }
+
+    /// `cover`가 덮은 자리의 점을 정말 가리는가 — 그림의 비치는 자리로는 뒤의 글이 보인다 (PR 리뷰).
+    private func isOpaque(_ cover: HwpPaintCover, at point: CGPoint) -> Bool {
+        guard let image = cover.image else { return true }
+        let opacity = imageOpacities.opacity(
+            for: .init(binItemId: image.binItemId, style: image.style)
+        ) {
+            // 푼 그림은 재고 나면 버린다.
+            autoreleasepool {
+                document.imageStore.data(forBinItemId: image.binItemId)
+                    .flatMap { try? HwpImageAdapter().decodeData($0).get() }
+                    .flatMap { HwpImageOpacity($0, style: image.style) }
+            }
+        }
+        return opacity?.covers(point, in: image.rect) ?? true
     }
 
     private func paintedPage(_ pageIndex: Int, units: [HwpTextUnit]) -> PaintedPage {
@@ -119,8 +135,6 @@ extension HwpSelectionGeometry {
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
-        /// 눌러 본 그림마다 비치는 자리 (binItemId) — 온통 불투명하면 nil이다.
-        private var opacities: [UInt32: HwpImageOpacity?] = [:]
 
         enum Item {
             /// 단위의 순번
@@ -184,20 +198,6 @@ extension HwpSelectionGeometry {
             }
             lineInks[ordinal] = measured
             return measured
-        }
-
-        /// `cover`가 덮은 자리의 점을 정말 가리는가 — 그림의 비치는 자리로는 뒤의 글이 보인다 (PR 리뷰).
-        func isOpaque(_ cover: HwpPaintCover, at point: CGPoint) -> Bool {
-            guard let image = cover.image else { return true }
-            let opacity: HwpImageOpacity?
-            if let known = opacities[image.binItemId] {
-                opacity = known
-            } else {
-                opacity = imageStore.data(forBinItemId: image.binItemId)
-                    .flatMap(HwpImageAdapter().opacity)
-                opacities[image.binItemId] = .some(opacity)
-            }
-            return opacity?.covers(point, in: image.rect, style: image.style) ?? true
         }
 
         /// `blockIndex`의 글과 칠 — 그려지는 차례

@@ -33,8 +33,7 @@ import XCTest
             }
         }
 
-        /// 상한 때문에 각주 자리를 비웠는데 그 각주의 행까지 못 그리면 비운 자리가 남는다 — 거기에도 다음
-        /// 조각을 이어 놓지 않는다.
+        /// 상한 때문에 각주 자리를 비워도 한 단에 두 조각을 놓지 않고, 그 각주의 행까지 못 그리면 자리를 비우지 않는다.
         func testSpaceLeftByUnplacedNotesIsNotRefilled() async throws {
             for noted in 4 ... 10 {
                 var rows = try Support.lines("행", 24).map { [$0] }
@@ -47,9 +46,17 @@ import XCTest
                 await paginator.overrideMaximumTableSegments(2)
                 let first = try await paginator.page(at: 0)
                 let page = try XCTUnwrap(first)
-                let places = Support.tables(on: page).map(\.frame.minX)
-                expect(places.count).to(equal(2), description: "각주 \(noted)행")
-                expect(Set(places).count).to(equal(2), description: "각주 \(noted)행")
+                let pieces = Support.tables(on: page)
+                // 6행의 각주는 어느 단에도 못 싣는다 — 그 앞 행까지 첫 단이 다 담는다.
+                let count = noted == 6 ? 1 : 2
+                expect(pieces.count).to(equal(count), description: "각주 \(noted)행")
+                expect(Set(pieces.map(\.frame.minX)).count).to(equal(count), description: "각주 \(noted)행")
+                let texts = Support.cellTexts(on: page).map { $0.filter { $0 != "\r" } }
+                expect(Array(texts.prefix(6)))
+                    .to(equal((0 ..< 6).map { "행 \($0)" }), description: "각주 \(noted)행")
+                if noted == 6 {
+                    expect(pieces[0].frame.height).to(beGreaterThan(170))
+                }
                 Self.expectNotesBelowTables(on: page, "각주 \(noted)행")
             }
         }

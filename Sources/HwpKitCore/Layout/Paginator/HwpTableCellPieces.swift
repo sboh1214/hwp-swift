@@ -61,13 +61,14 @@ struct HwpTableCellPieces {
     }
 
     /// `sendsCrossing`이면 떠 있는 개체로 막힌 칸도 가른다 — 쪽 끝에 걸린 그 개체를 아래 조각으로 보낸다
-    /// (`HwpTableCellObjectDivider`). `finishesRow`면 절단선 위에서 행이 적어도 하나 끝난다.
+    /// (`HwpTableCellObjectDivider`). 절단선 위에서 행이 적어도 하나 끝나면 `columnEnd`가 단의 끝이다 — 절단선은 그 위의 행
+    /// 경계일 수 있다.
     init(
         _ cell: HwpTableCellFrame, cutAt cutY: CGFloat, sendsCrossing: Bool = false,
-        finishesRow: Bool = false
+        columnEnd: CGFloat? = nil
     ) {
         source = cell
-        let mode: Mode = !sendsCrossing ? .fitting
+        var mode: Mode = !sendsCrossing ? .fitting
             : cell.contentPlacement.isContinuation ? .advancing : .sending
         var aligned = cell.resolvedForCut()
             .movingContents(by: -cell.contentPlacement.alignmentOffset)
@@ -92,17 +93,26 @@ struct HwpTableCellPieces {
         }
         var reader = HwpTableCellObjectReader(aligned)
         let objects = aligned.objects.indexed(by: &reader)
-        let columnHeight = limit - aligned.cellFrame.minY - placement.leadingMargin
+        let finishesRow = columnEnd != nil
+        let height = limit - aligned.cellFrame.minY - placement.leadingMargin
+        let columnHeight = height + max(0, (columnEnd ?? cutY) - cutY)
+        // 다음 조각은 여백을 다시 지킨다.
+        let nextColumnHeight = (columnEnd ?? cutY) - cell.cellFrame.minY - HwpTableSplitter.rowCutSlack
+            - cell.contentPlacement.topMargin - cell.contentPlacement.bottomMargin
         // 거의 남지 않은 자리에서 제자리로 가르면 조금씩만 나아가 쪽이 폭주한다. 행이 끝나는 조각은 그럴 일이 없으므로 글이
         // 멀리 밀려난 줄이면 가르고, 조금 걸치는 보통 줄은 그대로 둔다.
-        let isNarrow = columnHeight <= HwpTableSplitter.droppedRowRemainder
-        if mode == .advancing, finishesRow || !isNarrow, Self.startsBelow(
-            isNarrow ? limit + HwpTableSplitter.droppedRowRemainder : limit,
-            aligned.paragraphList, reader: reader
-        ) {
+        let isNarrow = height <= HwpTableSplitter.droppedRowRemainder
+        let lowest = isNarrow ? limit + HwpTableSplitter.droppedRowRemainder : limit
+        if mode == .advancing, finishesRow,
+           Self.fitsNextColumn(lowest, aligned.paragraphList, reader: reader, height: nextColumnHeight)
+        {
+            mode = .sending
+        } else if mode == .advancing, finishesRow || !isNarrow,
+                  Self.startsBelow(lowest, aligned.paragraphList, reader: reader)
+        {
             let split = Self.cutInPlace(
                 aligned, at: max(limit, aligned.cellFrame.minY), columnHeight: columnHeight,
-                pullsUp: false
+                pullsUp: false, finishesRow: finishesRow
             )
             startsAboveCut = false
             top = topPiece(split.top.paragraphList, split.top.objects)
@@ -174,10 +184,27 @@ struct HwpTableCellPieces {
         ) != nil
     }
 
+    /// 맨 위에 선 문단의 첫 줄이 `limit`을 넘지만 높이가 `height`인 단에는 온전히 들어가는가 — 행 경계에서 끝나는 짧은 조각에
+    /// 두면 도형이 조각 밖으로 나가고 한 줄의 글과 갈린다 (PR 리뷰). 글뿐인 줄은 글자가 넘을 때만이다.
+    private static func fitsNextColumn(
+        _ limit: CGFloat, _ paragraphs: HwpTableCellParagraphs, reader: HwpTableCellObjectReader,
+        height: CGFloat
+    ) -> Bool {
+        guard let first = paragraphs.first, first.rect.minY <= reader.contentTop + 0.5,
+              let line = (first.remainder?.frames ?? first.frame.lines[...]).first,
+              first.spacingBefore + line.boxHeight <= height
+        else { return false }
+        return line.inlineAnchors.isEmpty
+            ? startsBelow(limit, paragraphs, reader: reader)
+            : first.rect.minY + line.boxHeight > limit
+    }
+
     /// 문단마다 제자리로 가른다 (`HwpTableCellForcedCut`) — 줄의 글은 놓인 조각에, 그림은 잘라 양쪽에 간다.
-    /// `pullsUp`이면 아래로 가는 문단들을 다음 조각의 맨 위에서 시작하고, 아니면 절단선과의 거리를 지킨다.
+    /// `pullsUp`이면 아래로 가는 문단들을 다음 조각의 맨 위에서 시작하고, 아니면 절단선과의 거리를 지킨다. 행이 끝나는 조각에
+    /// 아무것도 남지 않으면(`finishesRow`) 절단선 위에서 시작하던 것도 다음 조각의 맨 위에 온다.
     private static func cutInPlace(
-        _ cell: HwpTableCellFrame, at limit: CGFloat, columnHeight: CGFloat, pullsUp: Bool
+        _ cell: HwpTableCellFrame, at limit: CGFloat, columnHeight: CGFloat, pullsUp: Bool,
+        finishesRow: Bool = false
     ) -> (top: HwpTableCellFrame, bottom: Bottom?, continuedCount: Int) {
         var cut = HwpTableCellForcedCut(cell)
         let cutY = HwpTableSplitter.lineAlignedCut(
@@ -195,8 +222,12 @@ struct HwpTableCellPieces {
         let extent = paragraphs.scatteredExtent
         let bottom = extent?.bottom ?? paragraphs.last?.lastLineBottom ?? cutY
         var start = cutY
-        if pullsUp, let top = extent?.top ?? paragraphs.first?.rect.minY {
-            start = held > -.greatestFiniteMagnitude ? min(top, cutY) : top
+        if let top = extent?.top ?? paragraphs.first?.rect.minY {
+            if pullsUp {
+                start = held > -.greatestFiniteMagnitude ? min(top, cutY) : top
+            } else if finishesRow, pieces.top.paragraphList.isEmpty, pieces.top.objects.isEmpty {
+                start = min(top, cutY)
+            }
         }
         return (pieces.top, Bottom(
             paragraphs: paragraphs, objects: objects, placement: pieces.bottom.contentPlacement,

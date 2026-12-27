@@ -312,6 +312,16 @@ public struct HwpImageRenderStyle: Sendable, Hashable {
         )
     }
 
+    /// 푼 그림을 `pixelCropRect`로 자른다. 자를 것이 없으면 그대로다. `originalSize`는 줄이기 전의 크기다 (#5).
+    public func cropped(_ image: CGImage, originalSize: CGSize? = nil) -> CGImage {
+        pixelCropRect(
+            imageWidth: image.width,
+            imageHeight: image.height,
+            originalWidth: originalSize.map { Int($0.width.rounded()) },
+            originalHeight: originalSize.map { Int($0.height.rounded()) }
+        ).flatMap(image.cropping) ?? image
+    }
+
     /// 아무 변형도 없는 스타일인지 (이미지 크기를 몰라도 확실한 경우만 true)
     public var isIdentity: Bool {
         !hasColorAdjustments && cropLeft == 0 && cropTop == 0

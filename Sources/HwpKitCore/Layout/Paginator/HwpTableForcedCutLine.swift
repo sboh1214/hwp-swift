@@ -86,6 +86,16 @@ extension HwpTableSplitter {
         }
         // 첫 라인조차 안 들어가면 정렬을 포기한다.
         guard aligned > contentTop + 1, aligned - contentTop >= (first - contentTop) / 2 else { return nil }
+        // 이어진 조각은 단의 맨 위에서 시작한다 — 한 줄도 안 되는 띠만 남기고 넘기는 것은 걸친 줄이 다음 조각에 온전히 들어갈
+        // 때뿐이다. 단보다 큰 줄이나 엇갈린 줄들 때문이면 넘겨도 갈리므로 쪽만 비운다 (PR 리뷰).
+        let room = cutY - contentTop
+        if cells.contains(where: \.isContinuation), aligned - contentTop <= droppedRowRemainder,
+           room > 2 * droppedRowRemainder
+        {
+            guard aligned == first, spans.allSatisfy({
+                !$0.crosses(cutY) || $0.bottom - $0.top <= room
+            }) else { return nil }
+        }
         return aligned
     }
 

@@ -252,10 +252,12 @@ extension HwpTableSplitter {
     /// 호출자가 새 쪽으로 넘기고, 빈 쪽에서도 nil이면 `fillSegment`의 강제 절단으로 진행한다.
     ///
     /// `headerRowCount`는 `rows` 앞쪽에 남은, 반복할 제목 행 수다 — 그 행들(과 그 병합 칸이 덮는
-    /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 막은 내용을 아래로 보내고 가른다.
+    /// 행들)은 자르지 않는다. `cutsBlockedSpans`면 시작 못 하는 병합 칸도 막은 내용을 아래로 보내고 가른다. 단이 끝나기 전에
+    /// 행 경계에서 끝내는 조각이면 `room`이 단에 남은 높이다. `endRow` 뒤의 행은 이 자리에서 시작하지 못한다고 본다 — 거기까지
+    /// 뻗은 병합 칸은 쪽 끝까지 이어 그린다 (PR 리뷰).
     static func fillToPageEnd(
         rows: HwpTableRows, remaining: CGFloat, headerRowCount: Int = 0,
-        cutsBlockedSpans: Bool = false
+        cutsBlockedSpans: Bool = false, room: CGFloat? = nil, endRow: Int = .max
     ) -> SegmentFill? {
         guard let first = rows.first, remaining > 0 else { return nil }
         let pageEnd = first.rowFrame.minY + remaining
@@ -266,16 +268,17 @@ extension HwpTableSplitter {
             return nil
         }
         guard let overflowing = rows.indices.first(where: {
-            rows.rowFrame(at: $0).maxY > pageEnd + roundingTolerance
+            $0 > endRow || rows.rowFrame(at: $0).maxY > pageEnd + roundingTolerance
         }) else {
             return SegmentFill(segment: Array(rows), consumed: rows.count)
         }
         // 이 조각이 끝나는 행 — `cut`이 있으면 그 행을 쪽 끝에서 가르고, 없으면 그 행 앞에서 끝난다.
         let (boundary, spans) = openSpans(
-            in: rows[..<overflowing], at: pageEnd, sendsCrossing: cutsBlockedSpans
+            in: rows[..<overflowing], at: pageEnd, sendsCrossing: cutsBlockedSpans,
+            columnEnd: first.rowFrame.minY + max(remaining, room ?? 0)
         )
         var cut: [HwpTableCellPieces]?
-        if boundary == overflowing {
+        if boundary == overflowing, boundary <= endRow {
             // 시작하는 칸이 없는 행은 덮은 병합 칸들과 함께 갈린다. 쪽 끝이 그 앞 셀 간격이면 가를 행이 없다.
             let crossing = rows[boundary]
             let cutsCoveredRow = crossing.cells.isEmpty && !spans.isEmpty
@@ -346,9 +349,9 @@ extension HwpTableSplitter {
     /// 끝까지 빈 칸으로 서고 개체는 다음 단에 놓인다. 떠 있는 개체는 글을 두고 저만 간다. `fillSegment`는 들어가는 행을 통째로 담아, 거기서 뒤 행까지
     /// 뻗은 병합 칸이 조각 밖으로 넘치고 나머지는 어디에도 안 그려진다.
     static func forcedPageEndFill(
-        rows: HwpTableRows, remaining: CGFloat
+        rows: HwpTableRows, remaining: CGFloat, room: CGFloat? = nil
     ) -> SegmentFill {
-        fillWithoutGroups(rows: rows, remaining: remaining)
+        fillWithoutGroups(rows: rows, remaining: remaining, room: room)
             ?? fillSegment(rows: rows, remaining: remaining)
     }
 
@@ -382,7 +385,7 @@ extension HwpTableSplitter {
         // 행 경계에서는 첫 행의 칸이 한 줄도 못 보이면 쪽 끝에서 가른다 — 빈 띠만 남기고 글과 각주가 갈린다 (PR 리뷰).
         return whole.flatMap { fillToPageEnd(rows: rows, remaining: $0) }
             ?? fillToPageEnd(rows: rows, remaining: remaining)
-            ?? forcedPageEndFill(rows: rows, remaining: whole ?? remaining)
+            ?? forcedPageEndFill(rows: rows, remaining: whole ?? remaining, room: remaining)
     }
 
     /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥 (`HwpTableRows.rowBottoms(within:)`) — 첫 행의 병합 칸이 한 줄도 못 보이는
@@ -409,17 +412,29 @@ extension HwpTableSplitter {
     }
 
     /// 제목 묶음을 풀고, 이 자리에서 시작하지 못하는 병합 칸은 빈 칸으로 세워서라도 쪽 끝까지 채운 조각. 첫 행의 첫 줄도
-    /// 안 들어가면 nil이다.
-    static func fillWithoutGroups(rows: HwpTableRows, remaining: CGFloat) -> SegmentFill? {
-        fillToPageEnd(rows: rows, remaining: remaining)
-            ?? fillToPageEnd(rows: rows, remaining: remaining, cutsBlockedSpans: true)
+    /// 안 들어가 그릴 것이 없으면 nil이다.
+    static func fillWithoutGroups(
+        rows: HwpTableRows, remaining: CGFloat, room: CGFloat? = nil, endRow: Int = .max
+    ) -> SegmentFill? {
+        fillToPageEnd(rows: rows, remaining: remaining, endRow: endRow)
+            ?? fillToPageEnd(
+                rows: rows, remaining: remaining, cutsBlockedSpans: true, room: room, endRow: endRow
+            )
+            .flatMap { fill in
+                // 끝난 행도 없이 내용을 모두 아래로 보낸 띠는 아무것도 그리지 않는다 (PR 리뷰).
+                fill.consumed > 0 || fill.segment.contains { row in
+                    row.cells.contains { !$0.paragraphList.isEmpty || !$0.objects.isEmpty }
+                } ? fill : nil
+            }
     }
 
     /// 뒤가 없는 '셀 단위로 나눔' 조각 — 남긴 행은 그려지지 않으므로, 병합 칸이 조각을 넘어도 제 높이가 들어가는 행은 모두 담고
     /// 병합 칸을 그 끝에서 가른다. 거기서 시작하지 못하는 병합 칸은 빈 칸으로 세운다.
     static func fillLastRows(rows: HwpTableRows, remaining: CGFloat) -> SegmentFill {
         guard let whole = rowBottoms(rows, within: remaining).last,
-              let fill = fillToPageEnd(rows: rows, remaining: whole, cutsBlockedSpans: true)
+              let fill = fillToPageEnd(
+                  rows: rows, remaining: whole, cutsBlockedSpans: true, room: remaining
+              )
         else { return fillWholeRows(rows: rows, remaining: remaining) { _ in .cut } }
         return fill
     }
@@ -447,7 +462,7 @@ extension HwpTableSplitter {
     /// 끝을 앞으로 물리면 그 자리에 걸친 병합 칸이 새로 생긴다. 바닥이 낮은 칸부터 보면 칸마다 한 번만 본다 — 물릴 때마다
     /// 앞 행을 다시 훑으면 엇갈려 이어진 칸들에서 행 수의 제곱이 든다 (PR 리뷰).
     private static func openSpans(
-        in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool
+        in rows: HwpTableRows, at cutY: CGFloat, sendsCrossing: Bool, columnEnd: CGFloat
     ) -> (boundary: Int, spans: [OpenSpan]) {
         let candidates = zip(rows.indices, rows).flatMap { row, frame in
             frame.cells.enumerated().compactMap { index, cell in
@@ -466,7 +481,7 @@ extension HwpTableSplitter {
             else { break }
             guard row < boundary else { continue }
             let pieces = HwpTableCellPieces(
-                cell, cutAt: cutY, sendsCrossing: sendsCrossing, finishesRow: true
+                cell, cutAt: cutY, sendsCrossing: sendsCrossing, columnEnd: columnEnd
             )
             if pieces.startsAboveCut || sendsCrossing {
                 spans.append(OpenSpan(row: row, cell: index, pieces: pieces))

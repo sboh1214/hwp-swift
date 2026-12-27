@@ -39,6 +39,11 @@ struct HwpTableCellForcedCut {
         cell.cellFrame.minY + cell.contentPlacement.leadingMargin
     }
 
+    /// 앞 조각에서 이어진 칸인가
+    var isContinuation: Bool {
+        cell.contentPlacement.isContinuation
+    }
+
     /// 문단이 위에서부터 차례로 놓였는가
     private var isInOrder: Bool {
         cell.paragraphList.isInOrder ?? false

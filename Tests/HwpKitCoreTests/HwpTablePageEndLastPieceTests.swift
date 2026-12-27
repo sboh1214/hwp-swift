@@ -138,16 +138,19 @@ import XCTest
             }
         }
 
-        /// 뒤 단이 남아 있으면 묶음은 종전대로 통째로 거기 간다 — 마지막 단에서만 그친다.
+        /// 뒤 단이 남아 있으면 묶음은 통째로 거기 간다. 그러면 끝 행들이 안 들어갈 때만 앞 단에서 가른다 (PR 리뷰).
         func testAGroupStillMovesToTheNextColumnOfTheLastPage() async throws {
             for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
                 for lead in 3 ... 5 {
-                    let pages = try await Self.pages(columns: 2, limit: .pages, [Self.host(
-                        rowCount: lead + 9, spans: [(lead, 4), (lead + 4, 5)], wrap: wrap
-                    )])
-                    let pieces = pages.flatMap { Support.tables(on: $0) }
-                    expect(pieces.map(\.table.rows.count))
-                        .to(equal([lead, 6]), description: "\(wrap), 앞 \(lead)행")
+                    for (count, expected) in [(2, [lead, 6]), (5, [5, 6])] {
+                        let pages = try await Self.pages(columns: 2, limit: .pages, [Self.host(
+                            rowCount: lead + 4 + count, spans: [(lead, 4), (lead + 4, count)], wrap: wrap
+                        )])
+                        let pieces = pages.flatMap { Support.tables(on: $0) }
+                        expect(pieces.map(\.table.rows.count)).to(
+                            equal(expected), description: "\(wrap), 앞 \(lead)행, 뒤 \(count)행"
+                        )
+                    }
                 }
             }
         }

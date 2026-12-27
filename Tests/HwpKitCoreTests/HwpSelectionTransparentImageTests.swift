@@ -82,5 +82,12 @@ final class HwpSelectionTransparentImageTests: XCTestCase {
             expect(Self.picked(point, data: clear, style: right)).to(equal(1), description: "\(x)")
             expect(Self.picked(point, data: clear, style: left)).to(equal(0), description: "\(x)")
         }
+        // 큰 그림의 가운데 두 화소 — 왼쪽은 칠해져 있고 오른쪽은 비친다.
+        let large = try Self.image(width: 4096)
+        let thin = HwpImageRenderStyle(
+            cropLeft: 2047 * 75, cropTop: 12 * 75, cropRight: 2049 * 75, cropBottom: 40 * 75
+        )
+        expect(Self.picked(CGPoint(x: 140, y: 106), data: large, style: thin)) == 0
+        expect(Self.picked(CGPoint(x: 220, y: 106), data: large, style: thin)) == 1
     }
 }

@@ -53,6 +53,8 @@ struct HwpFloatingTableCarry {
     private var remainingFragments: Int
     /// 지금 놓는 자리의 `Slot.laterRoom`
     private var laterRoom: CGFloat?
+    /// 뒤 단에 들어가는 묶음도 넘기지 않고 가르는가 (`fragments(in:onFinalPage:budget:)`)
+    private var cutsGroups = false
     /// 지금 놓는 조각을 내기 전에 남은 문서의 몫
     private var budget = HwpTableContinuationBudget()
     /// 지금까지 낸 조각들이 그린 앞쪽 행 수 (가른 행도 그린 행이다)
@@ -150,6 +152,54 @@ struct HwpFloatingTableCarry {
         slots.reduce(0) {
             max($0, $1.isFresh ? $1.roomOverNotes ?? $1.room : $1.room - margins.vertical)
         }
+    }
+
+    /// 조각 하나를 놓을 단과 그 안의 상단
+    struct Place {
+        let top: CGFloat
+        let column: CGRect
+        var slot: Slot
+    }
+
+    /// 한 쪽에 남은 자리들에 차례로 놓을 조각들. 문서의 마지막 쪽이면 뒤 단에 들어가는 묶음을 통째로 넘기는 것과 행 경계에서
+    /// 가르는 것을 모두 놓아 보고, 갈라야 더 멀리 갈 때만 가른다 (PR 리뷰) — 거기서 넘긴 행은 그려지지 않는다.
+    mutating func fragments(
+        in places: [Place], onFinalPage: Bool, budget: inout HwpTableContinuationBudget
+    ) -> [AnyHwpBlock] {
+        guard onFinalPage else { return place(in: places, budget: &budget) }
+        var places = places
+        for index in places.indices {
+            places[index].slot.laterRoom = largestRoom(in: places.dropFirst(index + 1).map(\.slot))
+        }
+        var (intact, intactBudget) = (self, budget)
+        let blocks = intact.place(in: places, budget: &intactBudget)
+        if places.count > 1, !intact.rows.isEmpty {
+            var (cut, cutBudget) = (self, budget)
+            cut.cutsGroups = true
+            let blocks = cut.place(in: places, budget: &cutBudget)
+            if cut.drawn > intact.drawn {
+                (self, budget) = (cut, cutBudget)
+                return blocks
+            }
+        }
+        (self, budget) = (intact, intactBudget)
+        return blocks
+    }
+
+    private mutating func place(
+        in places: [Place], budget: inout HwpTableContinuationBudget
+    ) -> [AnyHwpBlock] {
+        places.compactMap {
+            nextFragment(top: $0.top, in: $0.column, slot: $0.slot, budget: &budget)
+        }
+    }
+
+    /// 지금까지 그린 앞쪽 행 수와, 덜 그린 높이(pt)의 음수
+    private var drawn: (rows: Int, left: Int) {
+        guard let first = rows.first, let last = rows.last else { return (drawnRowCount, 0) }
+        return (
+            drawnRowCount, -Int((last.rowFrame.maxY - first.rowFrame.minY).rounded(.up))
+        )
     }
 
     /// 표 조각을 강제로라도 놓을 만큼 빈 단인가 — 각주가 절반 넘게 차지한 단에서는 안 들어가는 행을 자르지
@@ -367,12 +417,12 @@ struct HwpFloatingTableCarry {
         case .none:
             return nil
         case .split:
-            guard fill(room: laterRoom, forced: false) == nil else { return nil }
+            guard cutsGroups || fill(room: laterRoom, forced: false) == nil else { return nil }
             return HwpTableSplitter.fillWithoutGroups(rows: rows, remaining: room)
                 .map { Piece(fill: $0, repeatsHeader: false) }
         default:
             guard HwpTableSplitter.fits(HwpTableSplitter.minimumRowHeight(rows), in: room),
-                  HwpTableSplitter.mergedGroupHeight(
+                  cutsGroups || HwpTableSplitter.mergedGroupHeight(
                       rows, headerRowCount: unplacedHeaderRows, limit: laterRoom
                   ) == nil
             else { return nil }
@@ -460,8 +510,9 @@ struct HwpFloatingTableCarry {
             guard isWhole || forced else { return nil }
             let fill = HwpTableSplitter.fillWholeRows(
                 rows: rows, remaining: room, headerRowCount: unplacedHeaderRows
-            ) { [laterRoom] group in
-                laterRoom.map { HwpTableSplitter.mergedGroupHeight(group, limit: $0) == nil } ?? false
+            ) { [laterRoom, cutsGroups] group in
+                cutsGroups
+                    || laterRoom.map { HwpTableSplitter.mergedGroupHeight(group, limit: $0) == nil } ?? false
                     ? .cut : .moved
             }
             return stops(after: fill)
