@@ -273,6 +273,21 @@ public final class HwpSelectionGeometry {
         let isInCaption: Bool
     }
 
+    /// 복사에 이미 기여한 문단의 열쇠. 저장된 문단 번호는 흔히 겹치므로 캡션의 문단은 자리까지 견준다 —
+    /// 번호만 보면 반복 제목 행의 사본에서 같은 번호의 칸과 캡션이 서로를 지운다.
+    private struct ContributedParagraph: Hashable {
+        let paragraphId: UInt32
+        let isInCaption: Bool
+        let captionPath: HwpParagraphPath?
+
+        init?(_ unit: HwpTextUnit) {
+            guard let paragraphId = unit.paragraphId else { return nil }
+            self.paragraphId = paragraphId
+            isInCaption = unit.isInCaption
+            captionPath = unit.isInCaption ? unit.paragraphPath : nil
+        }
+    }
+
     /// 선택 범위의 기여 조각 수집 — 평문(`plainText`)·속성(`attributedText`) 두
     /// 조립 경로가 같은 배열을 받는다. 각자 수집하면 dedup·연속 정책이 조용히
     /// 갈라진다 (#118).
@@ -283,7 +298,7 @@ public final class HwpSelectionGeometry {
         // 이미 복사에 기여한 문단 식별자 — 반복 제목 행 클론을 출처 identity로
         // 중복 제거한다 (텍스트 일치가 아니라 paraId — 같은 텍스트의 데이터 셀을
         // 오탐하지 않음, #8). 원본 헤더와 클론은 같은 paraId를 공유한다.
-        var contributedParagraphIds = Set<UInt32>()
+        var contributed = Set<ContributedParagraph>()
         for pageIndex in start.pageIndex ... end.pageIndex {
             for unit in units(forPage: pageIndex) {
                 let unitStart = HwpTextPosition(
@@ -319,15 +334,10 @@ public final class HwpSelectionGeometry {
                 // 넣어야 복사가 비지 않는다. 하이라이트는 항상 남는다 (#8, #21 보정).
                 // 빈 조각은 글자를 기여하지 않으므로 dedup의 출처로 세지도, 제외하지도
                 // 않는다 — 클론 시작에서 끝난 선택도 앞 문단의 종결 개행을 지켜야 한다.
-                if upper > lower {
-                    if Self.isRepeatedHeaderClone(unit.attributedString),
-                       let paragraphId = unit.paragraphId,
-                       contributedParagraphIds.contains(paragraphId)
-                    {
+                if upper > lower, let paragraph = ContributedParagraph(unit) {
+                    let isNew = contributed.insert(paragraph).inserted
+                    if !isNew, Self.isRepeatedHeaderClone(unit.attributedString) {
                         continue
-                    }
-                    if let paragraphId = unit.paragraphId {
-                        contributedParagraphIds.insert(paragraphId)
                     }
                 }
                 fragments.append(Fragment(

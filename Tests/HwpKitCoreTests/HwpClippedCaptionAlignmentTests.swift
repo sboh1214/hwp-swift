@@ -74,6 +74,39 @@ import XCTest
             }
         }
 
+        /// 빈칸을 벌려 그리는 줄에서도 개체는 그려진 제 글자에 놓인다. 옆 캡션은 둘째 줄부터 가려진다.
+        func testInlineObjectFollowsTheLineSpreadWhenDrawn() async throws {
+            for direction in [Support.Direction.top, .left] {
+                for alignment in [UInt32(0), 3, 4, 5] {
+                    for suffix in ["", String(repeating: " word", count: 30)] {
+                        var paragraph = try HwpSynthetic.textParagraph("A B " + suffix)
+                        paragraph.paraText?.charArray.insert(.init(type: .extended, value: 11), at: 4)
+                        paragraph.ctrlHeaderArray = [
+                            .genShapeObject(HwpSynthetic.inlineShapeObject(width: 500, height: 500)),
+                        ]
+                        let host = Support.host(HwpSynthetic.placed(
+                            try Support.table(caption: Support.caption(
+                                direction, paragraphs: [paragraph], width: 10000
+                            )), treatAsChar: false
+                        ))
+                        let pages = try await Support.pages(
+                            in: [Support.section([host])], index: Self.index(alignment: alignment)
+                        )
+                        let name = "\(direction) \(alignment) \(suffix.count)"
+                        let box = try XCTUnwrap(pages.flatMap(\.blocks).lazy
+                            .compactMap { block -> HwpTextboxFrame? in
+                                guard case let .textbox(textbox) = block.payload else { return nil }
+                                return textbox
+                            }.first)
+                        let marker = try XCTUnwrap(Self.markerPositions(in: box).first)
+                        let shape = try XCTUnwrap(box.shapes.first)
+                        expect(marker.x).to(beGreaterThan(10), description: name)
+                        expect(shape.rect.minX).to(beCloseTo(marker.x, within: 0.01), description: name)
+                    }
+                }
+            }
+        }
+
         /// 고정 줄 간격이라 줄은 16pt마다 있고, 큰 개체가 든 가운데 줄은 66pt까지 내려가는 세 줄을 옆 캡션으로
         /// 지닌 표의 쪽.
         private static func page(

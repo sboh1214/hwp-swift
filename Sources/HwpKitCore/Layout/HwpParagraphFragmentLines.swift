@@ -206,6 +206,28 @@ extension HwpDrawnTextLayout {
     }
 }
 
+extension HwpLaidOutParagraph {
+    /// 줄에 놓인 개체의 가로를 그려진 줄에 맞춘 사본.
+    func movingInlineAnchorsToDrawnLines() -> HwpLaidOutParagraph {
+        guard frame.lines.contains(where: { !$0.inlineAnchors.isEmpty }) else { return self }
+        let lefts = HwpDrawnTextLayout.inlineAnchorLefts(in: attributedString, lineWidth: rect.width)
+        return withLines(frame.lines.map { line in
+            HwpLineFrame(
+                origin: line.origin, width: line.width, baseline: line.baseline,
+                attributedRange: line.attributedRange,
+                inlineAnchors: line.inlineAnchors.map { anchor in
+                    HwpInlineAnchor(
+                        controlIndex: anchor.controlIndex,
+                        xOffset: lefts[anchor.controlIndex].map { $0 - line.origin.x } ?? anchor.xOffset,
+                        ascent: anchor.ascent, width: anchor.width
+                    )
+                },
+                boxHeight: line.boxHeight, objectBaselineRatio: line.objectBaselineRatio
+            )
+        })
+    }
+}
+
 extension HwpParagraphLayout {
     /// 라인의 run에서 컨트롤 마커 (hwp.controlIndex attribute) 위치를 추출한다.
     /// 조각의 slight-overflow 한 줄 앵커(`fragmentLineFramesAsDrawn`)도 같은 추출을 쓴다.

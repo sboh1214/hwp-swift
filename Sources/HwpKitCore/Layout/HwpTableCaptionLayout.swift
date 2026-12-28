@@ -227,7 +227,7 @@ struct HwpTableCaptionFrame: Hashable {
         // 뒷줄이 없어지면 남은 줄이 살짝 넘치는 한 줄로 그려지기도 한다. 개체도 그 줄에 놓는다.
         return clipped.withLines(HwpParagraphLayout.fragmentLineFramesAsDrawn(
             measured, fragment: clipped.attributedString, columnWidth: clipped.rect.width
-        ))
+        )).movingInlineAnchorsToDrawnLines()
     }
 
     /// 문단 `old`를 잘라 `new`로 만들면서 글자처럼 놓인 개체가 옮겨 간 거리 (컨트롤 서수별).
@@ -237,7 +237,7 @@ struct HwpTableCaptionFrame: Hashable {
         func origins(in paragraph: HwpLaidOutParagraph) -> [Int: CGPoint] {
             var origins: [Int: CGPoint] = [:]
             for line in paragraph.frame.lines {
-                for anchor in line.inlineAnchors {
+                for anchor in line.inlineAnchors where origins[anchor.controlIndex] == nil {
                     origins[anchor.controlIndex] = HwpObjectAnchorGeometry.inlineAnchorOrigin(
                         paragraphOrigin: paragraph.rect.origin, line: line, anchor: anchor
                     )
@@ -336,6 +336,19 @@ private extension HwpParagraphMeasurer {
 }
 
 extension HwpLaidOutParagraph {
+    /// 줄만 바꾼 사본.
+    func withLines(_ lines: [HwpLineFrame]) -> HwpLaidOutParagraph {
+        HwpLaidOutParagraph(
+            attributedString: attributedString,
+            frame: HwpParagraphFrame(totalHeight: frame.totalHeight, lines: lines),
+            rect: rect,
+            paragraphId: paragraphId,
+            hyperlinkURL: hyperlinkURL,
+            heightIsMeasured: heightIsMeasured,
+            path: path
+        )
+    }
+
     /// 우리 줄이 `rect` 옆과 아래로 나가는 만큼. `rect`는 저장된 줄이나 마지막 줄에서 끝나므로, 우리 줄이 더
     /// 많거나 큰 개체가 든 줄이 있으면 글자가 그 아래에 그려진다. 들여 쓰고 남은 폭보다 넓은 글자는 옆으로 나간다.
     var linesOutsideRect: CGSize {
@@ -367,19 +380,6 @@ private extension HwpLaidOutParagraph {
         return HwpLaidOutParagraph(
             attributedString: marked, frame: frame, rect: rect, paragraphId: paragraphId,
             hyperlinkURL: hyperlinkURL, heightIsMeasured: heightIsMeasured, path: path
-        )
-    }
-
-    /// 줄만 바꾼 사본.
-    func withLines(_ lines: [HwpLineFrame]) -> HwpLaidOutParagraph {
-        HwpLaidOutParagraph(
-            attributedString: attributedString,
-            frame: HwpParagraphFrame(totalHeight: frame.totalHeight, lines: lines),
-            rect: rect,
-            paragraphId: paragraphId,
-            hyperlinkURL: hyperlinkURL,
-            heightIsMeasured: heightIsMeasured,
-            path: path
         )
     }
 }
@@ -623,10 +623,10 @@ extension HwpTableLayout {
                     ? nil : paragraph.hyperlinkURL,
                 heightIsMeasured: measured.cachedLineExtent == nil,
                 path: scope?.path
-            )
+            ).movingInlineAnchorsToDrawnLines()
             paragraphs.append(laidOut.recordingLinesOutsideRect())
             let collected = collector.objects(
-                in: paragraph, frame: measured.frame, paragraphRect: rect,
+                in: paragraph, frame: laidOut.frame, paragraphRect: rect,
                 firstSourceOrder: objects.nextSourceOrder, numbering: scope
             )
             objects.nextSourceOrder = collected.nextSourceOrder

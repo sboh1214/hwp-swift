@@ -1439,11 +1439,13 @@ private extension HwpPaginator {
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
         let lines = tables.lines(in: remainder, taking: count)
         guard let last = lines.last, fitsFreshPage(from: last, notes: 0) else { return nil }
-        // 조각마다 각주를 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
-        let sharedRoom = tables.fragmentFootnotes == nil ? cellNoteRoom(of: tables) : nil
+        // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
+        let sharedRoom = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
+            ? cellNoteRoom(of: tables) : nil
+        let remaining = remainder.remainingFitHeight
         for line in lines where fitsFreshPage(from: line, notes: 0) {
             let room = sharedRoom ?? cellNoteRoom(of: tables, from: (line, remainder))
-            guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
+            guard !HwpPageEndFit.fits(remaining + room.here, in: available) else { return nil }
             guard fitsFreshPage(from: line, notes: room.fresh) else { continue }
             let before = line - remainder.lineIndex
             let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
