@@ -1256,7 +1256,7 @@ private extension HwpPaginator {
             cachedLineBoxBottom: cacheHeightUsed ? cachedLineBoxExtent(paragraph) : nil
         )
         if columnFrames.count > 1 {
-            placeMultiColumnParagraph(split)
+            placeMultiColumnParagraph(reservingInlineTableNotes(split, directNotes: anticipatedFootnotes))
             return true
         }
         // 쪽 끝 적합은 문단 높이(전진량 합 + 아래 간격)가 아니라 마지막 줄 **상자 하단**까지로
@@ -1287,6 +1287,12 @@ private extension HwpPaginator {
                 appendFlowParagraphAcrossPages(split)
                 return true
             }
+            cacheCurrentPage()
+            return false
+        }
+        if contentHeightUsed > 0, let room = inlineTableNoteRoom(of: paragraph, fitHeight: fitHeight),
+           !HwpPageEndFit.fits(contentHeightUsed + fitHeight, in: effectiveContentHeight - room)
+        {
             cacheCurrentPage()
             return false
         }
@@ -1362,6 +1368,41 @@ private extension HwpPaginator {
         appendFlowParagraphAcrossPages(split)
     }
 
+    /// 문단의 각주와, 그 줄에 글자처럼 놓은 캡션 표의 셀 각주가 이 쪽에서 함께 예약할 높이. 그런 표가 없거나 새
+    /// 쪽에도 함께 안 들어가는 문단이면 nil이다. 셀 각주는 표를 그린 뒤에 걷으므로, 미리 재지 않으면 각주가 아래
+    /// 캡션을 덮는다. 캡션이 없는 표의 각주는 종전대로 재지 않는다.
+    private func inlineTableNoteRoom(
+        of paragraph: CoreHwp.HwpParagraph, fitHeight: CGFloat
+    ) -> CGFloat? {
+        let tables = (paragraph.ctrlHeaderArray ?? []).enumerated().compactMap { ordinal, ctrl in
+            if case let .table(table) = ctrl, table.commonCtrlProperty.propertyInfo.treatAsChar,
+               table.caption != nil, Self.containsFootnotes(ctrl)
+            {
+                return (ordinal: ordinal, table: table)
+            }
+            return nil
+        }
+        guard !tables.isEmpty, !isInsideCaption else { return nil }
+        let room = footnoteCoordinator.anticipatedFootnoteRoom(
+            for: paragraph, inlineTables: tables, environment: noteEnvironment,
+            childParagraphs: Self.noteParagraphs(of:), numbering: currentParagraphScope
+        )
+        return HwpPageEndFit.fits(fitHeight, in: freshColumnHeight - room.fresh) ? room.here : nil
+    }
+
+    /// 다단에서는 통째로 다음 단에 가는 한 줄짜리 문단만 줄에 놓은 표의 셀 각주를 더 예약한다. 여러 줄이면 마지막
+    /// 조각에 놓일 표의 각주로 앞 줄까지 넘기게 된다.
+    private func reservingInlineTableNotes(
+        _ split: FlowSplitInput, directNotes: CGFloat
+    ) -> FlowSplitInput {
+        guard split.paragraphFrame.lines.count <= 1,
+              let room = inlineTableNoteRoom(of: split.paragraph, fitHeight: paragraphFitHeight(split))
+        else { return split }
+        var split = split
+        split.reservedFootnoteHeight += max(0, room - directNotes)
+        return split
+    }
+
     /// 흐름 문단을 줄 단위로 나누는 세 자리(다단 밴드·부분 채운 1단 쪽·빈 쪽보다 긴 문단)가
     /// `appendParagraphAcrossColumns`에 같은 인자를 넘긴다 (#207).
     private struct FlowSplitInput {
@@ -1372,7 +1413,7 @@ private extension HwpPaginator {
         let beforeGap: CGFloat
         let cachedTrailingSpacing: CGFloat?
         /// 조각 루프에 상수로 넘기는 문단 전체 각주 예약 — 조각별 귀속 문맥이 있으면 0이다.
-        let reservedFootnoteHeight: CGFloat
+        var reservedFootnoteHeight: CGFloat
         let splitPolicy: HwpParagraphSplitPolicy
         let fragmentFootnotes: HwpFlowFragmentFootnotes?
         /// 쪽 끝 적합(#222)에 쓸 줄 프레임 — `paragraphFrame.lines`이고, 빈 문단은 그것이 비어

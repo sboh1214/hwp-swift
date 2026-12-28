@@ -30,6 +30,8 @@ public struct HwpHitTester {
         let blocks = AnyHwpBlock.paintOrdered(page.blocks)
         var aboveEnd = blocks.endIndex
         var settled: HwpHitResult?
+        // 아무것도 칠하지 않은 칸의 답. 그 뒤에서 캡션이 답하면 버린다.
+        var clearCell: HwpHitResult?
         for (position, (index, block)) in blocks.enumerated().reversed() {
             guard let answer = blockHit(block, index: index, at: point) else { continue }
             if answer.isInCaption {
@@ -38,22 +40,29 @@ public struct HwpHitTester {
                     return result
                 case let .yielding(claim, _)?:
                     yielding = claim
-                case nil:
+                case nil, .clear?:
                     yielding = nil
                 }
                 aboveEnd = position
+                clearCell = nil
             }
+            if case let .clear(claim) = answer {
+                clearCell = clearCell ?? Self.resolve(claim, under: yielding)
+                guard blocks[..<position].contains(where: \.block.drawsCaption) else { return clearCell }
+                continue
+            }
+            guard clearCell == nil else { return clearCell }
             switch answer {
             case let .yielding(claim, _):
                 yielding = yielding ?? claim
-            case let .final(result, _):
+            case let .final(result, _), let .clear(result):
                 return Self.resolve(result, under: yielding)
             }
             if answer.isInCaption {
                 settled = yielding
             }
         }
-        return yielding
+        return clearCell ?? yielding
     }
 
     /// 블록 하나의 판정 — nil이면 이 블록은 그 점을 갖지 않아 아래 블록으로 내려간다.
@@ -143,7 +152,11 @@ public struct HwpHitTester {
         if isCaption {
             guard case .occluded = layers else { return nil }
         }
-        return .final(ownHit(for: block, index: index, at: point), inCaption: layers.isInCaption)
+        let claim = ownHit(for: block, index: index, at: point)
+        if case .table = block.payload, case .miss = layers {
+            return .clear(claim)
+        }
+        return .final(claim, inCaption: layers.isInCaption)
     }
 
     /// 페이지 좌표의 점을 페이로드 자신의 좌표계로 옮긴다 — `ContentLayer`의

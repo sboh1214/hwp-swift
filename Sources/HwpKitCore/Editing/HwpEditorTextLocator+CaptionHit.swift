@@ -149,8 +149,12 @@ extension HwpEditorTextLocator {
             case .caption(isPainted: true)?:
                 return paintedText(above: offset) ?? .caption(isPainted: true)
             case let found?:
-                guard !isInCaption else { return paintedText(above: offset) ?? found }
-                clearCell = clearCell ?? (block.paintPlane == .behind && isOnBodyText ? .body : found)
+                if isInCaption, let text = paintedText(above: offset) {
+                    return text
+                }
+                clearCell = clearCell
+                    ?? (!isInCaption && block.paintPlane == .behind && isOnBodyText ? .body : found)
+                isInCaption = false
                 guard case let .table(table) = block.payload,
                       finder.isClear(found, in: table, origin: block.frame.origin)
                 else { return clearCell ?? found }
@@ -355,19 +359,18 @@ private struct HwpEditorContainerFinder {
                             return seen(text)
                         }
                         // 문단의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
-                        guard !isInCaption, paintedText(in: [layer], of: cell, origin: origin) == nil
+                        guard paintedText(in: [layer], of: cell, origin: origin) == nil
                         else { return seen(found) }
                     }
                     // 문단의 빈 자리는 다른 칸에서 내려온 표를 가리지 않는다.
-                    if let textCell, paintsText(textCell, origin: origin) {
+                    if !isInCaption, let textCell, paintsText(textCell, origin: origin) {
                         return .cell(textCell)
                     }
                     let isBehindText = layers.prefix(offset).contains { $0 == nil }
-                    guard isBehindText, hasText(cell) else {
-                        guard isClear(found, layer: layer, origin: origin) else { return found }
-                        clearCell = found
-                        continue
-                    }
+                    guard isInCaption || !isBehindText || !hasText(cell) else { continue }
+                    clearCell = seen(found)
+                    isInCaption = false
+                    guard isClear(found, layer: layer, origin: origin) else { return clearCell }
                 }
             }
         }

@@ -278,7 +278,7 @@ import XCTest
         }
 
         /// 7번 채우기가 단색인 색인.
-        private static var filledIndex: HwpIndex {
+        static var filledIndex: HwpIndex {
             // 단색, 배경색, 무늬색, 무늬 없음, 덧붙은 크기.
             HwpIndex(
                 charShapes: [:], paraShapes: [:], borderFills: [7: CoreHwp.HwpBorderFill(

@@ -11,11 +11,14 @@ extension HwpHitTester {
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
         case yielding(HwpHitResult, inCaption: Bool = false)
+        /// 표가 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
+        case clear(HwpHitResult)
 
         /// 표 캡션이 낸 답인가.
         var isInCaption: Bool {
             switch self {
             case let .final(_, inCaption), let .yielding(_, inCaption): inCaption
+            case .clear: false
             }
         }
     }

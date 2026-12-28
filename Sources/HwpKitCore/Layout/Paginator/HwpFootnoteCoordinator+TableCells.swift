@@ -56,17 +56,66 @@ extension HwpFootnoteCoordinator {
             measured[firstNumber] = notes
             return total(notes)
         }
-        let shape = environment.footnoteShape
         let nextNumber = footnoteCounter + unnumberedCount
-        let freshNumber = shape?.numberingModeRawValue == 2
-            ? HwpPaginator.initialNoteNumber(startingNumber: shape?.startingNumber)
-            : nextNumber
+        let freshNumber = numberOnFreshPage(after: nextNumber, environment: environment)
         let fresh = isCaptioned ? total(firstNumber: freshNumber, firstOnPage: true, limit: freshLimit) : 0
         guard fresh <= freshLimit else { return TableNoteRoom(here: fresh, fresh: fresh) }
         return TableNoteRoom(
             here: reservationStopsAtSplit ? 0
                 : total(firstNumber: nextNumber, firstOnPage: pendingFootnotes.isEmpty && unnumberedCount == 0),
             fresh: fresh
+        )
+    }
+
+    /// 새 쪽에 놓을 때 매길 각주 번호.
+    private func numberOnFreshPage(after number: Int, environment: Environment) -> Int {
+        let shape = environment.footnoteShape
+        return shape?.numberingModeRawValue == 2
+            ? HwpPaginator.initialNoteNumber(startingNumber: shape?.startingNumber)
+            : number
+    }
+
+    /// 문단의 각주와, 그 줄에 글자처럼 놓은 캡션 표들(`tables`)의 셀 각주가 함께 예약할 높이. 셀 각주는 문단을 놓고
+    /// 표를 그릴 때 걷는다.
+    mutating func anticipatedFootnoteRoom(
+        for paragraph: CoreHwp.HwpParagraph,
+        inlineTables tables: [(ordinal: Int, table: CoreHwp.HwpTable)],
+        environment: Environment,
+        childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope?
+    ) -> TableNoteRoom {
+        let metrics = footnoteReservationMetrics(environment: environment)
+        func total(firstNumber: Int, stopped: Bool, firstOnPage: Bool) -> CGFloat {
+            var state = PreflightState(preview: firstNumber, stopped: stopped)
+            var body = anticipatedFootnoteBodyHeight(
+                for: paragraph, state: &state, environment: environment,
+                childParagraphs: childParagraphs, numbering: numbering
+            )
+            state.walksTables = true
+            for (ordinal, table) in tables {
+                let numbering = numbering?.container(controlIndex: ordinal).tableCells(of: table)
+                for cell in Self.cellsInRows(
+                    HwpTableLayout.cellRowIndex(for: table), rows: nil, isCaptioned: true
+                ) {
+                    body += cellFootnoteBody(
+                        of: cell, state: &state, isCaptioned: true, environment: environment,
+                        childParagraphs: childParagraphs, numbering: numbering
+                    )
+                }
+            }
+            return Self.preflightTotal(
+                body: body, landed: state.landed, metrics: metrics, firstOnPage: firstOnPage
+            )
+        }
+        return TableNoteRoom(
+            here: total(
+                firstNumber: footnoteCounter, stopped: reservationStopsAtSplit,
+                firstOnPage: pendingFootnotes.isEmpty
+            ),
+            fresh: total(
+                firstNumber: numberOnFreshPage(after: footnoteCounter, environment: environment),
+                stopped: false, firstOnPage: true
+            )
         )
     }
 

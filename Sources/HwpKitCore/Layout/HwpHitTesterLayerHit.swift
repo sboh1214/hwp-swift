@@ -67,8 +67,12 @@ extension HwpHitTester {
     ) -> BlockAnswer? {
         var yielding = upper
         for (index, block) in above.reversed() {
-            switch blockHit(block, index: index, at: point) ?? overflowHit(block, index: index, at: point) {
-            case nil:
+            var answer = blockHit(block, index: index, at: point)
+            if case .clear = answer {
+                answer = nil
+            }
+            switch answer ?? overflowHit(block, index: index, at: point) {
+            case nil, .clear?:
                 continue
             case let .yielding(claim, _)?:
                 yielding = yielding ?? claim
@@ -180,5 +184,17 @@ extension HwpHitTester {
             break
         }
         return bounds
+    }
+}
+
+extension AnyHwpBlock {
+    /// 이 블록이 표 캡션이거나, 캡션이 있는 표를 담았는가.
+    var drawsCaption: Bool {
+        switch payload {
+        case let .table(table): table.holdsCaption
+        case let .textbox(textbox): !textbox.paintsBackground
+        case let .footnote(footnote): footnote.nestedTables.contains(where: \.table.holdsCaption)
+        default: false
+        }
     }
 }
