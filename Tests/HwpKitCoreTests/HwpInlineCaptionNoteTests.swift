@@ -363,6 +363,37 @@ import XCTest
             }
         }
 
+        /// 각주나 미주가 글상자에만 있어도 캡션 표와 한 문단이면 글상자를 제 줄에 둔다.
+        func testTextboxWithNotesStaysInItsLineBesideACaptionedTable() async throws {
+            let count = Int(content.height / 16)
+            for kind in [CoreHwp.HwpOtherCtrlId.footnote, .endnote] {
+                var textbox = try HwpSynthetic.inlineTextboxObject(width: 5000, height: 2000, text: "상자")
+                textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray[0].ctrlHeaderArray = [
+                    try XCTUnwrap(HwpSynthetic.noteControl(kind, paragraphs: note(1))),
+                ]
+                var moved = 0
+                for leading in (count - 14) ... (count - 1) {
+                    var host = try host(
+                        [table(nil, noteCount: 0), table(Support.caption(.bottom), noteCount: 0)],
+                        prefix: "앞", suffix: String(repeating: "가", count: 60)
+                    )
+                    // 글상자는 첫 줄에, 표는 마지막 줄에 있다.
+                    let mark = try XCTUnwrap(host.paraText?.charArray.remove(at: 2))
+                    host.paraText?.charArray.append(mark)
+                    host.ctrlHeaderArray?[0] = .genShapeObject(textbox)
+                    let pages = try await pages(host, after: leading, columns: 1)
+                    let name = "\(kind) \(leading)"
+                    for page in pages {
+                        expectInLines(page, name)
+                    }
+                    let first = try XCTUnwrap(pages.firstIndex { !Support.placed(on: $0).isEmpty }, name)
+                    moved += first
+                }
+                expect(moved) >= 3
+                expect(moved) < 14
+            }
+        }
+
         /// 쪽마다 번호를 새로 매기는 구역에서도 셀에만 있는 각주는 표의 줄 앞에서 문단을 갈라 자리를 비운다.
         func testNotesNumberedPerPageAreKeptWithTheTable() async throws {
             let count = Int(content.height / 16)

@@ -74,6 +74,17 @@ struct HwpFragmentLineAdvances {
         return required
     }
 
+    /// 줄 `start`부터 문단 끝까지가 `available`에 들어가는가 (`fitHeight(from:through:)`). 안 들어가는 줄에서
+    /// 멈추므로, 긴 문단에서 단마다 물어도 남은 줄을 다 훑지 않는다.
+    func tailFits(from start: Int, in available: CGFloat) -> Bool {
+        var top: CGFloat = 0
+        for index in start ..< lines.count {
+            guard HwpPageEndFit.fits(top + fitHeight(index), in: available) else { return false }
+            top += advance(index)
+        }
+        return true
+    }
+
     /// 줄 `boundary` 앞에서 끊긴 조각의 높이가 **측정 줄 전진량만으로** 났는지 (#166). 마지막
     /// 줄의 전진량은 `textHeight`의 잔여라 그 줄을 담은 조각은 `textHeight`가 측정값일 때만
     /// 그렇고, 원점이 비단조라 평균으로 폴백한 문단은 모든 조각이 `textHeight`의 몫이다.

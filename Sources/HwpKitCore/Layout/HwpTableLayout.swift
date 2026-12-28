@@ -434,7 +434,8 @@ extension HwpTableLayout {
                     measured: measure(prefersSavedLines: prefersSavedLines),
                     numbering: numbering,
                     spacingBefore: halfSpacingBefore(of: paragraph, index: context.index),
-                    nestedTables: nestedTables
+                    nestedTables: nestedTables,
+                    lineWidth: innerWidth
                 )
             }
             var placed = content(prefersSavedLines: true)

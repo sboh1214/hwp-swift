@@ -25,12 +25,14 @@ import XCTest
         }
 
         /// 문단들을 담은 한 칸짜리 표의 칸. 저장된 높이는 1pt다.
-        private static func cell(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> HwpTableCellFrame {
+        private static func cell(
+            _ paragraphs: [CoreHwp.HwpParagraph], index: HwpIndex = HwpIndex(from: CoreHwp.HwpFile())
+        ) async throws -> HwpTableCellFrame {
             var table = HwpSynthetic.placed(
                 try Support.table(caption: nil, cell: paragraphs), treatAsChar: false
             )
             table.cellArray[0].header.cellProperty?.height = 100
-            let pages = try await Support.pages([Support.host(table)])
+            let pages = try await Support.pages(in: [Support.section([Support.host(table)])], index: index)
             return try XCTUnwrap(pages.flatMap(\.blocks).lazy.compactMap { block -> HwpTableCellFrame? in
                 guard case let .table(frame) = block.payload else { return nil }
                 return frame.rows.first?.cells.first
@@ -203,6 +205,40 @@ import XCTest
             let cell = try await cell([inline([plain()], at: 0, height: 4000)])
             expect(cell.cellFrame.height).to(beCloseTo(40, within: 0.01))
             expect(cell.nestedTables.map(\.rect.minY)).to(equal([46]))
+        }
+
+        /// 빈칸을 벌려 그리는 줄에 놓인 캡션 표는 벌어진 제 자리를 따라간다 (0 양쪽, 3 가운데, 4 배분, 5 나눔 정렬).
+        func testInlineTableFollowsTheLineSpreadWhenDrawn() async throws {
+            for alignment in [UInt32(0), 3, 4, 5] {
+                let index = HwpSynthetic.outlineIndex(paraShapes: [0: CoreHwp.HwpParaShape(
+                    property1: alignment << 2, marginLeft: 0, tabDefId: 0, lineSpacing2: 160
+                )])
+                for (prefix, suffix) in [("A B ", ""), ("앞 글 ", String(repeating: " word", count: 30))] {
+                    var table = HwpSynthetic.table(
+                        cellWidth: 5000, rowHeights: [2000],
+                        cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                    )
+                    table.caption = Support.caption(.top)
+                    var host = Support.host(HwpSynthetic.placed(table), suffix: suffix)
+                    host.paraText?.charArray.insert(
+                        contentsOf: prefix.utf16.map { CoreHwp.HwpChar(type: .char, value: $0) }, at: 0
+                    )
+                    let cell = try await Self.cell([host], index: index)
+                    let text = cell.paragraphs[0]
+                    let marker = try XCTUnwrap(HwpDrawnTextLayout.lines(
+                        attributedString: text.attributedString, origin: text.rect.origin,
+                        lineWidth: text.rect.width
+                    ).lazy.compactMap { line in
+                        HwpParagraphLayout().inlineAnchors(in: line.line).first
+                            .map { line.baselineOrigin.x + $0.xOffset }
+                    }.first)
+                    let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                    expect(marker).to(beGreaterThan(10), description: "\(alignment) \(prefix)")
+                    expect(box.minX).to(
+                        beCloseTo(marker, within: 0.01), description: "\(alignment) \(prefix)"
+                    )
+                }
+            }
         }
     }
 #endif

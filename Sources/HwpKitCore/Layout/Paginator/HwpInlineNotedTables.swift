@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreHwp
 import Foundation
 
-/// 문단의 줄에 글자처럼 놓은, 셀에 각주나 미주가 있는 표들.
+/// 문단의 줄에 글자처럼 놓은, 각주나 미주가 있는 표와 그 밖의 개체들.
 ///
 /// 각주나 미주를 품은 개체는 문단의 마지막 조각을 놓은 뒤에 그리고 셀 각주도 그때 걷는다. 그래서 그런 개체의
 /// 줄부터 문단 끝까지가 셀 각주와 함께 한 단에 있어야, 개체가 제 줄에 놓이고 각주가 캡션을 덮지 않는다. 같은
@@ -34,9 +34,7 @@ struct HwpInlineNotedTables {
             }
             return nil
         }
-        guard inline.contains(where: { HwpTableLayout.drawnCaption(of: $0.table) != nil }),
-              inline.contains(where: { waitsForLastFragment(.table($0.table)) })
-        else { return nil }
+        guard inline.contains(where: { HwpTableLayout.drawnCaption(of: $0.table) != nil }) else { return nil }
         let tables = inline.filter { HwpTableLayout.grid(of: $0.table) != nil && holdsFootnotes(.table($0.table)) }
         var locations: [Int] = []
         attributedString.enumerateAttribute(

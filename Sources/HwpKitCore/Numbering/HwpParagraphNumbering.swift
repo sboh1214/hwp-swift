@@ -289,6 +289,7 @@ private extension HwpParagraphNumbering {
                     guard step() else { return }
                 }
                 count(control, owner: .init(host: path, controlIndex: controlIndex))
+                guard !didStop else { return }
                 // 자식 목록은 게으르게 연다 — 컨테이너 하나가 상한보다 많은 문단을
                 // 품어도 배열로 펼치기 전에 상한·취소에서 멈춘다.
                 let children = HwpPaginator.childParagraphSequence(of: control)

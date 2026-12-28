@@ -190,6 +190,22 @@ extension HwpParagraphLayout {
 
 // MARK: - 줄 앵커 추출 (측정과 조각 접기가 공유)
 
+extension HwpDrawnTextLayout {
+    /// 줄에 놓인 개체마다 그려진 줄에서의 왼쪽 (컨트롤 서수별 첫 자리). 빈칸을 벌려 다시 조판하는 줄
+    /// (`HwpWordJustification`)은 잰 줄과 개체의 자리가 다르다.
+    static func inlineAnchorLefts(
+        in attributedString: NSAttributedString, lineWidth: CGFloat
+    ) -> [Int: CGFloat] {
+        var lefts: [Int: CGFloat] = [:]
+        for line in lines(attributedString: attributedString, origin: .zero, lineWidth: lineWidth) {
+            for anchor in HwpParagraphLayout().inlineAnchors(in: line.line) where lefts[anchor.controlIndex] == nil {
+                lefts[anchor.controlIndex] = line.baselineOrigin.x + anchor.xOffset
+            }
+        }
+        return lefts
+    }
+}
+
 extension HwpParagraphLayout {
     /// 라인의 run에서 컨트롤 마커 (hwp.controlIndex attribute) 위치를 추출한다.
     /// 조각의 slight-overflow 한 줄 앵커(`fragmentLineFramesAsDrawn`)도 같은 추출을 쓴다.

@@ -37,7 +37,8 @@ extension HwpTableLayout {
             measured: HwpParagraphMeasurer.Result,
             numbering: HwpNumberingScope?,
             spacingBefore: CGFloat,
-            nestedTables: [PlacedNestedTable]
+            nestedTables: [PlacedNestedTable],
+            lineWidth: CGFloat
         ) {
             self.paragraph = paragraph
             frame = measured.frame
@@ -53,7 +54,7 @@ extension HwpTableLayout {
                 return
             }
             let height = frame.totalHeight - spacingBefore
-            let anchors = Self.anchorOrigins(in: frame.lines)
+            let anchors = Self.anchorOrigins(in: measured, lineWidth: lineWidth)
             if cachedLineExtent == nil {
                 lineOrigins = Self.measuredOrigins(of: nestedTables, anchors: anchors)
                 outgrowsSavedLines = false
@@ -221,14 +222,19 @@ extension HwpTableLayout {
         }
 
         /// 줄에 놓인 개체마다 줄이 비운 상자의 왼쪽 위 (컨트롤 서수별 첫 자리). 표마다 줄을 다시 훑지 않게 한
-        /// 번만 만든다.
-        private static func anchorOrigins(in lines: [HwpLineFrame]) -> [Int: CGPoint] {
+        /// 번만 만든다. 가로는 그려진 줄에서 잰다.
+        private static func anchorOrigins(
+            in measured: HwpParagraphMeasurer.Result, lineWidth: CGFloat
+        ) -> [Int: CGPoint] {
+            let lefts = HwpDrawnTextLayout.inlineAnchorLefts(in: measured.attributed, lineWidth: lineWidth)
             var origins: [Int: CGPoint] = [:]
-            for line in lines {
+            for line in measured.frame.lines {
                 for anchor in line.inlineAnchors where origins[anchor.controlIndex] == nil {
-                    origins[anchor.controlIndex] = HwpObjectAnchorGeometry.inlineAnchorOrigin(
+                    var origin = HwpObjectAnchorGeometry.inlineAnchorOrigin(
                         paragraphOrigin: .zero, line: line, anchor: anchor
                     )
+                    origin.x = lefts[anchor.controlIndex] ?? origin.x
+                    origins[anchor.controlIndex] = origin
                 }
             }
             return origins

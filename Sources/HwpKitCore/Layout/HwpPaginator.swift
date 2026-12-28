@@ -1432,14 +1432,17 @@ private extension HwpPaginator {
         // `line`부터 문단 끝까지가 `notes`와 함께 새 쪽에 들어가는가.
         func fitsFreshPage(from line: Int, notes: CGFloat) -> Bool {
             let isWhole = line == remainder.lineIndex && remainder.isAtParagraphStart
-            let tail = remainder.advances.fitHeight(from: line, through: remainder.lines.count - 1)
-            return HwpPageEndFit.fits((isWhole ? beforeGap : 0) + tail + notes, in: freshColumnHeight)
+            return remainder.advances.tailFits(
+                from: line, in: freshColumnHeight - notes - (isWhole ? beforeGap : 0)
+            )
         }
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
         let lines = tables.lines(in: remainder, taking: count)
         guard let last = lines.last, fitsFreshPage(from: last, notes: 0) else { return nil }
+        // 조각마다 각주를 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
+        let sharedRoom = tables.fragmentFootnotes == nil ? cellNoteRoom(of: tables) : nil
         for line in lines where fitsFreshPage(from: line, notes: 0) {
-            let room = cellNoteRoom(of: tables, from: (line, remainder))
+            let room = sharedRoom ?? cellNoteRoom(of: tables, from: (line, remainder))
             guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
             guard fitsFreshPage(from: line, notes: room.fresh) else { continue }
             let before = line - remainder.lineIndex
