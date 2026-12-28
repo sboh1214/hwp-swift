@@ -163,5 +163,49 @@ import XCTest
             }
             return pages
         }
+
+        /// 몇 행이 들어가는지 볼 때는 남은 자리를 넘은 각주에서 그친다 (PR 리뷰) — 한 칸에 각주 달린 문단이 많거나 한 각주가 여러
+        /// 문단이어도, 후보 행마다 뒤 각주를 모두 다시 재지 않는다.
+        func testMeasuringStopsInsideACellOnceTheRoomIsGone() throws {
+            func note(_ range: Range<Int>) throws -> CoreHwp.HwpCtrlId {
+                try .footnote(HwpSynthetic.listControl(
+                    ctrlId: .footnote,
+                    paragraphs: range.map { try HwpSynthetic.textParagraph("각주 \($0)") }
+                ))
+            }
+            func noted(_ controls: [CoreHwp.HwpCtrlId]) -> CoreHwp.HwpParagraph {
+                var paragraph = CoreHwp.HwpParagraph()
+                paragraph.ctrlHeaderArray = controls
+                return paragraph
+            }
+            let cells: [(name: String, paragraphs: [CoreHwp.HwpParagraph])] = try [
+                ("문단마다", (0 ..< 200).map { try noted([note($0 ..< $0 + 1)]) }),
+                ("한 문단에", [noted((0 ..< 200).map { try note($0 ..< $0 + 1) })]),
+                ("각주 하나에", [noted([note(0 ..< 200)])]),
+            ]
+            for (name, paragraphs) in cells {
+                let table = HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: [3000], cellParagraphs: [[paragraphs]]
+                )
+                func height(room: CGFloat) -> (height: CGFloat, measured: Int) {
+                    var coordinator = HwpFootnoteCoordinator(
+                        index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                    )
+                    let height = coordinator.anticipatedTableCellFootnoteHeight(
+                        cellsByRow: [0: [(index: 0, cell: table.cellArray[0])]], rows: [0 ... 0],
+                        environment: .init(contentWidth: 300, footnoteShape: nil),
+                        childParagraphs: { _ in [] }, room: room
+                    )
+                    return (height, coordinator.footnoteHeightCache.count)
+                }
+                let whole = height(room: .greatestFiniteMagnitude)
+                expect(whole.measured).to(equal(200), description: name)
+                let cut = height(room: 100)
+                expect(cut.height).to(beGreaterThan(100), description: name)
+                expect(cut.measured).to(beLessThan(20), description: name)
+                // 남은 자리에 들어가면 높이가 그대로다.
+                expect(height(room: whole.height).height).to(equal(whole.height), description: name)
+            }
+        }
     }
 #endif

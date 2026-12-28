@@ -508,6 +508,13 @@ extension HwpLaidOutParagraph {
             ? drawnLastLineBottom : rect.maxY - min(rect.height, trailingGap ?? 0)
     }
 
+    /// 첫 줄 상자의 아래 — 줄 간격은 세지 않는다.
+    var firstLineBottom: CGFloat {
+        guard lineCount > 1, let first = (remainder?.frames ?? frame.lines[...]).first
+        else { return lastLineBottom }
+        return rect.minY + first.boxHeight
+    }
+
     /// 제자리로 자를 때(`HwpTableCellForcedCut`)의 문단 바닥. 보통은 상자의 바닥이다 — 줄끼리는 전진량의 경계에서 가른다.
     ///
     /// 음수 문단 간격이 상자를 마지막 줄의 반도 안 되게 줄였으면 그 줄 상자의 아래다 (PR 리뷰) — 상자의 바닥으로 고르면

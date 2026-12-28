@@ -189,10 +189,12 @@ extension HwpFootnoteCoordinator {
     /// numbering: 이 문단의 번호 열쇠 (#158) — 예약이 수집과 같은 라벨로 재야 한다.
     /// 예측 순회 상태 — 번호 미리보기와, **이 쪽에 실리는** 각주 수 (`fragmentShares`가
     /// 분할 지점에서 멈춘 뒤의 각주는 실리지 않으므로 세지 않는다, #165 리뷰).
+    /// `room`은 각주를 더 잴 자리다 — 넘으면 멈춘다.
     struct PreflightState {
         var preview: Int
         var landed = 0
         var stopped: Bool
+        var room: CGFloat = .greatestFiniteMagnitude
     }
 
     /// 흐름 분할 비최종 조각 예약의 증분 커서 (#207 PR 리뷰 2) — 후보 줄마다 서수 범위가 늘 때
@@ -310,7 +312,7 @@ extension HwpFootnoteCoordinator {
         let shape = environment.footnoteShape
         var state = PreflightState(
             preview: onFreshPage ? numberOnFreshPage(shape) : footnoteCounter,
-            stopped: !onFreshPage && reservationStopsAtSplit
+            stopped: !onFreshPage && reservationStopsAtSplit, room: room
         )
         guard !state.stopped else { return 0 }
         if let earlierRows, !(onFreshPage && Self.restartsOnEachPage(shape)) {
@@ -320,7 +322,7 @@ extension HwpFootnoteCoordinator {
         }
         let body = tableCellFootnoteBodyHeight(
             cellsByRow: cellsByRow, rows: rows, state: &state, environment: environment,
-            childParagraphs: childParagraphs, numbering: numbering, room: room
+            childParagraphs: childParagraphs, numbering: numbering
         )
         return Self.preflightTotal(
             body: body, landed: state.landed,
@@ -346,15 +348,12 @@ extension HwpFootnoteCoordinator {
     private mutating func tableCellFootnoteBodyHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], rows: [ClosedRange<Int>],
         state: inout PreflightState, environment: Environment, childParagraphs: ChildParagraphs,
-        numbering: HwpNumberingScope.TableCells?, room: CGFloat = .greatestFiniteMagnitude
+        numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
         var body: CGFloat = 0
-        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) })
-            where body <= room
-        {
-            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated()
-                where !state.stopped
-            {
+        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) }) {
+            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
+                guard !state.stopped else { return body }
                 // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,
@@ -506,7 +505,12 @@ extension HwpFootnoteCoordinator {
                 noteCarriesObjects: noteCarriesObjects,
                 lineLimit: share.lineLimit
             )
+            guard total <= state.room else {
+                state.stopped = true
+                return total
+            }
         }
+        state.room -= total
         return total
     }
 

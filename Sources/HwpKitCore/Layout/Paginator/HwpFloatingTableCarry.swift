@@ -387,7 +387,8 @@ struct HwpFloatingTableCarry {
         return Piece(fill: fill, repeatsHeader: true)
     }
 
-    /// 조각에 담은 글이 제 칸 안에 있는가 — 줄 간격까지 다 있거나(`whole`), 글자까지만 있거나(`text`), 칸 밖으로 나간다.
+    /// 조각에 담은 글의 첫 줄이 제 칸 안에 있는가 — 줄 간격까지 다 있거나(`whole`), 글자까지만 있거나(`text`), 글자가 칸 밖으로
+    /// 나간다.
     private enum TextFit: Int, Comparable {
         case outside, text, whole
 
@@ -396,12 +397,18 @@ struct HwpFloatingTableCarry {
         }
     }
 
+    /// 뒤 줄의 줄 간격은 보지 않는다 — 한 줄이라도 들어가면 한글은 제목을 되풀이한다 (12.30 실측). 줄 간격이 글자보다 좁은 뒤
+    /// 줄도 그렇다: 제목이 없는 조각에서도 줄 경계에서 갈려 끝 줄의 글자가 조금 나간다.
     private static func textFit(_ fill: HwpTableSplitter.SegmentFill) -> TextFit {
         var fit = TextFit.whole
         for cell in fill.segment.lazy.flatMap(\.cells) {
             let bottom = cell.cellFrame.maxY + HwpTableSplitter.edgeTolerance
-            for paragraph in cell.paragraphs where paragraph.rect.maxY > bottom {
-                guard paragraph.lastLineBottom <= bottom else { return .outside }
+            let paragraphs = cell.paragraphs
+            guard let first = paragraphs.first else { continue }
+            guard first.firstLineBottom <= bottom,
+                  paragraphs.allSatisfy({ $0.rect.maxY <= bottom || $0.lastLineBottom <= bottom })
+            else { return .outside }
+            if first.lineCount <= 1, first.rect.maxY > bottom {
                 fit = .text
             }
         }
