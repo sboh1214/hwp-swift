@@ -24,9 +24,9 @@ struct HwpPageChromeBuilder {
         /// "첫 쪽의 머리말/꼬리말/바탕쪽 감춤") — 페이지 확정 시 소비해
         /// 2쪽부터는 크롬이 되살아난다.
         var sectionHideMask: UInt32 = 0
-        /// 지금 문단에서 등록한 것마다 그것이 있던 자리. 캡션의 것은 캡션을 놓을 때 등록해서, 등록하는 차례가 문단에
-        /// 놓인 차례와 다를 수 있다.
-        var origins: [Slot: Origin] = [:]
+        /// 지금 문단에서 등록한 것 가운데 가장 뒤에 놓인 것. 캡션의 것은 캡션을 놓을 때 등록해서, 등록하는 차례가
+        /// 문단에 놓인 차례와 다를 수 있다.
+        var latest: [Slot: Latest] = [:]
         /// (컨트롤, 밴드 프레임)별 머리말/꼬리말 블록 캐시
         var bandBlocksCache: [BandBlocksKey: [AnyHwpBlock]] = [:]
     }
@@ -38,11 +38,19 @@ struct HwpPageChromeBuilder {
         case pageNumberPosition
     }
 
-    /// 최상위 문단 안에서 컨트롤이 있는 자리.
-    struct Origin: Hashable {
+    /// 바꾸는 단위 하나에서 활성인 값.
+    enum Decoration {
+        case band(Band)
+        case pageNumberPosition(CoreHwp.HwpPageNumberPosition)
+    }
+
+    /// 최상위 문단에서 가장 뒤에 놓인 컨트롤.
+    struct Latest {
         /// 컨트롤 서수와 자식 문단 서수를 번갈아 적은 것 — 사전 차례가 문단에 놓인 차례다.
-        let position: [Int]
-        let isInCaption: Bool
+        var position: [Int]
+        var decoration: Decoration
+        /// 이 문단의 캡션에도 같은 단위의 컨트롤이 있었는가.
+        var hasCaption = false
     }
 
     /// 활성 머리말/꼬리말 하나 — 리스트 컨트롤과, 그 문단들의 문단 번호·개요 번호
@@ -109,51 +117,51 @@ struct HwpPageChromeBuilder {
     /// 등록한다. 감추기 (표 145)는 컨트롤이 놓인 문단이 확정되는 페이지에만
     /// 적용된다. `numbering`은 이 컨트롤이 품은 문단들의 번호 열쇠 (#158).
     ///
-    /// 캡션의 것과 그 밖의 것은 등록하는 차례와 상관없이 문단에서 뒤에 놓인 것이 남는다.
+    /// 문단의 캡션에 같은 것이 있으면 등록하는 차례와 상관없이 문단에서 가장 뒤에 놓인 것이 남는다.
     mutating func register(
         _ ctrl: CoreHwp.HwpCtrlId,
         numbering: HwpNumberingScope.Container? = nil,
         isInCaption: Bool = false
     ) {
-        if let numbering, let slot = Self.slot(of: ctrl) {
-            let origin = Origin(position: numbering.position, isInCaption: isInCaption)
-            if let last = state.origins[slot], isInCaption || last.isInCaption,
-               origin.position.lexicographicallyPrecedes(last.position)
-            {
-                return
-            }
-            state.origins[slot] = origin
-        }
         switch ctrl {
         case let .header(list):
-            state.activeHeaders[list.headerFooterApplyScope] = Band(
-                list: list, numbering: numbering
-            )
+            activate(.band(Band(list: list, numbering: numbering)), in: .header(list.headerFooterApplyScope))
         case let .footer(list):
-            state.activeFooters[list.headerFooterApplyScope] = Band(
-                list: list, numbering: numbering
-            )
+            activate(.band(Band(list: list, numbering: numbering)), in: .footer(list.headerFooterApplyScope))
         case let .pageNumberPosition(position):
-            state.activePageNumberPosition = position
+            activate(.pageNumberPosition(position), in: .pageNumberPosition)
         case let .pageHide(other):
             state.pageHideMask |= other.pageHideInfo?.rawValue ?? 0
         default:
             break
         }
+
+        func activate(_ decoration: Decoration, in slot: Slot) {
+            guard let position = numbering?.position else {
+                return set(decoration, in: slot)
+            }
+            var latest = state.latest[slot] ?? Latest(position: position, decoration: decoration)
+            if !position.lexicographicallyPrecedes(latest.position) {
+                (latest.position, latest.decoration) = (position, decoration)
+            }
+            latest.hasCaption = latest.hasCaption || isInCaption
+            state.latest[slot] = latest
+            set(latest.hasCaption ? latest.decoration : decoration, in: slot)
+        }
+    }
+
+    private mutating func set(_ decoration: Decoration, in slot: Slot) {
+        switch (slot, decoration) {
+        case let (.header(scope), .band(band)): state.activeHeaders[scope] = band
+        case let (.footer(scope), .band(band)): state.activeFooters[scope] = band
+        case let (.pageNumberPosition, .pageNumberPosition(position)): state.activePageNumberPosition = position
+        default: break
+        }
     }
 
     /// 새 최상위 문단을 시작한다. 앞 문단의 것은 언제나 앞에 놓인 것이다.
     mutating func beginParagraph() {
-        state.origins = [:]
-    }
-
-    private static func slot(of ctrl: CoreHwp.HwpCtrlId) -> Slot? {
-        switch ctrl {
-        case let .header(list): .header(list.headerFooterApplyScope)
-        case let .footer(list): .footer(list.headerFooterApplyScope)
-        case .pageNumberPosition: .pageNumberPosition
-        default: nil
-        }
+        state.latest = [:]
     }
 
     /// 구역 정의 (표 130)의 감추기 플래그를 표 145 비트 (0x01 머리말 /

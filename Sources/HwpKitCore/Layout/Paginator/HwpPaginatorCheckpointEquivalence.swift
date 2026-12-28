@@ -129,7 +129,7 @@ private extension HwpPageChromeBuilder.State {
         pageHideMask == other.pageHideMask
             && sectionHideMask == other.sectionHideMask
             && activePageNumberPosition == other.activePageNumberPosition
-            && origins == other.origins
+            && Self.areEquivalent(latest, other.latest)
             && Self.areEquivalent(activeHeaders, other.activeHeaders)
             && Self.areEquivalent(activeFooters, other.activeFooters)
     }
@@ -139,11 +139,31 @@ private extension HwpPageChromeBuilder.State {
         _ others: [CoreHwp.HwpHeaderFooterApplyScope: HwpPageChromeBuilder.Band]
     ) -> Bool {
         bands.count == others.count && bands.allSatisfy { scope, band in
-            others[scope].map { other in
-                // `HwpParagraph`의 `==`는 문단 번호표(paraId)를 보지 않는데 블록에는 새겨진다.
-                other.numbers == band.numbers && other.list == band.list
-                    && paragraphIds(of: other.list) == paragraphIds(of: band.list)
-            } ?? false
+            others[scope].map { areEquivalent(band, $0) } ?? false
+        }
+    }
+
+    private static func areEquivalent(
+        _ band: HwpPageChromeBuilder.Band, _ other: HwpPageChromeBuilder.Band
+    ) -> Bool {
+        // `HwpParagraph`의 `==`는 문단 번호표(paraId)를 보지 않는데 블록에는 새겨진다.
+        other.numbers == band.numbers && other.list == band.list
+            && paragraphIds(of: other.list) == paragraphIds(of: band.list)
+    }
+
+    private static func areEquivalent(
+        _ latest: [HwpPageChromeBuilder.Slot: HwpPageChromeBuilder.Latest],
+        _ others: [HwpPageChromeBuilder.Slot: HwpPageChromeBuilder.Latest]
+    ) -> Bool {
+        latest.count == others.count && latest.allSatisfy { slot, entry in
+            guard let other = others[slot], entry.position == other.position,
+                  entry.hasCaption == other.hasCaption
+            else { return false }
+            return switch (entry.decoration, other.decoration) {
+            case let (.band(band), .band(otherBand)): areEquivalent(band, otherBand)
+            case let (.pageNumberPosition(position), .pageNumberPosition(otherPosition)): position == otherPosition
+            default: false
+            }
         }
     }
 }

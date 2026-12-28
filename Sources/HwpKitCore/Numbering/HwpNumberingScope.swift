@@ -92,8 +92,14 @@ struct HwpNumberingScope {
             sideCaptions?.recordPage(page, of: owner)
         }
 
-        func recordSideCaption(_ frame: HwpTableCaptionFrame?) {
-            guard let frame, frame.isBesideTable else { return }
+        /// 조판한 캡션이 보이는데 놓은 쪽은 모르는가 — 칸 안에 그려진 표의 캡션이다.
+        var drawsCaptionInPlace: Bool {
+            guard let entry = sideCaptions?[owner] else { return false }
+            return entry.isLaidOut && entry.page == nil && entry.visible?.paragraphCount != 0
+        }
+
+        func recordCaption(_ frame: HwpTableCaptionFrame?) {
+            guard let frame else { return }
             sideCaptions?.record(frame, of: owner)
         }
 

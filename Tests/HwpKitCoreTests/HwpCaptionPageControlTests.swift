@@ -132,6 +132,52 @@ import XCTest
             }
         }
 
+        /// 그리지 않는 칸에 든 표의 캡션은 그 표의 격자가 멀쩡해도 아무 쪽도 감추지 않는다.
+        func testCaptionInAnUndrawnCellHidesNothing() async throws {
+            let inner = Support.host(HwpSynthetic.placed(try Support.table(caption: caption(.bottom))))
+            func outer(_ configure: (inout CoreHwp.HwpTable) -> Void) throws -> CoreHwp.HwpParagraph {
+                var table = HwpSynthetic.placed(try Support.table(caption: nil, cell: [inner]))
+                configure(&table)
+                return Support.host(table)
+            }
+            let text = try HwpSynthetic.textParagraph("칸")
+            let (tooLarge, outside, drawn) = try (
+                outer { ($0.tableProperty.rowCount, $0.tableProperty.columnCount) = (2000, 2000) },
+                // 격자 밖을 가리키는 칸은 빈 칸에 놓인다. 앞 칸이 다 차 있어야 못 놓는다.
+                outer {
+                    $0.cellArray.append($0.cellArray[0])
+                    $0.cellArray[0].paragraphArray = [text]
+                    $0.cellArray[1].header.cellProperty?.rowAddress = 1
+                },
+                outer { _ in }
+            )
+            for (host, expected) in [(tooLarge, "- 1 -"), (outside, "- 1 -"), (drawn, "")] {
+                let numbers = try await numbers([host])
+                expect(numbers) == [expected]
+            }
+            // 조각 상한에 걸려 놓지 않은 마지막 행.
+            var long = try longTable(caption: caption(.bottom))
+            long.caption = nil
+            long.cellArray[4].paragraphArray = [inner]
+            let whole = try await numbers([Support.host(long)])
+            expect(whole.filter(\.isEmpty).count) == 1
+            let cut = try await numbers([Support.host(long)], segmentLimit: 1)
+            expect(cut.filter(\.isEmpty)).to(beEmpty())
+        }
+
+        /// 칸과 캡션과 문단에 모두 쪽 번호 위치가 있으면, 글줄 앞 표 때문에 문단의 것을 먼저 등록해도 문단의 것이 남는다.
+        func testLatestControlWinsWhateverIsRegisteredBetween() async throws {
+            var marked = HwpSynthetic.paragraphWithInlineControl(prefix: "칸", suffix: "")
+            marked.ctrlHeaderArray = [position("+")]
+            let celled = placed(try Support.table(caption: nil, cell: [marked]))
+            let captioned = placed(try Support.table(caption: caption(.bottom, controls: [position("*")])))
+            let preceding = placed(try Support.table(caption: nil), treatAsChar: false)
+            var host = try HwpSynthetic.splitParagraphWithMixedMarkers(lines: [(5, [11, 11, 21, 11])], segments: [])
+            host.ctrlHeaderArray = [celled, captioned, position("~"), preceding]
+            let numbers = try await numbers([host])
+            expect(numbers) == ["~ 1 ~"]
+        }
+
         /// 캡션의 쪽 번호 위치는 등록하는 때와 상관없이 문단에서 뒤에 놓인 것에 진다. 문단이 나뉘어도 같다.
         func testLaterControlWinsOverTheCaption() async throws {
             for lineCount in [1, 16] {

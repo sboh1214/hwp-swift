@@ -1,5 +1,6 @@
 /// 옆 캡션에서 실제로 보인 몫 — 탐색 목록이 가려진 책갈피를 빼는 데 쓴다. 표를 끝까지 못 놓아 그리지 않은 아래
-/// 캡션도 적는다. 캡션이 놓인 쪽도 적어, 캡션에 든 것을 알리는 진단이 그 쪽을 가리키게 한다.
+/// 캡션도 적는다. 캡션이 놓인 쪽도 적어, 캡션에 든 것을 알리는 진단이 그 쪽을 가리키게 한다. 조판한 캡션은 모두 적는다 —
+/// 그리지 않는 칸에 든 표의 캡션은 조판하지 않으므로 거기 든 쪽 장식을 가려낼 수 있다.
 ///
 /// 옆 캡션은 표보다 길면 잘리는데, 그 높이는 칸의 폭·쪽 나눔·셀 간격을 거친 조판의 결과다. 다시
 /// 셈하면 조건 하나가 어긋날 때마다 목록이 그림과 갈리므로 조판한 자리에서 적는다. 같은 표를 다시
@@ -20,10 +21,12 @@ final class HwpSideCaptionLog {
         var visible: Visible?
         /// 놓인 쪽 (1부터).
         var page: Int?
+        var isLaidOut = false
 
         fileprivate mutating func merge(_ other: Entry) {
             visible = other.visible ?? visible
             page = other.page ?? page
+            isLaidOut = isLaidOut || other.isLaidOut
         }
     }
 
@@ -54,9 +57,9 @@ final class HwpSideCaptionLog {
     }
 
     func record(_ frame: HwpTableCaptionFrame, of table: HwpCaptionNumbers.Owner) {
-        record(Entry(visible: Visible(
+        record(Entry(visible: frame.isBesideTable ? Visible(
             paragraphCount: frame.textbox.paragraphs.count, hiddenControls: frame.hiddenControls
-        )), of: table)
+        ) : nil, isLaidOut: true), of: table)
     }
 
     func recordMissing(of table: HwpCaptionNumbers.Owner) {

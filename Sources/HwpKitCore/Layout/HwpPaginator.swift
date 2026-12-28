@@ -110,6 +110,8 @@ public actor HwpPaginator {
     private var tableBeingPlaced: CoreHwp.HwpTable?
     /// 지금 걷는 캡션의 쪽 장식을 캡션을 놓을 때 이미 등록했는가.
     private var hasRegisteredCaptionChrome = false
+    /// 조각 상한에 걸려 놓지 않은 행의 칸에 든 것을 걷는 중인가.
+    private var isInsideOmittedRow = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
     private var pendingFootnotes: HwpFootnoteLayout.PendingNotes {
         get { footnoteCoordinator.pendingFootnotes }
@@ -4333,23 +4335,32 @@ private extension HwpPaginator {
         let (wasInsideCaption, hadRegisteredChrome) = (isInsideCaption, hasRegisteredCaptionChrome)
         defer { (isInsideCaption, hasRegisteredCaptionChrome) = (wasInsideCaption, hadRegisteredChrome) }
         // 캡션에 든 표는 캡션과 따로 놓는다. 못 그린 캡션의 쪽 장식은 어디에도 걸지 않는다.
-        var (inheritsChrome, hasSettledCaption) = (hadRegisteredChrome, false)
-        if case let .table(table) = ctrl {
-            inheritsChrome = false
-            hasSettledCaption = numbering?.captionPage != nil || numbering?.visibleCaption?.paragraphCount == 0
-                || HwpTableLayout.drawnCaption(of: table) == nil
-        }
+        let inheritsChrome = if case .table = ctrl { false } else { hadRegisteredChrome }
+        let registersCaption = numbering?.drawsCaptionInPlace == true && !isInsideOmittedRow
+        let (wasInsideOmittedRow, omitted) = (isInsideOmittedRow, omittedChildren(of: ctrl))
+        defer { isInsideOmittedRow = wasInsideOmittedRow }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
             where nested.ctrlHeaderArray != nil
         {
             let isCaption = containers.isCaption(childIndex)
             isInsideCaption = wasInsideCaption || isCaption
-            hasRegisteredCaptionChrome = inheritsChrome || isCaption && hasSettledCaption
+            hasRegisteredCaptionChrome = inheritsChrome || isCaption && !registersCaption
+            isInsideOmittedRow = wasInsideOmittedRow || omitted.contains(childIndex)
             appendControlBlocks(
                 from: nested, depth: depth + 1, container: containers[childIndex],
                 numbering: numbering?.paragraph(childIndex: childIndex)
             )
         }
+    }
+
+    /// 조각 상한에 걸려 놓지 않은 행의 칸에 든 자식 문단.
+    private func omittedChildren(of ctrl: CoreHwp.HwpCtrlId) -> Set<Int> {
+        guard case let .table(table) = ctrl, let limit = truncatedRowLimit(of: table) else { return [] }
+        let offsets = HwpNumberingScope.tableCellOffsets(of: table)
+        return Set(zip(table.cellArray, offsets).flatMap { cell, offset -> Range<Int> in
+            let isOmitted = Int(cell.header.cellProperty?.rowAddress ?? 0) >= limit
+            return offset ..< offset + (isOmitted ? cell.paragraphArray.count : 0)
+        })
     }
 
     // MARK: 표
@@ -4819,7 +4830,7 @@ private extension HwpPaginator {
     /// 표나 표의 조각과 함께 놓은 캡션을 적는다.
     private func recordPlacedCaption(_ caption: HwpTableCaptionFrame?, numbering: HwpNumberingScope.Container?) {
         guard caption != nil else { return }
-        numbering?.recordSideCaption(caption)
+        numbering?.recordCaption(caption)
         recordCaptionPage(numbering: numbering)
     }
 
@@ -6194,7 +6205,7 @@ private extension HwpPaginator {
             captionBlock(grown, beside: tableRect, instanceId: placed.instanceId),
             at: caption.precedesTable ? placed.blockIndex : currentBlocks.count
         )
-        placed.numbering?.recordSideCaption(grown)
+        placed.numbering?.recordCaption(grown)
     }
 
     // MARK: 개체 (글상자/도형/그림)

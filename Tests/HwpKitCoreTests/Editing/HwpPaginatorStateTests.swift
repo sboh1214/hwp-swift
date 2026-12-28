@@ -72,8 +72,10 @@ import XCTest
                 else { return }
                 $0.chrome.activePageNumberPosition = position
             },
-            "chrome.origins": {
-                $0.chrome.origins[.pageNumberPosition] = .init(position: [3], isInCaption: true)
+            "chrome.latest": {
+                $0.chrome.latest[.header(.bothPages)] = .init(
+                    position: [3], decoration: .band(try HwpPaginatorStateTests.band("머리말"))
+                )
             },
             "chrome.pageHideMask": { $0.chrome.pageHideMask ^= 1 },
             "chrome.sectionHideMask": { $0.chrome.sectionHideMask ^= 1 },
