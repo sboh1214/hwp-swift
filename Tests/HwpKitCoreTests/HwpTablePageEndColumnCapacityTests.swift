@@ -34,6 +34,60 @@ import XCTest
             }
         }
 
+        /// 쪽 중간에서 시작한 짧은 단 묶음에 안 들어가 다음 쪽으로 간 표도 바깥 여백을 지킨다 (PR 리뷰) — 표에 들어서며 그 낮은
+        /// 묶음의 높이로 여백을 버리면, 여백까지 넉넉한 다음 쪽에서도 표와 뒤의 글이 그만큼 올라간다.
+        func testATableMovedOutOfAShortBandKeepsItsMargins() async throws {
+            let margin = CoreHwp.HWPUNIT16(1500)
+            for columns in [1, 2] {
+                var band = try HwpSynthetic.textParagraph("새 단")
+                band.ctrlHeaderArray = [
+                    .column(HwpSynthetic.column(count: columns, spacing: 1134)),
+                ]
+                let lead = try Support.lines("앞", 7) + [band]
+                for (mode, merges) in [(UInt32(0), false), (1, false), (1, true)] {
+                    // 묶음은 단 묶음보다 높고, 여백까지 더해도 쪽보다 낮다.
+                    let heights = merges ? [5000, 5000] : [10000] as [CoreHwp.HWPUNIT]
+                    let host = try Support.host(
+                        rowHeights: heights, cells: try Support.lines("칸", heights.count).map { [$0] },
+                        pageBreakProperty: mode
+                    ) { table in
+                        table.commonCtrlProperty.marginArray = [0, 0, margin, margin]
+                        guard merges else { return }
+                        table.cellArray[0].header.cellProperty?.rowSpan = 2
+                        table.cellArray[0].header.cellProperty?.height = 10000
+                        table.cellArray.removeLast()
+                    }
+                    let label = "\(columns)단, 나눔 \(mode), 병합 \(merges)"
+                    let pages = try await Support.pages(bodyParagraphs: lead + [host])
+                    let page = try XCTUnwrap(pages.last)
+                    expect(pages.count).to(equal(2), description: label)
+                    let table = try XCTUnwrap(Support.tables(on: page).first, label).frame
+                    expect(table.minY - Support.bodyTop(of: page))
+                        .to(beCloseTo(15, within: 0.01), description: label)
+                    let text = page.blocks.first { $0.attributedString?.string.hasPrefix("앵커") == true }
+                    expect(try XCTUnwrap(text, label).frame.minY - table.maxY)
+                        .to(beCloseTo(15, within: 0.01), description: label)
+                }
+            }
+        }
+
+        /// 여백을 빼야 짧은 단 묶음에 들어가는 표도 단 중간에는 놓지 않고 다음 단으로 보낸다 (한글 12.30 실측 2026-12-28).
+        func testATableThatFitsAShortBandOnlyWithoutItsMarginsMovesToTheNextColumn() async throws {
+            var band = try HwpSynthetic.textParagraph("새 단")
+            band.ctrlHeaderArray = [.column(HwpSynthetic.column(count: 2, spacing: 1134))]
+            for mode in [0, 1] as [UInt32] {
+                let host = try Support.host(
+                    rowHeights: [11700], cells: [Support.lines("칸", 1)], pageBreakProperty: mode
+                ) { $0.commonCtrlProperty.marginArray = [0, 0, 1100, 1100] }
+                let pages = try await Support.pages(
+                    bodyParagraphs: Support.lines("앞", 3) + [band, host]
+                )
+                let page = try XCTUnwrap(pages.first)
+                let table = try XCTUnwrap(Support.tables(on: page).first, "나눔 \(mode)").frame
+                expect(table.minX).to(beGreaterThan(page.size.width / 2), description: "나눔 \(mode)")
+            }
+        }
+
         // MARK: 도우미
 
         private struct Place: Equatable {

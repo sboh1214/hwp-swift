@@ -61,22 +61,23 @@ final class HwpImageOpacityTests: XCTestCase {
 
     /// 그림이 많아도 든 양은 상한을 넘지 않고, 방금 쓴 것은 다시 재지 않는다.
     func testTheCacheDropsTheLeastRecentlyUsedImages() throws {
-        let opacity = try XCTUnwrap(HwpImageOpacity(
-            Self.image(width: 1024, height: 1024, clear: 0 ..< 1), style: nil
-        ))
+        let image = try Self.image(width: 64, height: 8, clear: 0 ..< 1)
+        let byteCount = try XCTUnwrap(HwpImageOpacity(image, style: nil)).byteCount
         var cache = HwpImageOpacityCache()
+        expect(cache.byteLimit) == 256 * 1024 * 1024 / 8
+        cache.byteLimit = 256 * byteCount
         var measured: [UInt32] = []
         func use(_ id: UInt32) {
-            _ = cache.opacity(for: .init(binItemId: id, style: nil)) {
+            _ = cache.opacity(of: id, style: nil) {
                 measured.append(id)
-                return opacity
+                return image
             }
         }
-        let limit = UInt32(HwpImageOpacityCache.byteLimit / opacity.byteCount)
+        let limit = UInt32(256)
         for id in 1 ... limit * 3 {
             use(id)
             use(1)
-            expect(cache.byteCount) <= HwpImageOpacityCache.byteLimit
+            expect(cache.byteCount) <= cache.byteLimit
         }
         expect(measured) == Array(1 ... limit * 3)
         use(2)
@@ -84,24 +85,84 @@ final class HwpImageOpacityTests: XCTestCase {
         expect(measured.count) == Int(limit) * 3 + 1
     }
 
-    /// 온통 불투명한 그림은 자리를 안 쓰지만 수는 묶는다. 자른 자리가 다르면 따로 잰다.
-    func testOpaqueImagesAreRememberedToo() {
+    /// 자른 자리가 온통 불투명한 그림은 자리를 안 쓰지만 수는 묶는다. 자른 자리가 다르면 따로 잰다.
+    func testOpaqueImagesAreRememberedToo() throws {
+        let image = try Self.image(width: 8, clear: 7 ..< 8)
         var cache = HwpImageOpacityCache()
         var count = 0
-        let styles = [nil, HwpImageRenderStyle(cropRight: 75, cropBottom: 75)]
+        let styles = ([1, 2] as [Int32]).map { HwpImageRenderStyle(cropRight: $0 * 75, cropBottom: 75) }
         for _ in 0 ..< 3 {
             for style in styles {
-                expect(cache.opacity(for: .init(binItemId: 1, style: style)) {
+                expect(cache.opacity(of: 1, style: style) {
                     count += 1
-                    return nil
+                    return image
                 }).to(beNil())
             }
         }
         expect(count) == 2
         for id in 0 ..< UInt32(HwpImageOpacityCache.countLimit * 2) {
-            _ = cache.opacity(for: .init(binItemId: id, style: nil)) { nil }
+            _ = cache.opacity(of: id, style: styles[0]) { image }
         }
         expect(cache.count) <= HwpImageOpacityCache.countLimit
         expect(cache.byteCount) == 0
+    }
+
+    /// 색만 바꾼 사본과 그림 밖까지 자른 것은 같은 자리다 — 한 번만 푼다 (PR 리뷰).
+    func testCopiesWithTheSameCropShareTheirPixels() throws {
+        let image = try Self.image(width: 8, clear: 4 ..< 8)
+        var cache = HwpImageOpacityCache()
+        var count = 0
+        func opacity(_ style: HwpImageRenderStyle?) -> HwpImageOpacity? {
+            cache.opacity(of: 1, style: style) {
+                count += 1
+                return image
+            }
+        }
+        let rect = CGRect(x: 0, y: 0, width: 80, height: 40)
+        let whole: [HwpImageRenderStyle?] = [nil] + (1 ... 50).flatMap { value in
+            [
+                HwpImageRenderStyle(brightness: value), HwpImageRenderStyle(contrast: value),
+                HwpImageRenderStyle(
+                    cropRight: Int32(8 * 75 + value), cropBottom: Int32(4 * 75 + value),
+                    effect: .grayscale
+                ),
+            ]
+        }
+        for style in whole {
+            expect(opacity(style)?.covers(CGPoint(x: 39, y: 20), in: rect)) == true
+            expect(opacity(style)?.covers(CGPoint(x: 41, y: 20), in: rect)) == false
+        }
+        expect(count) == 1
+        for brightness in 0 ..< 50 {
+            let style = HwpImageRenderStyle(
+                cropLeft: 2 * 75, cropRight: 6 * 75, cropBottom: 4 * 75, brightness: brightness
+            )
+            expect(opacity(style)?.covers(CGPoint(x: 39, y: 20), in: rect)) == true
+            expect(opacity(style)?.covers(CGPoint(x: 41, y: 20), in: rect)) == false
+        }
+        expect(count) == 2
+    }
+
+    /// 투명도가 없거나 못 읽는 그림은 어떻게 잘라도 가린다 — 한 번만 푼다.
+    func testAnImageWithoutAlphaIsDecodedOnce() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let opaque = try HwpDecodedImage(
+            image: XCTUnwrap(context.makeImage()), format: .png, pixelSize: CGSize(width: 8, height: 4)
+        )
+        for image in [opaque, nil] {
+            var cache = HwpImageOpacityCache()
+            var count = 0
+            for pixels in 1 ... 8 {
+                let style = HwpImageRenderStyle(cropRight: Int32(pixels * 75), cropBottom: 75)
+                expect(cache.opacity(of: 1, style: style) {
+                    count += 1
+                    return image
+                }).to(beNil())
+            }
+            expect(count) == 1
+        }
     }
 }

@@ -4687,10 +4687,12 @@ private extension HwpPaginator {
         anchor: CoreHwp.HwpCommonCtrlProperty? = nil
     ) -> Int? {
         guard !frame.rows.isEmpty else { return nil }
-        // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`tableContentHeight`)
-        // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
+        // 여기서는 **빈 쪽의 단**에도 안 들어가는 여백만 버린다 — 이 쪽의 각주 예약(`tableContentHeight`)이나 쪽 중간에서
+        // 시작한 짧은 단 묶음의 높이로 재면 다음 쪽에 넉넉히 들어갈 여백까지 잃는다 (PR 리뷰). 놓이는 단은 그 단에서 다시 잰다.
         var rows = HwpTableRows(frame.rows, joinsCovered: pageBreakMode == .byCell)
-        let margins = margins.fitting(rows: rows, capacity: currentColumnFrame.height)
+        let margins = margins.fitting(
+            rows: rows, capacity: currentPageGeometry.contentFrame.height
+        )
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
         // 전수 스캔 방지, #15; fallback 셀도 실제 행에 귀속, #23).

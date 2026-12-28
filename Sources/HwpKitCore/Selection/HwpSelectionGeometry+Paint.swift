@@ -79,14 +79,11 @@ extension HwpSelectionGeometry {
     /// `cover`가 덮은 자리의 점을 정말 가리는가 — 그림의 비치는 자리로는 뒤의 글이 보인다 (PR 리뷰).
     private func isOpaque(_ cover: HwpPaintCover, at point: CGPoint) -> Bool {
         guard let image = cover.image else { return true }
-        let opacity = imageOpacities.opacity(
-            for: .init(binItemId: image.binItemId, style: image.style)
-        ) {
-            // 푼 그림은 재고 나면 버린다.
-            autoreleasepool {
+        // 푼 그림은 재고 나면 버린다.
+        let opacity = autoreleasepool {
+            imageOpacities.opacity(of: image.binItemId, style: image.style) {
                 document.imageStore.data(forBinItemId: image.binItemId)
                     .flatMap { try? HwpImageAdapter().decodeData($0).get() }
-                    .flatMap { HwpImageOpacity($0, style: image.style) }
             }
         }
         return opacity?.covers(point, in: image.rect) ?? true
