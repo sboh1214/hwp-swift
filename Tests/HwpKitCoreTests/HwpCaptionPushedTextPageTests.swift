@@ -72,5 +72,47 @@ import XCTest
                 }
             }
         }
+
+        /// 고정 줄 간격이 줄 상자보다 좁으면 마지막 줄의 상자는 문단 높이 아래로 나간다. 그 상자도 쪽과 각주를 넘지 않는다.
+        func testPushedTextOfAFixedPitchParagraphStaysOnThePage() async throws {
+            // 20pt 글자의 고정 5pt 줄. 저장된 줄은 20pt 하나이고 우리 줄은 둘이라 상자는 25pt까지 내려간다.
+            var pitch = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 1000, tabDefId: 0, lineSpacing2: 1000
+            )
+            pitch.property3 = 1
+            let index = HwpIndex(
+                charShapes: [1: try HwpCaptionGlyphHitTests.shape(size: 2000)], paraShapes: [0: pitch],
+                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:], binData: [:],
+                faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
+                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            func pushed(at location: Int32) throws -> CoreHwp.HwpParagraph {
+                var host = try host(Support.caption(.right), at: location)
+                host.paraCharShape = shapes
+                host.paraLineSeg = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    .init(textIndex: 0, location: location, height: 2000, width: 42520, spacing: 0),
+                ]).paraLineSeg
+                return host
+            }
+            let note = Array(repeating: try HwpSynthetic.textParagraph("각주"), count: 14)
+            for (first, range) in [
+                (try saved(HwpSynthetic.textParagraph("앞"), at: 1600), Int32(70000) ... 72200),
+                (try saved(Support.noted("앞", note: note), at: 1600), 62000 ... 66000),
+            ] {
+                for location in stride(from: range.lowerBound, through: range.upperBound, by: 100) {
+                    let pages = try await Support.pages(
+                        in: [Support.section([first, pushed(at: location)])], index: index
+                    )
+                    for page in pages {
+                        // 각주 구분선의 위와 아래는 8.5pt와 5.67pt를 비운다.
+                        let area = page.blocks.filter { $0.kind == .footnote }.map { $0.frame.minY - 14.17 }.min()
+                        expect(self.textBottom(on: page))
+                            .to(beLessThanOrEqualTo((area ?? 799.36) + 0.01), description: "\(location)")
+                    }
+                }
+            }
+        }
     }
 #endif

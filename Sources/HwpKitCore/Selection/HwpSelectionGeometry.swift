@@ -15,6 +15,8 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
+    /// 단위마다 글자를 칠한 범위 (`paintedExtents(forPage:)`).
+    var paintedExtentCache: [Int: [CGRect]] = [:]
 
     struct UnitKey: Hashable {
         let pageIndex: Int
@@ -82,7 +84,7 @@ public final class HwpSelectionGeometry {
         }
 
         // 줄: y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = lines.min { lhs, rhs in
+        let line = raisedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!

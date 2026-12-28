@@ -42,25 +42,32 @@ extension HwpDrawnLine {
     }
 }
 
-private extension HwpDrawnLine {
-    /// 줄 상자에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
-    var textBoxes: [CGRect] {
-        let box = selectionRect
+extension HwpDrawnLine {
+    /// 글자처럼 놓인 개체들의 가로 자리(바깥 여백까지). 왼쪽부터 차례로 놓인다.
+    var inlineObjectSpans: [ClosedRange<CGFloat>] {
         // 문자열 자리로 재면 오른쪽에서 왼쪽으로 쓰는 글 안의 개체가 제 폭만큼 어긋난다.
-        let objects = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
             HwpInlineObjectReservation.reservesLineSpace(
                 CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             )
         }.compactMap(HwpDrawnTextLayout.runExtent).sorted { $0.minX < $1.minX }
+            .map { baselineOrigin.x + $0.minX ... baselineOrigin.x + max($0.minX, $0.maxX) }
+    }
+}
+
+private extension HwpDrawnLine {
+    /// 줄 상자에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
+    var textBoxes: [CGRect] {
+        let box = selectionRect
         var boxes: [CGRect] = []
         var left = box.minX
         func append(upTo right: CGFloat) {
             guard right > left else { return }
             boxes.append(CGRect(x: left, y: box.minY, width: right - left, height: box.height))
         }
-        for object in objects {
-            append(upTo: min(box.maxX, baselineOrigin.x + object.minX))
-            left = max(left, baselineOrigin.x + object.maxX)
+        for object in inlineObjectSpans {
+            append(upTo: min(box.maxX, object.lowerBound))
+            left = max(left, object.upperBound)
         }
         append(upTo: box.maxX)
         return boxes

@@ -154,5 +154,73 @@ import XCTest
             expect(pressed([body("글"), caption("표 1", plane: .front)], x: 280)) == 0
             expect(pressed([caption("표 1", plane: .front)], x: 280)) == 0
         }
+
+        private func geometry(_ page: HwpPage) -> HwpSelectionGeometry {
+            HwpSelectionGeometry(document: HwpDocument(
+                pages: [page], metadata: HwpDocumentMetadata(pageCount: 1), unsupportedElements: []
+            ))
+        }
+
+        /// 줄에 놓인 표의 캡션을 글 끝 너머로 끌어도, 그 표를 품은 문단으로 넘어가지 않고 캡션의 끝까지 고른다.
+        func testDragPastTheEndOfAnInlineTablesCaptionStaysInTheCaption() async throws {
+            for direction in [Support.Direction.bottom, .top] {
+                for suffix in ["", "뒤"] {
+                    let table = HwpSynthetic.placed(try Support.table(
+                        caption: Support.caption(direction, paragraphs: [HwpSynthetic.textParagraph("매출")])
+                    ))
+                    let pages = try await Support.pages([Support.host(table, suffix: suffix)])
+                    let geometry = geometry(try XCTUnwrap(pages.first))
+                    let caption = try XCTUnwrap(
+                        geometry.units(forPage: 0).first { $0.attributedString.string == "매출" }
+                    )
+                    func position(_ x: CGFloat) throws -> HwpTextPosition {
+                        try XCTUnwrap(geometry.position(
+                            nearest: CGPoint(x: x, y: caption.rect.minY + 4), pageIndex: 0
+                        ))
+                    }
+                    let selection = try HwpTextSelection(
+                        anchor: position(caption.rect.minX + 1), focus: position(caption.rect.maxX - 4)
+                    )
+                    expect(geometry.plainText(for: selection))
+                        .to(equal("매출"), description: "\(direction) \(suffix)")
+                }
+            }
+        }
+
+        /// 제 문단 밖에 그려진 글자가 캡션의 빈 자리에 있거나 캡션의 글자가 칸 위에 있으면, 누른 것은 보이는 그 글자다.
+        func testClickOnAGlyphDrawnAcrossACaptionPicksItsText() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            func string(at point: CGPoint, on page: HwpPage) -> String? {
+                let geometry = geometry(page)
+                return geometry.position(nearest: point, pageIndex: 0).flatMap { position in
+                    geometry.units(forPage: 0).first {
+                        $0.blockIndex == position.blockIndex && $0.unitIndex == position.unitIndex
+                    }?.attributedString.string
+                }
+            }
+            // 위로 올린 칸의 글이 위 캡션의 빈 자리에 그려진다.
+            var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            let above = Support.host(HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.top, paragraphs: [HwpSynthetic.textParagraph("")], gap: 0), cell: [raised]
+            ), treatAsChar: false), suffix: "")
+            var pages = try await Support.pages(in: [Support.section([above])], index: index)
+            var page = try XCTUnwrap(pages.first)
+            var table = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
+            expect(string(at: CGPoint(x: table.minX + 12, y: table.minY - 4), on: page)) == "올린 칸의 글"
+
+            // 폭이 1pt인 왼쪽 캡션의 글자가 칸 위로 나간다.
+            let beside = Support.host(HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.left, paragraphs: [HwpSynthetic.textParagraph("가")], width: 0, gap: 0),
+                cell: [HwpSynthetic.textParagraph("")]
+            ), treatAsChar: false), suffix: "")
+            pages = try await Support.pages([beside])
+            page = try XCTUnwrap(pages.first)
+            table = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
+            expect(string(at: CGPoint(x: table.minX + 3, y: table.minY + 8), on: page)) == "가"
+        }
     }
 #endif

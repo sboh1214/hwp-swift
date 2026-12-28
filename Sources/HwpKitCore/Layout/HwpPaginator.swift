@@ -1996,20 +1996,21 @@ private extension HwpPaginator {
             paragraph, runs: runs, slice: attributedString, frame: frame,
             cachedHeight: absoluteRunBlockHeight(run: runs[0], firstLocation: firstLoc)
         ) != nil
-        guard absoluteCacheStaleOffset != 0 || grows else { return false }
+        let saved = HwpUnits.points(fromHwpUnit: Int32(clamping: runs[0].reduce(Int.min) {
+            max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
+        } - Int(firstLoc)))
+        let outgrown = outgrownLineBoxBottom(of: paragraph, runs: runs, lines: frame.lines)
+        let isStale = absoluteCacheStaleOffset != 0 || grows
+        guard isStale || outgrown > saved else { return false }
         let boxes: CGFloat = if grows {
             frame.lines.map { $0.origin.y + $0.boxHeight }.max() ?? frame.totalHeight
         } else {
-            max(
-                outgrownLineBoxBottom(of: paragraph, runs: runs, lines: frame.lines),
-                HwpUnits.points(fromHwpUnit: Int32(clamping: runs[0].reduce(Int.min) {
-                    max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
-                } - Int(firstLoc)))
-            )
+            max(saved, outgrown)
         }
         let top = currentColumnFrame.minY + absoluteCacheStaleOffset
             + max(0, HwpUnits.points(fromHwpUnit: firstLoc))
-        let usableBottom = currentPageGeometry.contentFrame.maxY - footnoteReservedHeight
+        // 저장된 자리와 높이를 그대로 쓰는 문단이 각주 자리로 내려오면 각주가 비킨다.
+        let usableBottom = currentPageGeometry.contentFrame.maxY - (isStale ? footnoteReservedHeight : 0)
         return top + boxes > usableBottom + 0.01
     }
 
@@ -2370,7 +2371,8 @@ private extension HwpPaginator {
     /// "블록 아래 − 캐시 잉크"로 재면 재조판으로 늘어난 글자 높이까지 통째로 빼 본문 하한이
     /// 캐시 잉크로 되돌아간다 — 각주 구분선이 커진 글자 위에 그어진다. CT 마지막 줄의
     /// 상자 아래는 낡은 캐시로는 알 수 없으므로 CT 줄 범위 전체를 보수적으로 하한으로 둔다.
-    /// 늘어난 줄이 저장된 줄 간격 안에 들어 커지지 않은 블록은 그 줄의 아래 끝(`outgrownBottom`)까지가 글이다.
+    /// 저장된 줄을 넘친 캡션 표 문단은 우리 줄 상자의 아래 끝(`outgrownBottom`)까지가 글이다 — 늘어난 줄이 저장된 줄
+    /// 간격 안에 들면 블록은 커지지 않고, 고정 줄 간격이 상자보다 좁으면 상자가 블록 아래로 나간다(음수).
     private func recordAbsoluteRunTrailingSpacing(
         run: [CoreHwp.HwpParaLineSegInternal],
         firstLocation: Int32,
@@ -2379,16 +2381,18 @@ private extension HwpPaginator {
         outgrownBottom: CGFloat
     ) {
         guard !isStaleAdjusted else {
-            trailingSpacesBelowLineBox[currentBlocks.count - 1] = 0
+            trailingSpacesBelowLineBox[currentBlocks.count - 1] = min(0, blockHeight - outgrownBottom)
             return
         }
         let inkBottom = run.reduce(Int(firstLocation)) {
             max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
         }
         let inkHeight = max(
-            1, outgrownBottom, HwpUnits.points(fromHwpUnit: Int32(clamping: inkBottom - Int(firstLocation)))
+            1, HwpUnits.points(fromHwpUnit: Int32(clamping: inkBottom - Int(firstLocation)))
         )
-        trailingSpacesBelowLineBox[currentBlocks.count - 1] = max(0, blockHeight - inkHeight)
+        trailingSpacesBelowLineBox[currentBlocks.count - 1] = min(
+            max(0, blockHeight - inkHeight), outgrownBottom > 0 ? blockHeight - outgrownBottom : .infinity
+        )
     }
 
     /// 이 쪽 본문이 각주 영역에 남긴 하한 (#165) — 캐시 run 블록은 마지막 줄 **상자**
