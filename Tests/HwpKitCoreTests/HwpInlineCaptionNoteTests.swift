@@ -125,14 +125,21 @@ import XCTest
         private func expectClear(_ pages: [HwpPage], _ name: String) throws -> Int {
             let index = try XCTUnwrap(pages.lastIndex { !Support.placed(on: $0).isEmpty }, name)
             let top = try XCTUnwrap(noteTop(on: pages[index]), name)
-            let texts = pages[index].blocks.filter { $0.kind == .text }.map(\.frame)
             for block in Support.placed(on: pages[index]) {
                 expect(block.frame.maxY).to(beLessThanOrEqualTo(top + 0.01), description: name)
+            }
+            expectInLines(pages[index], name)
+            return index
+        }
+
+        /// 표와 캡션이 글줄 안에 놓였는지 본다.
+        private func expectInLines(_ page: HwpPage, _ name: String) {
+            let texts = page.blocks.filter { $0.kind == .text }.map(\.frame)
+            for block in Support.placed(on: page) {
                 expect(texts.contains {
                     $0.minY - 0.01 <= block.frame.minY && block.frame.maxY <= $0.maxY + 0.01
                 }).to(beTrue(), description: "\(name) \(block.frame)")
             }
-            return index
         }
 
         /// 단이 쪽 가운데에서 시작하거나 앞 각주가 이어져 처음부터 짧은 단에서도 각주를 잰다.
@@ -270,6 +277,139 @@ import XCTest
                     }
                 }
             }
+        }
+
+        /// 저장된 단 배분이 표를 앞 단에 두거나 각주의 자리를 비우지 않으면 배분을 버린다.
+        func testSavedColumnsKeepTheTableWithItsNotes() async throws {
+            let count = Int(content.height / 16)
+            func pages(
+                before: Int, after: Int, breaksAt boundary: Int, noteCount: Int = 4
+            ) async throws -> [HwpPage] {
+                let captioned = try table(Support.caption(.bottom), noteCount: noteCount)
+                let line = String(repeating: "a", count: 34)
+                let (prefix, suffix) = (String(repeating: line, count: before), String(repeating: line, count: after))
+                var segments: [HwpSynthetic.ColumnCacheSegment] = []
+                for index in 0 ..< before + 1 + after {
+                    let isTable = index == before
+                    let start = index == 0 ? 0 : 8 + index * 34 - (index > before ? 34 - 8 : 0)
+                    let isFirst = index == 0 || index == boundary
+                    let previous = segments.last.map { $0.location + $0.height + 600 } ?? 0
+                    segments.append(.init(
+                        textIndex: UInt32(start), location: isFirst ? 0 : previous,
+                        height: isTable ? 4400 : 1000, width: 20000
+                    ))
+                }
+                var host = host([captioned], prefix: prefix, suffix: suffix, column: 2)
+                let cached = try HwpSynthetic.columnCacheParagraph(
+                    prefix + suffix, segments: segments, charCount: UInt32(16 + (before + after) * 34)
+                )
+                (host.paraHeader, host.paraLineSeg) = (cached.paraHeader, cached.paraLineSeg)
+                return try await Support.pages([host])
+            }
+            // 둘째 단이 표의 뒤에서 시작한다.
+            for after in 3 ... 5 {
+                let pages = try await pages(before: 1, after: after, breaksAt: 3)
+                let page = try expectClear(pages, "\(after)")
+                expect(page) == 0
+            }
+            // 다시 나눠도 표를 각주와 함께 놓을 수 없으면 저장된 배분을 쓴다.
+            func texts(noteCount: Int) async throws -> [CGRect] {
+                try await pages(before: 1, after: count + 10, breaksAt: 30, noteCount: noteCount)[0].blocks
+                    .filter { $0.kind == .text }.map(\.frame)
+            }
+            let (plain, noted) = try await (texts(noteCount: 0), texts(noteCount: 4))
+            expect(plain.count) == 3
+            expect(noted) == plain
+            // 표가 둘째 단의 끝에 있다.
+            var moved = 0
+            for before in (count * 2 - 16) ... (count * 2 - 5) {
+                let pages = try await pages(before: before, after: 0, breaksAt: count - 1)
+                moved += try expectClear(pages, "\(before)")
+            }
+            expect(moved) >= 3
+            expect(moved) < 12
+        }
+
+        /// 문단을 표의 줄 앞에서 가를 때, 마지막 조각에서야 그리는 다른 개체도 앞 조각에 남기지 않는다.
+        func testObjectsWithNotesStayInTheLastFragment() async throws {
+            let count = Int(content.height / 16)
+            let gap = String(repeating: "가", count: 60)
+            var endnoted = try table(nil, noteCount: 0)
+            endnoted.cellArray[0].paragraphArray = [try Support.noted("미주", note: note(1))]
+            let endnote = try XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note(1)))
+            endnoted.cellArray[0].paragraphArray[0].ctrlHeaderArray = [endnote]
+            var captionedEndnote = endnoted
+            captionedEndnote.caption = Support.caption(.bottom)
+            for columns in [1, 2] {
+                var moved = 0
+                for leading in (count * columns - 14) ... (count * columns - 1) {
+                    var host = host([endnoted, try table(Support.caption(.bottom), noteCount: 2)], prefix: gap)
+                    // 첫 표는 첫 줄에, 둘째 표는 마지막 줄에 있다.
+                    let mark = try XCTUnwrap(host.paraText?.charArray.remove(at: 60))
+                    host.paraText?.charArray.insert(mark, at: 0)
+                    let pages = try await pages(host, after: leading, columns: columns)
+                    expect(Set(pages.indices.filter { !Support.placed(on: pages[$0]).isEmpty }).count) == 1
+                    moved += try expectClear(pages, "\(columns) \(leading)")
+                    // 각주 없이 미주만 있는 캡션 표도 제 줄에 놓인다.
+                    let pagesWithEndnote = try await self.pages(
+                        self.host([captionedEndnote], prefix: "앞", suffix: gap + gap), after: leading, columns: columns
+                    )
+                    for page in pagesWithEndnote {
+                        expectInLines(page, "미주 \(columns) \(leading)")
+                    }
+                }
+                expect(moved) >= 4
+                expect(moved) < 14
+            }
+        }
+
+        /// 쪽마다 번호를 새로 매기는 구역에서도 셀에만 있는 각주는 표의 줄 앞에서 문단을 갈라 자리를 비운다.
+        func testNotesNumberedPerPageAreKeptWithTheTable() async throws {
+            let count = Int(content.height / 16)
+            var moved = 0
+            for lines in [3] + Array(count ... (count + 7)) {
+                for leading in [0, 1, count - 6] {
+                    let host = try host(
+                        [table(Support.caption(.bottom), noteCount: 4)],
+                        prefix: String(repeating: "가", count: lines * 40)
+                    )
+                    let pages = try await pages(host, after: leading, columns: 1, numberingMode: 2)
+                    let page = try expectClear(pages, "\(lines) \(leading)")
+                    // 표의 줄만 다음 쪽으로 갔다.
+                    moved += pages[page].blocks.first { $0.kind == .text }.map { $0.frame.height < 50 ? 1 : 0 } ?? 0
+                }
+            }
+            expect(moved) >= 3
+            expect(moved) < 20
+        }
+
+        /// 표를 이미 놓은 뒤의 줄은 각주 때문에 단을 넘기지 않는다.
+        func testTextAfterTheTableDoesNotMoveForItsNotes() async throws {
+            let count = Int(content.height / 16)
+            for lines in stride(from: 24, to: count + 8, by: 3) {
+                func texts(noteCount: Int) async throws -> [[CGRect]] {
+                    let host = try host(
+                        [table(Support.caption(.bottom), noteCount: noteCount)],
+                        suffix: String(repeating: "a", count: lines * 34), column: 2
+                    )
+                    return try await pages(host, after: count / 2, columns: 1)
+                        .map { $0.blocks.filter { $0.kind == .text }.map(\.frame) }.filter { !$0.isEmpty }
+                }
+                let (plain, noted) = try await (texts(noteCount: 0), texts(noteCount: 5))
+                // 표부터 문단 끝까지가 각주와 함께 한 단에 들어가면 표와 함께 넘어간다.
+                expect(noted == plain).to(equal(lines > count - 9), description: "\(lines)")
+            }
+        }
+
+        private func pages(
+            _ host: CoreHwp.HwpParagraph, after leading: Int, columns: Int, numberingMode: UInt32 = 0
+        ) async throws -> [HwpPage] {
+            try await Support.pages(in: [HwpSynthetic.section(
+                firstParagraphControls: [
+                    .section(HwpSynthetic.sectionDef(footnoteNumberingMode: numberingMode)),
+                    .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                ], bodyParagraphs: lines(leading) + [host]
+            )])
         }
     }
 #endif

@@ -115,15 +115,9 @@ private extension HwpUnknownRecord {
         }
     }
 
-    /// 새 번호 지정(표 144). 잘렸거나 모르는 종류면 nil.
+    /// 새 번호 지정. 잘렸으면 nil.
     private var newNumber: HwpObjectNumberingStep? {
-        do {
-            let property = try payload.readLittleEndianUInt32(at: 4)
-            let number = try payload.readLittleEndianUInt16(at: 8)
-            return HwpAutoNumberKind(rawValue: property & 0xF).map { .newNumber($0, number) }
-        } catch {
-            return nil
-        }
+        HwpOtherControlNewNumberInfo(payload: Data(payload.dropFirst(4))).map { .newNumber($0.kind, $0.number) }
     }
 
     private func word(at offset: Int) -> UInt32? {

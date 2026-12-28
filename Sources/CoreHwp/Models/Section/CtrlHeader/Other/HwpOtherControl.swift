@@ -158,6 +158,22 @@ public extension HwpOtherControlNewNumberInfo {
     }
 }
 
+extension HwpOtherControlNewNumberInfo {
+    /// 컨트롤 ID 뒤의 payload를 읽는다. 잘렸으면 nil.
+    init?(payload: Data) {
+        // 표 144: 속성 u32 + 번호 u16 = 6 byte (헌법주석 실측: 01 00 00 00 01 00)
+        do {
+            self.init(
+                property: try payload.readLittleEndianUInt32(at: 0),
+                number: try payload.readLittleEndianUInt16(at: 4),
+                rawTrailing: Data(payload.dropFirst(6))
+            )
+        } catch {
+            return nil
+        }
+    }
+}
+
 /** 쪽 감추기 컨트롤의 알려진 payload */
 public struct HwpOtherControlPageHideInfo: HwpPrimitive {
     /** 쪽 감추기 bit field 원본 값 */
@@ -214,7 +230,7 @@ extension HwpOtherControl: HwpTagValidatedRecord, HwpRawPayloadRestoringRecord {
         rawPayload = try reader.consumedData(from: startOffset)
         numberingInfo = Self.numberingInfo(ctrlId: ctrlId, rawTrailing: trailing)
         autoNumberInfo = Self.autoNumberInfo(ctrlId: ctrlId, rawTrailing: trailing)
-        newNumberInfo = Self.newNumberInfo(ctrlId: ctrlId, rawTrailing: trailing)
+        newNumberInfo = ctrlId == .newNumber ? HwpOtherControlNewNumberInfo(payload: trailing) : nil
         pageHideInfo = Self.pageHideInfo(ctrlId: ctrlId, rawTrailing: trailing)
         indexmarkInfo = Self.indexmarkInfo(ctrlId: ctrlId, rawTrailing: trailing)
         ctrlDataRecords = try children
@@ -269,27 +285,6 @@ private extension HwpOtherControl {
                 userSymbol: try rawTrailing.readLittleEndianUInt16(at: 6),
                 decorationHead: try rawTrailing.readLittleEndianUInt16(at: 8),
                 decorationTail: try rawTrailing.readLittleEndianUInt16(at: 10),
-                rawTrailing: Data(rawTrailing.dropFirst(knownByteCount))
-            )
-        } catch {
-            return nil
-        }
-    }
-
-    static func newNumberInfo(
-        ctrlId: HwpOtherCtrlId,
-        rawTrailing: Data
-    ) -> HwpOtherControlNewNumberInfo? {
-        // 표 144: 속성 u32 + 번호 u16 = 6 byte (헌법주석 실측: 01 00 00 00 01 00)
-        let knownByteCount = 6
-        guard ctrlId == .newNumber, rawTrailing.count >= knownByteCount else {
-            return nil
-        }
-
-        do {
-            return HwpOtherControlNewNumberInfo(
-                property: try rawTrailing.readLittleEndianUInt32(at: 0),
-                number: try rawTrailing.readLittleEndianUInt16(at: 4),
                 rawTrailing: Data(rawTrailing.dropFirst(knownByteCount))
             )
         } catch {

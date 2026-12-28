@@ -2,57 +2,88 @@ import CoreGraphics
 import CoreHwp
 import Foundation
 
-/// 문단의 줄에 글자처럼 놓은, 셀에 각주가 있는 표들.
+/// 문단의 줄에 글자처럼 놓은, 셀에 각주나 미주가 있는 표들.
 ///
-/// 이런 표는 문단의 마지막 조각을 놓은 뒤에 그리고 셀 각주도 그때 걷는다. 그래서 첫 표의 줄부터 문단 끝까지가 셀
-/// 각주와 함께 한 단에 있어야, 표가 제 줄에 놓이고 각주가 캡션을 덮지 않는다. 같은 문단의 줄에 캡션을 그리는
-/// 표가 없으면 nil이다 — 그런 문단의 셀 각주는 종전대로 재지 않는다.
+/// 각주나 미주를 품은 개체는 문단의 마지막 조각을 놓은 뒤에 그리고 셀 각주도 그때 걷는다. 그래서 그런 개체의
+/// 줄부터 문단 끝까지가 셀 각주와 함께 한 단에 있어야, 개체가 제 줄에 놓이고 각주가 캡션을 덮지 않는다. 같은
+/// 문단의 줄에 캡션을 그리는 표가 없으면 nil이다 — 그런 문단의 셀 각주는 종전대로 재지 않는다.
 struct HwpInlineNotedTables {
     let paragraph: CoreHwp.HwpParagraph
     /// 셀에 각주가 있는 표와 그 컨트롤 서수. 놓는 순서다.
     let tables: [(ordinal: Int, table: CoreHwp.HwpTable)]
-    /// 문단 조판 문자열에서 첫 표의 자리.
-    let location: Int
+    /// 마지막 조각까지 기다리는 개체들의, 문단 조판 문자열 안의 자리. 오름차순이다.
+    private let locations: [Int]
     /// 조각마다 각주를 걷는 문단의 귀속 문맥.
     let fragmentFootnotes: HwpFlowFragmentFootnotes?
+    /// 문단의 각주가 모두 `tables`의 셀에 있는가.
+    let holdsEveryFootnote: Bool
 
+    /// `waitsForLastFragment`는 문단의 마지막 조각을 놓은 뒤에 그리는 개체인지, `holdsFootnotes`는 안에 각주가
+    /// 있는지다.
     init?(
         paragraph: CoreHwp.HwpParagraph,
         attributedString: NSAttributedString,
         fragmentFootnotes: HwpFlowFragmentFootnotes?,
+        waitsForLastFragment: (CoreHwp.HwpCtrlId) -> Bool,
         holdsFootnotes: (CoreHwp.HwpCtrlId) -> Bool
     ) {
-        let inline = (paragraph.ctrlHeaderArray ?? []).enumerated().compactMap { ordinal, ctrl in
+        let ctrls = paragraph.ctrlHeaderArray ?? []
+        let inline = ctrls.enumerated().compactMap { ordinal, ctrl in
             if case let .table(table) = ctrl, table.commonCtrlProperty.propertyInfo.treatAsChar {
                 return (ordinal: ordinal, table: table)
             }
             return nil
         }
-        guard inline.contains(where: { HwpTableLayout.drawnCaption(of: $0.table) != nil }) else { return nil }
-        tables = inline.filter {
-            HwpTableLayout.grid(of: $0.table) != nil && holdsFootnotes(.table($0.table))
-        }
-        guard !tables.isEmpty else { return nil }
-        let ordinals = Set(tables.map(\.ordinal))
-        var location: Int?
+        guard inline.contains(where: { HwpTableLayout.drawnCaption(of: $0.table) != nil }),
+              inline.contains(where: { waitsForLastFragment(.table($0.table)) })
+        else { return nil }
+        let tables = inline.filter { HwpTableLayout.grid(of: $0.table) != nil && holdsFootnotes(.table($0.table)) }
+        var locations: [Int] = []
         attributedString.enumerateAttribute(
             HwpAttributedStringKey.controlIndex, in: NSRange(location: 0, length: attributedString.length)
-        ) { value, range, stop in
-            guard let ordinal = (value as? NSNumber)?.intValue, ordinals.contains(ordinal) else { return }
-            location = range.location
-            stop.pointee = true
+        ) { value, range, _ in
+            guard let ordinal = (value as? NSNumber)?.intValue, ctrls.indices.contains(ordinal),
+                  waitsForLastFragment(ctrls[ordinal])
+            else { return }
+            locations.append(range.location)
         }
-        guard let location else { return nil }
+        guard !locations.isEmpty else { return nil }
         self.paragraph = paragraph
-        self.location = location
+        self.tables = tables
+        self.locations = locations
         self.fragmentFootnotes = fragmentFootnotes
+        holdsEveryFootnote = tables.count == ctrls.count { ctrl in
+            if case .footnote = ctrl {
+                return true
+            }
+            return holdsFootnotes(ctrl)
+        }
     }
 
-    /// 다음 줄부터 `count`줄 가운데 첫 표가 있는 줄.
-    func firstLine(in remainder: HwpFragmentRemainder, taking count: Int) -> Int? {
+    /// 다음 줄부터 `count`줄 가운데 마지막 조각까지 기다리는 개체가 있는 줄들.
+    func lines(in remainder: HwpFragmentRemainder, taking count: Int) -> [Int] {
         let end = min(remainder.lines.count, remainder.lineIndex + count)
-        return (remainder.lineIndex ..< max(remainder.lineIndex, end)).first {
-            NSMaxRange(remainder.lines[$0].attributedRange) > location
+        return (remainder.lineIndex ..< max(remainder.lineIndex, end)).filter { line in
+            let range = remainder.lines[line].attributedRange
+            return firstLocation(from: range.location).map { $0 < NSMaxRange(range) } ?? false
         }
+    }
+
+    /// 기다리는 개체가 모두 `location`부터 있는가.
+    func begin(at location: Int) -> Bool {
+        firstLocation(from: 0).map { $0 >= location } ?? true
+    }
+
+    private func firstLocation(from location: Int) -> Int? {
+        var (low, high) = (0, locations.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if locations[middle] < location {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return low < locations.count ? locations[low] : nil
     }
 }

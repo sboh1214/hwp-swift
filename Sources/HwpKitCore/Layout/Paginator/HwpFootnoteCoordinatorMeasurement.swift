@@ -195,6 +195,9 @@ extension HwpFootnoteCoordinator {
         var stopped: Bool
         /// 안쪽 표의 각주도 재는가 (`anticipatedTableCellFootnoteRoom`).
         var walksTables = false
+        /// 앞 조각이 번호만 매기고 미룰 컨테이너 안 각주의 첫 번호 (컨트롤 서수별). 마지막 조각까지 이어 재는
+        /// 예약(`anticipatedFootnoteRoom`)만 적는다. nil이면 적지 않는다.
+        var deferredNumbers: [Int: Int]?
     }
 
     /// 흐름 분할 비최종 조각 예약의 증분 커서 (#207 PR 리뷰 2) — 후보 줄마다 서수 범위가 늘 때
@@ -363,10 +366,15 @@ extension HwpFootnoteCoordinator {
                 // (`deferNestedNotes`) 배치만 미루므로 예약도 번호만 소비한다 — 그 뒤 직접 각주의
                 // 라벨을 같은 번호로 재야 한다 (PR 리뷰).
                 if inFragment {
+                    state.deferredNumbers?[ordinal] = state.preview
                     state.preview += Self.nestedFootnoteCount(in: ctrl, childParagraphs: childParagraphs)
                 }
                 continue
             }
+            let next = state.preview
+            let deferred = depth == 0 ? state.deferredNumbers?[ordinal] : nil
+            state.preview = deferred ?? next
+            defer { state.preview = deferred == nil ? state.preview : next }
             for (childIndex, (nested, _)) in childParagraphs(ctrl).enumerated()
                 where nested.ctrlHeaderArray != nil
             {

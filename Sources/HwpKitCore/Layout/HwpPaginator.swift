@@ -1363,11 +1363,7 @@ private extension HwpPaginator {
     private func placeMultiColumnParagraph(_ split: FlowSplitInput) {
         // 캐시 run 경로는 한글이 계산한 절대 위치를 그대로 재현하므로 간격 보정을
         // 더하지 않는다 (#1).
-        if placeCachedColumnRuns(
-            split.paragraph,
-            attributedString: split.attributedString,
-            paragraphFrame: split.paragraphFrame
-        ) {
+        if placeCachedColumnRuns(split) {
             return
         }
         appendFlowParagraphAcrossPages(split)
@@ -1378,7 +1374,7 @@ private extension HwpPaginator {
     ) -> HwpInlineNotedTables? {
         isInsideCaption ? nil : HwpInlineNotedTables(
             paragraph: paragraph, attributedString: text, fragmentFootnotes: footnotes,
-            holdsFootnotes: { Self.containsFootnotes($0) }
+            waitsForLastFragment: Self.waitsForLastFragment, holdsFootnotes: { Self.containsFootnotes($0) }
         )
     }
 
@@ -1425,27 +1421,61 @@ private extension HwpPaginator {
         )
     }
 
-    /// 나머지에서 이 단에 실으려는 `count`줄에 셀에 각주가 있는 표의 줄이 드는데, 그 줄부터 문단 끝까지가 각주와
-    /// 함께 `available`에 안 들어가면 그 앞에서 끊은 줄. 새 쪽에도 함께 안 들어가면 nil이라 종전대로 싣는다.
+    /// 나머지에서 이 단에 실으려는 `count`줄에 마지막 조각까지 기다리는 개체(`HwpInlineNotedTables`)의 줄이 드는데,
+    /// 남은 줄이 셀 각주와 함께 `available`에 다 안 들어가면 그 앞에서 끊은 줄. 새 쪽에도 그 줄부터 문단 끝까지가
+    /// 각주와 함께 안 들어가면 다음 개체를 보고, 다 그러면 nil이라 종전대로 싣는다.
     private func linesBeforeNotedTables(
         _ tables: HwpInlineNotedTables?, of remainder: HwpFragmentRemainder, taking count: Int,
         in available: CGFloat, beforeGap: CGFloat, policy: HwpParagraphSplitPolicy, columnIsEmpty: Bool
     ) -> (count: Int, height: CGFloat)? {
-        guard let tables, let line = tables.firstLine(in: remainder, taking: count) else { return nil }
-        let room = cellNoteRoom(of: tables, from: (line, remainder))
-        guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
-        let isWhole = line == remainder.lineIndex && remainder.isAtParagraphStart
-        let tail = remainder.advances.fitHeight(from: line, through: remainder.lines.count - 1)
-        guard HwpPageEndFit.fits(
-            (isWhole ? beforeGap : 0) + tail + room.fresh, in: freshColumnHeight
-        ) else { return nil }
-        let before = line - remainder.lineIndex
-        let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
-        if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) {
-            return kept
+        guard let tables else { return nil }
+        // `line`부터 문단 끝까지가 `notes`와 함께 새 쪽에 들어가는가.
+        func fitsFreshPage(from line: Int, notes: CGFloat) -> Bool {
+            let isWhole = line == remainder.lineIndex && remainder.isAtParagraphStart
+            let tail = remainder.advances.fitHeight(from: line, through: remainder.lines.count - 1)
+            return HwpPageEndFit.fits((isWhole ? beforeGap : 0) + tail + notes, in: freshColumnHeight)
         }
-        // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
-        return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
+        // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
+        let lines = tables.lines(in: remainder, taking: count)
+        guard let last = lines.last, fitsFreshPage(from: last, notes: 0) else { return nil }
+        for line in lines where fitsFreshPage(from: line, notes: 0) {
+            let room = cellNoteRoom(of: tables, from: (line, remainder))
+            guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
+            guard fitsFreshPage(from: line, notes: room.fresh) else { continue }
+            let before = line - remainder.lineIndex
+            let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
+            if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) {
+                return kept
+            }
+            // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
+            return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
+        }
+        return nil
+    }
+
+    /// 저장된 단 배분이 마지막 조각까지 기다리는 개체를 마지막 단에, 셀 각주와 함께 두는가. 다시 나눠도 그렇게 놓을
+    /// 수 없으면 저장된 배분을 그대로 쓴다.
+    private func columnRuns(
+        _ runs: [[CoreHwp.HwpParaLineSegInternal]], boundaries: [Int], keepNotesOf split: FlowSplitInput
+    ) -> Bool {
+        guard let tables = split.notedTables, let run = runs.last else { return true }
+        let height = HwpUnits.points(fromHwpUnit: Int32(clamping: Self.height(ofColumnRun: run)))
+        if tables.begin(at: boundaries[runs.count - 1]),
+           HwpPageEndFit.fits(height + cellNoteRoom(of: tables).here, in: effectiveContentHeight)
+        {
+            return true
+        }
+        let whole = remainder(of: split)
+        return linesBeforeNotedTables(
+            tables, of: whole, taking: whole.lines.count, in: 0, beforeGap: split.beforeGap,
+            policy: .none, columnIsEmpty: false
+        ) == nil
+    }
+
+    /// 저장된 단 하나의 첫 줄 위부터 가장 아래 줄의 끝까지 (HWPUNIT).
+    private static func height(ofColumnRun run: [CoreHwp.HwpParaLineSegInternal]) -> Int {
+        let top = run.first.map { Int($0.lineLocation) } ?? 0
+        return run.reduce(top) { max($0, HwpAbsoluteCachePlacer.lineBottom(of: $1)) } - top
     }
 
     /// 흐름 문단을 줄 단위로 나누는 세 자리(다단 밴드·부분 채운 1단 쪽·빈 쪽보다 긴 문단)가
@@ -1519,7 +1549,8 @@ private extension HwpPaginator {
     /// 뒤 조각에 그대로 남는다 (PR 리뷰). 종전 통째 이동은 문단과 그것들을 같은 쪽에 두었다.
     private func canSplitAtEntry(_ split: FlowSplitInput, cacheHeightUsed: Bool) -> Bool {
         guard split.paragraphFrame.lines.count > 1,
-              split.fragmentFootnotes != nil || !Self.hasFootnotes(split.paragraph),
+              split.fragmentFootnotes != nil || split.notedTables?.holdsEveryFootnote == true
+              || !Self.hasFootnotes(split.paragraph),
               !hasParagraphBoundControls(split.paragraph)
         else { return false }
         return !cacheHeightUsed
@@ -1614,13 +1645,7 @@ private extension HwpPaginator {
     private func entryFragment(
         _ split: FlowSplitInput
     ) -> (lineCount: Int, endsBeforeNotedTables: Bool) {
-        let remainder = HwpFragmentRemainder(
-            lines: split.paragraphFrame.lines,
-            textHeight: split.paragraphHeight - split.beforeGap,
-            measuredWidth: currentColumnFrame.width,
-            heightIsMeasured: abs(split.paragraphHeight - split.paragraphFrame.totalHeight) < 0.01,
-            fitSource: split.fitSource
-        )
+        let remainder = remainder(of: split)
         let available = max(1, effectiveContentHeight - split.reservedFootnoteHeight)
             - (contentHeightUsed + split.beforeGap)
         let columnIsEmpty = contentHeightUsed <= 0
@@ -1636,6 +1661,16 @@ private extension HwpPaginator {
             beforeGap: split.beforeGap, policy: split.splitPolicy, columnIsEmpty: columnIsEmpty
         )
         return (kept?.count ?? count, kept != nil)
+    }
+
+    private func remainder(of split: FlowSplitInput) -> HwpFragmentRemainder {
+        HwpFragmentRemainder(
+            lines: split.paragraphFrame.lines,
+            textHeight: split.paragraphHeight - split.beforeGap,
+            measuredWidth: currentColumnFrame.width,
+            heightIsMeasured: abs(split.paragraphHeight - split.paragraphFrame.totalHeight) < 0.01,
+            fitSource: split.fitSource
+        )
     }
 
     /// 문단 전체를 한 번에 남길 때의 쪽 끝 적합 높이 (#222) — 문단 위 간격 + 첫 줄 상자 상단부터
@@ -1773,11 +1808,8 @@ private extension HwpPaginator {
     /// 단 경계의 스트림 위치 환산·라인 스냅은
     /// HwpAbsoluteCachePlacer.columnRunBoundaries.
     /// 절대 캐시 모드에서는 loc 리셋이 페이지 절단점이므로 이 경로를 쓰지 않는다.
-    private func placeCachedColumnRuns(
-        _ paragraph: CoreHwp.HwpParagraph,
-        attributedString: NSAttributedString,
-        paragraphFrame: HwpParagraphFrame
-    ) -> Bool {
+    private func placeCachedColumnRuns(_ split: FlowSplitInput) -> Bool {
+        let (paragraph, attributedString) = (split.paragraph, split.attributedString)
         let rawTotal = paragraph.paraHeader.charCount
         guard !absoluteCacheMode,
               columnIndex == 0,
@@ -1795,30 +1827,28 @@ private extension HwpPaginator {
                   runs: runs,
                   rawTotal: rawTotal,
                   attributedLength: attributedString.length,
-                  lines: paragraphFrame.lines,
+                  lines: split.paragraphFrame.lines,
                   // 생성 라벨(#154)은 WCHAR 스트림에 없으므로 본문만 비례 환산한다.
                   prefixLength: HwpTextRunBuilder.numberingLabelLength(of: attributedString)
-              ) else { return false }
+              ),
+              columnRuns(runs, boundaries: boundaries, keepNotesOf: split)
+        else { return false }
 
         let fragments = columnRunFragments(
-            of: paragraph, attributedString: attributedString, lines: paragraphFrame.lines,
+            of: paragraph, attributedString: attributedString, lines: split.paragraphFrame.lines,
             runs: runs, boundaries: boundaries
         )
         guard !columnRunsOutgrow(runs, fragments: fragments, of: paragraph, inlineTableHeights: tableHeights)
         else { return false }
         for (runIndex, run) in runs.enumerated() {
-            guard let firstSegment = run.first else { return false }
-            var runBottom = Int(firstSegment.lineLocation)
-            for segment in run {
-                runBottom = max(runBottom, HwpAbsoluteCachePlacer.lineBottom(of: segment))
-            }
+            guard !run.isEmpty else { return false }
             guard let fragment = fragments[runIndex] else { continue }
             columnIndex = runIndex
             contentHeightUsed = 0
             paragraphAnchorTop = currentColumnFrame.minY
             appendBlock(
                 height: max(1, HwpUnits.points(
-                    fromHwpUnit: Int32(clamping: runBottom - Int(firstSegment.lineLocation))
+                    fromHwpUnit: Int32(clamping: Self.height(ofColumnRun: run))
                 )),
                 attributedString: fragment.text,
                 hyperlinkURL: hyperlinkURL(in: paragraph),
@@ -3718,7 +3748,7 @@ private extension HwpPaginator {
             where ctrls.indices.contains(ordinal)
             && inlineControlsPlacedPerFragment[ordinal] == nil
             && Self.isTreatAsChar(ctrls[ordinal])
-            && !Self.containsNotes(ctrls[ordinal])
+            && !Self.waitsForLastFragment(ctrls[ordinal])
         {
             if appendInlineControlBlock(
                 ctrls[ordinal],
@@ -3857,6 +3887,11 @@ private extension HwpPaginator {
             }
         }
         return false
+    }
+
+    /// 줄에 놓이지만 문단의 마지막 조각을 놓은 뒤에 그리는 개체인지.
+    static func waitsForLastFragment(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
+        isTreatAsChar(ctrl) && containsNotes(ctrl)
     }
 
     /// 글자처럼 취급(표 70 `treatAsChar`) 컨트롤인지 — `appendControlBlock`이 개체
