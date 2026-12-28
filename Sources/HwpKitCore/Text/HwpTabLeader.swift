@@ -24,6 +24,16 @@ public enum HwpTabLeader {
             max(2.5, fontSize * 0.3)
         }
 
+        /// 베이스라인에서 점의 중심까지 (위가 양수). 실물 리더 실측 (legacy 목차): x-height 중간 높이
+        public var elevation: CGFloat {
+            fontSize * 0.16
+        }
+
+        /// 점들이 칠하는 세로 범위 (베이스라인 위가 양수)
+        var extent: ClosedRange<CGFloat> {
+            elevation - radius ... elevation + radius
+        }
+
         /// 점이 하나라도 들어가는가
         var holdsDots: Bool {
             spacing / 2 < width - radius

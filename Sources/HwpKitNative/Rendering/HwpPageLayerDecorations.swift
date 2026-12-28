@@ -136,8 +136,7 @@ extension HwpPageLayer {
         let maxX = minX + span.width
         let color = attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
         setDecorationFillColor(color, in: ctx)
-        // 실물 리더 실측 (legacy 목차): x-height 중간 높이
-        let dotY = lineOrigin.y + span.fontSize * 0.16
+        let dotY = lineOrigin.y + span.elevation
         let (radius, spacing) = (span.radius, span.spacing)
         var x = minX + spacing / 2
         while x < maxX - radius {

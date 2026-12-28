@@ -19,7 +19,7 @@ import Foundation
 struct HwpDrawnLineInk {
     /// 칠한 자리와, 그것이 제 글자에서 오른쪽으로 밀린 거리 (그림자·양각의 사본). 위에 그려지는 것이 앞이다: 렌더러
     /// (`HwpPageLayer.drawRun`)는 run마다 사본들과 글자를 차례로 그리므로, 뒤 run의 그림자가 앞 run의 글자를 덮는다 (PR 리뷰).
-    /// 음영은 맨 아래고, 가는 선은 어디 두어도 거의 같다.
+    /// 음영은 맨 아래고, 선과 강조점은 맨 위다 (`Decorations`).
     private var paints: [(rect: CGRect, shift: CGFloat, order: Int)] = []
 
     var rects: [CGRect] {
@@ -109,8 +109,10 @@ struct HwpDrawnLineInk {
             }
             join(marks.sorted { $0.start < $1.start }, line: line)
         }
+        let decorations = Self.decorations(of: line)
+        paints += decorations.strokes.map { ($0, 0, .max) }
         paints.sort { $0.order > $1.order }
-        paints += Self.decorationRects(of: line).map { ($0, 0, .min) }
+        paints += decorations.shades.map { ($0, 0, .min) }
     }
 
     /// 글꼴의 높이 — 위로 `offset`만큼 옮긴 자리에서 줄 상자를 넘는 몫은 뺀다. 온통 상자 밖이면 높이가 0 이하다.
@@ -127,11 +129,24 @@ struct HwpDrawnLineInk {
         )
     }
 
-    /// 글자 장식이 칠하는 자리 — 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
+    /// 글자 장식이 칠하는 자리. 렌더러(`HwpPageLayer.drawDecoratedLine`)가 글자들(그림자의 사본 포함)보다 먼저 칠하는 것과
+    /// 나중에 긋는 것을 가른다 — 그림자 위에 그은 선을 누르면 그림자를 드리운 글자가 아니라 선을 그은 자리의 글자다 (PR 리뷰).
+    struct Decorations {
+        /// 음영·메모 괄호와, 장식한 글자의 띠 (`decorationBand`)
+        var shades: [CGRect] = []
+        /// 밑줄·취소선·삽입 표시·탭의 점선
+        var strokes: [CGRect] = []
+
+        var isEmpty: Bool {
+            shades.isEmpty && strokes.isEmpty
+        }
+    }
+
+    /// 글자가 옮겨져도 음영과 줄은 제자리에, 빈칸과 줄 안 개체의 자리에도 칠해진다 (PR 리뷰).
     /// 줄 끝에 남은 빈칸도 그렇다: 하이라이트(`selectionRect`)에서는 빠지지만 장식은 거기까지 그려진다.
-    static func decorationRects(of line: HwpDrawnLine) -> [CGRect] {
+    static func decorations(of line: HwpDrawnLine) -> Decorations {
         let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
-        guard runs.contains(where: HwpDrawnLine.isDecorated) else { return [] }
+        guard runs.contains(where: HwpDrawnLine.isDecorated) else { return Decorations() }
         let attributes = runs.map(HwpRunDecorationLines.attributes)
         let origin = CGPoint(x: line.baselineOrigin.x, y: 0)
         let lineEnd = HwpRunDecorationLines.lineEndEdge(
@@ -150,27 +165,36 @@ struct HwpDrawnLineInk {
         ).flatMap(\.brackets).map {
             $0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY)
         }
-        return brackets + runs.indices.flatMap { index -> [CGRect] in
-            guard HwpDrawnLine.isDecorated(runs[index]) else { return [] }
+        var decorations = Decorations(shades: brackets)
+        for index in runs.indices where HwpDrawnLine.isDecorated(runs[index]) {
             var bounds = HwpRunDecorationLines.runBounds(of: runs[index], lineOrigin: origin)
             lineEnd?.adjust(&bounds)
             let strokes = HwpRunDecorationLines.strokes(
                 of: attributes[index], reference: reference, msWordFont: fonts[index]
             )
             // 점선·물결은 잇닿은 run들에 걸쳐 한 번에 그려지고, 끝의 원·물결은 그 폭을 조금 넘는다.
-            let shaped = spans[index].map { span in
-                span.width > minimumWidth
-                    ? strokes.compactMap { $0.bounds(over: span, baseline: line.baselineOrigin.y) }
-                    : []
-            } ?? []
-            guard bounds.width > minimumWidth else { return shaped }
+            if let span = spans[index], span.width > minimumWidth {
+                decorations.strokes += strokes.compactMap {
+                    $0.bounds(over: span, baseline: line.baselineOrigin.y)
+                }
+            }
+            guard bounds.width > minimumWidth else { continue }
             // 줄을 키운 개체 옆의 밑줄은 글자에서 멀리 그어진다 — 그 사이는 빈자리라 띠를 선까지 늘리지 않는다 (PR 리뷰).
-            let lines = strokes.compactMap { $0.extent(width: bounds.width) }
-                .map { Band(ascent: $0.upperBound, descent: -$0.lowerBound) }
-            let bands = (decorationBand(of: runs[index], attributes[index], in: line).map { [$0] } ?? [])
-                + lines
-            return bands.map { rect(bounds.minX ... bounds.maxX, band: $0, line: line) } + shaped
+            func rect(_ band: Band) -> CGRect {
+                Self.rect(bounds.minX ... bounds.maxX, band: band, line: line)
+            }
+            var extents = strokes.compactMap { $0.extent(width: bounds.width) }
+            if let leader = HwpTabLeader.span(of: runs[index], attributes: attributes[index]) {
+                extents.append(leader.extent)
+            }
+            decorations.strokes += extents.map {
+                rect(Band(ascent: $0.upperBound, descent: -$0.lowerBound))
+            }
+            if let band = decorationBand(of: runs[index], attributes[index], in: line) {
+                decorations.shades.append(rect(band))
+            }
         }
+        return decorations
     }
 
     /// 이보다 좁은 장식은 칠한 것이 아니다 — 폭 0인 컨트롤 표식이다. 폭은 렌더러가 칠하는 자리로 잰다: 진행 폭이 음수면
@@ -310,7 +334,7 @@ extension HwpDrawnLine {
 
     /// 글자가 없어도 이 줄에 그려지는 것이 있는가 — 탭의 점선, 빈칸에 씌운 음영·밑줄·취소선·삽입 표시.
     var drawsDecorations: Bool {
-        !HwpDrawnLineInk.decorationRects(of: self).isEmpty
+        !HwpDrawnLineInk.decorations(of: self).isEmpty
     }
 
     /// 글자의 획이 그려지는 자리 (페이지 좌표) — 글리프만 센다 (`isAdorned`).

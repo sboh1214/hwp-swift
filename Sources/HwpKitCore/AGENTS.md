@@ -1619,7 +1619,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   것마다 후보를 따로 셈하면 새 칠이 늘 때마다 빠진다. 새로 덧그리는 속성을 더하면 `isAdorned`의 목록에도 넣는다(가드
   `HwpSelectionReachTests`). 거기에 누름 판정과 같은 여유(`HwpHitTester.textBounds`)와 줄 상자
   밖으로 삐친 획의 몫(`includingOverhang`)을 더한다. 쪽을 처음 누를 때 그 쪽의 글을 한 번 조판하는 값이다. 고른 단위의 줄을 글자의 획으로 찾는 것은 옮겨진
-  글자가 있거나(그림자·밑줄처럼 덧그린 것도 그렇다, PR 리뷰) 겹친 글을 칠한 자리로 고른 때뿐이다(`topmostText`의 `line`) — 다음 줄의 빈자리로 내려온 그림자를 누르면 높이가 아니라 그 그림자의 줄이고, 옆으로 밀린 거리(`PaintedLine.shift`)를 되돌려 그것을 드리운 글자를 고른다. 겹친 칠은 렌더러가 그리는 차례(run마다 사본 → 글자)로 위에 있는 것을 고른다(`HwpDrawnLineInk`). 옮기거나 덧그린 글인지는 쪽을 처음 누를 때 단위마다 한 번만 보아 적어 두고(`adornedUnits`), 겹치지 않은 보통 글은 재지 않고 높이로 고른다: 긴 문단의 획을 모두 재면 누름이 느리다. 글을 끄는 동안 점마다 묻으므로
+  글자가 있거나(그림자·밑줄처럼 덧그린 것도 그렇다, PR 리뷰) 겹친 글을 칠한 자리로 고른 때뿐이다(`topmostText`의 `line`) — 다음 줄의 빈자리로 내려온 그림자를 누르면 높이가 아니라 그 그림자의 줄이고, 옆으로 밀린 거리(`PaintedLine.shift`)를 되돌려 그것을 드리운 글자를 고른다. 겹친 칠은 렌더러가 그리는 차례(음영 → run마다 사본·글자 → 밑줄·취소선·강조점·탭의 점선)로 위에 있는 것을 고른다(`HwpDrawnLineInk`) — 그림자 위에 그은 선을 누르면 선을 그은 자리의 글자다. 옮기거나 덧그린 글인지는 쪽을 처음 누를 때 단위마다 한 번만 보아 적어 두고(`adornedUnits`), 겹치지 않은 보통 글은 재지 않고 높이로 고른다: 긴 문단의 획을 모두 재면 누름이 느리다. 글을 끄는 동안 점마다 묻으므로
   그리기 목록과 글이 닿는 자리는 쪽마다 한 번만 만든다(`PaintedPage`) — 최근 8쪽만 들고 있고 단위 캐시와 함께 덜어 낸다(`evictUnits`). 칸의 빈 자리처럼 표의 글 단위가 없는 곳은 종전대로 아래 본문이다. 가드는
   `HwpSelectionPaintOrderTests`·`HwpSelectionInkTests`·`HwpSelectionTallLineInkTests`·`HwpSelectionOverflowInkTests`·`HwpSelectionDecorationInkTests`,
   렌더러와의 대조는 `HwpSelectionInkRenderTests`(HwpKitNativeTests — 칠해진 화소가 모두 이 자리 안에 있다).

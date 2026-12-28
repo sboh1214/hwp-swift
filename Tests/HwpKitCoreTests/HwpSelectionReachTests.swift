@@ -1,4 +1,5 @@
 import CoreGraphics
+@testable import CoreHwp
 import CoreText
 import Foundation
 @testable import HwpKitCore
@@ -146,6 +147,70 @@ final class HwpSelectionReachTests: XCTestCase {
             let point = CGPoint(x: line.baselineOrigin.x + 32, y: line.baselineOrigin.y - 4)
             let picked = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0)?.characterOffset)
             expect(min(picked, 5)).to(equal(offset), description: "그림자 \(dx)")
+        }
+    }
+
+    /// 밑줄·취소선·탭의 점선은 글자와 그림자 위에 그려진다 — 그림자에 겹친 선을 누르면 그림자를 드리운 글자가 아니라 선을 그은
+    /// 자리의 글자다 (PR 리뷰). 선을 벗어난 자리는 그림자다.
+    func testAStrokeOverAShadowPicksTheTextItIsDrawnOn() throws {
+        // 줄 상자의 가장자리에 긋는 밑줄에는 그림자를 그쪽으로 2pt 옮겨 겹친다.
+        for (key, dy) in [
+            (HwpAttributedStringKey.strikethroughStyle, 0), (HwpAttributedStringKey.underlineStyle, 2),
+            (HwpAttributedStringKey.underlineAboveStyle, -2),
+            (HwpAttributedStringKey.trackInsertUnderline, 2), (HwpAttributedStringKey.tabLeader, 0),
+        ] as [(NSAttributedString.Key, Double)] {
+            let isLeader = key == HwpAttributedStringKey.tabLeader
+            let value: Any = key == HwpAttributedStringKey.trackInsertUnderline
+                ? CGColor(gray: 0, alpha: 1) : NSNumber(value: 1)
+            for shape in [HwpBorderType.line, .dotLine] {
+                let text = NSMutableAttributedString(string: "WWWWW", attributes: Ink.attributes([
+                    HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                    HwpAttributedStringKey.shadowOffsetX: NSNumber(value: 40),
+                    HwpAttributedStringKey.shadowOffsetY: NSNumber(value: dy),
+                ]))
+                text.append(NSAttributedString(
+                    string: isLeader ? "\t\t\t\t" : String(repeating: " ", count: 40),
+                    attributes: Ink.attributes([
+                        key: value,
+                        HwpAttributedStringKey.underlineShape: NSNumber(value: shape.rawValue),
+                        HwpAttributedStringKey.strikethroughShape: NSNumber(value: shape.rawValue),
+                    ])
+                ))
+                text.append(NSAttributedString(string: "W", attributes: Ink.attributes()))
+                let geometry = Order.geometry([Order.page([AnyHwpBlock(
+                    frame: CGRect(x: 100, y: 100, width: 400, height: 20), kind: .text,
+                    attributedString: text
+                )])])
+                let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+                func start(_ index: Int) -> CGFloat {
+                    line.baselineOrigin.x + CTLineGetOffsetForStringIndex(line.line, index, nil)
+                }
+                // 선의 가운데 (베이스라인 위가 양수)
+                let stroke = HwpRunDecorationLines.strokes(
+                    of: text.attributes(at: 5, effectiveRange: nil),
+                    reference: HwpDrawnTextLayout.underlineReference(
+                        of: line.line, endsParagraph: line.endsParagraph
+                    ),
+                    msWordFont: nil
+                ).first?.line.center ?? 12 * 0.16
+                let width = start(1) - start(0)
+                for x in stride(from: start(5) + 1, to: start(5) + 39, by: 3) {
+                    // 자리마다 가장 가까운 글자 경계
+                    let onStroke = try XCTUnwrap((5 ... text.length).min {
+                        abs(start($0) - x) < abs(start($1) - x)
+                    })
+                    let caster = Int(((x - 40 - start(0)) / width).rounded())
+                    for (up, expected) in [(stroke, onStroke), (stroke > 2 ? 1.5 : 5, caster)] {
+                        let picked = geometry.position(
+                            nearest: CGPoint(x: x, y: line.baselineOrigin.y - up), pageIndex: 0
+                        )?.characterOffset
+                        expect(picked).to(
+                            equal(expected),
+                            description: "\(key.rawValue) \(shape) x \(x - start(5)) 위로 \(up)"
+                        )
+                    }
+                }
+            }
         }
     }
 
