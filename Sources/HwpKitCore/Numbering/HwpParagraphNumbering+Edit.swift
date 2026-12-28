@@ -130,19 +130,19 @@ extension HwpParagraphNumbering {
             }
             if case let .notImplemented(header) = control {
                 guard !header.numberingSteps.isEmpty else { return nil }
+                budget -= header.numberingSteps.count
                 self = .uninterpreted(header.numberingSteps)
                 return
             }
             guard let (property, components) = HwpTextRunBuilder.inlineObjectParts(of: control)
             else { return nil }
-            let hasCaption = if case let .table(table) = control {
-                table.caption?.hasObjectNumber == true
-            } else {
-                false
+            var hasCaption = false
+            if case let .table(table) = control, let caption = table.caption {
+                hasCaption = caption.hasObjectNumber(budget: &budget)
             }
             let category = property?.propertyInfo.countedCategory ?? .none
             var grouped: [CoreHwp.HwpObjectNumberingStep] = []
-            for component in components {
+            for component in components where budget > 0 {
                 _ = component.visitGroupedObjects { step in
                     budget -= 1
                     if let step {

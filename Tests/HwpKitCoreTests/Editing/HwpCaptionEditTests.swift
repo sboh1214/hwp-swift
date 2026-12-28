@@ -212,6 +212,36 @@ import XCTest
             }
         }
 
+        /// 고친 문단에 컨트롤이 아주 많으면 끝까지 훑지 않고 번호를 다시 만든다.
+        func testLookingForNumbersInAnEditIsBounded() throws {
+            func bookmarks(_ count: Int) -> [CoreHwp.HwpCtrlId] {
+                Array(repeating: HwpSynthetic.bookmarkControl("표시"), count: count)
+            }
+            for (count, isKept) in [(10, true), (3000, false)] {
+                var plain = try HwpSynthetic.textParagraph("글")
+                plain.ctrlHeaderArray = bookmarks(count)
+                var hidden = try HwpSynthetic.textParagraph("글")
+                hidden.ctrlHeaderArray = bookmarks(count)
+                let holder = Support.host(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom, paragraphs: [hidden])), treatAsChar: false
+                ))
+                for (name, paragraph) in [("body", plain), ("caption", holder)] {
+                    let base = EditedDocument(sections: [Support.section([try captioned(), paragraph])])
+                    let numbering = HwpParagraphNumbering.generate(sections: base.sections, index: base.index)
+                    var edited = base
+                    let edits = HwpLayoutEdit.sectionEdits(
+                        [edited.append("가", section: 0, paragraph: 2)], from: base.sections, to: edited.sections
+                    )
+                    let updated = numbering.updated(
+                        by: edits, from: .init(sections: base.sections, index: base.index),
+                        to: .init(sections: edited.sections, index: edited.index)
+                    )
+                    expect(updated).to(equal(numbering), description: "\(name) \(count)")
+                    expect(updated.sharesStorage(with: numbering)).to(equal(isKept), description: "\(name) \(count)")
+                }
+            }
+        }
+
         /// 표를 지우면 뒤 표들의 번호가 당겨지고, 화면은 처음부터 조판한 것과 같다.
         func testRelayoutRenumbersTheLaterCaptions() async throws {
             let harness = EditLayoutSessionHarness(try document(tables: 6, spacing: 25))

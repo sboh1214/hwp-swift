@@ -228,7 +228,10 @@ public struct HwpHitTester {
     /// 필드 스팬 하이퍼링크(%hlk)를 링크 텍스트의 링크 rect(줄 클릭 띠)에서만 히트한다 —
     /// 앞뒤 평문·다중 링크가 첫 URL로 뭉개지지 않는다 (#2). 필드 속성이 있는
     /// 블록은 링크 밖에서 nil (블록/컨테이너 폴백 금지); 없으면 종전 폴백.
-    func hyperlinkURL(for block: AnyHwpBlock, layers: LayerHit, at point: CGPoint) -> String? {
+    /// `overhang`은 블록의 줄이 프레임 밖으로 더 나간 만큼이다 (`textPaints`).
+    func hyperlinkURL(
+        for block: AnyHwpBlock, layers: LayerHit, at point: CGPoint, overhang: CGSize = .zero
+    ) -> String? {
         // 컨테이너는 층이 겹치므로 히트가 **페인트 역순**이어야 한다. 아래 walkText
         // 스캔은 페인트 **정순**이라 덮인 스팬 링크를 먼저 잡아 층 인식 조회에 닿지도
         // 못한다 (R42 #1). **각주 전용이 아니다** (R64): 표 셀·글상자도 같은 층을
@@ -271,7 +274,7 @@ public struct HwpHitTester {
         }
         // 컨테이너도 **안쪽이 먼저**다 (R62) — 블록 링크를 앞에 두면 셀·글상자 문단의
         // 링크가 프레임 전체 URL에 뭉개져 방출된 적 없는 URL이 열린다.
-        return layers.url ?? blockLevelURL(for: block, at: point)
+        return layers.url ?? blockLevelURL(for: block, at: point, overhang: overhang)
     }
 
     /// 블록 프레임 전체에 걸리는 링크 — **방출과 같은 게이트**를 통과할 때만 (R61/R62).
@@ -291,14 +294,16 @@ public struct HwpHitTester {
     /// 위치를 안 보면 **빈 띠에서 이웃 블록의 링크가 열린다** — 실측: 10pt 링크 블록을
     /// y=100·116에 두면 위쪽 글자 위 y=107 탭이 아래쪽 URL을 열었다. 프레임 **안**은
     /// 종전대로 조판 없이 통과시킨다 (R55의 탭당 framesetting 방지).
-    private func blockLevelURL(for block: AnyHwpBlock, at point: CGPoint) -> String? {
+    private func blockLevelURL(
+        for block: AnyHwpBlock, at point: CGPoint, overhang: CGSize = .zero
+    ) -> String? {
         let hasInnerLink: Bool
         switch block.payload {
         case let .footnote(footnote): hasInnerLink = footnote.hasHyperlink
         case let .table(table): hasInnerLink = table.hasHyperlink
         // 표 캡션을 감싼 링크는 안의 링크와 함께 낸다 — 칸에 든 표의 캡션과 같다.
         case let .textbox(textbox): hasInnerLink = textbox.paintsBackground && textbox.hasHyperlink
-        default: return nonContainerBlockLevelURL(for: block, at: point)
+        default: return nonContainerBlockLevelURL(for: block, at: point, overhang: overhang)
         }
         guard block.frame.contains(point) else { return nil }
         return hasInnerLink ? nil : block.hyperlinkURL
@@ -316,11 +321,13 @@ public struct HwpHitTester {
     /// 술어)만 **실제로 그 자리에 글자가 칠해졌는지**(`textPaints`)를 보고 폴백한다 — 거기
     /// 넘친 것은 다른 개체가 아니라 블록 자신의 글자이기 때문이다 (#4). 글자가 없는 종류는
     /// 프레임에서 멈춘다.
-    private func nonContainerBlockLevelURL(for block: AnyHwpBlock, at point: CGPoint) -> String? {
+    private func nonContainerBlockLevelURL(
+        for block: AnyHwpBlock, at point: CGPoint, overhang: CGSize
+    ) -> String? {
         guard let url = block.hyperlinkURL else { return nil }
         guard !block.frame.contains(point) else { return url }
         guard let attributed = HwpBlockContentWalker.plainText(of: block) else { return nil }
-        return textPaints(attributed, in: block.frame, at: point) ? url : nil
+        return textPaints(attributed, in: block.frame, at: point, overhang: overhang) ? url : nil
     }
 
     /// 표 블록의 셀 칠(채움 ∪ 칸막이, 중첩 표 포함 — `HwpTableFrame.paints`)이 페이지 좌표 점을

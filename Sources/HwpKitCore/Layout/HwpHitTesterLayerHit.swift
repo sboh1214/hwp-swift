@@ -107,7 +107,7 @@ extension HwpHitTester {
             isPainted = false
         }
         guard isPainted else { return nil }
-        let url = hyperlinkURL(for: block, layers: .miss, at: point)
+        let url = hyperlinkURL(for: block, layers: .miss, at: point, overhang: block.linesOutsideFrame)
         return .final(
             url.map { .hyperlink(url: $0, blockIndex: index) } ?? ownHit(for: block, index: index, at: point)
         )

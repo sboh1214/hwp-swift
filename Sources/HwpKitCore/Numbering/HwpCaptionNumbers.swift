@@ -133,9 +133,18 @@ extension CoreHwp.HwpCtrlId {
 }
 
 extension CoreHwp.HwpCaption {
-    /// 개체의 번호를 보이는 자동 번호가 있는가.
-    var hasObjectNumber: Bool {
-        paragraphArray.contains { ($0.ctrlHeaderArray ?? []).contains(where: \.isObjectAutoNumber) }
+    /// 개체의 번호를 보이는 자동 번호가 있는가. 본 문단과 컨트롤만큼 `budget`에서 빼고, 다 쓰면 멈춘다.
+    func hasObjectNumber(budget: inout Int) -> Bool {
+        for paragraph in paragraphArray {
+            budget -= 1
+            guard budget > 0 else { return false }
+            for control in paragraph.ctrlHeaderArray ?? [] {
+                budget -= 1
+                guard budget > 0 else { return false }
+                if control.isObjectAutoNumber { return true }
+            }
+        }
+        return false
     }
 }
 

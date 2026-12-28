@@ -359,7 +359,7 @@ private extension HwpParagraphNumbering {
             captions.append(number, for: owner)
         }
 
-        /// `HwpCaption.hasObjectNumber`와 같은 답을 걸음으로 세며 구한다 — 번호 없는 캡션이 책갈피
+        /// `HwpCaption.hasObjectNumber(budget:)`와 같은 답을 걸음으로 세며 구한다 — 번호 없는 캡션이 책갈피
         /// 수백만 개를 품어도 상한과 취소에서 멈춘다. 멈추면 false다.
         private mutating func showsObjectNumber(_ caption: CoreHwp.HwpCaption) -> Bool {
             for paragraph in caption.paragraphArray {

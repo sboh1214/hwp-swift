@@ -46,6 +46,42 @@ import XCTest
             }
         }
 
+        /// 저장된 줄보다 여러 줄로 나뉜 본문이 캡션 위로 내려오면, 문단 전체에 걸린 링크가 글자를 따라 열린다.
+        func testLinkOfABodyLineOverACaptionOpens() async throws {
+            let url = "https://example.com/body"
+            var control = CoreHwp.HwpHyperlink()
+            control.url = url
+            var long = try HwpSynthetic.lineSegParagraph(
+                String(repeating: "가", count: 220), segments: [(location: 0, height: 1000)]
+            )
+            long.ctrlHeaderArray = [.hyperLink(control)]
+            let captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .top, paragraphs: (0 ..< 8).map { _ in
+                    try HwpSynthetic.textParagraph(String(repeating: "위", count: 30))
+                }, gap: 0
+            )), treatAsChar: false, textWrap: .behindText)
+            let pages = try await Support.pages([Support.host(captioned, suffix: ""), long])
+            let page = try XCTUnwrap(pages.first)
+            let captionIndex = try XCTUnwrap(page.blocks.firstIndex { $0.kind == .textbox })
+            let caption = page.blocks[captionIndex]
+            let block = try XCTUnwrap(page.blocks.first { $0.attributedString?.length == 220 })
+            expect(block.hyperlinkURL) == url
+            let lines = try HwpDrawnTextLayout.lines(
+                attributedString: XCTUnwrap(block.attributedString), origin: block.frame.origin,
+                lineWidth: block.frame.width
+            ).map(\.selectionRect)
+            expect(lines.count) >= 5
+            for line in lines {
+                let point = CGPoint(x: caption.frame.minX + 50, y: line.midY)
+                expect(caption.frame.contains(point)).to(beTrue(), description: "\(line) \(caption.frame)")
+                let hit = HwpHitTester().hit(page: page, point: point)
+                expect(hit).to(
+                    equal(.hyperlink(url: url, blockIndex: page.blocks.firstIndex(of: block) ?? -1)),
+                    description: "\(line)"
+                )
+            }
+        }
+
         /// 바깥 표 밖으로 나간 안쪽 캡션의 링크를 칸의 글자가 가리면, 그 밑에 비치지 않는 본문 링크도 열리지 않는다.
         func testCoveredCaptionLinkOutsideTheTableHidesTheBodyLink() async throws {
             let text = String(repeating: "글", count: 140)

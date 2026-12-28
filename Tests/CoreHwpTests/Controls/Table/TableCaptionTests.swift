@@ -155,6 +155,25 @@ final class TableCaptionTests: XCTestCase {
         expect(caption.paragraphArray).to(beEmpty())
     }
 
+    /// 글 방향과 줄 나눔도 `.hwp`와 같은 값이다. 모르는 값은 가로쓰기와 일반 줄 나눔이다.
+    func testPackageCaptionKeepsItsDirectionAndLineWrap() throws {
+        for (direction, wrap, bits) in [
+            ("HORIZONTAL", "BREAK", UInt32(0)), ("VERTICAL", "SQUEEZE", 1 | 1 << 3),
+            ("VERTICALALL", "KEEP", 2 | 2 << 3), ("OTHER", "OTHER", 0),
+        ] {
+            let caption = Samples.hwpxCaption.replacingOccurrences(
+                of: "<hp:subList ",
+                with: "<hp:subList textDirection=\"\(direction)\" lineWrap=\"\(wrap)\" "
+            )
+            let table = try Samples.firstTable(in: HwpFile(fromData: Samples.hwpx(caption: caption))).table
+            let header = try XCTUnwrap(table.caption).header
+            // 세로 정렬은 가운데다.
+            let expected = try HwpListHeaderProperty.load(bits | 1 << 5)
+            expect(header.propertyInfo).to(equal(expected), description: direction)
+            expect(header.property).to(equal(expected.rawValue), description: direction)
+        }
+    }
+
     func testUnreadPackageElementsAreReported() throws {
         let caption = "<hp:caption><hp:subList><hp:extra/></hp:subList><hp:other/></hp:caption>"
         let file = try HwpFile(fromData: Samples.hwpx(caption: caption + Samples.hwpxCaption))
