@@ -172,8 +172,15 @@ extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
         return copy
     }
 
-    /// `limit`보다 위에서 시작하는 문단들의 줄 자리를 미리 잰 목록 (`HwpLaidOutParagraph.measuredForCuts`)
+    /// `limit`보다 위에서 시작하는 문단들의 줄 자리를 미리 잰 목록 (`HwpLaidOutParagraph.measuredForCuts`).
+    ///
+    /// 차례대로 놓인 문단은 그 앞쪽만 재어 따로 든다(`head`) — 여러 쪽에 걸친 칸은 조각마다 다시 재는데, 그때마다 남은
+    /// 문단을 모두 훑거나 함께 쓰는 배열을 베끼면 쪽 수 × 문단 수가 든다 (PR 리뷰).
     func measuringLines(above limit: CGFloat) -> HwpTableCellParagraphs {
+        if isInOrder == true {
+            let end = end(from: 0) { $0.rect.minY < limit }
+            return end == 0 ? self : dropping(end).prepending(self[..<end].map(\.measuredForCuts))
+        }
         var copy = self
         copy.head = head.map { $0.rect.minY < limit ? $0.measuredForCuts : $0 }
         for index in base.indices[first...] where base[index].rect.minY + offset < limit {

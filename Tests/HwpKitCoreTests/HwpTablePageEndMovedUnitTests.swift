@@ -82,6 +82,54 @@ import XCTest
             }
         }
 
+        /// 쪽보다 큰 묶음을 행 경계에서 가를 때의 첫 행은, 그 행만 있는 표와 같은 자리에서 시작한다 — 여백을 버리면 이 단에
+        /// 들어가고 여백까지는 다음 쪽에 들어가면 다음 쪽으로 가고, 이어지는 쪽에서는 각주에 겹치기 전에 여백을 버린다.
+        func testTheFirstRowOfATallGroupStartsWhereALoneRowDoes() async throws {
+            func start(
+                _ rowHeights: [CoreHwp.HWPUNIT], spans: [(start: Int, count: Int)], columns: Int,
+                noteLines: Int, margin: CoreHwp.HWPUNIT16, notesFollow: Bool
+            ) async throws -> String {
+                let noted = try Support.noted(
+                    HwpSynthetic.textParagraph("각주"), "각주", lineCount: noteLines
+                )
+                let host = try Self.host(
+                    rowHeights: rowHeights, spans: spans, margin: margin, wrap: .inFrontOfText
+                )
+                // 표의 문단이 단 맨 위로 밀리지 않게 한다 — 첫 자리에 안 들어가는 묶음은 거기서 가르지 않는다.
+                let before = try Support.lines("앞", notesFollow ? 6 : 5)
+                let pages = try await Support.pages(
+                    columns: columns,
+                    bodyParagraphs: notesFollow
+                        ? before + [host] + Support.lines("뒤", 8) + [noted]
+                        : [noted] + before + [host]
+                )
+                for (index, page) in pages.enumerated() {
+                    if let piece = Support.tables(on: page).first {
+                        return "\(index + 1)쪽 (\(Int(piece.frame.minX)), \(Int(piece.frame.minY)))"
+                    }
+                }
+                return "없음"
+            }
+            for (columns, notesFollow) in [(2, false), (1, true)] {
+                for noteLines in 1 ... 9 {
+                    for margin in stride(from: CoreHwp.HWPUNIT16(0), through: 3000, by: 500) {
+                        let alone = try await start(
+                            [12000], spans: [], columns: columns, noteLines: noteLines,
+                            margin: margin, notesFollow: notesFollow
+                        )
+                        let grouped = try await start(
+                            [12000, 12000], spans: [(0, 2)], columns: columns,
+                            noteLines: noteLines, margin: margin, notesFollow: notesFollow
+                        )
+                        expect(grouped).to(
+                            equal(alone),
+                            description: "\(columns)단, 각주 \(noteLines)줄, 여백 \(margin)"
+                        )
+                    }
+                }
+            }
+        }
+
         /// 되풀이한 제목 아래에 첫 줄도 안 들어가는 조각에는 제목을 되풀이하지 않는다 — 글이 조각 밖의 각주 위에 그려진다.
         func testARepeatedHeaderDoesNotPushTheFirstLineOutOfThePiece() async throws {
             for header in stride(from: CoreHwp.HWPUNIT(3000), through: 10000, by: 200) {

@@ -53,6 +53,37 @@ import XCTest
             }
         }
 
+        /// 단이 많은 쪽의 '셀 단위로 나눔' 표는 단마다 뒤 단들을 내다보며 각주를 잰다 — 그때마다 각주 없는 칸까지 모두 다시
+        /// 훑으면 한 쪽의 조판이 단 수의 세제곱으로 는다.
+        func testManyColumnsDoNotRescanTheTableForNotes() async throws {
+            let columnCount = Self.isFull ? 128 : 64
+            let rowCount = 30 * columnCount
+            let lines = try (0 ..< rowCount).map { row in
+                let line = try HwpSynthetic.textParagraph("")
+                return row == rowCount - 1 ? try Support.noted(line) : line
+            }
+            let host = try Support.host(
+                rowHeights: Array(repeating: 1500, count: rowCount), cells: lines.map { [$0] },
+                pageBreakProperty: 1
+            )
+            let paginator = HwpPaginator(
+                sections: [HwpSynthetic.section(
+                    firstParagraphControls: [
+                        .section(HwpSynthetic.sectionDef(pageHeight: 60000)),
+                        .column(HwpSynthetic.column(count: columnCount, spacing: 0)),
+                    ],
+                    bodyParagraphs: [host]
+                )],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            let clock = ContinuousClock()
+            let start = clock.now
+            _ = try await paginator.page(at: 0)
+            let elapsed = clock.now - start
+            print("HWP_PERF many columns: columns=\(columnCount) time=\(elapsed)")
+            expect(elapsed) < .seconds(Self.isFull ? 12 : 4)
+        }
+
         /// 각주가 있는지 조각마다 표의 칸을 모두 다시 훑지 않는다 (PR 리뷰).
         func testPiecesDoNotRescanTheTableForNotes() async throws {
             let rowCount = Self.isFull ? 4000 : 1500

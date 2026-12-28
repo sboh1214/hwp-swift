@@ -292,12 +292,19 @@ struct HwpFootnoteCoordinator {
         _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: ClosedRange<Int>?
     ) -> [(index: Int, cell: CoreHwp.HwpTableCell)] {
-        let orderedRows = rows.map(Array.init) ?? cellsByRow.keys.sorted()
         // 원래 cellArray 인덱스로 재정렬해 문서 순서(=각주 번호 순서)를 정확히
         // 복원한다 — 행 우선 저장이 아니어도 기존 전수 스캔과 동일한 순서.
-        return orderedRows
+        (rows.map { storedRows(cellsByRow, in: $0) } ?? Array(cellsByRow.keys))
             .flatMap { cellsByRow[$0] ?? [] }
             .sorted { $0.index < $1.index }
+    }
+
+    /// `rows` 가운데 칸이 있는 행들 (순서 없음) — 둘 가운데 적은 쪽을 훑는다.
+    static func storedRows(
+        _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], in rows: ClosedRange<Int>
+    ) -> [Int] {
+        rows.count < cellsByRow.count
+            ? rows.filter { cellsByRow[$0] != nil } : cellsByRow.keys.filter(rows.contains)
     }
 
     private mutating func collectFootnotes(

@@ -399,10 +399,16 @@ extension HwpTableSplitter {
         guard let first = rows.first, let lowest = bottoms.lastFitting(fits) else { return nil }
         let top = first.rowFrame.minY
         // 경계마다 칸의 내용을 모두 다시 늘어놓지 않게 한 번 갖춰 둔다.
-        let spans = first.cells.filter { $0.rowSpan > 1 && $0.cellFrame.maxY > top + bottoms[0] }
+        var spans = first.cells.filter { $0.rowSpan > 1 && $0.cellFrame.maxY > top + bottoms[0] }
             .map { $0.preparedForCuts(above: top + lowest) }
         return bottoms.last { bottom in
-            bottom <= lowest && !spans.contains { blocksStart($0, of: first, at: top + bottom) }
+            guard bottom <= lowest else { return false }
+            guard let blocking = spans.firstIndex(where: {
+                blocksStart($0, of: first, at: top + bottom)
+            }) else { return true }
+            // 막은 칸은 다음 경계도 막기 쉽다 — 그 칸부터 보면 앞 칸들을 경계마다 갈랐다 버리지 않는다 (PR 리뷰).
+            spans.swapAt(0, blocking)
+            return false
         }
     }
 

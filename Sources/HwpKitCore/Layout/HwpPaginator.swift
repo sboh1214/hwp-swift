@@ -4829,6 +4829,9 @@ private extension HwpPaginator {
     /// `nextWholeRowFill`).
     private struct TableCellNotes {
         let cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]]
+        /// 그 가운데 각주가 있는 칸 — 만들 때 한 번만 거른다. 재거나 물을 때마다 각주 없는 칸까지 훑으면 조각마다 표를
+        /// 처음부터 다시 훑는다 (PR 리뷰).
+        let notedCellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]]
         let numbering: HwpNumberingScope.TableCells?
         /// 각주가 있든 없든 칸이 시작하는 마지막 행
         let lastRow: Int
@@ -4843,10 +4846,11 @@ private extension HwpPaginator {
         var closedColumn: (page: Int, column: Int)?
         /// 마지막 조각이 놓인 쪽과, 그 쪽에 놓은 이 표의 조각들의 바닥 (절대 y)
         private var fragmentBottom: (page: Int, y: CGFloat)?
-        /// 표에 셀 각주가 하나라도 있는가 — 만들 때 한 번만 훑는다. 물을 때 훑으면 이 값을 복사해 쓰는 곳에서 조각마다 표를
-        /// 처음부터 다시 훑는다 (PR 리뷰). 예약 높이로 묻지 않는다: 앞 각주가 갈라져 새 각주를 못 싣는
+        /// 표에 셀 각주가 하나라도 있는가. 예약 높이로 묻지 않는다: 앞 각주가 갈라져 새 각주를 못 싣는
         /// 쪽(`reservationStopsAtSplit`)에서는 각주가 있어도 0이다.
-        let holdsNotes: Bool
+        var holdsNotes: Bool {
+            !notedCellsByRow.isEmpty
+        }
 
         init(
             cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
@@ -4855,8 +4859,11 @@ private extension HwpPaginator {
             self.cellsByRow = cellsByRow
             self.numbering = numbering
             lastRow = cellsByRow.keys.max() ?? -1
-            holdsNotes = cellsByRow.values.contains { cells in
-                cells.contains { $0.cell.paragraphArray.contains(where: HwpPaginator.hasFootnotes) }
+            notedCellsByRow = cellsByRow.compactMapValues { cells in
+                let noted = cells.filter {
+                    $0.cell.paragraphArray.contains(where: HwpPaginator.hasFootnotes)
+                }
+                return noted.isEmpty ? nil : noted
             }
         }
 
@@ -4876,11 +4883,7 @@ private extension HwpPaginator {
 
         /// `rows` 가운데 셀 각주가 있는 행들 (오름차순)
         func notedRows(in rows: ClosedRange<Int>) -> [Int] {
-            rows.filter { row in
-                cellsByRow[row]?.contains {
-                    $0.cell.paragraphArray.contains(where: HwpPaginator.hasFootnotes)
-                } ?? false
-            }
+            HwpFootnoteCoordinator.storedRows(notedCellsByRow, in: rows).sorted()
         }
 
         /// `last` 행까지 아직 싣지 않은 행들. 없으면 nil이다.
@@ -5282,7 +5285,7 @@ private extension HwpPaginator {
         let rows = notes.uncollectedRows(through: last, placing: pieces)
         guard !rows.isEmpty else { return 0 }
         return anticipatedTableCellFootnoteHeight(
-            cellsByRow: notes.cellsByRow, rows: rows, numbering: notes.numbering,
+            cellsByRow: notes.notedCellsByRow, rows: rows, numbering: notes.numbering,
             onFreshPage: onFreshPage, earlierRows: notes.earlierRows
         )
     }
