@@ -16,7 +16,7 @@ extension HwpSelectionGeometry {
         let page = document.pages[pageIndex]
         let units = units(forPage: pageIndex)
         let candidates = ordinals + raisedUnits(at: point, over: ordinals, pageIndex: pageIndex)
-        guard candidates.contains(where: { units[$0].isInCaption }) || candidates.count > 1 && Set(
+        guard candidates.contains(where: { units[$0].overlaps }) || candidates.count > 1 && Set(
             candidates.map { units[$0].blockIndex }
         ).contains(where: { page.blocks[$0].drawsCaption }) else { return last }
         // 겹친 문단이 많아도 그리기 명령마다 다시 훑지 않게 글로 찾는다.
@@ -58,12 +58,9 @@ extension HwpSelectionGeometry {
                 && textReaches(point, pageIndex: pageIndex, unitOrdinal: ordinal)
                 && displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) != nil
         }
-        func overlaps(_ ordinal: Int) -> Bool {
-            units[ordinal].isInCaption || units[ordinal].sharesObjectOrder
-        }
         // 그런 글이 걸리지 않는 점에서는 다른 글을 재지 않는다.
-        guard ordinals.contains(where: overlaps)
-            || units.indices.contains(where: { overlaps($0) && isRaised($0) })
+        guard ordinals.contains(where: { units[$0].overlaps })
+            || units.indices.contains(where: { units[$0].overlaps && isRaised($0) })
         else { return [] }
         return units.indices.filter(isRaised)
     }

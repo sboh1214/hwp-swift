@@ -208,8 +208,8 @@ public struct HwpHitTester {
             case .found:
                 return cellText ?? hit
             case .occluded:
-                guard cellText == nil, isRaisedCellText(layer, at: point) else { return cellText ?? hit }
-                cellText = hit
+                guard isRaisedCellText(layer, at: point) else { return cellText ?? hit }
+                cellText = cellText ?? hit
             case .miss, .raised:
                 raised = hit
             }

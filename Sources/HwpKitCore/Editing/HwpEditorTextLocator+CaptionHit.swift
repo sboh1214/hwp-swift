@@ -338,34 +338,34 @@ private struct HwpEditorContainerFinder {
                 case .caption(isPainted: true)?:
                     // 이 표보다 앞에 놓인 문단의 빈 자리는 글자와 캡션을 가리지 않는다.
                     return paintedAbove().map(Container.throughCaption) ?? .caption(isPainted: true)
-                case let found? where clearCell != nil:
-                    guard isClear(found, layer: layer, origin: origin) else { return clearCell }
                 case let found?:
                     if isInCaption || picksGlyphs {
                         if let text = paintedAbove() {
                             return .throughCaption(text)
                         }
-                        // 문단의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
+                        // 문단이나 앞에 놓인 칸의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
                         guard paintedText(in: [layer], of: cell, origin: origin) == nil
                         else { return .throughCaption(found) }
                     }
-                    // 문단의 빈 자리는 다른 칸에서 내려온 표를 가리지 않는다.
-                    if !isInCaption, let textCell, paintsText(textCell, origin: origin) {
-                        return .cell(textCell)
+                    if clearCell == nil {
+                        // 문단의 빈 자리는 다른 칸에서 내려온 표를 가리지 않는다.
+                        if !isInCaption, let textCell, paintsText(textCell, origin: origin) {
+                            return .cell(textCell)
+                        }
+                        let isBehindText = layers.prefix(offset).contains { $0 == nil }
+                        guard isInCaption || !isBehindText || !hasText(cell) else { continue }
+                        clearCell = seen(found)
+                        isInCaption = false
                     }
-                    let isBehindText = layers.prefix(offset).contains { $0 == nil }
-                    guard isInCaption || !isBehindText || !hasText(cell) else { continue }
-                    clearCell = seen(found)
-                    isInCaption = false
                     guard isClear(found, layer: layer, origin: origin) else { return clearCell }
                 }
             }
         }
-        if let clearCell {
-            return clearCell
-        }
         if isInCaption || picksGlyphs, let text = paintedText(in: table, origin: origin) {
             return .throughCaption(text)
+        }
+        if let clearCell {
+            return clearCell
         }
         guard !isInCaption else {
             // 칸이 바탕이나 테두리를 칠한 자리면 이 표 아래의 것은 비치지 않는다.

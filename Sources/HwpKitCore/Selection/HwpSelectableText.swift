@@ -26,6 +26,11 @@ public struct HwpTextUnit {
     var isInCaption = false
     /// 캡션이 있는 표가 든 칸에서 겹침 순서대로 그리는 표의 글인가 (`HwpNestedTableFrame.sharesObjectOrder`).
     var sharesObjectOrder = false
+    /// 다른 글과 겹쳐 놓이는 글인가. 그런 글은 자리가 아니라 보이는 글자로 고른다.
+    var overlaps: Bool {
+        isInCaption || sharesObjectOrder
+    }
+
     /// 줄이 `rect` 옆과 아래로 나가는 만큼 (`HwpLaidOutParagraph.linesOutsideRect`). 본문 문단은 줄을 조판해야 알므로
     /// nil이고 블록이 안다 (`AnyHwpBlock.linesOutsideFrame`).
     var linesOutsideRect: CGSize?

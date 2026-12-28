@@ -154,5 +154,36 @@ import XCTest
                 expect(hit).toNot(beNil())
             }
         }
+
+        /// 겹친 두 표의 칸에서 솟은 글이 같은 캡션의 링크 위에 있어도 그 링크가 열린다.
+        func testRaisedTextOfTwoOverlappingTablesYieldsToTheLinkInTheCaptionAbove() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            func host(_ caption: CoreHwp.HwpParagraph, order: Int32) throws -> CoreHwp.HwpParagraph {
+                var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+                var shapes = CoreHwp.HwpParaCharShape()
+                (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+                raised.paraCharShape = shapes
+                var table = HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.top, paragraphs: [caption], gap: 0), cell: [raised]
+                ), treatAsChar: false, textWrap: .inFrontOfText)
+                table.commonCtrlProperty.zOrder = order
+                return Support.host(table, suffix: "")
+            }
+            let note = try Support.joined([
+                host(Support.linked(link: "캡션의 링크 글이다"), order: 1),
+                host(HwpSynthetic.textParagraph("가"), order: 2),
+            ])
+            let section = try Support.section([Support.noted("본문", note: [note])])
+            let pages = try await Support.pages(in: [section], index: index)
+            let page = try XCTUnwrap(pages.first)
+            let block = try XCTUnwrap(page.blocks.first { $0.kind == .footnote })
+            guard case let .footnote(footnote)? = block.payload else { return fail("각주가 없다") }
+            let rect = try XCTUnwrap(footnote.nestedTables.first).rect
+                .offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+            let hit = HwpHitTester().hit(page: page, point: CGPoint(x: rect.minX + 32, y: rect.minY - 4))
+            let isLink = if case .hyperlink? = hit { true } else { false }
+            expect(isLink).to(beTrue(), description: "\(String(describing: hit))")
+        }
     }
 #endif

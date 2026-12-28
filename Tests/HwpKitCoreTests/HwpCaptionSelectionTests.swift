@@ -15,29 +15,57 @@ import XCTest
             ))
         }
 
-        /// 첫 줄에서 내린 글자가 둘째 줄의 글자와 겹치면, 누른 것은 나중에 그린 둘째 줄의 글자다.
+        /// 표 하나를 칸에 담은 본문 문단.
+        private func outer(_ cell: [CoreHwp.HwpParagraph]) -> CoreHwp.HwpParagraph {
+            Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[cell]]
+            ), treatAsChar: false), suffix: "")
+        }
+
+        /// 첫 줄에서 내린 글자가 둘째 줄의 글자와 겹치면, 누른 것은 나중에 그린 둘째 줄의 글자다. 칸에 든 캡션 표의 칸도
+        /// 그렇다.
         func testClickWhereALoweredGlyphMeetsTheNextLinePicksTheNextLine() async throws {
             typealias Shapes = HwpCaptionGlyphHitTests
             var paragraph = try HwpSynthetic.textParagraph("가나다라\n마")
             var shapes = CoreHwp.HwpParaCharShape()
             (shapes.startingIndex, shapes.shapeId) = ([0, 5], [1, 0])
             paragraph.paraCharShape = shapes
-            let table = HwpSynthetic.placed(
-                try Support.table(caption: Support.caption(.top, paragraphs: [paragraph])), treatAsChar: false
-            )
-            let pages = try await Support.pages(
-                in: [Support.section([Support.host(table, suffix: "")])],
-                index: Shapes.index(shapes: [0, 100].map { try Shapes.shape(position: $0) })
-            )
-            let geometry = geometry(try XCTUnwrap(pages.first))
-            let caption = try XCTUnwrap(geometry.units(forPage: 0).first { $0.isInCaption }).rect
-            // 둘째 줄에는 글자가 하나뿐이라, 그 오른쪽에 보이는 것은 첫 줄에서 내려온 글자다.
-            for (x, isOnSecondLine) in [(CGFloat(2), true), (24, false)] {
-                let position = try XCTUnwrap(geometry.position(
-                    nearest: CGPoint(x: caption.minX + x, y: caption.minY + 18), pageIndex: 0
-                ))
-                expect(position.characterOffset >= 5).to(equal(isOnSecondLine), description: "\(x) \(position)")
+            for isInCell in [false, true] {
+                let table = try isInCell
+                    ? Support.table(caption: Support.caption(.top), cell: [paragraph])
+                    : Support.table(caption: Support.caption(.top, paragraphs: [paragraph]))
+                let host = Support.host(HwpSynthetic.placed(table, treatAsChar: false), suffix: "")
+                let pages = try await Support.pages(
+                    in: [Support.section([isInCell ? outer([host]) : host])],
+                    index: Shapes.index(shapes: [0, 100].map { try Shapes.shape(position: $0) })
+                )
+                let geometry = geometry(try XCTUnwrap(pages.first))
+                let text = try XCTUnwrap(geometry.units(forPage: 0).first {
+                    $0.attributedString.string.hasPrefix("가나다라")
+                }).rect
+                // 둘째 줄에는 글자가 하나뿐이라, 그 오른쪽에 보이는 것은 첫 줄에서 내려온 글자다.
+                for (x, isOnSecondLine) in [(CGFloat(2), true), (24, false)] {
+                    let position = try XCTUnwrap(geometry.position(
+                        nearest: CGPoint(x: text.minX + x, y: text.minY + 18), pageIndex: 0
+                    ))
+                    expect(position.characterOffset >= 5)
+                        .to(equal(isOnSecondLine), description: "\(isInCell) \(x) \(position)")
+                }
             }
+        }
+
+        /// 칸에 든 캡션 표의 좁은 칸에서 나간 글자는 그 아래에 다른 글이 없어도 가까운 옆 칸이 아니라 그 글자다.
+        func testClickOnAGlyphLeavingItsNarrowCellPicksItOverTheNearerCell() async throws {
+            var table = HwpSynthetic.placed(try HwpSynthetic.table(
+                cellWidth: 500, rowHeights: [3000], cellSpacing: 300,
+                cellParagraphs: [["앞", "옆"].map { [try HwpSynthetic.textParagraph($0)] }]
+            ), treatAsChar: false)
+            table.caption = Support.caption(.bottom)
+            let pages = try await Support.pages([outer([Support.host(table, suffix: "")])])
+            let page = try XCTUnwrap(pages.first)
+            let next = try XCTUnwrap(HwpSelectableText.units(in: page).first { $0.attributedString.string == "옆" })
+            let point = CGPoint(x: next.rect.minX - 1, y: next.rect.minY + 8)
+            expect(try self.picked(at: point, on: page)) == "앞"
         }
 
         /// 캡션의 글자와 본문의 빈 자리를 그림이 함께 덮었으면 보이는 글자가 없으므로 캡션이 아니라 본문이다.
@@ -82,7 +110,7 @@ import XCTest
         }
 
         /// 캡션 때문에 겹침 순서대로 쌓는 칸의 표에서 좁은 칸의 글자가 뒤 표나 칸의 글 위로 나가면, 누른 것은 보이는 그
-        /// 글자다.
+        /// 글자다. 앞 표의 칸이 넓어 뒤의 글이 그 빈 자리로 비쳐도, 각주에 든 표도 그렇다.
         func testClickOnAGlyphLeavingItsNarrowCellPicksItOverTheTableBehind() async throws {
             func host(_ texts: [String], width: UInt32, isFront: Bool) throws -> CoreHwp.HwpParagraph {
                 let cell = try texts.map { try HwpSynthetic.textParagraph($0) }
@@ -93,27 +121,32 @@ import XCTest
                 table.caption = isFront ? Support.caption(.bottom) : nil
                 return Support.host(table, suffix: isFront ? "" : "칸의 글")
             }
-            let cell = try [
-                host(["위", "앞"], width: 500, isFront: true), host(["뒤 표의 글"], width: 20000, isFront: false),
-            ]
-            let section = Support.section([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
-                cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[cell]]
-            ), treatAsChar: false), suffix: "")])
             let index = try HwpCaptionGlyphHitTests.index()
-            let laid = try await EditorFixture.lay(sections: [section], index: index)
-            let pages = try await Support.pages(in: [section], index: index)
-            let page = try XCTUnwrap(pages.first)
-            for (line, x, text) in [
-                ("앞", CGFloat(7), "앞"), ("앞", 30, "뒤 표의 글"), ("위", 7, "위"), ("위", 30, "칸의 글"),
-            ] {
-                let front = try XCTUnwrap(
-                    HwpSelectableText.units(in: page).first { $0.attributedString.string == line }
-                ).rect
-                let point = CGPoint(x: front.minX + x, y: front.minY + 8)
-                expect(front.contains(point)).to(beFalse(), description: "\(front)")
-                expect(try self.picked(at: point, on: page)).to(endWith(text), description: "\(line) \(x)")
-                expect(try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid))
-                    .to(endWith(text), description: "편집기 \(line) \(x)")
+            for (isInNote, width) in [(false, UInt32(500)), (false, 20000), (true, 500)] {
+                let cell = try [
+                    host(["위", "앞"], width: width, isFront: true), host(["뒤 표의 글"], width: 20000, isFront: false),
+                ]
+                let section = try Support.section([
+                    isInNote ? Support.noted("본문", note: [outer(cell)]) : outer(cell),
+                ])
+                let laid = try await EditorFixture.lay(sections: [section], index: index)
+                let pages = try await Support.pages(in: [section], index: index)
+                let page = try XCTUnwrap(pages.first)
+                for (line, x, text) in [
+                    ("앞", CGFloat(7), "앞"), ("앞", 30, "뒤 표의 글"), ("위", 7, "위"), ("위", 30, "칸의 글"),
+                ] {
+                    let front = try XCTUnwrap(
+                        HwpSelectableText.units(in: page).first { $0.attributedString.string == line }
+                    ).rect
+                    let point = CGPoint(x: front.minX + x, y: front.minY + 8)
+                    let name = "\(isInNote) \(width) \(line) \(x)"
+                    expect(front.contains(point)).to(equal(width > 500), description: "\(front)")
+                    expect(try self.picked(at: point, on: page)).to(endWith(text), description: name)
+                    // 각주의 글은 편집하지 않는다.
+                    let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
+                    expect(clicked?.hasSuffix(text) ?? isInNote)
+                        .to(beTrue(), description: "편집기 \(name) \(clicked ?? "-")")
+                }
             }
         }
 

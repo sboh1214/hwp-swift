@@ -50,6 +50,12 @@ extension HwpBlockContentWalker {
             origin.sharesObjectOrder = orderedTables > 0
             visit(text, rect, origin, listEnd)
         }
+        func enter(_ nested: HwpNestedTableFrame, _: CGRect) {
+            orderedTables += nested.sharesObjectOrder ? 1 : 0
+        }
+        func leave(_ nested: HwpNestedTableFrame, _: CGRect) {
+            orderedTables -= nested.sharesObjectOrder ? 1 : 0
+        }
         func visitTextbox(_ textbox: HwpTextboxFrame, _ rect: CGRect) {
             walkListedParagraphs(textbox.paragraphs, offset: rect.origin) { attributed, rect, origin, listEnd in
                 var origin = origin
@@ -68,8 +74,8 @@ extension HwpBlockContentWalker {
                 nestedTables: order,
                 onParagraphText: visitText,
                 onCellTextbox: { visitTextbox($0.textbox, $1) },
-                onNestedTable: { nested, _ in orderedTables += nested.sharesObjectOrder ? 1 : 0 },
-                onNestedTableEnd: { nested, _ in orderedTables -= nested.sharesObjectOrder ? 1 : 0 }
+                onNestedTable: enter,
+                onNestedTableEnd: leave
             )
         case let .textbox(textbox):
             visitTextbox(textbox, block.frame)
@@ -80,8 +86,10 @@ extension HwpBlockContentWalker {
                 footnote,
                 origin: block.frame.origin,
                 nestedTables: order,
-                onParagraphText: visit,
-                onCellTextbox: { visitTextbox($0.textbox, $1) }
+                onParagraphText: visitText,
+                onCellTextbox: { visitTextbox($0.textbox, $1) },
+                onNestedTable: enter,
+                onNestedTableEnd: leave
             )
         case .shape, .image, .chart:
             return
