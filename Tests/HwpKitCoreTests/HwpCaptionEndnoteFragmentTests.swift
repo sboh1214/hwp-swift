@@ -218,31 +218,42 @@ import XCTest
             }
         }
 
-        /// 글상자 안의 표는 흐름이 따로 놓는다. 깊이 한도의 글상자에 든 표의 미주도 빠뜨리지 않는다.
-        func testEndnotesOfTablesInNestedTextboxesAreKept() async throws {
+        /// 글상자 `count`겹 안에 놓은 `control`.
+        private func boxed(_ control: CoreHwp.HwpCtrlId, _ count: Int) throws -> CoreHwp.HwpCtrlId {
+            try (0 ..< count).reduce(control) { control, _ in
+                var textbox = try HwpSynthetic.inlineTextboxObject(width: 20000, height: 5000, text: "상자")
+                var inner = HwpSynthetic.paragraphWithInlineControl(prefix: "안", suffix: "")
+                inner.ctrlHeaderArray = [control]
+                textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [inner]
+                return .genShapeObject(textbox)
+            }
+        }
+
+        /// 글상자 안의 표는 흐름이 따로 놓는다. 본문에서든 캡션 표의 칸에서든, 흐름이 내려오는 데까지의 글상자에 든 표의
+        /// 미주를 빠뜨리지 않는다. 그리지 않는 표의 것은 싣지 않는다.
+        func testEndnotesOfTablesInNestedTextboxesFollowTheTables() async throws {
             let noted = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
-                caption: nil, cell: [Support.noted("칸", .endnote, note: note("안쪽 미주"))]
+                caption: nil, cell: [Support.noted("속", .endnote, note: note("안쪽 미주"))]
             )))
-            for depth in 0 ... 3 {
-                var control = noted
-                for _ in 0 ..< depth {
-                    var textbox = try HwpSynthetic.inlineTextboxObject(width: 20000, height: 5000, text: "상자")
-                    var inner = HwpSynthetic.paragraphWithInlineControl(prefix: "안", suffix: "")
-                    inner.ctrlHeaderArray = [control]
-                    textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [inner]
-                    control = .genShapeObject(textbox)
+            let direct = try XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주")))
+            for isInCell in [false, true] {
+                for depth in 0 ... 4 {
+                    var cell = HwpSynthetic.paragraphWithInlineControl(prefix: "칸", suffix: "")
+                    cell.ctrlHeaderArray = try [boxed(noted, depth)]
+                    let captioned = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                        caption: Support.caption(.bottom), cell: [isInCell ? cell : HwpSynthetic.textParagraph("칸")]
+                    )))
+                    var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                        lines: isInCell ? [(5, [11]), (5, [17])] : [(5, [11]), (5, [11]), (5, [17])], segments: []
+                    )
+                    host.ctrlHeaderArray = try [captioned] + (isInCell ? [] : [boxed(noted, depth)]) + [direct]
+                    let texts = try await Support.texts(on: Support.pages([host]))
+                    let isDrawn = depth <= (isInCell ? 2 : 3), name = "\(isInCell) \(depth)"
+                    expect(texts.contains { $0.hasPrefix("속") }).to(equal(isDrawn), description: name)
+                    expect(texts.filter { $0.contains("미주") }).to(
+                        equal(isDrawn ? ["1) 안쪽 미주", "2) 직접 미주"] : ["1) 직접 미주"]), description: name
+                    )
                 }
-                var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
-                    lines: [(5, [11]), (5, [11]), (5, [17])], segments: []
-                )
-                host.ctrlHeaderArray = try [
-                    table(Support.caption(.bottom), isNoted: false), control,
-                    XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
-                ]
-                let texts = try await Support.texts(on: Support.pages([host]))
-                expect(texts.filter { $0.contains("미주") })
-                    .to(equal(["1) 안쪽 미주", "2) 직접 미주"]), description: "\(depth)")
-                expect(texts.contains { $0.hasPrefix("칸") }).to(beTrue(), description: "\(depth)")
             }
         }
 
@@ -269,9 +280,7 @@ import XCTest
                 )
             }
             expect(numbers(nil)).to(beEmpty())
-            coordinator.holdEndnotes(
-                of: host, environment: environment, childParagraphs: HwpPaginator.noteParagraphs(of:)
-            )
+            coordinator.holdEndnotes(of: host, childParagraphs: HwpPaginator.noteParagraphs(of:))
             // 글상자의 미주가 1번이다. 각주는 앞 조각이 걷은 뒤의 번호부터다.
             expect(numbers(2 ..< 5)) == [2: 2, 3: 1, 4: 3]
             expect(numbers(6 ..< 7)) == [6: 4]

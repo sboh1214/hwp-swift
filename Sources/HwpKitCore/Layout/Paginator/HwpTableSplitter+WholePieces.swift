@@ -125,12 +125,20 @@ extension HwpTableSplitter {
     }
 
     /// 행에서 가장 먼저 끝나는 줄이나 개체의 아래. 이보다 높은 절단선 위에는 온전히 놓이는 것이 없다. 개체의 글자만
-    /// 있는 줄은 그 개체로 센다 — 표를 문단 아래에 쌓으면 그 줄에는 아무것도 보이지 않는다.
+    /// 있는 줄은 그 개체로 센다 — 표를 문단 아래에 쌓으면 그 줄에는 아무것도 보이지 않는다. 빈 줄도 보이지 않으므로,
+    /// 행에 다른 것이 없을 때만 센다.
     private static func firstContentBottom(of row: HwpTableRowFrame) -> CGFloat {
         var lowest = CGFloat.greatestFiniteMagnitude
+        var blankLowest = lowest
         for cell in row.cells {
-            for paragraph in cell.paragraphs where !holdsOnlyObjects(paragraph) {
-                lowest = min(lowest, paragraph.rect.minY + firstLineHeight(of: paragraph))
+            for paragraph in cell.paragraphs {
+                let text = paragraph.attributedString.string
+                let bottom = paragraph.rect.minY + firstLineHeight(of: paragraph)
+                if !HwpTableLayout.PlacedCellContent.isBlank(text) {
+                    lowest = min(lowest, bottom)
+                } else if !text.contains("\u{FFFC}") {
+                    blankLowest = min(blankLowest, bottom)
+                }
             }
             for nested in cell.nestedTables {
                 lowest = min(lowest, nested.boxRect.maxY)
@@ -138,12 +146,7 @@ extension HwpTableSplitter {
             let objects = cell.images.map(\.rect) + cell.shapes.map(\.rect) + cell.textboxes.map(\.rect)
             lowest = objects.map(\.maxY).reduce(lowest, min)
         }
-        return lowest
-    }
-
-    private static func holdsOnlyObjects(_ paragraph: HwpLaidOutParagraph) -> Bool {
-        let text = paragraph.attributedString.string
-        return text.contains("\u{FFFC}") && HwpTableLayout.PlacedCellContent.isBlank(text)
+        return lowest < .greatestFiniteMagnitude ? lowest : blankLowest
     }
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서

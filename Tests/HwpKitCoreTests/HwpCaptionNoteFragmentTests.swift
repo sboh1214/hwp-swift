@@ -302,5 +302,29 @@ import XCTest
             expect(placed.count) == 2
             expect(placed.allSatisfy { $0.minX == text.minX && $0.minY >= text.minY && $0.maxY <= text.maxY }) == true
         }
+
+        /// 저장된 쪽 나눔은 글상자를 캡션 표와 같은 조각에 두는데 다음 조각에 그려지면, 글상자의 각주는 그 쪽에서 번호를
+        /// 받는다. 앞 쪽의 셀 각주가 뒤 번호를 갖지 않는다.
+        func testFootnotesOfAnObjectDrawnAfterItsSavedFragmentAreNumberedThere() async throws {
+            for numberingMode in [UInt32(0), 1] {
+                // 둘째 조각의 저장된 시작 글자. 글상자의 표식은 19번째다.
+                for secondStart in [UInt32(14), 27] {
+                    var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                        lines: [(5, [11]), (5, [11]), (5, [17])],
+                        segments: [(60000, 4400, 0), (30000, 4400, secondStart), (0, 1000, 28)]
+                    )
+                    host.ctrlHeaderArray = try [
+                        table(Support.caption(.bottom), isNoted: true), textbox(.footnote),
+                        XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: note("직접 각주"))),
+                    ]
+                    let pages = try await pages(host: host, numberingMode: numberingMode)
+                    let name = "\(numberingMode) \(secondStart)"
+                    expect(pages.prefix(3).map(self.notes))
+                        .to(equal([["1) 칸 각주"], ["2) 상자 각주"], ["3) 직접 각주"]]), description: name)
+                    expect(Support.texts(on: [pages[2]]).first { $0.hasPrefix("가") })
+                        .to(contain("3)"), description: name)
+                }
+            }
+        }
     }
 #endif

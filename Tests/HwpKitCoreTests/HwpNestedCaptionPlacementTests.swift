@@ -190,16 +190,19 @@ import XCTest
             expect(fragments.first?.nested.count) == 1
         }
 
-        /// 단보다 긴 표도 빈 띠를 앞세우지 않는다.
+        /// 단보다 긴 표도 빈 띠를 앞세우지 않는다. 옆에 빈 칸이 있어도 그렇다.
         func testTableTallerThanAColumnDoesNotFollowAnEmptyStrip() async throws {
-            for treatAsChar in [true, false] {
+            for (treatAsChar, sibling) in [(true, nil), (false, nil), (true, ""), (false, ""), (true, " ")] {
                 for saved in [false, true] {
                     var host = saved
                         ? try HwpSynthetic.cachedInlineControlParagraph(segments: [(location: 0, height: 1000)])
                         : HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
                     host.ctrlHeaderArray = [.table(try inner(height: 720, treatAsChar: treatAsChar))]
-                    let fragments = try await fragments([[host] + lines(2, "뒤")], innerMargin: 141)
-                    let name = "\(treatAsChar) \(saved)"
+                    let blank = try sibling.map { [try HwpSynthetic.textParagraph($0)] }
+                    let fragments = try await fragments(
+                        [[host] + lines(2, "뒤")] + (blank.map { [$0] } ?? []), innerMargin: 141
+                    )
+                    let name = "\(treatAsChar) \(saved) \(sibling ?? "없음")"
                     expect(fragments.first?.nested.count).to(equal(1), description: name)
                     expect(fragments.count).to(equal(2), description: name)
                     expect(fragments.last?.texts).to(equal(["뒤0", "뒤1"]), description: name)

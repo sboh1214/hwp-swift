@@ -2151,21 +2151,13 @@ private extension HwpPaginator {
         // 반복 머리의 cacheCurrentPage가 그 페이지를 확정하며 각주를 배치한다.
         // 경계를 못 믿으면 (서수 불일치) nil이라 호출자가 문단 전체를 마지막
         // 조각 페이지에 귀속시키는 기존 동작으로 폴백한다.
-        // 캐시(한글의 절단점)가 더 앞 조각이라 하면 그쪽을 따른다 (#165) — 늦은 귀속은
-        // 각주 이어짐과 만나 뒤 쪽으로 연쇄한다 (`earliestOrdinalRanges`).
         let slices = absoluteRunSlices(
             runs: runs,
             attributedString: attributedString,
             lines: paragraphFrame.lines
         )
-        let controlCount = paragraph.ctrlHeaderArray?.count ?? 0
-        let ordinalRanges = HwpAbsoluteCachePlacer.earliestOrdinalRanges(
-            HwpAbsoluteCachePlacer.controlOrdinalRanges(
-                slices: slices.map(\.text), controlCount: controlCount
-            ),
-            HwpAbsoluteCachePlacer.cachedControlOrdinalRanges(
-                runs: runs, paragraph: paragraph, controlCount: controlCount
-            )
+        let (drawnRanges, ordinalRanges) = fragmentOrdinals(
+            of: paragraph, runs: runs, slices: slices.map(\.text)
         )
         // 줄에 캡션 표가 있는 문단은 각주를 품은 개체도 앞 조각의 제 줄에 각주와 함께 놓는다. 마지막 조각까지
         // 미루면 그 줄이 이미 확정된 앞 쪽에 있어 개체가 문단 아래로 간다.
@@ -2187,6 +2179,7 @@ private extension HwpPaginator {
             var height = absoluteRunBlockHeight(run: run, firstLocation: runFirst)
             let slice = slices[runIndex]
             let isLastRun = runIndex == runs.count - 1
+            footnoteCoordinator.drawnOrdinals = placesNotedObjects ? drawnRanges?[runIndex] : nil
             let sliceText = renumberedNoteMarkers(
                 in: slice.text,
                 paragraph: paragraph,
@@ -2248,6 +2241,22 @@ private extension HwpPaginator {
         return true
     }
 
+    /// 조각마다 그 조각에 그려진 컨트롤의 서수(`drawn`)와, 직접 각주를 걷을 서수(`attributed`).
+    ///
+    /// 캐시(한글의 절단점)가 더 앞 조각이라 하면 각주는 그쪽을 따른다 (#165) — 늦은 귀속은
+    /// 각주 이어짐과 만나 뒤 쪽으로 연쇄한다 (`earliestOrdinalRanges`).
+    private func fragmentOrdinals(
+        of paragraph: CoreHwp.HwpParagraph, runs: [[CoreHwp.HwpParaLineSegInternal]], slices: [NSAttributedString]
+    ) -> (drawn: [Range<Int>]?, attributed: [Range<Int>]?) {
+        let controlCount = paragraph.ctrlHeaderArray?.count ?? 0
+        let drawn = HwpAbsoluteCachePlacer.controlOrdinalRanges(slices: slices, controlCount: controlCount)
+        return (drawn, HwpAbsoluteCachePlacer.earliestOrdinalRanges(
+            drawn, HwpAbsoluteCachePlacer.cachedControlOrdinalRanges(
+                runs: runs, paragraph: paragraph, controlCount: controlCount
+            )
+        ))
+    }
+
     /// 문단 단위 각주 수집 — 배치가 조각마다 이미 담았으면 건너뛴다 (#95).
     /// 건너뛰지 않으면 같은 각주가 두 번 세어져 번호와 개수가 어긋난다.
     private func collectParagraphFootnotesUnlessPlacedPerFragment(
@@ -2281,9 +2290,7 @@ private extension HwpPaginator {
     /// 줄에 캡션 표가 있는 문단이면 미주를 문단을 다 놓은 뒤에 한꺼번에 걷게 한다.
     private func holdEndnotes(of paragraph: CoreHwp.HwpParagraph) {
         if HwpInlineNotedTables.hasCaptionedTable(in: paragraph) {
-            footnoteCoordinator.holdEndnotes(
-                of: paragraph, environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:)
-            )
+            footnoteCoordinator.holdEndnotes(of: paragraph, childParagraphs: Self.noteParagraphs(of:))
         } else {
             footnoteCoordinator.releaseEndnotes()
         }
@@ -2291,8 +2298,7 @@ private extension HwpPaginator {
 
     private func collectHeldEndnotes(of paragraph: CoreHwp.HwpParagraph) {
         footnoteCoordinator.collectHeldEndnotes(
-            of: paragraph, environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:),
-            numbering: currentParagraphScope
+            of: paragraph, childParagraphs: Self.noteParagraphs(of:), numbering: currentParagraphScope
         )
     }
 
