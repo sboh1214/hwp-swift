@@ -155,7 +155,7 @@ final class HwpSelectionInkTests: XCTestCase {
             // 옮겨 간 자리에는 옆 글자들의 칠이 없다.
             expect(geometry.topmostText(
                 at: CGPoint(x: x, y: 132), in: geometry.units(forPage: 0), pageIndex: 0
-            )?.lineIndex).to(index == 2 ? equal(0) : beNil(), description: "\(index)")
+            )?.line?.index).to(index == 2 ? equal(0) : beNil(), description: "\(index)")
         }
     }
 

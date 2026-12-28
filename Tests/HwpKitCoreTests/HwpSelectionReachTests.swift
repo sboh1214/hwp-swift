@@ -78,6 +78,77 @@ final class HwpSelectionReachTests: XCTestCase {
         }
     }
 
+    /// 옆으로 밀린 그림자를 누르면 그것을 드리운 글자를 고른다 (PR 리뷰) — 눌린 자리의 글자나 줄 끝이 아니다. 그림자가 글자에
+    /// 겹친 자리는 위에 그려진 그 글자다.
+    func testAShiftedShadowPicksTheGlyphThatCastsIt() throws {
+        func shadow(_ dx: Double, _ dy: Double) -> [NSAttributedString.Key: Any] {
+            Ink.attributes([
+                HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                HwpAttributedStringKey.shadowOffsetX: NSNumber(value: dx),
+                HwpAttributedStringKey.shadowOffsetY: NSNumber(value: dy),
+            ])
+        }
+        for (dx, dy) in [(30, 14), (-20, 14), (30, -14), (60, 0)] as [(CGFloat, CGFloat)] {
+            for (lead, tail) in [("", ""), ("앞줄\n", "\n ")] {
+                let text = NSMutableAttributedString(string: lead, attributes: Ink.attributes())
+                // 잇닿은 두 그림자의 거리가 달라도 저마다 제 글자다.
+                text.append(NSAttributedString(string: "WWWWW", attributes: shadow(dx, dy)))
+                text.append(NSAttributedString(string: "WWWWW", attributes: shadow(dx + 40, dy)))
+                text.append(NSAttributedString(string: tail, attributes: Ink.attributes()))
+                let geometry = Order.geometry([Order.page([AnyHwpBlock(
+                    frame: CGRect(x: 100, y: 100, width: 300, height: 60), kind: .text,
+                    attributedString: text
+                )])])
+                let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0)
+                    .first { $0.stringRange.location == (lead as NSString).length })
+                func start(_ index: Int) -> CGFloat {
+                    line.baselineOrigin.x
+                        + CTLineGetOffsetForStringIndex(line.line, line.stringRange.location + index, nil)
+                }
+                let end = start(10)
+                for index in 0 ..< 10 {
+                    let width = start(index + 1) - start(index)
+                    let x = start(index) + width / 4 + (index < 5 ? dx : dx + 40)
+                    // 글자들 위에 떨어진 그림자는 글자에 가려진다.
+                    let isHidden = dy == 0 && x < end
+                    let picked = geometry.position(
+                        nearest: CGPoint(x: x, y: line.baselineOrigin.y - 4 + dy), pageIndex: 0
+                    )?.characterOffset
+                    let expected = isHidden
+                        ? Int((x - start(0)) / width + 0.5) : index
+                    expect(picked).to(
+                        equal(line.stringRange.location + expected),
+                        description: "(\(dx), \(dy)) 앞줄 \(!lead.isEmpty) \(index)번째"
+                    )
+                }
+            }
+        }
+    }
+
+    /// 음영은 그림자보다 아래에 칠해진다 — 음영을 씌운 빈칸 위의 그림자도 제 글자를 고른다.
+    func testAShadowOverAShadePicksTheGlyphThatCastsIt() throws {
+        for (dx, offset) in [(30, 0), (0, 5)] as [(CGFloat, Int)] {
+            let text = NSMutableAttributedString(string: "W", attributes: Ink.attributes([
+                HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                HwpAttributedStringKey.shadowOffsetX: NSNumber(value: Double(dx)),
+                HwpAttributedStringKey.shadowOffsetY: NSNumber(value: 1),
+            ]))
+            text.append(NSAttributedString(
+                string: String(repeating: " ", count: 20) + "W", attributes: Ink.attributes([
+                    HwpAttributedStringKey.shadeColor: CGColor(gray: 0.9, alpha: 1),
+                ])
+            ))
+            let geometry = Order.geometry([Order.page([AnyHwpBlock(
+                frame: CGRect(x: 100, y: 100, width: 300, height: 20), kind: .text,
+                attributedString: text
+            )])])
+            let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+            let point = CGPoint(x: line.baselineOrigin.x + 32, y: line.baselineOrigin.y - 4)
+            let picked = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0)?.characterOffset)
+            expect(min(picked, 5)).to(equal(offset), description: "그림자 \(dx)")
+        }
+    }
+
     /// 결합 부호나 오른쪽에서 왼쪽으로 가는 글의 자간이 글자의 폭보다 좁으면 진행 폭이 음수다 — 음영과 밑줄은 거꾸로 간
     /// 자리에 그려진다. 글자는 위로 옮겨 띄우므로, 떠난 자리에서 밑줄은 그은 선만 칠한 자리다.
     func testDecorationsOfANegativeAdvanceArePicked() throws {

@@ -4,7 +4,7 @@ import Foundation
 // MARK: - 겹친 글에서 고르기
 
 extension HwpSelectionGeometry {
-    /// 점을 포함하는 단위 가운데 그 자리에 **보이는** 것과, 거기에 칠한 줄(`lineIndex`).
+    /// 점을 포함하는 단위 가운데 그 자리에 **보이는** 것과, 거기에 칠한 줄.
     ///
     /// 단위의 상자는 단 폭 전체라 짧은 글의 상자도 옆에 보이는 다른 글을 덮는다. 상자만 견주면 글 뒤로 표의 보이는 글을
     /// 눌러도 그 위를 지나는 본문 줄의 끝이 골라진다 (PR 리뷰). 그래서 겹친 블록을 위에 그려진 것부터 훑어 이 자리에 글자를
@@ -18,14 +18,13 @@ extension HwpSelectionGeometry {
     /// 끝이 된다 (PR 리뷰). 모르면 nil이고, 줄 상자로 고른다. 겹치면 나중에 그려진 줄이다.
     func topmostText(
         at point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> (ordinal: Int, lineIndex: Int?)? {
+    ) -> (ordinal: Int, line: PaintedLine?)? {
         let page = paintedPage(pageIndex, units: units)
         let touching = units.indices.filter { page.reaches[$0].contains(point) }
         guard let first = touching.first else { return nil }
         if touching.count == 1, units[first].rect.contains(point) {
             // 겹치지 않은 보통 글의 획은 재지 않는다 — 긴 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
-            return (first, page.adornedUnits.contains(first)
-                ? page.lineIndex(at: point, ofUnit: first) : nil)
+            return (first, page.adornedUnits.contains(first) ? page.line(at: point, ofUnit: first) : nil)
         }
         let overlapping = Set(touching.map { units[$0].blockIndex })
         var blank: Int?
@@ -37,7 +36,7 @@ extension HwpSelectionGeometry {
                 at: point, inBlock: blockIndex, of: page, isCovered: isCovered
             )
             if found.isPainted, let ordinal = found.ordinal ?? blank {
-                return (ordinal, found.lineIndex)
+                return (ordinal, found.line)
             }
             isCovered = isCovered || found.isPainted
             blank = blank ?? found.ordinal
@@ -49,14 +48,14 @@ extension HwpSelectionGeometry {
     /// 점을 담는 맨 위의 단위다 — 채운 칸이면 그 칸의 글이다. `isCovered`면 위의 블록이 이미 덮은 자리다.
     private func topmostUnit(
         at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, isCovered: Bool
-    ) -> (ordinal: Int?, lineIndex: Int?, isPainted: Bool) {
+    ) -> (ordinal: Int?, line: PaintedLine?, isPainted: Bool) {
         var boxed: Int?
         var isCovered = isCovered
         for item in page.items(ofBlock: blockIndex).reversed() {
             switch item {
             case let .text(ordinal) where page.reaches[ordinal].contains(point):
-                if !isCovered, let lineIndex = page.lineIndex(at: point, ofUnit: ordinal) {
-                    return (ordinal, lineIndex, true)
+                if !isCovered, let line = page.line(at: point, ofUnit: ordinal) {
+                    return (ordinal, line, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
             case let .cover(cover) where !isCovered && cover.contains(point):
@@ -87,6 +86,14 @@ extension HwpSelectionGeometry {
     /// 들고 있을 쪽의 수 — 글을 끄는 손가락 아래의 쪽들이면 된다. 쪽마다 글과 그리기 명령을 들고 있으므로 긴 문서를 훑어
     /// 고르는 동안 쌓이지 않게 한다 (PR 리뷰). 보이는 쪽을 아는 뷰는 단위 캐시와 함께 덜어 낸다 (`evictUnits`).
     static let paintedPageLimit = 8
+
+    /// 누른 자리를 칠한 줄
+    struct PaintedLine: Equatable {
+        /// 단위 안의 몇째 줄인가
+        let index: Int
+        /// 칠한 것이 제 글자에서 오른쪽으로 밀린 거리 — 옆으로 드리운 그림자를 누르면 그 글자를 고른다 (PR 리뷰).
+        let shift: CGFloat
+    }
 
     /// 한 쪽에 그려진 것들 — 글을 끌어 고르는 동안 점마다 묻으므로 한 번 만들어 둔다 (PR 리뷰). 그리기 명령은 글이 겹친
     /// 블록만, 글줄은 점이 닿은 글만 잰다.
@@ -167,8 +174,11 @@ extension HwpSelectionGeometry {
         }
 
         /// 단위에서 이 자리를 칠한 줄 — 겹치면 나중에 그려진 줄이고, 빈자리면 nil이다.
-        func lineIndex(at point: CGPoint, ofUnit ordinal: Int) -> Int? {
-            inks(ofUnit: ordinal).lastIndex { $0.contains(point) }
+        func line(at point: CGPoint, ofUnit ordinal: Int) -> PaintedLine? {
+            let inks = inks(ofUnit: ordinal)
+            return inks.indices.reversed().lazy.compactMap { index in
+                inks[index].shift(at: point).map { PaintedLine(index: index, shift: $0) }
+            }.first
         }
 
         /// 단위의 줄마다 글자가 칠해진 자리

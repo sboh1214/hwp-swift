@@ -83,11 +83,11 @@ public final class HwpSelectionGeometry {
         }
 
         // 줄: 이 자리를 칠한 줄, 모르면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = paintedLine.map { lines[$0] } ?? lines.min { lhs, rhs in
+        let line = paintedLine.map { lines[$0.index] } ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!
-        let offset = characterOffset(in: line, atX: point.x)
+        let offset = characterOffset(in: line, atX: point.x - (paintedLine?.shift ?? 0))
         return HwpTextPosition(
             pageIndex: pageIndex,
             blockIndex: unit.blockIndex,
@@ -98,7 +98,7 @@ public final class HwpSelectionGeometry {
 
     private func nearestText(
         to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> (ordinal: Int, lineIndex: Int?) {
+    ) -> (ordinal: Int, line: PaintedLine?) {
         // 1) 점을 포함하는 단위
         if let contained = topmostText(at: point, in: units, pageIndex: pageIndex) {
             return contained
