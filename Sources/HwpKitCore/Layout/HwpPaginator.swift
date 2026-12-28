@@ -37,6 +37,11 @@ public actor HwpPaginator {
     /// 끊긴 조판을 처음부터 다시 하는 paginator — 하나만 둔다. 그것마저 끊기면 확정한 것만 `earlier`에 남기고
     /// 버린다 (`retire`).
     private(set) var retry: HwpPaginator?
+    /// 구역마다 그 앞 구역들의 문단 수와, 끝에 전체 문단 수 — 진행률은 쪽마다 묻는다.
+    private lazy var precedingParagraphCounts = sections.reduce(into: [0]) { counts, section in
+        counts.append(counts[counts.count - 1] + section.paragraph.count)
+    }
+
     /// 버린 재조판들이 확정한 것.
     private var earlier = HwpPaginatorConfirmed()
     /// 문서 순서로 생성한 문단 번호·개요 번호 (#153). 조판과 무관한 순수 함수의
@@ -566,7 +571,10 @@ public actor HwpPaginator {
                 break
             }
         }
-        var count = max(cachedPages.count, earlier.pages.count)
+        // 다시 한 조판이 이미 낸 쪽은 세지 않고 그 수를 받는다 (PR 리뷰).
+        var count = await max(
+            cachedPages.count, earlier.pages.count, retry?.cachedPages.count ?? 0
+        )
         while isCutShort, await (try? page(at: count)) != nil {
             count += 1
         }
@@ -2404,10 +2412,9 @@ private extension HwpPaginator {
     }
 
     private var ownProgress: Double {
-        let total = sections.reduce(0) { $0 + $1.paragraph.count }
-        guard total > 0 else { return 1 }
-        let done = sections.prefix(min(nextSectionIndex, sections.count))
-            .reduce(0) { $0 + $1.paragraph.count } + nextParagraphIndex
+        guard let total = precedingParagraphCounts.last, total > 0 else { return 1 }
+        let done = precedingParagraphCounts[min(nextSectionIndex, sections.count)]
+            + nextParagraphIndex
         return min(1, max(0, Double(done) / Double(total)))
     }
 
@@ -5671,9 +5678,11 @@ private extension HwpPaginator {
                 }
             }
             // 병합 칸을 행 경계에서 가르는 조각도 있으므로(`wholeRowsFill`) 행의 바닥마다 본다.
-            let bottoms = HwpTableSplitter.rowBottoms(rows, within: remaining)
-            let heights = cutsSpan ? bottoms : [group] + bottoms.filter { $0 > group }
-            return heights.lastFitting { fitsWithOwnNotes($0, in: remaining) }
+            let bottom = HwpTableSplitter.lastRowBottom(rows, within: remaining) {
+                fitsWithOwnNotes($0, in: remaining)
+            }
+            guard !cutsSpan, bottom ?? 0 <= group else { return bottom }
+            return fitsWithOwnNotes(group, in: remaining) ? group : nil
         }
         var remaining = remaining
         guard !isInLastColumn || anticipated(remaining) > 0 else { return remaining }

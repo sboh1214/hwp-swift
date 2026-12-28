@@ -375,7 +375,7 @@ extension HwpTableSplitter {
         guard let top = rows.first?.rowFrame.minY, let bottom = fill.segment.last?.rowFrame.maxY
         else { return fill }
         // 첫 행의 병합 칸이 어느 경계에서도 못 보이면 그래도 가장 아래 경계다.
-        let whole = rowBottoms(rows, within: remaining).last
+        let whole = lastRowBottom(rows, within: remaining)
             ?? rows.rowBottoms(within: remaining).last
         if extent(of: fill.segment) <= bottom + edgeTolerance {
             guard fill.rest == nil, fill.consumed < rows.count, let whole, whole > bottom - top,
@@ -388,17 +388,22 @@ extension HwpTableSplitter {
             ?? forcedPageEndFill(rows: rows, remaining: whole ?? remaining, room: remaining)
     }
 
-    /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥 (`HwpTableRows.rowBottoms(within:)`) — 첫 행의 병합 칸이 한 줄도 못 보이는
-    /// 앞쪽 경계는 뺀다. 어디서도 못 보이면 비어 있다.
-    static func rowBottoms(_ rows: HwpTableRows, within height: CGFloat) -> [CGFloat] {
+    /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥(`HwpTableRows.rowBottoms(within:)`) 가운데 `fits`를 지키고 첫 행의 병합
+    /// 칸을 가를 수 있는 가장 아래 것 — 그 칸이 한 줄도 못 보이거나 떠 있는 개체가 걸치는 경계는 고르지 않는다. 없으면 nil.
+    ///
+    /// `fits`는 앞쪽 바닥들만 지켜야 하지만, 막힌 경계는 어디에나 있을 수 있어 아래부터 하나씩 본다 (PR 리뷰).
+    static func lastRowBottom(
+        _ rows: HwpTableRows, within height: CGFloat, where fits: (CGFloat) -> Bool = { _ in true }
+    ) -> CGFloat? {
         let bottoms = rows.rowBottoms(within: height)
-        guard let first = rows.first, first.cells.contains(where: { $0.rowSpan > 1 }) else {
-            return bottoms
+        guard let first = rows.first, let lowest = bottoms.lastFitting(fits) else { return nil }
+        let top = first.rowFrame.minY
+        // 경계마다 칸의 내용을 모두 다시 늘어놓지 않게 한 번 갖춰 둔다.
+        let spans = first.cells.filter { $0.rowSpan > 1 && $0.cellFrame.maxY > top + bottoms[0] }
+            .map { $0.preparedForCuts(above: top + lowest) }
+        return bottoms.last { bottom in
+            bottom <= lowest && !spans.contains { blocksStart($0, of: first, at: top + bottom) }
         }
-        let blocked = bottoms.lastFitting { bottom in
-            first.cells.contains { blocksStart($0, of: first, at: first.rowFrame.minY + bottom) }
-        }
-        return blocked.map { blocked in bottoms.filter { $0 > blocked } } ?? bottoms
     }
 
     /// 이 조각에 다 안 들어가는 병합 묶음을 어떻게 하는가.

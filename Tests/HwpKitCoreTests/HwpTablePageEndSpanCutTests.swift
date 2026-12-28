@@ -257,6 +257,29 @@ import XCTest
                 .to(beCloseTo(bottom.cellFrame.minY, within: 0.01))
         }
 
+        /// 병합 칸을 가를 수 있는 행 경계는 앞쪽부터 차례로 막히지 않는다 — 아래 경계에는 떠 있는 개체가 걸치고 그 위의
+        /// 경계에서는 개체가 제 문단과 함께 내려가면, 그 위의 경계에서 끝내고 행은 자르지 않는다 (PR 리뷰).
+        func testARowBoundaryAboveACrossingObjectIsUsed() throws {
+            // 줄은 16pt마다 시작한다. 도형은 셋째 문단(32pt)부터 40pt이므로 60pt 경계에는 걸치고 30pt 경계에서는 내려간다.
+            let rows = try Self.rows(
+                rowHeights: [3000, 3000, 3000, 3000], spanStart: 0, spanCount: 4,
+                span: Self.spanWithObject(at: 2, height: 4000, wrap: .inFrontOfText)
+                    + Self.paragraphs(3),
+                lines: [1, 1, 1, 1]
+            )
+            let shape = try XCTUnwrap(rows[0].cells[0].shapes.first).rect
+            expect(shape.minY).to(beCloseTo(32, within: 0.5))
+            expect(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 30)).toNot(beNil())
+            expect(HwpTableSplitter.fillToPageEnd(rows: rows[...], remaining: 60)).to(beNil())
+            let fill = HwpTableSplitter.fillWholeRows(
+                rows: HwpTableRows(rows), remaining: 75
+            ) { _ in .cut }
+            expect(fill.segment.map(\.rowFrame.height)) == [30]
+            expect(fill.consumed) == 1
+            expect(fill.replacements.map(\.rowFrame.height)) == [30]
+            expect(Self.span(in: fill.replacements)?.shapes.count) == 1
+        }
+
         /// 이미 조각의 맨 위에 있는데도 안 들어가는 개체는 다시 넘기지 않는다 — 넘기면 병합 칸이 덮는 행마다 빈 쪽이
         /// 생긴다. 그림은 '셀 단위' 강제 절단처럼 잘라 이어 그린다.
         func testObjectTallerThanThePageIsNotMovedAgain() throws {
