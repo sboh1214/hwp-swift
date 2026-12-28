@@ -90,12 +90,17 @@ public struct HwpShapeGeometry: @unchecked Sendable {
     /// 굵기 0은 hairline으로 그려지므로 판정에 최소 1pt를 준다.
     public var strokedPath: CGPath? {
         guard strokeColor != nil else { return nil }
-        return path.copy(
-            strokingWithWidth: max(strokeWidth, 1),
-            lineCap: .butt,
-            lineJoin: .miter,
-            miterLimit: 10
-        )
+        return Self.strokedPath(path, width: max(strokeWidth, 1))
+    }
+
+    private static func strokedPath(_ path: CGPath, width: CGFloat) -> CGPath {
+        path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .miter, miterLimit: 10)
+    }
+
+    /// `path`를 따라 그은 굵기 `width`의 선이 점을 덮는가. miter 팁은 굵기의 5배까지 뻗는다.
+    static func strokes(_ path: CGPath, width: CGFloat, at point: CGPoint) -> Bool {
+        width > 0 && path.boundingBox.insetBy(dx: -5 * width, dy: -5 * width).contains(point)
+            && strokedPath(path, width: width).contains(point)
     }
 
     /// 도형-로컬 점을 칠했는가 — 채운 안쪽이나 테두리 선 위다.

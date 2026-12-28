@@ -161,7 +161,7 @@ private struct HwpEditorContainerFinder {
         case notEditable
         /// 표의 캡션. 칠해지지 않은 자리에 아래의 글자가 비치면 그 글자를 누르고, 없으면 편집할 수 없다.
         case caption(isPainted: Bool)
-        /// 표 안에서 캡션의 빈 자리로 비친 것. 그 위에서는 글자가 있는 자리만 가린다.
+        /// 표 안에서 캡션의 빈 자리로 비치거나 글자가 보여서 고른 것. 그 위에서는 글자가 있는 자리만 가린다.
         indirect case throughCaption(Container)
     }
 
@@ -175,10 +175,13 @@ private struct HwpEditorContainerFinder {
         }
     }
 
-    /// 안쪽 표나 그 칸에 든 표의 캡션이 점에 놓였는가. 차례대로 겹쳐 그리는 표(`sharesObjectOrder`) 위도 센다.
+    /// 안쪽 표나 그 칸에 든 표의 캡션이 점에 놓였는가. 차례대로 겹쳐 그리는 표(`sharesObjectOrder`)의 위와, 그 표
+    /// 밖으로 나간 글자도 센다.
     func isAroundCaption(of nested: HwpNestedTableFrame, origin: CGPoint) -> Bool {
         let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
-        if nested.sharesObjectOrder, rect.contains(point) {
+        if nested.sharesObjectOrder,
+           rect.contains(point) || paintedText(in: nested.table, origin: rect.origin) != nil
+        {
             return true
         }
         if let caption = nested.caption, self.caption(
@@ -277,7 +280,8 @@ private struct HwpEditorContainerFinder {
     /// 점을 담은 가장 안쪽 셀. 중첩 표의 깊이는 조판이 제한한다 (`HwpTableLayout.maximumNestingDepth`).
     ///
     /// 그린 순서의 거꾸로 본다 — 모든 셀의 바탕 위에 셀마다 글 뒤 개체, 글, 글 앞 개체가 차례로 쌓인다.
-    /// 표가 캡션의 빈 자리로 비치면(`isUnderCaption`) 점을 담은 셀보다 점에 글자를 칠한 셀이 먼저다.
+    /// 표가 캡션의 빈 자리로 비치거나(`isUnderCaption`) 칸에 차례대로 겹쳐 그리는 표가 들었으면 점을 담은 셀보다 점에
+    /// 글자를 칠한 셀이 먼저다.
     func cell(in table: HwpTableFrame, origin: CGPoint, isUnderCaption: Bool = false) -> Container? {
         func placed(_ rect: CGRect) -> CGRect {
             rect.offsetBy(dx: origin.x, dy: origin.y)
@@ -286,6 +290,8 @@ private struct HwpEditorContainerFinder {
             cell.paragraphs.contains { placed($0.rect).contains(point) } || paintsText(cell, origin: origin)
         }
         let cells = table.rows.flatMap(\.cells)
+        let picksGlyphs = isUnderCaption
+            || cells.contains { $0.nestedTables.contains(where: \.sharesObjectOrder) }
         var isInCaption = false
         // 문단이 점을 담은 맨 위 셀. 아래의 것을 가리지만, 글자가 없는 자리의 캡션은 못 가린다.
         var textCell: HwpTableCellFrame?
@@ -318,7 +324,7 @@ private struct HwpEditorContainerFinder {
                         ?? paintedText(in: layers.prefix(offset), of: cell, origin: origin)
                 }
                 var found = container(
-                    of: layer, in: cell, origin: origin, isUnderCaption: isInCaption || isUnderCaption
+                    of: layer, in: cell, origin: origin, isUnderCaption: isInCaption || picksGlyphs
                 )
                 if case let .throughCaption(container)? = found {
                     isInCaption = clearCell == nil
@@ -335,13 +341,13 @@ private struct HwpEditorContainerFinder {
                 case let found? where clearCell != nil:
                     guard isClear(found, layer: layer, origin: origin) else { return clearCell }
                 case let found?:
-                    if isInCaption || isUnderCaption {
+                    if isInCaption || picksGlyphs {
                         if let text = paintedAbove() {
-                            return seen(text)
+                            return .throughCaption(text)
                         }
                         // 문단의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
                         guard paintedText(in: [layer], of: cell, origin: origin) == nil
-                        else { return seen(found) }
+                        else { return .throughCaption(found) }
                     }
                     // 문단의 빈 자리는 다른 칸에서 내려온 표를 가리지 않는다.
                     if !isInCaption, let textCell, paintsText(textCell, origin: origin) {
@@ -358,8 +364,8 @@ private struct HwpEditorContainerFinder {
         if let clearCell {
             return clearCell
         }
-        if isInCaption || isUnderCaption, let text = paintedText(in: table, origin: origin) {
-            return seen(text)
+        if isInCaption || picksGlyphs, let text = paintedText(in: table, origin: origin) {
+            return .throughCaption(text)
         }
         guard !isInCaption else {
             // 칸이 바탕이나 테두리를 칠한 자리면 이 표 아래의 것은 비치지 않는다.

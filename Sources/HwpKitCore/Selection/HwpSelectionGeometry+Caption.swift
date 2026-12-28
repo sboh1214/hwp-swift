@@ -49,8 +49,8 @@ extension HwpSelectionGeometry {
         return top.map { ($0.ordinal, nil) } ?? last
     }
 
-    /// 제 자리 밖에 있는 점에 글자를 칠한 단위들. 글자 위치를 옮겼거나 단보다 넓은 글자가 그렇다. 캡션의 글자와
-    /// 캡션 위에 그린 글자만 센다.
+    /// 제 자리 밖에 있는 점에 글자를 칠한 단위들. 글자 위치를 옮겼거나 단보다 넓은 글자가 그렇다. 캡션이나 겹침
+    /// 순서대로 그리는 표의 글자와, 그 위에 그린 글자만 센다.
     private func raisedUnits(at point: CGPoint, over ordinals: [Int], pageIndex: Int) -> [Int] {
         let units = units(forPage: pageIndex)
         func isRaised(_ ordinal: Int) -> Bool {
@@ -58,9 +58,12 @@ extension HwpSelectionGeometry {
                 && textReaches(point, pageIndex: pageIndex, unitOrdinal: ordinal)
                 && displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) != nil
         }
-        // 캡션이 걸리지 않는 점에서는 다른 글을 재지 않는다.
-        guard ordinals.contains(where: { units[$0].isInCaption })
-            || units.indices.contains(where: { units[$0].isInCaption && isRaised($0) })
+        func overlaps(_ ordinal: Int) -> Bool {
+            units[ordinal].isInCaption || units[ordinal].sharesObjectOrder
+        }
+        // 그런 글이 걸리지 않는 점에서는 다른 글을 재지 않는다.
+        guard ordinals.contains(where: overlaps)
+            || units.indices.contains(where: { overlaps($0) && isRaised($0) })
         else { return [] }
         return units.indices.filter(isRaised)
     }
@@ -131,16 +134,21 @@ extension HwpSelectionGeometry {
 }
 
 private extension HwpPaintCommand {
-    /// 점에 바탕이나 그림을 칠하는가.
+    /// 점에 바탕이나 그림이나 선을 칠하는가. 선은 그려지는 굵기까지만 본다 — 글자를 가로지르는 가는 선은 글자를
+    /// 가리지 않는다.
     func covers(_ point: CGPoint) -> Bool {
         switch self {
         case let .fillRect(rect, _), let .drawImage(_, rect), let .drawPlaceholder(rect, _):
             rect.contains(point)
         case let .drawImageReference(_, rect, _, clipRect):
             rect.contains(point) && clipRect?.contains(point) != false
-        case let .drawPath(path, fill, _, _):
+        case let .drawPath(path, fill, stroke, width):
             fill != nil && path.contains(point)
-        case .strokeRect, .drawText, .hyperlink:
+                || stroke != nil && HwpShapeGeometry.strokes(path, width: width, at: point)
+        case let .strokeRect(rect, _, width):
+            rect.insetBy(dx: -width / 2, dy: -width / 2).contains(point)
+                && !rect.insetBy(dx: width / 2, dy: width / 2).contains(point)
+        case .drawText, .hyperlink:
             false
         }
     }

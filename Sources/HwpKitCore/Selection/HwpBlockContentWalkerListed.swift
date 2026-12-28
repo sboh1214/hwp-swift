@@ -17,6 +17,8 @@ extension HwpBlockContentWalker {
         let path: HwpParagraphPath?
         /// 표의 캡션에 든 문단인가.
         var isInCaption = false
+        /// 겹침 순서대로 그리는 안쪽 표에 든 문단인가 (`HwpNestedTableFrame.sharesObjectOrder`).
+        var sharesObjectOrder = false
         /// 표 셀·글상자·각주 문단의 조판 결과. 본문 블록은 nil이다.
         var paragraph: HwpLaidOutParagraph?
     }
@@ -39,12 +41,21 @@ extension HwpBlockContentWalker {
         nestedTables order: NestedTableOrder = .paint,
         visit: ListedParagraphVisit
     ) {
+        var orderedTables = 0
+        func visitText(
+            _ text: NSAttributedString, _ rect: CGRect, _ origin: ParagraphOrigin,
+            _ listEnd: HwpDrawnTextLayout.ListEnd
+        ) {
+            var origin = origin
+            origin.sharesObjectOrder = orderedTables > 0
+            visit(text, rect, origin, listEnd)
+        }
         func visitTextbox(_ textbox: HwpTextboxFrame, _ rect: CGRect) {
             walkListedParagraphs(textbox.paragraphs, offset: rect.origin) { attributed, rect, origin, listEnd in
                 var origin = origin
                 // 바탕을 칠하지 않는 글상자는 캡션뿐이다.
                 origin.isInCaption = !textbox.paintsBackground
-                visit(attributed, rect, origin, listEnd)
+                visitText(attributed, rect, origin, listEnd)
             }
         }
         switch block.payload {
@@ -55,8 +66,10 @@ extension HwpBlockContentWalker {
                 table,
                 origin: block.frame.origin,
                 nestedTables: order,
-                onParagraphText: visit,
-                onCellTextbox: { visitTextbox($0.textbox, $1) }
+                onParagraphText: visitText,
+                onCellTextbox: { visitTextbox($0.textbox, $1) },
+                onNestedTable: { nested, _ in orderedTables += nested.sharesObjectOrder ? 1 : 0 },
+                onNestedTableEnd: { nested, _ in orderedTables -= nested.sharesObjectOrder ? 1 : 0 }
             )
         case let .textbox(textbox):
             visitTextbox(textbox, block.frame)

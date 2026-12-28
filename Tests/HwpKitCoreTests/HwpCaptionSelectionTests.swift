@@ -51,21 +51,70 @@ import XCTest
             let page = try XCTUnwrap(pages.first)
             let caption = try HwpCaptionGlyphHitTests.caption(on: page).rect
             let point = CGPoint(x: caption.minX + 24, y: caption.minY + 5)
-            func picked(on page: HwpPage) throws -> String {
-                let geometry = geometry(page)
-                let position = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0))
-                return try XCTUnwrap(geometry.units(forPage: 0).first {
-                    $0.blockIndex == position.blockIndex && $0.unitIndex == position.unitIndex
-                }).attributedString.string
+            expect(try self.picked(at: point, on: page)) == "가려진 캡션"
+            let line = CGMutablePath()
+            line.move(to: CGPoint(x: caption.minX, y: point.y))
+            line.addLine(to: CGPoint(x: caption.maxX, y: point.y))
+            let edge = CGRect(x: point.x, y: caption.minY - 20, width: 200, height: 80)
+            for (index, (command, isCovering)) in [
+                (HwpPaintCommand.fillRect(rect: caption, color: .hwpWhite), true),
+                (.drawPath(path: line, fill: nil, stroke: .hwpWhite, strokeWidth: 8), true),
+                (.strokeRect(rect: edge, color: .hwpWhite, width: 8), true),
+                // 테두리의 안쪽은 비친다.
+                (.strokeRect(rect: edge.offsetBy(dx: -40, dy: 0), color: .hwpWhite, width: 8), false),
+            ].enumerated() {
+                let covered = HwpPage(
+                    size: page.size, margins: page.margins, blocks: page.blocks, pageNumber: page.pageNumber,
+                    paintList: HwpPaintList(commands: page.paintList.commands + [command])
+                )
+                let text = try picked(at: point, on: covered)
+                expect(text != "가려진 캡션").to(equal(isCovering), description: "\(index) \(text)")
             }
-            expect(try picked(on: page)) == "가려진 캡션"
-            let covered = HwpPage(
-                size: page.size, margins: page.margins, blocks: page.blocks, pageNumber: page.pageNumber,
-                paintList: HwpPaintList(commands: page.paintList.commands + [
-                    .fillRect(rect: caption.insetBy(dx: -4, dy: -4), color: .hwpWhite),
-                ])
-            )
-            expect(try picked(on: covered)) != "가려진 캡션"
+        }
+
+        /// 점에서 누른 단위의 글.
+        private func picked(at point: CGPoint, on page: HwpPage) throws -> String {
+            let geometry = geometry(page)
+            let position = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0))
+            return try XCTUnwrap(geometry.units(forPage: 0).first {
+                $0.blockIndex == position.blockIndex && $0.unitIndex == position.unitIndex
+            }).attributedString.string
+        }
+
+        /// 캡션 때문에 겹침 순서대로 쌓는 칸의 표에서 좁은 칸의 글자가 뒤 표나 칸의 글 위로 나가면, 누른 것은 보이는 그
+        /// 글자다.
+        func testClickOnAGlyphLeavingItsNarrowCellPicksItOverTheTableBehind() async throws {
+            func host(_ texts: [String], width: UInt32, isFront: Bool) throws -> CoreHwp.HwpParagraph {
+                let cell = try texts.map { try HwpSynthetic.textParagraph($0) }
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: width, rowHeights: [3000], cellParagraphs: [[cell]]
+                ), treatAsChar: false, textWrap: isFront ? .inFrontOfText : .topAndBottom)
+                table.commonCtrlProperty.zOrder = isFront ? 2 : 1
+                table.caption = isFront ? Support.caption(.bottom) : nil
+                return Support.host(table, suffix: isFront ? "" : "칸의 글")
+            }
+            let cell = try [
+                host(["위", "앞"], width: 500, isFront: true), host(["뒤 표의 글"], width: 20000, isFront: false),
+            ]
+            let section = Support.section([Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[cell]]
+            ), treatAsChar: false), suffix: "")])
+            let index = try HwpCaptionGlyphHitTests.index()
+            let laid = try await EditorFixture.lay(sections: [section], index: index)
+            let pages = try await Support.pages(in: [section], index: index)
+            let page = try XCTUnwrap(pages.first)
+            for (line, x, text) in [
+                ("앞", CGFloat(7), "앞"), ("앞", 30, "뒤 표의 글"), ("위", 7, "위"), ("위", 30, "칸의 글"),
+            ] {
+                let front = try XCTUnwrap(
+                    HwpSelectableText.units(in: page).first { $0.attributedString.string == line }
+                ).rect
+                let point = CGPoint(x: front.minX + x, y: front.minY + 8)
+                expect(front.contains(point)).to(beFalse(), description: "\(front)")
+                expect(try self.picked(at: point, on: page)).to(endWith(text), description: "\(line) \(x)")
+                expect(try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid))
+                    .to(endWith(text), description: "편집기 \(line) \(x)")
+            }
         }
 
         /// 캡션이 있는 쪽이라도 누른 점에 글자가 닿을 수 없는 단위는 조판하지 않는다.
