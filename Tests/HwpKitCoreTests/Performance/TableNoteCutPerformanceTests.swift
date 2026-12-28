@@ -84,6 +84,29 @@ import XCTest
             expect(elapsed) < .seconds(Self.isFull ? 12 : 4)
         }
 
+        /// 갈린 각주가 있는 칸이 행 차례로 저장되지 않은 표는 들어가는 행을 아래부터 하나씩 찾는다 — 바닥마다 조각을 다시
+        /// 만들지 않는다 (PR 리뷰).
+        func testUnorderedCellsDoNotRebuildThePieceForEachRow() async throws {
+            func elapsed(storesInRowOrder: Bool) async throws -> Duration {
+                let clock = ContinuousClock()
+                let start = clock.now
+                // 쪽의 높이는 200인치까지다. 둘째 행의 각주가 그 반을 차지한다.
+                let pages = try await HwpTableStoredOrderNoteTests.pages(
+                    columns: 1, pageHeight: 1_440_000, rowHeight: 600, rowCount: 1500, longRow: 0,
+                    splitRow: 1, longLines: 2, splitLines: 600, storesInRowOrder: storesInRowOrder
+                )
+                let elapsed = clock.now - start
+                let rows = Support.tables(on: try XCTUnwrap(pages.first)).flatMap(\.table.rows).count
+                expect(rows) < 1000
+                return elapsed
+            }
+            let ordered = try await elapsed(storesInRowOrder: true)
+            let unordered = try await elapsed(storesInRowOrder: false)
+            print("HWP_PERF unordered notes: ordered=\(ordered) unordered=\(unordered)")
+            // 바닥마다 조각을 다시 만들면 네 배쯤 든다.
+            expect(unordered) < ordered * 2 + .milliseconds(500)
+        }
+
         /// 각주가 있는지 조각마다 표의 칸을 모두 다시 훑지 않는다 (PR 리뷰).
         func testPiecesDoNotRescanTheTableForNotes() async throws {
             let rowCount = Self.isFull ? 4000 : 1500

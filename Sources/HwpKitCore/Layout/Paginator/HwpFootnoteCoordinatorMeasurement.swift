@@ -315,6 +315,36 @@ extension HwpFootnoteCoordinator {
                 cellsByRow: cellsByRow, rows: earlierRows, childParagraphs: childParagraphs
             )
         }
+        let body = tableCellFootnoteBodyHeight(
+            cellsByRow: cellsByRow, rows: rows, state: &state, environment: environment,
+            childParagraphs: childParagraphs, numbering: numbering
+        )
+        return Self.preflightTotal(
+            body: body, landed: state.landed,
+            metrics: footnoteReservationMetrics(environment: environment),
+            firstOnPage: onFreshPage || pendingFootnotes.isEmpty
+        )
+    }
+
+    /// `row`행의 셀 각주가 저장된 분할 지점에서 갈리는가 — 그 뒤에 실릴 각주는 다음 쪽으로 간다.
+    mutating func tableCellFootnotesSplit(
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], row: Int,
+        environment: Environment, childParagraphs: ChildParagraphs
+    ) -> Bool {
+        guard environment.continuesAtCacheBreaks else { return false }
+        var state = PreflightState(preview: footnoteCounter, stopped: false)
+        _ = tableCellFootnoteBodyHeight(
+            cellsByRow: cellsByRow, rows: [row ... row], state: &state, environment: environment,
+            childParagraphs: childParagraphs, numbering: nil
+        )
+        return state.stopped
+    }
+
+    private mutating func tableCellFootnoteBodyHeight(
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], rows: [ClosedRange<Int>],
+        state: inout PreflightState, environment: Environment, childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.TableCells?
+    ) -> CGFloat {
         var body: CGFloat = 0
         for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) }) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated()
@@ -334,11 +364,7 @@ extension HwpFootnoteCoordinator {
                 )
             }
         }
-        return Self.preflightTotal(
-            body: body, landed: state.landed,
-            metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: onFreshPage || pendingFootnotes.isEmpty
-        )
+        return body
     }
 
     private mutating func anticipatedFootnoteBodyHeight(

@@ -21,9 +21,9 @@ import XCTest
         }
 
         /// 겹쳐 그리는 낮은 중첩 표
-        private static func table(offset: Int32) -> CoreHwp.HwpCtrlId {
+        private static func table(offset: Int32, height: UInt32 = 500) -> CoreHwp.HwpCtrlId {
             var table = HwpSynthetic.placed(
-                HwpSynthetic.table(cellWidth: 5000, rowHeights: [500], cellParagraphs: [[[]]]),
+                HwpSynthetic.table(cellWidth: 5000, rowHeights: [height], cellParagraphs: [[[]]]),
                 treatAsChar: false, verticalOffset: offset, textWrap: .inFrontOfText
             )
             table.commonCtrlProperty.propertyInfo.restrictInPage = true
@@ -85,7 +85,7 @@ import XCTest
 
         func testOverlaysStayWithAnAnchorThatHasNoHeight() throws {
             let controls: [(name: String, control: (Int32) -> CoreHwp.HwpCtrlId)] = [
-                ("도형", Self.shape), ("표", Self.table),
+                ("도형", Self.shape), ("표", { Self.table(offset: $0) }),
             ]
             for (name, control) in controls {
                 for (flatCount, anchor) in [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3)] {
@@ -106,6 +106,50 @@ import XCTest
                             expect(pieces.map(Self.objectCount))
                                 .to(equal(stays ? [1, 1] : [0, 2]), description: label)
                         }
+                    }
+                }
+            }
+        }
+
+        /// 겹쳐 그리는 표는 앵커 문단의 위 간격을 두기 전에 놓이므로 글보다 위에서 시작한다. 절단선이 그 간격을 지나면 표와
+        /// 글을 함께 아래로 보낸다 — 글만 따라가면 표가 아래 조각의 상단 위에 그려진다 (PR 리뷰).
+        func testOverlayTablesInTheSpacingAboveTheirAnchorAreNotLeftBehind() throws {
+            // 저장값은 두 배다 — 둘째 문단의 위 간격 60pt.
+            let index = try HwpTablePageEndPieceTests.index(shapes: [0, 1].reduce(into: [:]) {
+                $0[$1] = CoreHwp.HwpParaShape(
+                    property1: 0, marginLeft: 0, paragraphSpacingTop: Int32($1) * 12000,
+                    tabDefId: 0, lineSpacing2: 160
+                )
+            })
+            for height in [UInt32(500), 3000, 9000] {
+                for lineCount in [1, 6] {
+                    var anchor = try HwpSynthetic.lineSegParagraph(
+                        "앵커", segments: Array(repeating: (location: 0, height: 1000), count: lineCount)
+                    )
+                    anchor.paraHeader = try HwpSynthetic.outlineParaHeader(
+                        paraShapeId: 1, paraStyleId: 0
+                    )
+                    anchor.ctrlHeaderArray = [Self.table(offset: 0, height: height)]
+                    let paragraphs = try Support.lines("앞", 1) + [anchor] + Support.lines("뒤", 1)
+                    let rows = try HwpTableLayout(fontResolver: .testDeterministic).layout(
+                        table: HwpSynthetic.table(
+                            cellWidth: 20000, rowHeights: [40000], cellParagraphs: [[paragraphs]]
+                        ), availableWidth: 400, index: index
+                    ).get().rows
+                    let placed = try XCTUnwrap(rows.first?.cells.first)
+                    let table = try XCTUnwrap(placed.nestedTables.first).rect
+                    expect(placed.paragraphs[1].rect.minY - table.minY).to(beCloseTo(60, within: 0.01))
+                    for remaining in stride(from: table.minY + 2, to: table.minY + 62, by: 5) {
+                        let fill = HwpTableSplitter.fillSegment(rows: rows[...], remaining: remaining)
+                        let label = "표 \(height), \(lineCount)줄, \(remaining)pt"
+                        let above = try XCTUnwrap(fill.segment.first?.cells.first)
+                        let below = try XCTUnwrap(fill.replacements.first?.cells.first)
+                        expect(above.nestedTables).to(beEmpty(), description: label)
+                        expect(above.paragraphs.count).to(equal(1), description: label)
+                        expect(below.nestedTables.map(\.rect.minY)).to(
+                            allPass { $0 >= below.cellFrame.minY - 0.01 }, description: label
+                        )
+                        expect(below.nestedTables.count).to(equal(1), description: label)
                     }
                 }
             }

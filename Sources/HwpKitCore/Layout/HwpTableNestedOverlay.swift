@@ -15,7 +15,8 @@ extension HwpTableLayout {
     /// 아래에 쌓는다.
     struct NestedOverlay {
         /// 문단 상단에서 표까지 (pt) — 글의 상단이 아니라 문단 위 간격을 두기 **전**의 자리다 (PR 리뷰; 한글 12.30 실측
-        /// 2026-12-26: 위 간격 20pt 문단의 표는 글보다 20pt 위에, −16pt 문단의 표는 글보다 16pt 아래에 놓인다).
+        /// 2026-12-26: 위 간격 20pt 문단의 표는 글보다 20pt 위에, −16pt 문단의 표는 글보다 16pt 아래에 놓인다). 위로 올린
+        /// 표(음수 세로 오프셋)는 오프셋 0과 같은 자리다 (2026-12-28: −5·−20·−40·−80pt, 위 바깥 여백 0·15pt).
         let offsetY: CGFloat
         let bottomMargin: CGFloat
         let paintsBehindText: Bool
@@ -33,7 +34,7 @@ extension HwpTableLayout {
             else { return nil }
             margins = HwpObjectAnchorGeometry.OuterMargins(property)
             offsetY = margins.top
-                + HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.verticalOffset))
+                + max(0, HwpUnits.points(fromHwpUnit: Int32(bitPattern: property.verticalOffset)))
             horizontalOffset = HwpUnits.points(
                 fromHwpUnit: Int32(bitPattern: property.horizontalOffset)
             )

@@ -12,10 +12,11 @@ import XCTest
         private typealias Support = TablePageBreakSupport
         private typealias Notes = FootnoteContinuationSupport
 
-        /// `longRow`행의 각주는 통째로 `longLines`줄이고, `splitRow`행의 각주는 첫 줄 뒤에서 갈려 있다.
-        private static func pages(
-            columns: Int, rowHeight: CoreHwp.HWPUNIT, rowCount: Int, longRow: Int, splitRow: Int,
-            longLines: Int, storesInRowOrder: Bool
+        /// `longRow`행의 각주는 통째로 `longLines`줄이고, `splitRow`행의 각주는 `splitLines`줄 뒤에서 갈려 있다.
+        static func pages(
+            columns: Int, pageHeight: UInt32 = 84188, rowHeight: CoreHwp.HWPUNIT, rowCount: Int,
+            longRow: Int, splitRow: Int,
+            longLines: Int, splitLines: Int = 1, storesInRowOrder: Bool
         ) async throws -> [HwpPage] {
             var cells = try Support.lines("행", rowCount).map { [$0] }
             func attach(_ note: CoreHwp.HwpParagraph, to row: Int) {
@@ -27,7 +28,10 @@ import XCTest
                 lines: (0 ..< longLines).map { "긴 \($0)" },
                 locations: (0 ..< longLines).map { Int32($0) * 1172 }
             ), to: longRow)
-            attach(try Notes.note(lines: ["짧은 0", "짧은 1"], locations: [0, 0]), to: splitRow)
+            attach(try Notes.note(
+                lines: (0 ... splitLines).map { "짧은 \($0)" },
+                locations: (0 ..< splitLines).map { Int32($0) * 1172 } + [0]
+            ), to: splitRow)
             let source = try Support.host(
                 rowHeights: Array(repeating: rowHeight, count: rowCount), cells: cells,
                 pageBreakProperty: 1
@@ -47,7 +51,7 @@ import XCTest
                 )
             }
             return try await Support.pages(
-                columns: columns, pageHeight: 84188, bodyParagraphs: [host] + tail
+                columns: columns, pageHeight: pageHeight, bodyParagraphs: [host] + tail
             )
         }
 
@@ -81,6 +85,19 @@ import XCTest
                 longLines: 36, storesInRowOrder: false
             )
             expect(Self.rows(pages)).to(equal([[0, 1, 2, 3, 4, 5]]))
+        }
+
+        /// 각주를 비우면 단 경계가 당겨져 두 행이 한 조각에 담기기도 한다 — 그러면 갈린 각주가 먼저 실려 비울 자리가 준다.
+        /// 경계가 그대로일 때의 큰 자리만 보고 그만두면 앞 단을 덜 비워 뒤 단이 통째로 빈다 (PR 리뷰).
+        func testAColumnBreakThatMovesMayNeedLessRoom() async throws {
+            for splitLines in [8, 12] {
+                let pages = try await Self.pages(
+                    columns: 2, rowHeight: 5000, rowCount: 20, longRow: 13, splitRow: 14,
+                    longLines: 36, splitLines: splitLines, storesInRowOrder: false
+                )
+                expect(Self.rows(pages))
+                    .to(equal([Array(0 ..< 20)]), description: "\(splitLines)줄")
+            }
         }
     }
 #endif

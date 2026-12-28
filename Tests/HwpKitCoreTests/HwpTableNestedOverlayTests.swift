@@ -52,6 +52,23 @@ import XCTest
             }
         }
 
+        /// 위로 올린 표(음수 세로 오프셋)도 오프셋 0과 같은 자리에 놓인다 — 위 바깥 여백만큼은 내려간다 (한글 12.30 실측
+        /// 2026-12-28: −5·−15·−20·−40·−80pt, 바깥 여백 0·15pt, 글 앞·뒤로).
+        func testRaisedOverlayTableStaysBelowItsParagraphTop() throws {
+            for (offset, margin, expected) in [
+                (Int32(-2000), CoreHwp.HWPUNIT16(0), CGFloat(0)), (-8000, 0, 0), (-500, 1500, 15),
+                (-4000, 1500, 15), (1000, 1500, 25),
+            ] {
+                let cell = try Self.cell(controls: [
+                    try Self.nested(
+                        .inFrontOfText, margins: [0, 0, margin, margin], verticalOffset: offset
+                    ),
+                ])
+                expect(cell.nestedTables.first?.rect.minY)
+                    .to(beCloseTo(expected, within: 0.01), description: "\(offset), \(margin)")
+            }
+        }
+
         /// 자리 차지 표와 쪽 영역 제한이 없는 글 앞으로 표는 종전대로 문단 아래에 쌓인다.
         func testOtherNestedTablesStillStackBelowTheirParagraph() throws {
             for cell in [
@@ -86,14 +103,14 @@ import XCTest
 
         private static func nested(
             _ wrap: CoreHwp.HwpCommonCtrlTextWrap, height: UInt32 = 2000, zOrder: Int32 = 0,
-            margins: [CoreHwp.HWPUNIT16] = [0, 0, 0, 0]
+            margins: [CoreHwp.HWPUNIT16] = [0, 0, 0, 0], verticalOffset: Int32 = 0
         ) throws -> CoreHwp.HwpCtrlId {
             var nested = HwpSynthetic.placed(
                 HwpSynthetic.table(
                     cellWidth: 10000, rowHeights: [height],
                     cellParagraphs: [[[try HwpSynthetic.textParagraph("안")]]]
                 ),
-                treatAsChar: false, textWrap: wrap, margins: margins
+                treatAsChar: false, verticalOffset: verticalOffset, textWrap: wrap, margins: margins
             )
             nested.commonCtrlProperty.propertyInfo.restrictInPage = true
             nested.commonCtrlProperty.zOrder = zOrder

@@ -73,24 +73,40 @@ struct HwpTableCellForcedCut {
         }
     }
 
-    /// 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — `cutY` 위의 앵커 문단 상단과 그 표의 바닥. 앵커가 칸의 맨 위
-    /// 문단이면 위에 남길 것이 없어 뺀다.
+    /// 겹쳐 그리는 표와 앵커 문단은 가르지 않는다 — 둘 가운데 높은 상단부터 표의 바닥까지. 표는 앵커 문단의 위 간격을 두기
+    /// 전에 놓여 글보다 위에서 시작할 수 있으므로, 앵커가 `cutY` 아래여도 표가 위에서 시작하면 센다 (PR 리뷰). 앵커가
+    /// 칸의 맨 위 문단이면 위에 남길 것이 없어 뺀다.
     func overlaySpans(above cutY: CGFloat) -> [UncutSpan] {
         guard !objects.overlayTables.isEmpty, let first = isInOrder
             ? cell.paragraphList.first?.rect.minY : cell.paragraphList.map(\.rect.minY).min()
         else { return [] }
+        let limit = lastAnchorTop(ofTablesAbove: cutY)
+        func span(_ table: HwpNestedTableFrame) -> UncutSpan? {
+            guard table.anchorTop > first + 0.5, table.anchorTop <= limit else { return nil }
+            // 앵커의 상단에서 자르면 글이 아래로 가고 표도 따라간다.
+            let span = UncutSpan(
+                top: min(table.anchorTop, table.rect.minY),
+                bottom: max(table.contentBottom, table.anchorTop + 1)
+            )
+            return span.top < cutY - 0.5 ? span : nil
+        }
         return [objects.overlayTables.lined, objects.overlayTables.placed].flatMap { tables in
-            guard isInOrder else {
-                return tables.filter { $0.anchorTop > first + 0.5 && $0.anchorTop < cutY - 0.5 }
-                    .map { UncutSpan(top: $0.anchorTop, bottom: $0.contentBottom) }
-            }
+            guard isInOrder else { return tables.compactMap(span) }
             // 따로 든 표들 뒤로는 앵커 차례다 — 앞 조각에 앵커를 두고 온 표들은 건너뛴다.
             let ordered = tables.end(from: tables.leadingCount) { $0.anchorTop <= first + 0.5 }
-            let near = tables[..<tables.leadingCount].filter {
-                $0.anchorTop > first + 0.5 && $0.anchorTop < cutY - 0.5
-            } + tables[ordered...].prefix { $0.anchorTop < cutY - 0.5 }
-            return near.map { UncutSpan(top: $0.anchorTop, bottom: $0.contentBottom) }
+            let near = tables[ordered...].prefix { $0.anchorTop <= limit }
+            return tables[..<tables.leadingCount].compactMap(span) + near.compactMap(span)
         }
+    }
+
+    /// `cutY` 위에서 시작하는 겹침 표의 앵커 문단 가운데 가장 낮은 상단. 위 간격은 앞 문단 바로 아래부터이므로, 문단이 차례대로
+    /// 놓였으면 `cutY`를 넘는 첫 문단까지다 — 그 뒤 문단의 표는 `cutY` 아래에서 시작한다.
+    private func lastAnchorTop(ofTablesAbove cutY: CGFloat) -> CGFloat {
+        guard isInOrder else { return .greatestFiniteMagnitude }
+        let paragraphs = cell.paragraphList
+        let next = paragraphs.end(from: 0) { $0.rect.maxY < cutY + 0.5 }
+        guard next < paragraphs.count else { return .greatestFiniteMagnitude }
+        return max(cutY, paragraphs[next].rect.minY + 0.5)
     }
 
     // MARK: 나누기
