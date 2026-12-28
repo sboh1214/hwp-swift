@@ -206,14 +206,17 @@ extension HwpTableLayout.PlacedCell {
         return max(content, floatingObjectHeight)
     }
 
-    /// 높이가 `height`인 칸의 내용 아래. 가운데 정렬이면 빈자리의 절반이, 아래 정렬이면 여백만 아래에 있다.
-    func bottomSpace(in height: CGFloat, padding: CGFloat) -> HwpTableCellFrame.BottomSpace {
-        let blank = max(0, height - usedHeight)
-        return switch cell.header.propertyInfo.verticalAlignment ?? .top {
-        case .center: .init(padding: padding, blank: blank / 2)
-        case .bottom: .init(padding: padding)
-        default: .init(padding: padding, blank: blank)
-        }
+    /// `cellRect`에 놓은 내용의 아래. 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 내용으로 세지 않는다 — 그런 표 때문에
+    /// 가운데나 아래로 정렬하지 못한 칸에는 빈자리가 아래에 남는다.
+    func bottomSpace(
+        below contents: HwpTableLayout.LaidOutCellContents, in cellRect: CGRect, padding: CGFloat
+    ) -> HwpTableCellFrame.BottomSpace {
+        let drawnBottom = contents.nestedTables.filter { !$0.isOverlay }.map(\.boxRect.maxY)
+            .reduce(contents.paragraphContentBottom ?? cellRect.minY, max)
+        let blank = min(
+            cellRect.maxY - padding - drawnBottom, cellRect.height - usedHeight - contents.alignmentOffset
+        )
+        return .init(padding: padding, blank: max(0, blank))
     }
 }
 

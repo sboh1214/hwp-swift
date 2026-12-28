@@ -3904,16 +3904,14 @@ private extension HwpPaginator {
 
     /// 앞 조각의 각주를 그 조각에 놓은 개체(`placed`) 안의 것까지 이 쪽에 담는다. 차례는 문단 단위 수집과 같다 — 직접
     /// 각주와 글상자 안의 것이 문단에 놓인 차례로 먼저고, 표는 놓을 때처럼 그 뒤에 셀에서 걷는다. 쪽마다 번호를 새로
-    /// 매기는 문서는 글상자 안의 것도 뒤에 센다 — 본문의 참조가 이미 직접 각주부터 센 번호로 그려졌다.
+    /// 매기는 문서는 글상자 안의 각주도 뒤에 센다 — 본문의 참조가 이미 직접 각주부터 센 번호로 그려졌다.
     private func collectFragmentFootnotes(
         from paragraph: CoreHwp.HwpParagraph, ordinals: Range<Int>?, placed: [Int]
     ) {
         let ctrls = paragraph.ctrlHeaderArray ?? []
         let restartsNumbering = currentSectionDef?.footNoteShape.numberingModeRawValue == 2
-        if !restartsNumbering {
-            for ordinal in placed {
-                footnoteCoordinator.markPlaced(ordinal, environment: noteEnvironment)
-            }
+        for ordinal in placed {
+            footnoteCoordinator.markPlaced(ordinal, environment: noteEnvironment)
         }
         collectFragmentFootnotes(from: paragraph, ordinals: ordinals, collectsNested: false)
         for ordinal in placed {
@@ -3925,8 +3923,8 @@ private extension HwpPaginator {
                     numbering: numbering.tableCells(of: table)
                 )
             } else if restartsNumbering {
-                footnoteCoordinator.collectNotes(
-                    insidePlaced: ctrls[ordinal], ordinal: ordinal, environment: noteEnvironment,
+                footnoteCoordinator.collectFootnotes(
+                    insidePlaced: ctrls[ordinal], environment: noteEnvironment,
                     childParagraphs: Self.noteParagraphs(of:), numbering: numbering
                 )
             }

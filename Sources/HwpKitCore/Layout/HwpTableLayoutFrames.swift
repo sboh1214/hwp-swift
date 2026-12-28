@@ -493,7 +493,7 @@ extension HwpTableLayout {
             images: laidOut.images,
             shapes: laidOut.shapes,
             textboxes: laidOut.textboxes
-        ).withBottomSpace(cell.bottomSpace(in: cellRect.height, padding: margins.bottom))
+        ).withBottomSpace(cell.bottomSpace(below: laidOut, in: cellRect, padding: margins.bottom))
     }
 
     /// laidOutContents 결과 묶음
@@ -506,6 +506,8 @@ extension HwpTableLayout {
         /// 문단 내용의 끝 — 마지막 문단의 마지막 줄 **상자** 아래 (문단 rect 바닥에서
         /// `PlacedCellContent.trailingGap`을 뺀 자리, #193). 문단이 없으면 nil.
         var paragraphContentBottom: CGFloat?
+        /// 세로 정렬로 내린 거리
+        var alignmentOffset: CGFloat = 0
     }
 
     /// 셀 세로 정렬 (표 89 리스트 헤더 속성): 콘텐츠가 셀보다 작으면
@@ -555,7 +557,9 @@ extension HwpTableLayout {
             },
             textboxes: contents.textboxes.map {
                 $0.withRect($0.rect.offsetBy(dx: 0, dy: offset))
-            }
+            },
+            paragraphContentBottom: contents.paragraphContentBottom.map { $0 + offset },
+            alignmentOffset: offset
         )
     }
 

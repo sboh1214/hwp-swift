@@ -101,6 +101,13 @@ struct HwpFootnoteCoordinator {
     private(set) var deferredNestedFootnotes: [Int: [DeferredNote]] = [:]
     /// 앞 조각의 쪽에 이미 놓은 컨테이너의 서수. 안쪽 각주도 그 쪽에 담았으므로 마지막 조각이 다시 걷지 않는다.
     private var placedContainers: Set<Int> = []
+    /// 지금 걷지 않고 지나가는 노트의 종류
+    private var skippedNote: NoteKind?
+
+    private enum NoteKind {
+        case footnote, endnote
+    }
+
     /// 각주·미주 식별자 일련번호 (#165 리뷰) — **절대 리셋하지 않는다**. 표시 번호는
     /// 쪽마다 새로 시작할 수 있어 (표 134 모드 2) 이월된 각주와 새 각주가 같은 값을
     /// 갖는데, 배치는 "같은 각주의 이어지는 문단"을 그 값으로 가르기 때문이다.
@@ -202,9 +209,9 @@ struct HwpFootnoteCoordinator {
         func collectDirectNote(_ ctrl: CoreHwp.HwpCtrlId, ordinal: Int) {
             let container = numbering?.container(controlIndex: ordinal)
             switch ctrl {
-            case let .footnote(list):
+            case let .footnote(list) where skippedNote != .footnote:
                 collectFootnotes(list, environment: environment, numbering: container)
-            case let .endnote(list):
+            case let .endnote(list) where skippedNote != .endnote:
                 collectEndnotes(list, numbering: container)
             default:
                 break
@@ -267,8 +274,14 @@ struct HwpFootnoteCoordinator {
                 if !includeTableCells, case .table = ctrl {
                     continue
                 }
-                if isPlacedByThisFragment(ctrl) || depth == 0 && placedContainers.contains(ordinal) {
+                if isPlacedByThisFragment(ctrl) {
                     walkChildren(of: ctrl, ordinal: ordinal)
+                } else if depth == 0, placedContainers.contains(ordinal) {
+                    // 쪽마다 번호를 새로 매기면 안쪽 각주는 직접 각주를 모두 센 뒤에 걷는다. 미주의 차례는 각주의 번호
+                    // 방식을 따르지 않으므로 어느 쪽이든 지금 걷는다.
+                    skippedNote = restartsNumberingPerPage ? .footnote : nil
+                    walkChildren(of: ctrl, ordinal: ordinal)
+                    skippedNote = nil
                 } else if !restartsNumberingPerPage {
                     deferNestedNotes(of: ctrl, ordinal: ordinal)
                 }
@@ -308,15 +321,15 @@ struct HwpFootnoteCoordinator {
     }
 
     /// 지금 조각의 쪽에 놓은 컨테이너의 안쪽 각주를 이 쪽에 담는다. 쪽마다 번호를 새로 매기는 문서의 것이라 앞의 수집이
-    /// 걷지 않았다.
-    mutating func collectNotes(
+    /// 걷지 않았다. 미주는 그때 걷었다.
+    mutating func collectFootnotes(
         insidePlaced ctrl: CoreHwp.HwpCtrlId,
-        ordinal: Int,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.Container?
     ) {
-        placedContainers.insert(ordinal)
+        skippedNote = .endnote
+        defer { skippedNote = nil }
         for (childIndex, (nested, _)) in childParagraphs(ctrl).enumerated() where nested.ctrlHeaderArray != nil {
             collectFootnotes(
                 from: nested, depth: 1, includeTableCells: false, environment: environment,

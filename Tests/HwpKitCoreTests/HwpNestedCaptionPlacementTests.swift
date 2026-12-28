@@ -48,11 +48,14 @@ import XCTest
         /// 칸들을 한 행에 담은 캡션 없는 표의 조각들. 본문은 700pt다.
         private func fragments(
             _ cells: [[CoreHwp.HwpParagraph]], innerMargin: CoreHwp.HWPUNIT16 = 0,
-            rowHeight: UInt32 = 1000
+            rowHeight: UInt32 = 1000, alignment: CoreHwp.HwpListHeaderVerticalAlignment = .top
         ) async throws -> [Fragment] {
             var table = HwpSynthetic.table(
                 cellWidth: 20000, rowHeights: [rowHeight], cellParagraphs: [cells]
             )
+            for index in table.cellArray.indices {
+                table.cellArray[index].header.propertyInfo.verticalAlignment = alignment
+            }
             table.tableProperty.topInnerMargin = innerMargin
             table.tableProperty.bottomInnerMargin = innerMargin
             let pages = try await Support.pages(
@@ -149,7 +152,8 @@ import XCTest
             expect(fragments.first?.cells.first?.images.count) == 1
         }
 
-        /// 글 앞에 놓여 행보다 아래로 나간 표가 저작 높이로 남은 행을 없애지 않는다.
+        /// 글 앞에 놓여 행보다 아래로 나간 표가 저작 높이로 남은 행을 없애지 않는다. 그 표 때문에 내용을 아래로 정렬하지
+        /// 못한 칸도 그렇다.
         func testFloatingTableDoesNotEndTheRow() async throws {
             var saved = try HwpSynthetic.lineSegParagraph("", segments: [(0, 1000)])
             for (direction, hasSavedLines) in [(Support.Direction.bottom, false), (.bottom, true), (.right, true)] {
@@ -166,10 +170,13 @@ import XCTest
                         saved.ctrlHeaderArray = host.ctrlHeaderArray
                         host = saved
                     }
-                    let fragments = try await fragments([[host]], rowHeight: 100_000)
-                    expect(fragments.map(\.frame.height).reduce(0, +)).to(
-                        beCloseTo(1000, within: 0.5), description: "\(direction) \(hasSavedLines) \(height)"
-                    )
+                    for alignment in [CoreHwp.HwpListHeaderVerticalAlignment.top, .center, .bottom] {
+                        let fragments = try await fragments([[host]], rowHeight: 100_000, alignment: alignment)
+                        expect(fragments.map(\.frame.height).reduce(0, +)).to(
+                            beCloseTo(1000, within: 0.5),
+                            description: "\(direction) \(hasSavedLines) \(height) \(alignment)"
+                        )
+                    }
                 }
             }
         }

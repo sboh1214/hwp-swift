@@ -128,6 +128,39 @@ import XCTest
             }
         }
 
+        /// 앞 조각에 놓은 개체의 미주는 각주의 번호 방식과 상관없이 같은 차례로 싣는다.
+        func testEndnotesDoNotFollowTheNumberingOfFootnotes() async throws {
+            let direct = try XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주")))
+            let table = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                caption: Support.caption(.bottom), cell: [Support.noted("칸", .endnote, note: note("칸 미주"))]
+            )))
+            let textbox = try textbox(.endnote)
+            for (controls, markers, expected) in [
+                ([table, textbox, direct], [11, 11, 17], ["상자 각주", "직접 미주", "칸 미주"]),
+                ([textbox, direct, table], [11, 17, 11], ["상자 각주", "직접 미주", "칸 미주"]),
+                ([direct, table, textbox], [17, 11, 11], ["직접 미주", "상자 각주", "칸 미주"]),
+            ] {
+                for numberingMode in [UInt32(0), 1, 2] {
+                    var host = try HwpSynthetic.splitParagraphWithControlMarkers(
+                        lines: [(5, true), (5, true), (5, true), (10, false)],
+                        segments: [(50000, 4400, 0), (56000, 4400, 14), (62000, 4400, 28), (0, 1000, 42)],
+                        markerCode: 11
+                    )
+                    host.ctrlHeaderArray = controls
+                    let indices = host.paraText?.charArray.indices.filter {
+                        host.paraText?.charArray[$0].type == .extended
+                    } ?? []
+                    for (index, marker) in zip(indices, markers) {
+                        host.paraText?.charArray[index] = .init(type: .extended, value: CoreHwp.WCHAR(marker))
+                    }
+                    let pages = try await pages(host: host, numberingMode: numberingMode)
+                    let notes = Support.texts(on: pages).filter { $0.contains("각주") || $0.contains("미주") }
+                    expect(notes).to(equal(expected.enumerated().map { "\($0.offset + 1)) \($0.element)" }),
+                                     description: "\(numberingMode) \(expected)")
+                }
+            }
+        }
+
         /// 앞 조각에 놓은 글상자의 미주는 한 번만 싣는다.
         func testEndnotesInAnEarlierFragmentAreCollectedOnce() async throws {
             for numberingMode in [UInt32(0), 2] {
