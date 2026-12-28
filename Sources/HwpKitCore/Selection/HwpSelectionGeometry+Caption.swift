@@ -9,8 +9,8 @@ extension HwpSelectionGeometry {
     ///
     /// 표 캡션은 바탕이 없어 아래의 글이 비치고, 캡션이 있는 표가 든 칸의 표들은 문서 순서와 다르게 쌓인다. 그래서
     /// 캡션을 그리는 블록이 걸리면 그린 차례를 위에서부터 보아 글자가 보이는 것을 고른다(`raisedUnits`). 보이는 글자가
-    /// 없으면 캡션이 아닌 맨 위의 것이다. 다만 줄에 놓인 표의 캡션 아래에는 그 표를 품은 문단이 비워 둔 자리뿐이라,
-    /// 개체의 자리로 걸린 문단은 캡션에 진다.
+    /// 없으면 캡션이 아닌 맨 위의 것이다. 다만 캡션 아래에 비칠 글이 없는 문단은 캡션에 진다 — 줄에 놓인 표를 품은 문단이
+    /// 비워 둔 자리와, 문단 아래에 쌓은 표의 캡션과 겹치는 마지막 줄 밑의 줄 간격이다.
     func pressedUnit(at point: CGPoint, among ordinals: [Int], pageIndex: Int) -> PressedUnit? {
         let last = ordinals.last.map { PressedUnit($0, nil) }
         let page = document.pages[pageIndex]
@@ -33,7 +33,8 @@ extension HwpSelectionGeometry {
                     return (ordinal, displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal))
                 }
                 let rank = isOnInlineObject(point, pageIndex: pageIndex, unitOrdinal: ordinal)
-                    ? 2 : units[ordinal].isInCaption ? 1 : 0
+                    ? 2 : units[ordinal].isInCaption
+                    ? 1 : isBelowLines(point, pageIndex: pageIndex, unitOrdinal: ordinal) ? 2 : 0
                 if rank < top?.rank ?? .max {
                     top = (ordinal, rank)
                 }
@@ -112,6 +113,13 @@ extension HwpSelectionGeometry {
         textReaches(point, pageIndex: pageIndex, unitOrdinal: unitOrdinal)
             && textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
             .contains { $0.painted.contains { $0.contains(point) } }
+    }
+
+    /// 점이 단위의 마지막 줄 아래인가. 글이 없는 줄 간격이나 문단 아래 간격이다.
+    private func isBelowLines(_ point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> Bool {
+        drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal).last.map {
+            point.y > $0.boxTop + $0.boxHeight
+        } ?? false
     }
 
     /// 점이 단위의 줄에 놓인 개체의 자리인가.

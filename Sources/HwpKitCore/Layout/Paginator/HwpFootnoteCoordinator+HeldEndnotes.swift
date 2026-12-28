@@ -7,7 +7,8 @@ extension HwpFootnoteCoordinator {
     private struct EndnoteDepth {
         /// 노트를 찾아 내려온 컨테이너의 수. 흐름에 놓인 표의 칸에서 1부터 다시 센다.
         var note = 0
-        /// 흐름이 내려온 컨테이너의 수(`HwpPaginator.appendNestedControlBlocks`). 각주와 미주 안에는 흐름이 없어 nil이다.
+        /// 흐름이 내려온 컨테이너의 수(`HwpPaginator.appendNestedControlBlocks`). 각주와 미주, 머리말과 꼬리말 안에는
+        /// 흐름이 없어 nil이다.
         var flow: Int? = 0
         /// 지금 문단을 담은 컨테이너가 표를 직접 그리는가. 표의 칸과 각주가 그렇고, 글상자 안의 표는 흐름이 따로 놓는다.
         var containerDrawsTables = false
@@ -16,6 +17,9 @@ extension HwpFootnoteCoordinator {
             switch ctrl {
             case .footnote, .endnote:
                 Self(note: note + 1, flow: nil, containerDrawsTables: true)
+            case .header, .footer:
+                // 글만 그린다 (`HwpPageChromeBuilder`).
+                Self(note: note + 1, flow: nil)
             case .table:
                 Self(note: note + 1, flow: flow.map { $0 + 1 }, containerDrawsTables: true)
             default:
@@ -86,6 +90,15 @@ extension HwpFootnoteCoordinator {
                 )
             }
         }
+    }
+
+    /// 두 범위의 서수. 떨어져 있으면 사이의 것은 들지 않는다 — 저장된 쪽 나눔이 그려진 것보다 크게 앞서면, 조각마다
+    /// 사이를 훑느라 O(조각 × 컨트롤)이 된다.
+    static func ordinals(in first: Range<Int>, or second: Range<Int>) -> [Range<Int>] {
+        guard first.overlaps(second) else {
+            return first.lowerBound < second.lowerBound ? [first, second] : [second, first]
+        }
+        return [min(first.lowerBound, second.lowerBound) ..< max(first.upperBound, second.upperBound)]
     }
 
     /// 이 조각의 수집이 직접 각주와 미주(컨트롤 서수)에 매길 번호. 수집과 같은 걷기로 세므로 본문의 참조가 같은 번호를

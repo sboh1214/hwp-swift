@@ -271,9 +271,7 @@ struct HwpFootnoteCoordinator {
         // 이차가 아니다.
         if let ordinals, !collectsNested {
             let drawn = drawnOrdinals ?? ordinals
-            for ordinal in min(drawn.lowerBound, ordinals.lowerBound) ..< max(drawn.upperBound, ordinals.upperBound)
-                where ctrls.indices.contains(ordinal)
-            {
+            for ordinal in Self.ordinals(in: ordinals, or: drawn).joined() where ctrls.indices.contains(ordinal) {
                 let ctrl = ctrls[ordinal]
                 if ordinals.contains(ordinal) {
                     collectDirectNote(ctrl, ordinal: ordinal)

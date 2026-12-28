@@ -257,6 +257,46 @@ import XCTest
             }
         }
 
+        /// 머리말과 꼬리말의 표는 그리지 않으므로, 그 안의 미주는 싣지도 번호를 매기지도 않는다. 글은 그리므로 거기 달린
+        /// 것은 종전대로 싣는다.
+        func testEndnotesOfTablesInPageChromeAreNotCollected() async throws {
+            let noted = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                caption: nil, cell: [Support.noted("속", .endnote, note: note("표의 미주"))]
+            )))
+            var holder = HwpSynthetic.paragraphWithInlineControl(prefix: "머리", suffix: "")
+            for isHeader in [true, false] {
+                for (inner, expected) in try [
+                    (noted, ["1) 직접 미주"]), (boxed(noted, 1), ["1) 직접 미주"]),
+                    (XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("글의 미주"))), [
+                        "1) 글의 미주", "2) 직접 미주",
+                    ]),
+                ] {
+                    holder.ctrlHeaderArray = [inner]
+                    let list = HwpSynthetic.listControl(ctrlId: isHeader ? .header : .footer, paragraphs: [holder])
+                    var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                        lines: [(5, [16]), (5, [11]), (5, [17])], segments: []
+                    )
+                    host.ctrlHeaderArray = try [
+                        isHeader ? .header(list) : .footer(list), table(Support.caption(.bottom), isNoted: false),
+                        XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
+                    ]
+                    let texts = try await Support.texts(on: Support.pages([host]))
+                    expect(texts.filter { $0.contains("미주") }).to(equal(expected), description: "\(isHeader)")
+                }
+            }
+        }
+
+        /// 직접 각주를 걷을 범위와 그려진 범위가 떨어져 있으면 사이의 컨트롤은 훑지 않는다. 조각마다 훑으면 조각과
+        /// 컨트롤이 많은 문서가 멈춘다.
+        func testFragmentsSkipTheControlsBetweenTheirRanges() {
+            typealias Coordinator = HwpFootnoteCoordinator
+            expect(Coordinator.ordinals(in: 90 ..< 92, or: 3 ..< 5)) == [3 ..< 5, 90 ..< 92]
+            expect(Coordinator.ordinals(in: 3 ..< 5, or: 100 ..< 100).joined().map { $0 }) == [3, 4]
+            expect(Coordinator.ordinals(in: 3 ..< 8, or: 5 ..< 10)) == [3 ..< 10]
+            expect(Coordinator.ordinals(in: 5 ..< 10, or: 6 ..< 7)) == [5 ..< 10]
+            expect(Coordinator.ordinals(in: 5 ..< 7, or: 3 ..< 5).joined().map { $0 }) == [3, 4, 5, 6]
+        }
+
         /// 조각의 참조 번호는 그 조각의 서수만 꺼낸다. 조각마다 문단의 미주를 다 옮기면 조각과 미주가 많은 문서가 멈춘다.
         func testFragmentNumbersHoldOnlyTheirOwnOrdinals() throws {
             var host = try HwpSynthetic.textParagraph("가")

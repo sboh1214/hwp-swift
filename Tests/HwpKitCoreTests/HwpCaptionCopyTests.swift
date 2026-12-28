@@ -221,6 +221,40 @@ import XCTest
             }
         }
 
+        /// 칸에서 문단 아래에 쌓은 표의 캡션은 그 문단의 줄 간격과 겹친다. 거기에는 비칠 글이 없으므로, 캡션을 글 끝 너머로
+        /// 끌어도 캡션의 끝까지 고른다.
+        func testDragPastTheEndOfAStackedTablesCaptionStaysInTheCaption() async throws {
+            for direction in [Support.Direction.top, .left, .right] {
+                for treatAsChar in [true, false] {
+                    let inner = HwpSynthetic.placed(try Support.table(
+                        caption: Support.caption(direction, paragraphs: [HwpSynthetic.textParagraph("매출")])
+                    ), treatAsChar: false)
+                    let outer = HwpSynthetic.table(
+                        cellWidth: 30000, rowHeights: [9000], cellParagraphs: [[[Support.host(inner, suffix: "뒤")]]]
+                    )
+                    let pages = try await Support.pages([
+                        Support.host(HwpSynthetic.placed(outer, treatAsChar: treatAsChar), suffix: ""),
+                    ])
+                    let geometry = geometry(try XCTUnwrap(pages.first))
+                    let caption = try XCTUnwrap(
+                        geometry.units(forPage: 0).first { $0.attributedString.string == "매출" }
+                    )
+                    for height in [CGFloat(1), 4, 8] {
+                        func position(_ x: CGFloat) throws -> HwpTextPosition {
+                            try XCTUnwrap(geometry.position(
+                                nearest: CGPoint(x: x, y: caption.rect.minY + height), pageIndex: 0
+                            ))
+                        }
+                        let selection = try HwpTextSelection(
+                            anchor: position(caption.rect.minX + 1), focus: position(caption.rect.maxX - 4)
+                        )
+                        expect(geometry.plainText(for: selection))
+                            .to(equal("매출"), description: "\(direction) \(treatAsChar) \(height)")
+                    }
+                }
+            }
+        }
+
         /// 제 문단 밖에 그려진 글자가 캡션의 빈 자리에 있거나 캡션의 글자가 칸 위에 있으면, 누른 것은 보이는 그 글자다.
         func testClickOnAGlyphDrawnAcrossACaptionPicksItsText() async throws {
             typealias Shapes = HwpCaptionGlyphHitTests
