@@ -590,6 +590,10 @@ extension HwpTableLayout {
         var paragraphs: [HwpLaidOutParagraph] = []
         var objects = HwpParagraphObjectCollector.Objects()
         var cursorY: CGFloat = 0
+        // 칸처럼, 떠 있는 개체가 글 아래로 나오면 캡션도 거기까지다. 옆 캡션은 표보다 길어도 자리를 비우지 않는다.
+        var floatingBottom: CGFloat = 0
+        let direction = caption.header.captionProperty.direction
+        let holdsFloatingObjects = direction == .top || direction == .bottom
         var lines: [[HwpTableCaptionFrame.Line]] = []
         var inlineObjects: [Int: HwpTableCaptionFrame.InlineMarker] = [:]
         for (offset, paragraph) in caption.paragraphArray.enumerated() {
@@ -629,6 +633,7 @@ extension HwpTableLayout {
                 firstSourceOrder: objects.nextSourceOrder, numbering: scope
             )
             objects.nextSourceOrder = collected.nextSourceOrder
+            if holdsFloatingObjects { floatingBottom = max(floatingBottom, collected.floatingBottom ?? 0) }
             for (order, controlIndex) in collected.images.map({ ($0.sourceOrder, $0.controlIndex) })
                 + collected.shapes.map({ ($0.sourceOrder, $0.controlIndex) })
                 where collected.inlineControls.contains(controlIndex)
@@ -647,7 +652,7 @@ extension HwpTableLayout {
         }
         var textbox = HwpTextboxFrame(
             outerFrame: CGRect(
-                x: 0, y: 0, width: width, height: max(0, lines.last?.last?.bottom ?? 0)
+                x: 0, y: 0, width: width, height: max(floatingBottom, lines.last?.last?.bottom ?? 0)
             ),
             paragraphs: paragraphs,
             borderColor: nil,

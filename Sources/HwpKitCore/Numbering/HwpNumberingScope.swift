@@ -64,6 +64,11 @@ struct HwpNumberingScope {
             paragraph(childIndex: childIndex).number
         }
 
+        /// 최상위 문단 안에서 이 컨트롤의 자리 — 컨트롤 서수와 자식 문단 서수를 번갈아 적는다.
+        var position: [Int] {
+            hostPath.steps.flatMap { [$0.controlIndex, $0.childIndex] } + [controlIndex]
+        }
+
         private var owner: HwpCaptionNumbers.Owner {
             .init(host: hostPath, controlIndex: controlIndex)
         }

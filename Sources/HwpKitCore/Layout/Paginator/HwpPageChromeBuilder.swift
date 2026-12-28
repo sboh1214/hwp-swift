@@ -24,8 +24,25 @@ struct HwpPageChromeBuilder {
         /// "첫 쪽의 머리말/꼬리말/바탕쪽 감춤") — 페이지 확정 시 소비해
         /// 2쪽부터는 크롬이 되살아난다.
         var sectionHideMask: UInt32 = 0
+        /// 지금 문단에서 등록한 것마다 그것이 있던 자리. 캡션의 것은 캡션을 놓을 때 등록해서, 등록하는 차례가 문단에
+        /// 놓인 차례와 다를 수 있다.
+        var origins: [Slot: Origin] = [:]
         /// (컨트롤, 밴드 프레임)별 머리말/꼬리말 블록 캐시
         var bandBlocksCache: [BandBlocksKey: [AnyHwpBlock]] = [:]
+    }
+
+    /// 새 컨트롤이 앞의 것을 바꾸는 단위.
+    enum Slot: Hashable {
+        case header(CoreHwp.HwpHeaderFooterApplyScope)
+        case footer(CoreHwp.HwpHeaderFooterApplyScope)
+        case pageNumberPosition
+    }
+
+    /// 최상위 문단 안에서 컨트롤이 있는 자리.
+    struct Origin: Hashable {
+        /// 컨트롤 서수와 자식 문단 서수를 번갈아 적은 것 — 사전 차례가 문단에 놓인 차례다.
+        let position: [Int]
+        let isInCaption: Bool
     }
 
     /// 활성 머리말/꼬리말 하나 — 리스트 컨트롤과, 그 문단들의 문단 번호·개요 번호
@@ -91,10 +108,22 @@ struct HwpPageChromeBuilder {
     /// 페이지 크롬 (머리말/꼬리말/쪽 번호 위치/쪽 감추기) 컨트롤을 활성 상태로
     /// 등록한다. 감추기 (표 145)는 컨트롤이 놓인 문단이 확정되는 페이지에만
     /// 적용된다. `numbering`은 이 컨트롤이 품은 문단들의 번호 열쇠 (#158).
+    ///
+    /// 캡션의 것과 그 밖의 것은 등록하는 차례와 상관없이 문단에서 뒤에 놓인 것이 남는다.
     mutating func register(
         _ ctrl: CoreHwp.HwpCtrlId,
-        numbering: HwpNumberingScope.Container? = nil
+        numbering: HwpNumberingScope.Container? = nil,
+        isInCaption: Bool = false
     ) {
+        if let numbering, let slot = Self.slot(of: ctrl) {
+            let origin = Origin(position: numbering.position, isInCaption: isInCaption)
+            if let last = state.origins[slot], isInCaption || last.isInCaption,
+               origin.position.lexicographicallyPrecedes(last.position)
+            {
+                return
+            }
+            state.origins[slot] = origin
+        }
         switch ctrl {
         case let .header(list):
             state.activeHeaders[list.headerFooterApplyScope] = Band(
@@ -110,6 +139,20 @@ struct HwpPageChromeBuilder {
             state.pageHideMask |= other.pageHideInfo?.rawValue ?? 0
         default:
             break
+        }
+    }
+
+    /// 새 최상위 문단을 시작한다. 앞 문단의 것은 언제나 앞에 놓인 것이다.
+    mutating func beginParagraph() {
+        state.origins = [:]
+    }
+
+    private static func slot(of ctrl: CoreHwp.HwpCtrlId) -> Slot? {
+        switch ctrl {
+        case let .header(list): .header(list.headerFooterApplyScope)
+        case let .footer(list): .footer(list.headerFooterApplyScope)
+        case .pageNumberPosition: .pageNumberPosition
+        default: nil
         }
     }
 

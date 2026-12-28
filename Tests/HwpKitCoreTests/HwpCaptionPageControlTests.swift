@@ -5,16 +5,20 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 캡션 안의 쪽 장식(쪽 번호 감추기)이 걸리는 쪽.
+    /// 캡션 안의 쪽 장식(쪽 번호 위치와 감추기)이 걸리는 쪽과, 다른 쪽 장식과의 차례.
     final class HwpCaptionPageControlTests: XCTestCase {
         private typealias Support = TableCaptionSupport
 
-        /// 쪽 번호를 감추는 캡션. `isInTextbox`면 감추기를 캡션 안의 글상자에 둔다.
+        /// 쪽 번호를 감추거나 `controls`를 담은 캡션. `isInTextbox`면 캡션 안의 글상자에 둔다.
         private func caption(
-            _ direction: Support.Direction, isInTextbox: Bool = false
+            _ direction: Support.Direction, isInTextbox: Bool = false,
+            controls: [CoreHwp.HwpCtrlId] = [HwpSynthetic.pageHideControl(mask: 0x20)]
         ) throws -> CoreHwp.HwpCaption {
             var hiding = HwpSynthetic.paragraphWithInlineControl(prefix: "캡션", suffix: "")
-            hiding.ctrlHeaderArray = [HwpSynthetic.pageHideControl(mask: 0x20)]
+            hiding.paraText?.charArray.append(
+                contentsOf: Array(repeating: .init(type: .extended, value: 21), count: controls.count - 1)
+            )
+            hiding.ctrlHeaderArray = controls
             guard isInTextbox else { return Support.caption(direction, paragraphs: [hiding]) }
             var textbox = try HwpSynthetic.inlineTextboxObject(width: 5000, height: 2000, text: "상자")
             textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [hiding]
@@ -23,32 +27,52 @@ import XCTest
             return Support.caption(direction, paragraphs: [holder])
         }
 
+        /// `mark`로 꾸민 쪽 번호의 위치.
+        private func position(_ mark: Character) -> CoreHwp.HwpCtrlId {
+            HwpSynthetic.pageNumberPositionControl(sideChar: mark)
+        }
+
+        /// 한 행이 70pt라 한 쪽에 두 행이 드는 표. 자리 차지로 놓는다.
+        private func longTable(rows: Int = 5, caption: CoreHwp.HwpCaption) throws -> CoreHwp.HwpTable {
+            var table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: Array(repeating: 7000, count: rows),
+                cellParagraphs: try (0 ..< rows).map { [[try HwpSynthetic.textParagraph("칸 \($0)")]] }
+            )
+            table.caption = caption
+            return HwpSynthetic.placed(table, treatAsChar: false)
+        }
+
         /// 쪽마다 그려진 쪽 번호. 본문은 200.8pt다.
-        private func numbers(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> [String] {
+        private func numbers(
+            _ paragraphs: [CoreHwp.HwpParagraph], segmentLimit: Int? = nil
+        ) async throws -> [String] {
             let section = HwpSynthetic.section(
                 firstParagraphControls: [
                     .section(HwpSynthetic.sectionDef(pageHeight: 30000)), HwpSynthetic.pageNumberPositionControl(),
                 ],
                 bodyParagraphs: paragraphs
             )
-            return try await Support.pages(in: [section]).map { page in
-                page.blocks.filter { $0.role != .body }.compactMap { $0.attributedString?.string }.joined()
+            let paginator = HwpPaginator(
+                sections: [section], index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            if let segmentLimit {
+                await paginator.overrideMaximumTableSegments(segmentLimit)
             }
+            var numbers: [String] = []
+            while let page = try await paginator.page(at: numbers.count) {
+                numbers.append(
+                    page.blocks.filter { $0.role != .body }.compactMap { $0.attributedString?.string }.joined()
+                )
+            }
+            return numbers
         }
 
         /// 여러 쪽에 걸친 표의 캡션이 감추는 것은 캡션이 놓인 쪽이다.
         func testCaptionHidesTheNumberOfItsOwnPage() async throws {
             for isInTextbox in [false, true] {
                 for direction in [Support.Direction.top, .bottom, .left] {
-                    // 한 행이 70pt라 한 쪽에 두 행이 든다.
-                    var table = HwpSynthetic.table(
-                        cellWidth: 20000, rowHeights: Array(repeating: 7000, count: 5),
-                        cellParagraphs: try (0 ..< 5).map { [[try HwpSynthetic.textParagraph("칸 \($0)")]] }
-                    )
-                    table.caption = try caption(direction, isInTextbox: isInTextbox)
-                    let numbers = try await numbers([
-                        Support.host(HwpSynthetic.placed(table, treatAsChar: false)),
-                    ])
+                    let table = try longTable(caption: caption(direction, isInTextbox: isInTextbox))
+                    let numbers = try await numbers([Support.host(table)])
                     let hidden = direction == .bottom ? numbers.count - 1 : 0
                     expect(numbers.count).to(beGreaterThanOrEqualTo(3))
                     expect(numbers).to(
@@ -68,6 +92,68 @@ import XCTest
             host.ctrlHeaderArray = [.table(table)]
             let numbers = try await numbers([host])
             expect(numbers) == ["", "- 2 -"]
+        }
+
+        /// 캡션에 든 표는 따로 놓으므로, 그 표의 캡션이 감추는 것도 그 표가 놓인 쪽뿐이다.
+        func testCaptionOfATableInTheCaptionHidesItsOwnPage() async throws {
+            for isInTextbox in [false, true] {
+                let inner = HwpSynthetic.placed(try Support.table(caption: caption(.bottom)), treatAsChar: false)
+                let table = try longTable(caption: caption(.top, isInTextbox: isInTextbox, controls: [.table(inner)]))
+                let numbers = try await numbers([Support.host(table)])
+                expect(numbers.count).to(beGreaterThanOrEqualTo(3))
+                expect(numbers).to(
+                    equal(numbers.indices.map { $0 == numbers.count - 1 ? "" : "- \($0 + 1) -" }),
+                    description: "\(isInTextbox)"
+                )
+            }
+        }
+
+        /// 끝까지 못 놓아 그리지 않은 아래 캡션의 쪽 장식은 어디에도 걸지 않는다.
+        func testMissingCaptionHidesNothing() async throws {
+            for (limit, hidden) in [(1, [String]()), (99, [""])] {
+                let numbers = try await numbers(
+                    [Support.host(longTable(caption: caption(.bottom)))], segmentLimit: limit
+                )
+                expect(numbers.filter(\.isEmpty)).to(equal(hidden), description: "\(limit) \(numbers)")
+            }
+        }
+
+        /// 캡션의 쪽 번호 위치는 등록하는 때와 상관없이 문단에서 뒤에 놓인 것에 진다. 문단이 나뉘어도 같다.
+        func testLaterControlWinsOverTheCaption() async throws {
+            for lineCount in [1, 16] {
+                for isLater in [true, false] {
+                    let table = placed(try Support.table(caption: caption(.bottom, controls: [position("*")])))
+                    var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                        lines: [(5, isLater ? [11, 21] : [21, 11])]
+                            + Array(repeating: (5, []), count: lineCount - 1),
+                        segments: []
+                    )
+                    host.ctrlHeaderArray = isLater ? [table, position("~")] : [position("~"), table]
+                    let numbers = try await numbers([host])
+                    let mark = isLater ? "~" : "*"
+                    expect(numbers).to(
+                        equal(numbers.indices.map { "\(mark) \($0 + 1) \(mark)" }),
+                        description: "\(lineCount) \(isLater)"
+                    )
+                    expect(numbers.count) == (lineCount == 1 ? 1 : 2)
+                }
+            }
+        }
+
+        /// 캡션 안에서도 따로 놓는 표의 캡션보다 뒤에 놓인 것이 남는다.
+        func testLaterControlInTheCaptionWinsOverTheTableInIt() async throws {
+            let inner = placed(
+                try Support.table(caption: caption(.bottom, controls: [position("*")])), treatAsChar: false
+            )
+            let table = HwpSynthetic.placed(
+                try Support.table(caption: caption(.top, controls: [inner, position("~")])), treatAsChar: false
+            )
+            let numbers = try await numbers([Support.host(table)])
+            expect(numbers) == ["~ 1 ~"]
+        }
+
+        private func placed(_ table: CoreHwp.HwpTable, treatAsChar: Bool = true) -> CoreHwp.HwpCtrlId {
+            .table(HwpSynthetic.placed(table, treatAsChar: treatAsChar))
         }
     }
 #endif

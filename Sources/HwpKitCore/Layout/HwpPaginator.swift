@@ -4301,7 +4301,7 @@ private extension HwpPaginator {
             appendNestedControlBlocks(of: ctrl, depth: depth, numbering: numbering)
         case .header, .footer, .pageNumberPosition, .pageHide:
             if !hasRegisteredCaptionChrome {
-                pageChrome.register(ctrl, numbering: numbering)
+                pageChrome.register(ctrl, numbering: numbering, isInCaption: isInsideCaption)
             }
         case .footnote, .endnote:
             // 각주/미주는 collectFootnotes(from:depth:)가 컨트롤 블록 방출 전에
@@ -4332,12 +4332,15 @@ private extension HwpPaginator {
         let containers = ChildContainers(of: ctrl)
         let (wasInsideCaption, hadRegisteredChrome) = (isInsideCaption, hasRegisteredCaptionChrome)
         defer { (isInsideCaption, hasRegisteredCaptionChrome) = (wasInsideCaption, hadRegisteredChrome) }
+        // 캡션에 든 표는 캡션과 따로 놓는다. 못 그린 캡션의 쪽 장식은 어디에도 걸지 않는다.
+        let inheritsChrome = if case .table = ctrl { false } else { hadRegisteredChrome }
+        let hasSettledCaption = numbering?.captionPage != nil || numbering?.visibleCaption?.paragraphCount == 0
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
             where nested.ctrlHeaderArray != nil
         {
             let isCaption = containers.isCaption(childIndex)
             isInsideCaption = wasInsideCaption || isCaption
-            hasRegisteredCaptionChrome = hadRegisteredChrome || isCaption && numbering?.captionPage != nil
+            hasRegisteredCaptionChrome = inheritsChrome || isCaption && hasSettledCaption
             appendControlBlocks(
                 from: nested, depth: depth + 1, container: containers[childIndex],
                 numbering: numbering?.paragraph(childIndex: childIndex)
@@ -4466,6 +4469,7 @@ private extension HwpPaginator {
         tablesPlacedBeforeText = [:]
         chromeRegisteredBeforeText = []
         chromeScannedBefore = 0
+        pageChrome.beginParagraph()
         guard absoluteCacheRuns(for: paragraph) == nil,
               let ctrls = paragraph.ctrlHeaderArray
         else { return }
@@ -4826,14 +4830,14 @@ private extension HwpPaginator {
         }
     }
 
-    /// 문단과 그 안의 개체에 든 쪽 장식을 `appendControlBlocks`가 걷는 차례로 등록한다.
+    /// 문단과 그 안의 개체에 든 쪽 장식을 등록한다. 안에 든 표는 따로 놓으므로 그때 등록한다.
     private func registerPageChrome(in paragraph: CoreHwp.HwpParagraph, depth: Int, numbering: HwpNumberingScope) {
         for (ordinal, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
             let container = numbering.container(controlIndex: ordinal)
             switch ctrl {
             case .header, .footer, .pageNumberPosition, .pageHide:
-                pageChrome.register(ctrl, numbering: container)
-            case .footnote, .endnote:
+                pageChrome.register(ctrl, numbering: container, isInCaption: true)
+            case .footnote, .endnote, .table:
                 continue
             default:
                 guard depth < Self.maximumContainerDepth else { continue }

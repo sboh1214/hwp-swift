@@ -129,6 +129,7 @@ private extension HwpPageChromeBuilder.State {
         pageHideMask == other.pageHideMask
             && sectionHideMask == other.sectionHideMask
             && activePageNumberPosition == other.activePageNumberPosition
+            && origins == other.origins
             && Self.areEquivalent(activeHeaders, other.activeHeaders)
             && Self.areEquivalent(activeFooters, other.activeFooters)
     }

@@ -72,6 +72,9 @@ import XCTest
                 else { return }
                 $0.chrome.activePageNumberPosition = position
             },
+            "chrome.origins": {
+                $0.chrome.origins[.pageNumberPosition] = .init(position: [3], isInCaption: true)
+            },
             "chrome.pageHideMask": { $0.chrome.pageHideMask ^= 1 },
             "chrome.sectionHideMask": { $0.chrome.sectionHideMask ^= 1 },
             "band.currentColumnDef": { $0.band.currentColumnDef = HwpSynthetic.column(count: 3) },

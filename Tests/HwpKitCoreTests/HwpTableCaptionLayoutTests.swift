@@ -367,5 +367,31 @@ import XCTest
             let outline = await paginator.outline()
             expect(outline.map(\.title)) == ["표 자리"]
         }
+
+        /// 위·아래 캡션은 칸처럼 자리를 쓰는 떠 있는 개체의 아래까지 자리를 비운다. 글 앞뒤의 개체와 옆 캡션은 그러지 않는다.
+        func testTopAndBottomCaptionsHoldAFloatingObject() async throws {
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .square, .inFrontOfText] {
+                for direction in [Support.Direction.top, .bottom, .right] {
+                    var paragraph = try HwpSynthetic.textParagraph("설명")
+                    paragraph.ctrlHeaderArray = [.genShapeObject(HwpSynthetic.floatingShapeObject(
+                        width: 4000, height: 6000, textWrap: wrap
+                    ))]
+                    let table = try Support.table(caption: Support.caption(direction, paragraphs: [paragraph]))
+                    let pages = try await Support.pages([
+                        Support.host(HwpSynthetic.placed(table, treatAsChar: false)), HwpSynthetic.textParagraph("다음"),
+                    ])
+                    let page = try XCTUnwrap(pages.first)
+                    let drawn = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
+                    let next = try XCTUnwrap(page.blocks.first { $0.attributedString?.string == "다음" }).frame
+                    let caption = try XCTUnwrap(page.blocks.first { $0.kind == .textbox })
+                    guard case let .textbox(textbox) = caption.payload else { return fail("no caption") }
+                    let object = try XCTUnwrap(textbox.shapes.first).rect.offsetBy(dx: 0, dy: caption.frame.minY)
+                    let below = direction == .top ? drawn.minY : next.minY
+                    let isHeld = wrap != .inFrontOfText && direction != .right
+                    expect(below >= object.maxY - 0.01)
+                        .to(equal(isHeld), description: "\(wrap) \(direction) \(below) \(object)")
+                }
+            }
+        }
     }
 #endif
