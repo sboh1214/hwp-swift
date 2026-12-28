@@ -40,6 +40,11 @@ import XCTest
                 segments: [(60000, 1000, 0), (61600, 4400, 11), (0, 4400, 25), (5000, 1000, 39)], markerCode: 11
             )
             host.ctrlHeaderArray = controls
+            return try await pages(host: host, numberingMode: numberingMode)
+        }
+
+        /// 저장된 쪽 나눔대로 놓은 `host`와 그 뒤 문단.
+        private func pages(host: CoreHwp.HwpParagraph, numberingMode: UInt32) async throws -> [HwpPage] {
             let tail = try HwpSynthetic.lineSegParagraph("뒤", segments: [(location: 9000, height: 1000)])
             let paginator = HwpPaginator(
                 sections: [Support.section(
@@ -82,6 +87,43 @@ import XCTest
                                 : [["1) 상자 각주"], ["\(second)) 칸 각주"]]
                         ), description: name)
                     }
+                }
+            }
+        }
+
+        /// 앞 조각에 함께 있는 표와 글상자와 각주는 번호 차례로 싣는다.
+        func testNotesOfOneEarlierFragmentKeepTheirOrder() async throws {
+            let direct = try XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: note("직접 각주")))
+            let table = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                caption: Support.caption(.bottom), cell: [Support.noted("칸", note: note("칸 각주"))]
+            )))
+            let textbox = try textbox(.footnote)
+            // 쪽마다 새로 매기면 본문의 참조와 같이 직접 각주부터 센다.
+            for (numberingMode, orders) in [
+                (UInt32(0), [["상자", "직접", "칸"], ["상자", "직접", "칸"], ["직접", "상자", "칸"], ["상자", "직접", "칸"]]),
+                (2, [["직접", "칸", "상자"], ["직접", "상자", "칸"], ["직접", "칸", "상자"], ["직접", "상자", "칸"]]),
+            ] {
+                for (controls, expected) in zip([
+                    [table, textbox, direct], [textbox, table, direct], [direct, table, textbox],
+                    [textbox, direct, table],
+                ], orders) {
+                    var host = try HwpSynthetic.splitParagraphWithControlMarkers(
+                        lines: [(5, true), (5, true), (5, true), (10, false)],
+                        segments: [(50000, 4400, 0), (56000, 4400, 14), (62000, 4400, 28), (0, 1000, 42)],
+                        markerCode: 11
+                    )
+                    host.ctrlHeaderArray = controls
+                    let markers = host.paraText?.charArray.indices.filter {
+                        host.paraText?.charArray[$0].type == .extended
+                    } ?? []
+                    for (marker, control) in zip(markers, controls) {
+                        guard case .footnote = control else { continue }
+                        host.paraText?.charArray[marker] = .init(type: .extended, value: 17)
+                    }
+                    let pages = try await pages(host: host, numberingMode: numberingMode)
+                    expect(pages.map(self.notes)).to(equal([
+                        expected.enumerated().map { "\($0.offset + 1)) \($0.element) 각주" }, [],
+                    ]), description: "\(numberingMode) \(expected)")
                 }
             }
         }

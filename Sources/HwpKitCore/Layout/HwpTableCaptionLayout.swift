@@ -599,12 +599,11 @@ extension HwpTableLayout {
                 in: paragraph, number: numbering?.captionNumber
             )
             // 번호가 저장할 때와 달라졌으면 저장된 줄은 다른 글의 것이다. 줄이 늘면 높이가 모자라고, 줄이 갈리는
-            // 자리가 달라지면 옆 캡션이 보일 글까지 자른다.
+            // 자리가 달라지면 옆 캡션이 보일 글까지 자른다. 문단 번호는 저장된 값이 없어 견줄 수 없으므로 늘 다시 잰다.
             let options = HwpParagraphMeasurer.Options(
                 controlReplacements: replacements,
-                preferCachedHeight: replacements == HwpTextRunBuilder.captionNumberReplacements(
-                    in: paragraph, number: nil
-                ),
+                preferCachedHeight: (scope?.number?.text ?? "").isEmpty
+                    && replacements == HwpTextRunBuilder.captionNumberReplacements(in: paragraph, number: nil),
                 addHalfSpacingBefore: true, number: scope?.number
             )
             let measured = measurer.measure(paragraph, width: width, options: options)

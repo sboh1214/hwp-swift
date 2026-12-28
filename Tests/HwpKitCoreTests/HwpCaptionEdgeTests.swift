@@ -93,6 +93,29 @@ import XCTest
             }
         }
 
+        /// 글은 한 단에 들어가는데 간격까지는 안 들어가는 캡션도 따로 놓으면 단 밖으로 나가지 않는다.
+        func testDetachedCaptionWhoseGapDoesNotFitStaysInTheColumn() async throws {
+            let lines = try (0 ..< Int(content.height / 16)).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                for leading in [0, 3] {
+                    let table = HwpSynthetic.placed(try Support.table(
+                        rows: 2, caption: Support.caption(direction, paragraphs: lines, gap: 5000)
+                    ), treatAsChar: false)
+                    let pages = try await Support.pages(
+                        (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                            + [Support.host(table, suffix: ""), HwpSynthetic.textParagraph("끝")]
+                    )
+                    let captions = pages.flatMap(Support.placed).filter { $0.kind == .textbox }
+                    expect(captions.count).to(equal(1), description: "\(direction)")
+                    let caption = try XCTUnwrap(captions.first).frame
+                    expect(caption.height).to(beLessThan(content.height), description: "\(direction)")
+                    expect(caption.height + 50).to(beGreaterThan(content.height), description: "\(direction)")
+                    expect(caption.minY).to(beGreaterThan(content.minY - 0.01), description: "\(direction)")
+                    expect(caption.maxY).to(beLessThan(content.maxY + 0.01), description: "\(direction)")
+                }
+            }
+        }
+
         /// 저장된 줄보다 여러 줄로 나뉜 캡션 문단이 다음 문단에 겹치면 뒤에 그린 글이 이긴다.
         func testLaterCaptionParagraphWinsTheClick() async throws {
             let link = String(repeating: "링크", count: 60)

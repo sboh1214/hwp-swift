@@ -2212,19 +2212,25 @@ private extension HwpPaginator {
             )
             lastAbsoluteCacheLoc = run.last?.lineLocation ?? runFirst
             lastAbsoluteCacheAdvance = run.last.map(HwpAbsoluteCachePlacer.signedAdvance(of:)) ?? 0
-            collectFragmentFootnotes(
-                from: paragraph,
-                ordinals: ordinalRanges?[runIndex],
-                collectsNested: runIndex == runs.count - 1
-            )
+            let isLastRun = runIndex == runs.count - 1
+            if isLastRun || !placesNotedObjects {
+                collectFragmentFootnotes(
+                    from: paragraph, ordinals: ordinalRanges?[runIndex], collectsNested: isLastRun
+                )
+            }
             // 앞 조각의 줄에 앵커가 있는 글자처럼 취급 개체는 이 쪽이 확정되기 전에
             // 놓는다 (#164). 앞 조각의 쪽 장식도 이 쪽이 확정되기 전에 등록한다 (#207 PR
             // 리뷰). 마지막 조각은 종전대로 문단 단위 방출이 맡는다.
-            if runIndex < runs.count - 1 {
+            if !isLastRun {
                 registerPageChromeForCurrentFragment(from: paragraph)
-                appendInlineControlBlocksForCurrentFragment(
+                let placed = appendInlineControlBlocksForCurrentFragment(
                     from: paragraph, placesNotedObjects: placesNotedObjects
                 )
+                if placesNotedObjects {
+                    collectFragmentFootnotes(
+                        from: paragraph, ordinals: ordinalRanges?[runIndex], placed: placed
+                    )
+                }
             }
         }
         collectedFootnotesDuringPlacement = ordinalRanges != nil
@@ -3860,12 +3866,15 @@ private extension HwpPaginator {
     /// 미루므로, 개체만 앞 쪽에 놓으면 참조와 각주가 다른 쪽에 갈린다. (2) 줄 안 배치가
     /// 성립하지 않아 흐름 폴백으로 가는 개체(`appendInlineControlBlock` false) — 흐름
     /// 블록은 쪽·단을 넘길 수 있고, 조각 사이에서 넘기면 절대 캐시 run 루프가 다음
-    /// 반복 머리에서 거의 빈 쪽을 확정한다. `placesNotedObjects`면 (1)도 지금 놓고 그 노트를 이 쪽에 담는다.
+    /// 반복 머리에서 거의 빈 쪽을 확정한다. `placesNotedObjects`면 (1)도 지금 놓으며, 그 노트를 이 쪽에 담는 것은
+    /// 놓은 서수를 받은 호출자의 몫이다.
+    @discardableResult
     private func appendInlineControlBlocksForCurrentFragment(
         from paragraph: CoreHwp.HwpParagraph, placesNotedObjects: Bool = false
-    ) {
-        guard let ctrls = paragraph.ctrlHeaderArray, currentParagraphContext != nil else { return }
+    ) -> [Int] {
+        guard let ctrls = paragraph.ctrlHeaderArray, currentParagraphContext != nil else { return [] }
         let numbering = currentParagraphScope
+        var placed: [Int] = []
         for ordinal in inlineAnchoredControlOrdinals()
             where ctrls.indices.contains(ordinal)
             && inlineControlsPlacedPerFragment[ordinal] == nil
@@ -3874,9 +3883,7 @@ private extension HwpPaginator {
         {
             let children = numbering.container(controlIndex: ordinal)
             if appendInlineControlBlock(ctrls[ordinal], controlIndex: ordinal, numbering: children) {
-                if placesNotedObjects {
-                    collectNotes(insideInlineObject: ctrls[ordinal], ordinal: ordinal, numbering: children)
-                }
+                placed.append(ordinal)
                 // 이 시점의 `cachedPages.count + 1`이 곧 이 조각의 쪽이다 — 흐름 분할은
                 // `advanceColumn` **전**에, 절대 캐시 run은 다음 반복 머리의
                 // `cacheCurrentPage` **전**에 여기를 부르고, 줄 안 배치 경로는 쪽을
@@ -3884,23 +3891,37 @@ private extension HwpPaginator {
                 inlineControlsPlacedPerFragment[ordinal] = cachedPages.count + 1
             }
         }
+        return placed
     }
 
-    /// 앞 조각의 쪽에 놓은 개체 안의 각주를 그 쪽에 담는다. 표는 문단 단위 방출이 놓을 때와 같이 셀에서 걷는다.
-    private func collectNotes(
-        insideInlineObject ctrl: CoreHwp.HwpCtrlId, ordinal: Int, numbering: HwpNumberingScope.Container?
+    /// 앞 조각의 각주를 그 조각에 놓은 개체(`placed`) 안의 것까지 이 쪽에 담는다. 차례는 문단 단위 수집과 같다 — 직접
+    /// 각주와 글상자 안의 것이 문단에 놓인 차례로 먼저고, 표는 놓을 때처럼 그 뒤에 셀에서 걷는다. 쪽마다 번호를 새로
+    /// 매기는 문서는 글상자 안의 것도 뒤에 센다 — 본문의 참조가 이미 직접 각주부터 센 번호로 그려졌다.
+    private func collectFragmentFootnotes(
+        from paragraph: CoreHwp.HwpParagraph, ordinals: Range<Int>?, placed: [Int]
     ) {
-        if case let .table(table) = ctrl {
-            collectTableCellFootnotes(
-                cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
-                isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,
-                numbering: numbering?.tableCells(of: table)
-            )
-        } else {
-            footnoteCoordinator.collectNotes(
-                insidePlaced: ctrl, ordinal: ordinal, environment: noteEnvironment,
-                childParagraphs: Self.noteParagraphs(of:), numbering: numbering
-            )
+        let ctrls = paragraph.ctrlHeaderArray ?? []
+        let restartsNumbering = currentSectionDef?.footNoteShape.numberingModeRawValue == 2
+        if !restartsNumbering {
+            for ordinal in placed {
+                footnoteCoordinator.markPlaced(ordinal, environment: noteEnvironment)
+            }
+        }
+        collectFragmentFootnotes(from: paragraph, ordinals: ordinals, collectsNested: false)
+        for ordinal in placed {
+            let numbering = currentParagraphScope.container(controlIndex: ordinal)
+            if case let .table(table) = ctrls[ordinal] {
+                collectTableCellFootnotes(
+                    cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
+                    isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,
+                    numbering: numbering.tableCells(of: table)
+                )
+            } else if restartsNumbering {
+                footnoteCoordinator.collectNotes(
+                    insidePlaced: ctrls[ordinal], ordinal: ordinal, environment: noteEnvironment,
+                    childParagraphs: Self.noteParagraphs(of:), numbering: numbering
+                )
+            }
         }
     }
 
@@ -5867,20 +5888,29 @@ private extension HwpPaginator {
     }
 
     /// 위·아래 캡션을 표 조각에 붙이지 않고 흐름에 따로 놓는다 — 캡션과 표의 한 줄이 한 단에 함께
-    /// 안 들어갈 때다. 남은 자리에 안 들어가면 단을 넘긴다. 빈 단보다 긴 캡션은 나누지 않으므로
-    /// 넘친 줄이 단 아래로 나간다.
+    /// 안 들어갈 때다. 남은 자리에 안 들어가면 단을 넘긴다. 글은 들어가는데 간격까지는 안 들어가는 단이면
+    /// 아래 캡션의 간격을 줄인다. 빈 단보다 긴 캡션은 나누지 않으므로 넘친 줄이 단 아래로 나간다.
     private func appendDetachedCaption(
         of frame: HwpTableFrame, instanceId: UInt32, anchor: CoreHwp.HwpCommonCtrlProperty?,
         numbering: HwpNumberingScope.Container?
     ) {
         guard let caption = frame.caption else { return }
         // 표에 겹치게 놓는 음수 간격은 붙여 놓을 때만 쓴다.
-        let height = max(caption.rooms.vertical, caption.textbox.outerFrame.height)
-        let room = height - HwpTableSplitter.fitTolerance
-        while hasFresherColumn, contentHeightUsed + room > effectiveContentHeight,
-              contentHeightUsed > 0 || room <= freshColumnHeight
+        let textHeight = caption.textbox.outerFrame.height
+        var height = max(caption.rooms.vertical, textHeight)
+        func overflows(_ height: CGFloat) -> Bool {
+            contentHeightUsed + height - HwpTableSplitter.fitTolerance > effectiveContentHeight
+        }
+        func fitsFreshColumn(_ height: CGFloat) -> Bool {
+            height - HwpTableSplitter.fitTolerance <= freshColumnHeight
+        }
+        while hasFresherColumn, overflows(height),
+              contentHeightUsed > 0 || fitsFreshColumn(height) || overflows(textHeight) && fitsFreshColumn(textHeight)
         {
             advanceColumn()
+        }
+        if caption.direction == .bottom, overflows(height) {
+            height = max(textHeight, effectiveContentHeight - contentHeightUsed)
         }
         beginTableContent()
         let width = frame.outerFrame.width

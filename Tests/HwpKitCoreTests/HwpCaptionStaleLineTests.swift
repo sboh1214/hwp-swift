@@ -304,6 +304,31 @@ import XCTest
             }
         }
 
+        /// 문단 번호가 붙은 캡션은 번호가 저장할 때와 같은지 알 수 없으므로 저장된 높이를 쓰지 않는다.
+        func testCaptionGrowsWhenItsListNumberWrapsToAnotherLine() async throws {
+            for direction in [Support.Direction.top, .bottom, .left] {
+                var caption = try HwpSynthetic.styledParagraph("가", paraShapeId: 11)
+                caption.paraLineSeg = try HwpSynthetic.lineSegParagraph(
+                    "", segments: [(location: 0, height: 1000)]
+                ).paraLineSeg
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 2800, rowHeights: [4000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                ), treatAsChar: false)
+                table.caption = Support.caption(direction, paragraphs: [caption], width: 2800, gap: 0)
+                let host = Support.host(table, suffix: "")
+                let captions = try await Support.pages(
+                    in: [Support.section(Array(repeating: host, count: 10))],
+                    index: HwpSynthetic.numberingIndex(numberings: [0: HwpSynthetic.numberingDefinition()])
+                ).flatMap(\.blocks).compactMap { block in
+                    if case let .textbox(textbox) = block.payload { textbox } else { nil }
+                }
+                expect(captions.map { $0.paragraphs[0].frame.lines.count })
+                    .to(equal(Array(repeating: 1, count: 9) + [2]), description: "\(direction)")
+                expect(captions.map(\.outerFrame.height))
+                    .to(equal(Array(repeating: 10, count: 9) + [26]), description: "\(direction)")
+            }
+        }
+
         /// 저장할 때와 번호가 달라져 줄이 줄어든 캡션은 저장된 줄에서 자르지 않는다.
         func testCaptionShrinksWhenItsNumberFitsOnTheLineAgain() async throws {
             for direction in [Support.Direction.top, .bottom, .left, .right] {

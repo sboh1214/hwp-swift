@@ -44,7 +44,8 @@ import XCTest
         }
 
         private func table(
-            _ size: CGSize, rows: Int = 1, shapes: [HwpCellShape] = [], nestedTables: [HwpNestedTableFrame] = []
+            _ size: CGSize, rows: Int = 1, paragraphs: [HwpLaidOutParagraph] = [], shapes: [HwpCellShape] = [],
+            nestedTables: [HwpNestedTableFrame] = []
         ) -> HwpTableFrame {
             let height = size.height / CGFloat(rows)
             return HwpTableFrame(
@@ -52,7 +53,7 @@ import XCTest
                 rows: (0 ..< rows).map { row in
                     let rect = CGRect(x: 0, y: CGFloat(row) * height, width: size.width, height: height)
                     return HwpTableRowFrame(rowFrame: rect, cells: [HwpTableCellFrame(
-                        cellFrame: rect, row: row, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: [],
+                        cellFrame: rect, row: row, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: paragraphs,
                         borders: .uniform(width: 0, color: black), fillColor: nil,
                         nestedTables: row == rows - 1 ? nestedTables : [], shapes: row == rows - 1 ? shapes : []
                     )])
@@ -429,6 +430,39 @@ import XCTest
             }
             expect(self.hit([body, front], x: 60, y: 174)).to(equal(.table(blockIndex: 1, row: 0, col: 0)))
             expect(self.hit([front], x: 60, y: 174)).to(equal(.table(blockIndex: 0, row: 0, col: 0)))
+        }
+    }
+
+    extension HwpCaptionCoverTests {
+        /// 솟은 글의 뒤를 칸의 개체가 덮고 있으면, 그 개체에 링크가 있든 없든 캡션의 링크는 열리지 않는다.
+        func testObjectBehindRaisedCellTextHidesTheLinkInTheCaptionAbove() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            let laid = try await EditorFixture.lay(sections: [Support.section([Support.host(
+                HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                    .top, paragraphs: [Support.linked(link: "캡션의 링크 글이다", url: captionURL)], gap: 0
+                ), cell: [raised]), treatAsChar: false), suffix: ""
+            )])], index: index)
+            let page = try XCTUnwrap(laid.document.pages.first)
+            let tableIndex = try XCTUnwrap(page.blocks.firstIndex { $0.kind == .table })
+            let frame = page.blocks[tableIndex].frame
+            guard case let .table(laidOut)? = page.blocks[tableIndex].payload else { return fail("표가 없다") }
+            let paragraphs = laidOut.rows[0].cells[0].paragraphs
+            let cover = shape(CGRect(x: 0, y: -10, width: 60, height: 20), isBehind: true)
+            for (isCovered, url) in [(false, nil), (true, nil), (true, "https://example.com/shape")] {
+                var blocks = page.blocks
+                blocks[tableIndex] = block(frame, .table, .table(table(
+                    frame.size, paragraphs: paragraphs, shapes: isCovered ? [cover.withWrapperURL(url)] : []
+                )))
+                let hit = hit(blocks, x: frame.minX + 12, y: frame.minY - 4)
+                let isLink = if case .hyperlink(captionURL, _)? = hit { true } else { false }
+                expect(isLink).to(equal(!isCovered), description: "\(url ?? "") \(String(describing: hit))")
+                expect(hit).toNot(beNil())
+            }
         }
     }
 #endif

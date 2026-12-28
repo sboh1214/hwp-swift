@@ -130,7 +130,8 @@ extension HwpHitTester {
             var objects = self
             objects.seesText = false
             let claim = ownHit(for: block, index: index, at: point)
-            if case .occluded = objects.containerLayerHit(block: block, point: point) {
+            // 글만 가렸으면 앞에 놓인 캡션의 링크에 질 수 있다. 링크가 걸린 개체도 덮은 것이다.
+            guard case .miss = objects.containerLayerHit(block: block, point: point) else {
                 return .final(claim)
             }
             return textClaim(claim, of: block, at: point)

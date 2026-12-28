@@ -267,7 +267,7 @@ struct HwpFootnoteCoordinator {
                 if !includeTableCells, case .table = ctrl {
                     continue
                 }
-                if isPlacedByThisFragment(ctrl) {
+                if isPlacedByThisFragment(ctrl) || depth == 0 && placedContainers.contains(ordinal) {
                     walkChildren(of: ctrl, ordinal: ordinal)
                 } else if !restartsNumberingPerPage {
                     deferNestedNotes(of: ctrl, ordinal: ordinal)
@@ -300,8 +300,15 @@ struct HwpFootnoteCoordinator {
         }
     }
 
-    /// 앞 조각의 쪽에 놓은 컨테이너의 안쪽 각주를 이 쪽에 담는다. 번호는 그 조각의 수집이 이미 매겼고, 쪽마다
-    /// 새로 매기는 문서는 지금 걷는다.
+    /// 컨테이너를 지금 조각의 쪽에 놓았다고 적는다. 안쪽 각주는 이어지는 그 조각의 수집이 제 차례에 담는다. 더 앞
+    /// 조각의 수집이 번호를 매겨 둔 것은 지금 담는다.
+    mutating func markPlaced(_ ordinal: Int, environment: Environment) {
+        placedContainers.insert(ordinal)
+        _ = flushDeferredNestedNotes(at: ordinal, environment: environment)
+    }
+
+    /// 지금 조각의 쪽에 놓은 컨테이너의 안쪽 각주를 이 쪽에 담는다. 쪽마다 번호를 새로 매기는 문서의 것이라 앞의 수집이
+    /// 걷지 않았다.
     mutating func collectNotes(
         insidePlaced ctrl: CoreHwp.HwpCtrlId,
         ordinal: Int,
@@ -310,10 +317,6 @@ struct HwpFootnoteCoordinator {
         numbering: HwpNumberingScope.Container?
     ) {
         placedContainers.insert(ordinal)
-        guard environment.footnoteShape?.numberingModeRawValue == 2 else {
-            _ = flushDeferredNestedNotes(at: ordinal, environment: environment)
-            return
-        }
         for (childIndex, (nested, _)) in childParagraphs(ctrl).enumerated() where nested.ctrlHeaderArray != nil {
             collectFootnotes(
                 from: nested, depth: 1, includeTableCells: false, environment: environment,
