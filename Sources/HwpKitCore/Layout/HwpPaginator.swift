@@ -1494,9 +1494,12 @@ private extension HwpPaginator {
                 remeasuring: source, isLater: isLater
             )
         }
-        // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
+        // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다. 다만 문단을
+        // 통째로 놓을 때만 첫 줄에 내어쓰기가 들어, 너비가 다른 단에서는 뒤의 줄부터 놓는 것보다 짧을 수 있다.
         let lines = tables.lines(in: remainder, taking: count)
-        guard let last = lines.last, fitsFreshPage(from: last, notes: 0) else { return nil }
+        guard let last = lines.last else { return nil }
+        let mayMoveWhole = remainder.isAtParagraphStart && fitsFreshPage(from: remainder.lineIndex, notes: 0)
+        guard mayMoveWhole || fitsFreshPage(from: last, notes: 0) else { return nil }
         let room = cellNoteRoom(of: tables)
         guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
         // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다. 각주가 모두 표에
@@ -1505,7 +1508,9 @@ private extension HwpPaginator {
         func freshNotes(from line: Int) -> CGFloat {
             sharesNotes ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh
         }
-        var (low, high) = (0, lines.count)
+        let movesWhole = mayMoveWhole
+            && fitsFreshPage(from: remainder.lineIndex, notes: freshNotes(from: remainder.lineIndex))
+        var (low, high) = (0, movesWhole && lines[0] == remainder.lineIndex ? 0 : lines.count)
         while low < high {
             let middle = (low + high) / 2
             let line = lines[middle]
@@ -1515,15 +1520,18 @@ private extension HwpPaginator {
                 low = middle + 1
             }
         }
-        guard low < lines.count else { return nil }
-        let before = lines[low] - remainder.lineIndex
+        guard low < lines.count || movesWhole else { return nil }
+        let before = low < lines.count ? lines[low] - remainder.lineIndex : 0
         let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
-        if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination && fitsFreshPage(
-            from: lines[low], notes: freshNotes(from: lines[low]), isLater: true
-        ) {
+        // 쪽 나눔 보호 때문에 줄을 덜 남기면 표의 줄이 아니라 그 앞에서부터 넘어간다.
+        let next = remainder.lineIndex + kept.count
+        let nextFits = kept.count >= before || fitsFreshPage(from: next, notes: freshNotes(from: next))
+        if nextFits, kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination
+            && fitsFreshPage(from: next, notes: freshNotes(from: next), isLater: true)
+        {
             return kept
         }
-        // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
+        // 보호를 지키면 새 쪽에서도 표의 줄까지 실어야 하므로 보호를 버린다.
         return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
     }
 

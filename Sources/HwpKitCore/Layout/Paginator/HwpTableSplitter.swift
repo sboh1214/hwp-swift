@@ -346,7 +346,7 @@ extension HwpTableSplitter {
                 images: objects.images,
                 shapes: objects.shapes,
                 textboxes: objects.textboxes
-            )
+            ).withBottomSpace(cell.bottomSpace)
         }
         return (
             fragment(frames.top, topParagraphs, topNested, objects.top),

@@ -237,6 +237,87 @@ import XCTest
             }
         }
 
+        /// 내어쓰기나 외톨이줄 보호(`protectsLines`)가 있는 문단 모양.
+        private func index(indent: Int32 = 0, protectsLines: Bool = false) -> HwpIndex {
+            HwpSynthetic.outlineIndex(paraShapes: [0: CoreHwp.HwpParaShape(
+                hwpxProperty1: protectsLines ? 1 << 16 : 0, marginLeft: 0, marginRight: 0, indent: indent,
+                paragraphSpacingTop: 0, paragraphSpacingBottom: 0, lineSpacing: 160, tabDefId: 0,
+                numberingOrBulletId: 0, borderFillId: 0, borderSpacingLeft: 0, borderSpacingRight: 0,
+                borderSpacingTop: 0, borderSpacingBottom: 0, property3: 0, lineSpacing2: 160
+            )])
+        }
+
+        private func pages(
+            _ host: CoreHwp.HwpParagraph, widths: [UInt16], index: HwpIndex
+        ) async throws -> [HwpPage] {
+            var host = host
+            host.paraLineSeg.paraLineSegInternalArray = []
+            return try await Support.pages(in: [HwpSynthetic.section(firstParagraphControls: [
+                .section(HwpSynthetic.sectionDef()), .column(HwpSynthetic.column(
+                    count: widths.count, widths: widths, gaps: widths.map { _ in 1000 }
+                )),
+            ], bodyParagraphs: [host])], index: index)
+        }
+
+        /// 첫 줄만 넓은 내어쓴 문단은 뒤의 표부터 놓으면 안 들어가는 단에도 통째로는 들어갈 수 있다. 그러면 통째로 넘긴다.
+        func testWholeHangingParagraphMovesWhereItsTailDoesNotFit() async throws {
+            func noted() throws -> CoreHwp.HwpTable {
+                var table = HwpSynthetic.table(cellWidth: 8000, rowHeights: [2000], cellParagraphs: [[[
+                    try Support.noted("칸", note: note("칸 각주")),
+                ]]])
+                table.caption = Support.caption(.bottom)
+                return HwpSynthetic.placed(table)
+            }
+            // 앞이나 뒤의 넓은 단에서 첫 줄에 표 둘과 열두 글자가, 다음 줄부터 세 글자씩 놓인다. 표 앞에 여섯 글자가 있으면
+            // 좁은 단에서는 첫 표가 둘째 줄에 놓인다.
+            for (widths, minX, prefix, lengths) in [
+                ([UInt16(13000), 27000], CGFloat(230.23), "", 120 ... 135), ([27000, 13000], 85.04, "", 134 ... 136),
+                ([13000, 27000], 230.23, "나나나나나나", 114 ... 129),
+            ] {
+                for length in lengths {
+                    var host = try Support.host(noted(), noted(), suffix: String(repeating: "가", count: length))
+                    host.paraText?.charArray.insert(
+                        contentsOf: prefix.utf16.map { .init(type: .char, value: $0) }, at: 0
+                    )
+                    let pages = try await pages(host, widths: widths, index: index(indent: -50000))
+                    let (name, page) = ("\(widths) \(prefix) \(length)", try XCTUnwrap(pages.last))
+                    let text = try XCTUnwrap(page.blocks.last { $0.kind == .text }).frame
+                    expect(text.minX).to(beCloseTo(minX, within: 0.01), description: name)
+                    let noteTop = try XCTUnwrap(page.blocks.first { $0.kind == .footnote }, name).frame.minY
+                    expect(text.maxY).to(beLessThan(noteTop), description: name)
+                    let placed = Support.placed(on: page).map(\.frame)
+                    expect(placed.count).to(equal(4), description: name)
+                    expect(placed.allSatisfy { $0.minX >= text.minX && $0.maxY < text.minY + 44 })
+                        .to(beTrue(), description: name)
+                }
+            }
+        }
+
+        /// 외톨이줄 보호를 지키면 각주와 함께 들어가는 단이 없는 문단은 보호를 버리고 표의 앞에서 가른다. 넘겨 봐야
+        /// 다음 단에서 다시 갈린다.
+        func testProtectedParagraphSplitsWhenItFitsNoColumnWhole() async throws {
+            for height in [UInt32(68500), 68900, 69200] {
+                var table = HwpSynthetic.table(cellWidth: 12000, rowHeights: [height], cellParagraphs: [[[
+                    try Support.noted("칸", note: note("칸 각주")),
+                ]]])
+                table.caption = Support.caption(.bottom)
+                var host = Support.host(HwpSynthetic.placed(table), suffix: "")
+                host.paraText?.charArray.insert(
+                    contentsOf: [.init(type: .char, value: 0xAC00), .init(type: .char, value: 10)], at: 0
+                )
+                let pages = try await pages(host, widths: [13000, 18000], index: index(protectsLines: true))
+                expect(pages.count).to(equal(1), description: "\(height)")
+                let blocks = try XCTUnwrap(pages.last).blocks
+                let texts = blocks.filter { $0.kind == .text }
+                expect(texts.last { $0.attributedString?.string.contains("가") == true }?.frame.minX)
+                    .to(beCloseTo(85.04, within: 0.01), description: "\(height)")
+                expect(texts.last?.frame.minX).to(beCloseTo(271.07, within: 0.01), description: "\(height)")
+                let bottom = try XCTUnwrap(Support.placed(on: pages[0]).last).frame.maxY
+                let noteTop = try XCTUnwrap(blocks.first { $0.kind == .footnote }).frame.minY
+                expect(bottom).to(beLessThan(noteTop), description: "\(height)")
+            }
+        }
+
         /// 저장된 단 배분이 표를 앞의 좁은 단에 두어도, 넓은 단에 각주와 함께 들어가면 배분을 버리고 거기 놓는다.
         func testSavedColumnsGiveWayToTheColumnWhereTheNotesFit() async throws {
             let (length, narrow) = (900, 19)

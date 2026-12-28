@@ -120,13 +120,18 @@ import XCTest
         /// 칸의 내용이 다 실렸으면 아래 안쪽 여백 때문에 다음 쪽에 빈 띠를 놓지 않는다. 저작 높이가 큰 행은 마저 싣는다.
         func testBottomPaddingAloneDoesNotTakeAnotherPage() async throws {
             var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
-            host.ctrlHeaderArray = [.table(try inner(height: 675))]
-            for (rowHeight, count) in [(UInt32(1000), 1), (80000, 2)] {
+            // 700pt인 단에 높이 675pt(캡션까지 693pt)나 660pt인 표를 담는다. 저작 높이 720pt에서 넘치는 20pt는 여백이다.
+            for (height, margin, rowHeight, count) in [
+                (UInt32(675), CoreHwp.HWPUNIT16(500), UInt32(1000), 1), (675, 500, 80000, 2),
+                (660, 2000, 1000, 1), (660, 2000, 80000, 2), (660, 2000, 72000, 1), (660, 2000, 72500, 2),
+                (675, 0, 70500, 2),
+            ] {
+                host.ctrlHeaderArray = [.table(try inner(height: height))]
                 let fragments = try await fragments(
-                    [[host]], innerMargin: 500, rowHeight: rowHeight
+                    [[host]], innerMargin: margin, rowHeight: rowHeight
                 )
-                expect(fragments.count).to(equal(count), description: "\(rowHeight)")
-                expect(fragments.first?.nested.count).to(equal(1), description: "\(rowHeight)")
+                expect(fragments.count).to(equal(count), description: "\(height) \(margin) \(rowHeight)")
+                expect(fragments.first?.nested.count).to(equal(1), description: "\(height) \(margin) \(rowHeight)")
             }
         }
 

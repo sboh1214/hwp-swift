@@ -333,12 +333,7 @@ extension HwpTableLayout {
             // 작은 문서가 페이지 단위 절단으로 수만 페이지를 만든다 (#6).
             // 실제 셀은 이 한도를 한참 밑돌아 렌더 불변. 개체 크기도 같은
             // UInt32라 하한을 얹은 뒤에 상한한다.
-            let raw: CGFloat = if let cached = cell.cachedCellHeight, cell.authoredHeight > 0 {
-                max(cell.authoredHeight, cached)
-            } else {
-                max(cell.contentHeight, cell.authoredHeight)
-            }
-            return min(max(raw, cell.floatingObjectHeight), HwpTableLayout.maximumCellHeight)
+            min(max(cell.authoredHeight, cell.usedHeight), HwpTableLayout.maximumCellHeight)
         }
         var heights = [CGFloat](repeating: 0, count: rowCount)
         for cell in placed where cell.rowSpan == 1 {
@@ -498,7 +493,7 @@ extension HwpTableLayout {
             images: laidOut.images,
             shapes: laidOut.shapes,
             textboxes: laidOut.textboxes
-        )
+        ).withBottomSpace(cell.bottomSpace(in: cellRect.height, padding: margins.bottom))
     }
 
     /// laidOutContents 결과 묶음

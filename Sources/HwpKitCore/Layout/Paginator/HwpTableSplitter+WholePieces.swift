@@ -148,7 +148,7 @@ extension HwpTableSplitter {
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서
     /// 끝낸다 — 남기면 다음 쪽에 빈 띠만 놓인다. 더 보낼 곳이 없는 표가 절단선을 넘은 채 위 조각에 남을 때도
-    /// 그렇다. 한 줄이 들어갈 만큼 높으면 행의 저작 높이이므로 남긴다.
+    /// 그렇다. 내용이 가장 많은 칸에도 여백 위에 빈자리가 있으면 행의 저작 높이이므로 남긴다.
     static func leavesOnlyPadding(
         of row: HwpTableRowFrame,
         in fragments: (top: HwpTableRowFrame, bottom: HwpTableRowFrame)
@@ -160,11 +160,9 @@ extension HwpTableSplitter {
         // 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 행보다 아래로 나가도 행의 높이와 무관하다.
         let bottom = fragments.top.cells.flatMap(\.nestedTables).filter { !$0.isOverlay }.map(\.boxRect.maxY)
             .reduce(fragments.top.rowFrame.maxY, max)
-        return row.rowFrame.maxY - bottom < Self.lowestLineHeight
+        guard let space = row.cells.map(\.bottomSpace).min(by: { $0.blank < $1.blank }) else { return true }
+        return min(space.blank, row.rowFrame.maxY - bottom - space.padding) <= 0.5
     }
-
-    /// 보통 글 한 줄(10pt)의 높이. 이보다 낮은 띠에는 글이 놓이지 않는다.
-    private static let lowestLineHeight: CGFloat = 10
 
     /// 여러 줄인 문단에서 쪽 끝을 넘으면 안 되는 부분. 캡션이 있는 표가 있는 칸에서는 마지막 줄의 줄 간격을
     /// 뺀다 — 표를 마지막 줄 바로 아래에 쌓으므로, 표 위로 끌어올린 절단선이 그 간격을 지난다.
