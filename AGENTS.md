@@ -669,14 +669,15 @@ ViewText가 있거나 복구하며 문단·구역을 빠뜨린 문서는 `HwpEdi
   목적지이므로 **검색과 같은 스코프**(`role == .body`)로 모은다: 머리말/꼬리말은
   빠지고 각주·표 셀·글상자·중첩 표는 들어온다. 모델을 걷는 것이라 여러 쪽에
   걸친 표에서도 셀은 한 번만 순회된다.
-- **깊이 한도는 컨테이너와 표가 따로다.** 비표 컨테이너는
-  `maximumContainerDepth`, 표는 `HwpTableLayout.maximumNestingDepth`를 **각각**
-  센다 — 표를 지날 때 컨테이너 카운터는 **오르지 않는다**. 셀 안 개체는 흐름
-  방출(`appendNestedControlBlocks`)이 아니라 `HwpTableLayout`이 셀 콘텐츠로
-  그리므로 컨테이너 한도의 적용 대상이 아니다: 함께 올리면 표 3겹 안 글상자가
-  `depth == 3`에 걸려, **그려진 글상자의 책갈피가 조용히 빠진다** (실측 —
+- **깊이 한도는 흐름과 표와 각주가 따로다** (`HwpOutlineCollector.Depth`). 흐름은
+  `maximumContainerDepth`, 표는 `HwpTableLayout.maximumNestingDepth`, 각주는
+  `HwpFootnoteCoordinator.maximumDepth`를 **각각** 센다. 셀이나 각주 안 개체는 흐름
+  방출(`appendNestedControlBlocks`)이 아니라 그 컨테이너가 콘텐츠로
+  그리므로 흐름 한도의 적용 대상이 아니다: 함께 세면 표 3겹 안 글상자나 각주 4겹 안
+  글상자가 한도에 걸려, **그려진 글상자의 책갈피가 조용히 빠진다** (실측 —
   3겹째 셀 페이로드에 textbox가 있는데 목록은 비었다;
-  `HwpOutlineContainerDepthTests`). **여기서 진단(`walkUnsupported`)과 갈린다** —
+  `HwpOutlineContainerDepthTests`·`HwpOutlineNoteDepthTests`). 흐름에 놓인 표마다 표와 각주의
+  깊이는 처음부터 센다. **여기서 진단(`walkUnsupported`)과 갈린다** —
   그쪽은 표에서도 `containerDepth`를 올려 이 글상자를 "중첩 컨테이너 (깊이 초과)"로
   **오탐**한다. 보고 문자열이라 무해하지만 `unsupportedElements`는 공개 출력이라
   픽스처 기대값에 걸리므로 별건으로 둔다. 표 자체의 경계는 두 술어가 그대로
@@ -688,13 +689,14 @@ ViewText가 있거나 복구하며 문단·구역을 빠뜨린 문서는 `HwpEdi
   조판되지 않는 depth 4 표의 앵커는 계속 빠져야 하고, 그 단언이 없으면 가드를
   통째로 지워도 통과한다 (`testBookmarksInsideTheDeepestRenderedTableAreCollected`).
 - **두 한도 모두 경계는 "이 컨트롤이 렌더되는가"이지 "더 내려갈 수 있는가"가
-  아니다** — 그래서 비표 가드도 `depth <= maximumContainerDepth`다.
+  아니다** — 흐름이 상한에 닿으면 그 개체의 **자식부터** 그려지지 않는 자리로 본다
+  (`flowReachesChildren`).
   `appendNestedControlBlocks`는 `depth < 상한`에서 **자식 방출**만 멈추므로 상한
   depth 컨트롤까지는 레이아웃이 도달하고, 그 컨트롤의 **자기 문단**은
-  `HwpTextboxLayout`이 그린다. `<`로 두면 그려진 최심 글상자의 문단을 방문하지
+  `HwpTextboxLayout`이 그린다. 한 겹 덜 내려가면 그려진 최심 글상자의 문단을 방문하지
   않아 그 안 앵커가 조용히 빠진다 (실측: 글상자 4겹의 가장 안쪽 텍스트는
   렌더되는데 목록은 비었다). **음성 단언만으로는 이 결함을 못 잡는다** — 5겹
-  배제 테스트는 `<`에서도 통과하므로 4겹 수집 테스트가 함께 있어야 한다.
+  배제 테스트는 그때도 통과하므로 4겹 수집 테스트가 함께 있어야 한다.
 - **개체 순회는 렌더되는 컴포넌트만 본다.** `HwpTextboxLayout`은 텍스트를 가진
   **첫** 컴포넌트 하나만 그리는데 `childParagraphs`는 전 컴포넌트를 돌므로,
   그대로 쓰면 그려지지 않은 텍스트의 앵커가 목록에 올라 누르면 아무것도 없는
