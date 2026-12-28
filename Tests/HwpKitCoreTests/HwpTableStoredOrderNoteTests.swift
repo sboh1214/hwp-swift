@@ -99,5 +99,69 @@ import XCTest
                     .to(equal([Array(0 ..< 20)]), description: "\(splitLines)줄")
             }
         }
+
+        /// 먼저 저장된 뒤 행의 각주가 번호를 하나 가져가면 앞 행의 각주는 `VIII`에서 `IX`로 라벨이 좁아져 줄이 준다 (PR
+        /// 리뷰) — 저장된 분할 지점이 없어도 행을 더 담은 쪽이 들어가기도 한다.
+        func testANarrowerNumberMayMakeRoomForTheLastRow() async throws {
+            for columns in 1 ... 2 {
+                let count = 3 * columns
+                func pages(storesInRowOrder: Bool) async throws -> [HwpPage] {
+                    var cells = try Support.lines("행", count).map { [$0] }
+                    cells[count - 2][0].ctrlHeaderArray = [Self.romanNote(
+                        Array(repeating: Self.borderlineNote, count: 10)
+                    )]
+                    cells[count - 1][0].ctrlHeaderArray = [Self.romanNote(["짧은 각주"])]
+                    let host = try Support.host(
+                        rowHeights: (0 ..< count).map { [26000, 14000, 5000][$0 % 3] },
+                        cells: cells, pageBreakProperty: 1
+                    ) { table in
+                        if !storesInRowOrder {
+                            table.cellArray.swapAt(count - 2, count - 1)
+                        }
+                    }
+                    return try await Self.pages(columns: columns, firstNumber: 8, host)
+                }
+                let label = "\(columns)단"
+                let reordered = try await pages(storesInRowOrder: false)
+                expect(Self.rows(reordered)).to(equal([Array(0 ..< count)]), description: label)
+                // 행 차례로 저장됐으면 앞 행의 각주가 `VIII`이라 두 줄씩이다.
+                let ordered = try await pages(storesInRowOrder: true)
+                expect(ordered.count).to(equal(2), description: label)
+            }
+        }
+
+        /// `VIII)`에 이으면 두 줄, `IX)`에 이으면 한 줄이 되는 글
+        private static let borderlineNote = String(repeating: "i", count: 70)
+
+        /// 문단마다 제 번호를 로마 숫자로 붙이는 각주
+        private static func romanNote(_ texts: [String]) -> CoreHwp.HwpCtrlId {
+            .footnote(HwpSynthetic.listControl(ctrlId: .footnote, paragraphs: texts.map {
+                HwpSynthetic.noteParagraph($0, autoNumber: HwpSynthetic.autoNumberControl(
+                    kind: 1, numberShape: 2, decorationTail: ")"
+                ))
+            }))
+        }
+
+        /// `firstNumber`번부터 각주를 매기는 문서
+        private static func pages(
+            columns: Int, firstNumber: UInt16, _ host: CoreHwp.HwpParagraph
+        ) async throws -> [HwpPage] {
+            let section = CoreHwp.HwpCtrlId.section(HwpSynthetic.sectionDef(
+                footnoteNumberingMode: 1, footnoteStartingNumber: firstNumber
+            ))
+            let column = CoreHwp.HwpCtrlId.column(HwpSynthetic.column(count: columns, spacing: 1134))
+            let paginator = HwpPaginator(
+                sections: [HwpSynthetic.section(
+                    firstParagraphControls: columns > 1 ? [section, column] : [section],
+                    bodyParagraphs: [host]
+                )],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            var pages: [HwpPage] = []
+            while pages.count < 10, let page = try await paginator.page(at: pages.count) {
+                pages.append(page)
+            }
+            return pages
+        }
     }
 #endif

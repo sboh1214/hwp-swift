@@ -77,6 +77,31 @@ import XCTest
             }
         }
 
+        /// 표를 놓다가 문서의 마지막 쪽을 확정하면 없는 다음 쪽의 조각을 만들지 않고, 거기서 끝났을 표의 각주도 싣지 않는다 (PR
+        /// 리뷰).
+        func testNothingIsPlacedAfterTheLastPage() async throws {
+            for mode in [1, 2] as [UInt32] {
+                func paginator() throws -> HwpPaginator {
+                    try FloatingTablePrecedesTextSupport.paginator(
+                        pageHeight: 30000, bodyParagraphs: [Page.host(
+                            (0 ..< 8).map { (30, $0 < 6 ? 0 : 1) }, mode: mode
+                        )]
+                    )
+                }
+                let free = try paginator()
+                let total = await free.totalPages()
+                expect(total).to(equal(2), description: "나눔 \(mode)")
+                let paginator = try paginator()
+                await paginator.overrideMaximumPages(1)
+                let count = await paginator.totalPages()
+                expect(count).to(equal(1), description: "나눔 \(mode)")
+                let reserved = await paginator.footnoteReservedHeight
+                expect(reserved).to(equal(0), description: "나눔 \(mode)")
+                let measured = await paginator.footnoteCoordinator.footnoteHeightCache.count
+                expect(measured).to(equal(0), description: "나눔 \(mode)")
+            }
+        }
+
         /// 조각 상한에 걸린 표도 상한이 없을 때의 앞쪽 조각들 그대로다. 칸 각주가 있는 '나눔' 표는 끝나는 쪽에서 각주 자리를
         /// 비우므로 따로 본다.
         func testASegmentLimitOnlyDropsTheLaterPieces() async throws {

@@ -296,13 +296,16 @@ extension HwpFootnoteCoordinator {
     /// `rows`는 함께 실을 행들의 묶음을 실리는 차례로 늘어놓은 것이다 — 번호는 묶음마다 칸이 저장된 차례로 매긴다.
     ///
     /// `earlierRows`는 `rows`보다 먼저 실려 번호를 가져갈 행들이다 — 높이는 세지 않는다.
+    ///
+    /// `room`을 넘으면 그 뒤의 각주는 재지 않는다 — 넘었다는 것만 맞는 높이다.
     mutating func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         rows: [ClosedRange<Int>],
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil,
-        onFreshPage: Bool = false, earlierRows: ClosedRange<Int>? = nil
+        onFreshPage: Bool = false, earlierRows: ClosedRange<Int>? = nil,
+        room: CGFloat = .greatestFiniteMagnitude
     ) -> CGFloat {
         let shape = environment.footnoteShape
         var state = PreflightState(
@@ -317,7 +320,7 @@ extension HwpFootnoteCoordinator {
         }
         let body = tableCellFootnoteBodyHeight(
             cellsByRow: cellsByRow, rows: rows, state: &state, environment: environment,
-            childParagraphs: childParagraphs, numbering: numbering
+            childParagraphs: childParagraphs, numbering: numbering, room: room
         )
         return Self.preflightTotal(
             body: body, landed: state.landed,
@@ -343,10 +346,12 @@ extension HwpFootnoteCoordinator {
     private mutating func tableCellFootnoteBodyHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], rows: [ClosedRange<Int>],
         state: inout PreflightState, environment: Environment, childParagraphs: ChildParagraphs,
-        numbering: HwpNumberingScope.TableCells?
+        numbering: HwpNumberingScope.TableCells?, room: CGFloat = .greatestFiniteMagnitude
     ) -> CGFloat {
         var body: CGFloat = 0
-        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) }) {
+        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) })
+            where body <= room
+        {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated()
                 where !state.stopped
             {

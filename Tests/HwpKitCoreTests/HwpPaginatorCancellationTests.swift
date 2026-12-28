@@ -156,6 +156,53 @@ import XCTest
             expect(afterAll) > measured
         }
 
+        /// 칸이 행 차례로 저장되지 않은 표도 조각을 만들기 전에 각주를 모두 조판해 보지 않는다 (PR 리뷰) — 저장된 분할 지점에서
+        /// 갈리는 각주를 찾느라, 취소를 묻기도 전에 각주 수천 개를 조판한다.
+        func testCancelBeforeAnUnorderedTableMeasuresNoCellNotes() async throws {
+            typealias Support = TablePageBreakSupport
+            for mode in [1, 2] as [UInt32] {
+                func paginator() throws -> HwpPaginator {
+                    let source = try Support.host(
+                        rowHeights: Array(repeating: 3000, count: 60),
+                        cells: Support.lines("행", 60).map { [try Support.noted($0)] },
+                        pageBreakProperty: mode
+                    ) { $0.cellArray.reverse() }
+                    // 절대 캐시 문서라야 각주가 저장된 분할 지점에서 갈린다.
+                    var host = try HwpSynthetic.lineSegParagraph(
+                        "", segments: [(location: 1600, height: 1000)]
+                    )
+                    host.ctrlHeaderArray = source.ctrlHeaderArray
+                    let tail = try (1 ... 3).map {
+                        try HwpSynthetic.lineSegParagraph(
+                            "꼬리 \($0)", segments: [(location: 1600 * Int32($0), height: 1000)]
+                        )
+                    }
+                    return FloatingTablePrecedesTextSupport.paginator(
+                        columns: 2, pageHeight: 30000, bodyParagraphs: [host] + tail
+                    )
+                }
+                func measured(_ paginator: HwpPaginator) async -> Int {
+                    await paginator.footnoteCoordinator.footnoteHeightCache.count
+                }
+                let whole = try paginator()
+                _ = await whole.totalPages()
+                let afterAll = await measured(whole)
+                expect(afterAll).to(beGreaterThan(0), description: "나눔 \(mode)")
+
+                // 표를 재는 동안에도 취소를 묻는다 — 여덟 번째가 첫 조각을 만들기 직전이다.
+                for check in 1 ... 8 {
+                    let cut = try paginator()
+                    let probe = CancellationProbe()
+                    await cut.observeCancellationChecks { probe.check() }
+                    await Self.cancelLayout(of: cut, atCheck: check, of: probe)
+                    let isCut = await cut.isCutShort
+                    expect(isCut).to(beTrue(), description: "나눔 \(mode), \(check)번째")
+                    let afterCancel = await measured(cut)
+                    expect(afterCancel).to(equal(0), description: "나눔 \(mode), \(check)번째")
+                }
+            }
+        }
+
         /// 문단의 표를 놓다가 취소되면 그 문단의 글과 각주는 조판하지 않는다 (PR 리뷰) — 버려질 쪽을 위해 각주 수천 개를
         /// 재게 된다. 글자처럼 취급하는 표는 글줄의 높이를 재면서 조판한다.
         func testCancelInsideATableSkipsTheHostTextAndNotes() async throws {
