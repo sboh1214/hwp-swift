@@ -52,12 +52,12 @@ struct HwpInlineNotedTables {
         self.tables = tables
         self.locations = locations
         self.fragmentFootnotes = fragmentFootnotes
-        holdsEveryFootnote = tables.count == ctrls.count { ctrl in
+        holdsEveryFootnote = tables.count == ctrls.filter { ctrl in
             if case .footnote = ctrl {
                 return true
             }
             return holdsFootnotes(ctrl)
-        }
+        }.count
     }
 
     /// 다음 줄부터 `count`줄 가운데 마지막 조각까지 기다리는 개체가 있는 줄들.
