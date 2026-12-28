@@ -96,5 +96,73 @@ import XCTest
                 }
             }
         }
+
+        /// 캡션이 없는 표도, 캡션 표가 든 칸에서는 저장된 줄이 담은 자리에 놓는다 — 아래에 쌓으면 줄이 이미 담은 높이를
+        /// 칸이 한 번 더 센다.
+        func testPlainTableHeldByItsLineIsNotCountedTwice() async throws {
+            func inline(
+                _ tables: [CoreHwp.HwpTable], at location: Int32, height: Int32
+            ) throws -> CoreHwp.HwpParagraph {
+                let host = Support.host(tables[0], suffix: "")
+                var paragraph = try HwpSynthetic.lineSegParagraph("", segments: [(location: location, height: height)])
+                paragraph.paraText = host.paraText
+                paragraph.paraText?.charArray.insert(
+                    contentsOf: Array(repeating: .init(type: .extended, value: 11), count: tables.count - 1), at: 0
+                )
+                paragraph.ctrlHeaderArray = tables.map { .table($0) }
+                return paragraph
+            }
+            func cell(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> HwpTableCellFrame {
+                var table = HwpSynthetic.placed(try Support.table(caption: nil, cell: paragraphs), treatAsChar: false)
+                table.cellArray[0].header.cellProperty?.height = 100
+                let pages = try await Support.pages([Support.host(table)])
+                return try XCTUnwrap(pages.flatMap(\.blocks).lazy.compactMap { block -> HwpTableCellFrame? in
+                    guard case let .table(frame) = block.payload else { return nil }
+                    return frame.rows.first?.cells.first
+                }.first)
+            }
+            // 한 줄에 둘이 들어가는 40pt 폭의 표.
+            func narrow(rows: Int, _ caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpTable {
+                var table = HwpSynthetic.placed(try Support.table(rows: rows, text: "", caption: caption))
+                for index in table.cellArray.indices {
+                    table.cellArray[index].header.cellProperty?.width = 4000
+                }
+                return table
+            }
+            func plain() throws -> CoreHwp.HwpTable {
+                try narrow(rows: 2, nil)
+            }
+            for direction in [Support.Direction.top, .bottom, .left, .right] {
+                let captioned = try narrow(rows: 1, Support.caption(direction, gap: 0))
+                let stacked = HwpSynthetic.placed(captioned, treatAsChar: false)
+                // 떠 있는 표와 위·아래 캡션은 글줄 16pt 아래에서 끝난다.
+                let below: Int32 = [.top, .bottom].contains(direction) ? 4600 : 3600
+                // 캡션 표의 줄 30pt와 줄 간격 6pt, 캡션 없는 표의 줄 40pt.
+                for (name, paragraphs, height) in [
+                    ("two lines", try [
+                        inline([captioned], at: 0, height: 3000), inline([plain()], at: 3600, height: 4000),
+                    ], CGFloat(76)),
+                    ("one line", try [inline([captioned, plain()], at: 0, height: 4000)], 40),
+                    ("plain first", try [
+                        inline([plain()], at: 0, height: 4000), inline([captioned], at: 4600, height: 3000),
+                    ], 76),
+                    ("below a stacked table", try [
+                        inline([stacked], at: 0, height: 1000), inline([plain()], at: below, height: 4000),
+                    ], CGFloat(below) / 100 + 40),
+                ] {
+                    let cell = try await cell(paragraphs)
+                    let name = "\(direction) \(name)"
+                    expect(cell.cellFrame.height).to(beCloseTo(height, within: 0.01), description: name)
+                    for table in cell.nestedTables {
+                        expect(table.boxRect.maxY)
+                            .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+                    }
+                }
+            }
+            // 캡션 표가 없는 칸은 종전대로 문단 아래에 쌓아 칸 밖으로 나간다.
+            let cell = try await cell([inline([plain()], at: 0, height: 4000)])
+            expect(cell.cellFrame.height).to(beCloseTo(40, within: 0.01))
+            expect(cell.nestedTables.map(\.rect.minY)).to(equal([46]))
+        }
     }
 #endif

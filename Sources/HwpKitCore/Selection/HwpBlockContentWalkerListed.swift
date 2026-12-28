@@ -15,6 +15,8 @@ extension HwpBlockContentWalker {
     struct ParagraphOrigin {
         let paragraphId: UInt32?
         let path: HwpParagraphPath?
+        /// 표의 캡션에 든 문단인가.
+        var isInCaption = false
     }
 
     /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
@@ -26,6 +28,14 @@ extension HwpBlockContentWalker {
         block: AnyHwpBlock,
         visit: ListedParagraphVisit
     ) {
+        func visitTextbox(_ textbox: HwpTextboxFrame, _ rect: CGRect) {
+            walkListedParagraphs(textbox.paragraphs, offset: rect.origin) { attributed, rect, origin, listEnd in
+                var origin = origin
+                // 바탕을 칠하지 않는 글상자는 캡션뿐이다.
+                origin.isInCaption = !textbox.paintsBackground
+                visit(attributed, rect, origin, listEnd)
+            }
+        }
         switch block.payload {
         case let .table(table):
             // 셀 글상자 문단도 선택/복사 단위에 실어야 한다 — 렌더와 같은
@@ -34,14 +44,10 @@ extension HwpBlockContentWalker {
                 table,
                 origin: block.frame.origin,
                 onParagraphText: visit,
-                onCellTextbox: { textbox, rect in
-                    walkListedParagraphs(
-                        textbox.textbox.paragraphs, offset: rect.origin, visit: visit
-                    )
-                }
+                onCellTextbox: { visitTextbox($0.textbox, $1) }
             )
         case let .textbox(textbox):
-            walkListedParagraphs(textbox.paragraphs, offset: block.frame.origin, visit: visit)
+            visitTextbox(textbox, block.frame)
         case let .footnote(footnote):
             // 각주 안 개체·표의 텍스트도 선택/복사 단위에 실어야 한다 —
             // 렌더와 같은 평면 순서라 paint parity 유지 (#94, 표 셀과 같은 규약)
@@ -49,11 +55,7 @@ extension HwpBlockContentWalker {
                 footnote,
                 origin: block.frame.origin,
                 onParagraphText: visit,
-                onCellTextbox: { textbox, rect in
-                    walkListedParagraphs(
-                        textbox.textbox.paragraphs, offset: rect.origin, visit: visit
-                    )
-                }
+                onCellTextbox: { visitTextbox($0.textbox, $1) }
             )
         case .shape, .image, .chart:
             return

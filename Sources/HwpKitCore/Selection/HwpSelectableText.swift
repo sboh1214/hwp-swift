@@ -22,6 +22,8 @@ public struct HwpTextUnit {
     /// 편집기가 모델 문단을 찾는 열쇠이고, 복사의 접합 판정은 이 값을 보지 않는다 — 셀
     /// 조각에도 값이 있어 `paragraphKey`의 "nil이면 컨테이너" 규약과 다르다.
     public let paragraphPath: HwpParagraphPath?
+    /// 표의 캡션에 든 문단인가. `paragraphId`가 같아도 칸의 문단과 이어지지 않는다.
+    var isInCaption = false
 
     public init(
         blockIndex: Int,
@@ -62,7 +64,7 @@ public enum HwpSelectableText {
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
             HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, origin, _ in
-                units.append(HwpTextUnit(
+                var unit = HwpTextUnit(
                     blockIndex: blockIndex,
                     unitIndex: unitIndex,
                     attributedString: attributed,
@@ -70,7 +72,9 @@ public enum HwpSelectableText {
                     paragraphId: origin.paragraphId,
                     paragraphKey: paragraphKey,
                     paragraphPath: origin.path
-                ))
+                )
+                unit.isInCaption = origin.isInCaption
+                units.append(unit)
                 unitIndex += 1
             }
         }

@@ -225,7 +225,11 @@ import XCTest
                 let holder = Support.host(HwpSynthetic.placed(
                     try Support.table(caption: Support.caption(.bottom, paragraphs: [hidden])), treatAsChar: false
                 ))
-                for (name, paragraph) in [("body", plain), ("caption", holder)] {
+                var shape = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+                shape.shapeComponentArray = Array(repeating: shape.shapeComponentArray[0], count: count * 2)
+                var drawn = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "글")
+                drawn.ctrlHeaderArray = [.genShapeObject(shape)]
+                for (name, paragraph) in [("body", plain), ("caption", holder), ("components", drawn)] {
                     let base = EditedDocument(sections: [Support.section([try captioned(), paragraph])])
                     let numbering = HwpParagraphNumbering.generate(sections: base.sections, index: base.index)
                     var edited = base

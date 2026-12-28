@@ -396,14 +396,24 @@ extension HwpTableLayout {
         measurer: HwpParagraphMeasurer,
         context: LayoutContext
     ) -> [PlacedCellContent] {
+        let numberings = cell.paragraphArray.indices.map {
+            context.numbering?.paragraph(cellIndex: cellIndex, paragraphIndex: $0)
+        }
+        var tables = zip(cell.paragraphArray, numberings).map {
+            nestedTableFrames(in: $0, innerWidth: innerWidth, context: context, numbering: $1)
+        }
+        // 캡션이 있는 표가 없는 칸은 종전대로 줄에 놓인 표도 문단 아래에 쌓는다.
+        if !tables.joined().contains(where: \.holdsCaption) {
+            for paragraph in tables.indices {
+                for index in tables[paragraph].indices {
+                    tables[paragraph][index].leaveLine()
+                }
+            }
+        }
         var contents: [PlacedCellContent] = []
         for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
-            let numbering = context.numbering?.paragraph(
-                cellIndex: cellIndex, paragraphIndex: paragraphIndex
-            )
-            var nestedTables = nestedTableFrames(
-                in: paragraph, innerWidth: innerWidth, context: context, numbering: numbering
-            )
+            let numbering = numberings[paragraphIndex]
+            var nestedTables = tables[paragraphIndex]
             // 문단 위 간격 절반: CT는 프레임 첫 문단에 paragraphSpacingBefore를
             // 적용하지 않으므로 (셀은 문단별 개별 조판) 항상 직접 더한다.
             // 렌더 배치에서 같은 값만큼 문단 상단을 내린다 (noori 부제 실물)
@@ -469,8 +479,7 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
-            let holdsCaption = frame.holdsCaption
-            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar && holdsCaption
+            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar
             let line = isInline ? lines?[controlIndex] : nil
             let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
             // 제 칸이 없는 행이 있는 표는 우리 높이가 한글보다 커 줄과 견주지 않는다 (본문과 같다).
@@ -495,7 +504,7 @@ extension HwpTableLayout {
                 savedLineHeight: holdingLine?.height ?? 0,
                 growsCell: info.treatAsChar
                     || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),
-                holdsCaption: holdsCaption,
+                holdsCaption: frame.holdsCaption,
                 isBehindText: !info.treatAsChar && info.textWrap == .behindText,
                 zOrder: nested.commonCtrlProperty.zOrder
             )

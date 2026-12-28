@@ -339,7 +339,9 @@ private extension HwpParagraphNumbering {
             else { return }
             // 공통 속성이 잘린 묶음은 세지 못해도 그 글상자에 든 것은 센다.
             let number = objectCounter.count(property?.propertyInfo.countedCategory ?? .none)
-            for component in components {
+            for (offset, component) in components.enumerated() {
+                // 첫 요소의 걸음은 컨트롤이 센다.
+                guard offset == 0 || step() else { return }
                 let isDone = component.visitGroupedObjects { numberingStep in
                     guard step() else { return false }
                     if let numberingStep {

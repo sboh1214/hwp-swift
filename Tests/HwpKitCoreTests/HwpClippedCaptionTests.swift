@@ -363,6 +363,31 @@ import XCTest
             }
         }
 
+        /// 쪽을 넘겨 나뉜 칸의 글과 그 사이에 놓인 옆 캡션은 문단 번호가 같아도 한 줄로 붙지 않는다.
+        func testCopyKeepsTheCaptionApartFromASplitCell() async throws {
+            let long = try HwpSynthetic.textParagraph(String(repeating: "긴 글 ", count: 900))
+            for direction in [Support.Direction.left, .right] {
+                let table = HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(direction), cell: [long]), treatAsChar: false
+                )
+                let pages = try await Support.pages([Support.host(table)])
+                expect(pages.count) > 1
+                let geometry = HwpSelectionGeometry(document: HwpDocument(
+                    pages: pages, metadata: HwpDocumentMetadata(pageCount: pages.count), unsupportedElements: []
+                ))
+                let end = try XCTUnwrap(geometry.units(forPage: pages.count - 1).last)
+                let copied = geometry.plainText(for: HwpTextSelection(
+                    anchor: HwpTextPosition(pageIndex: 0, blockIndex: 0, unitIndex: 0, characterOffset: 0),
+                    focus: HwpTextPosition(
+                        pageIndex: pages.count - 1, blockIndex: end.blockIndex, unitIndex: end.unitIndex,
+                        characterOffset: end.attributedString.length
+                    )
+                ))
+                let captions = copied.components(separatedBy: "\n").filter { $0.contains("표") }
+                expect(captions).to(equal(["표 1"]), description: "\(direction)")
+            }
+        }
+
         /// 문단이 줄 가운데에서 가려져도 복사한 글은 다음 문단과 붙지 않는다.
         func testCopyKeepsTheLineBreakAfterAClippedParagraph() async throws {
             let long = try HwpSynthetic.textParagraph(String(repeating: "긴 캡션 ", count: 20))

@@ -142,7 +142,9 @@ extension HwpParagraphNumbering {
             }
             let category = property?.propertyInfo.countedCategory ?? .none
             var grouped: [CoreHwp.HwpObjectNumberingStep] = []
-            for component in components where budget > 0 {
+            for component in components {
+                budget -= 1
+                guard budget > 0 else { break }
                 _ = component.visitGroupedObjects { step in
                     budget -= 1
                     if let step {

@@ -238,6 +238,22 @@ import XCTest
             }
         }
 
+        /// 묶인 도형이 없는 개체 요소도 걸음 상한에 든다.
+        func testLookingIntoComponentsIsBounded() {
+            var shape = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+            shape.shapeComponentArray = Array(repeating: shape.shapeComponentArray[0], count: 1000)
+            var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            host.ctrlHeaderArray = [.genShapeObject(shape)]
+            func isTruncated(limit: Int) -> Bool {
+                HwpParagraphNumbering.generate(
+                    sections: [Support.section([host])], index: HwpIndex(from: CoreHwp.HwpFile()),
+                    maximumEntries: 100, maximumVisitedNodes: limit
+                ).isTruncated
+            }
+            expect(isTruncated(limit: 900)) == true
+            expect(isTruncated(limit: 1100)) == false
+        }
+
         /// 모양과 꾸밈은 자동 번호 자신의 것이다 (모양 2 = 로마 대문자).
         func testNumberKeepsItsShapeAndDecoration() async throws {
             var paragraph = Support.numbered("표 ")
