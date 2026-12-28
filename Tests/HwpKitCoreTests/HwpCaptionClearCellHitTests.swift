@@ -65,16 +65,9 @@ import XCTest
                 front.caption = Support.caption(.bottom, paragraphs: [try HwpSynthetic.textParagraph("")])
                 front.cellArray[0].header.cellProperty?.borderFillId = cover == "바탕" ? 7 : 0
                 if cover.hasSuffix("글상자") {
-                    var box = HwpSynthetic.floatingShapeObject(
-                        width: 20000, height: 4000, verticalOffset: isOutside ? 1500 : 0, textWrap: .inFrontOfText
-                    )
-                    box.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
-                        header: CoreHwp.HwpListHeader(), headerRawPayload: Data(), headerUnknownChildren: [],
-                        paragraphArray: [try HwpSynthetic.textParagraph("")]
-                    )]
-                    var holder = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
-                    holder.ctrlHeaderArray = [.genShapeObject(box)]
-                    front.cellArray[0].paragraphArray = [holder]
+                    front.cellArray[0].paragraphArray = [
+                        try Self.box(height: 4000, verticalOffset: isOutside ? 1500 : 0),
+                    ]
                 }
                 let back = HwpSynthetic.placed(HwpSynthetic.table(
                     cellWidth: 20000, rowHeights: [2000],
@@ -95,6 +88,93 @@ import XCTest
                         .to(equal(cover.isEmpty), description: "\(cover) \(text) \(clicked ?? "-")")
                 }
             }
+        }
+
+        /// 글상자가 칸 밖으로 나가 빈 캡션을 덮었으면, 그 뒤에 놓인 표의 글자는 보이지 않는다. 글상자는 앞 표의 것일 수도
+        /// 뒤 표의 다음 칸에서 올라온 것일 수도 있다.
+        func testBoxOverABlankCaptionHidesTheTableBehind() async throws {
+            for name in ["없음", "앞 표", "다음 칸"] {
+                var front = HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [1000], cellParagraphs: [[[try HwpSynthetic.textParagraph("")]]]
+                )
+                front.caption = Support.caption(
+                    .bottom, paragraphs: try (0 ..< 4).map { _ in try HwpSynthetic.textParagraph("") }, gap: 0
+                )
+                if name == "앞 표" {
+                    front.cellArray[0].paragraphArray = [try Self.box(height: 4000, verticalOffset: 1500)]
+                }
+                let back = HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [2000, 2000], cellParagraphs: [
+                        [[try HwpSynthetic.textParagraph("뒤 표의 글")]],
+                        [[name == "다음 칸" ? try Self.box(height: 3000, verticalOffset: -2500)
+                                : try HwpSynthetic.textParagraph("")]],
+                    ]
+                )
+                let laid = try await EditorFixture.lay(sections: [Support.section([
+                    Support.host(HwpSynthetic.placed(
+                        front, treatAsChar: false, verticalRelativeTo: .page, verticalOffset: 20000,
+                        textWrap: .inFrontOfText
+                    ), suffix: ""),
+                    Support.host(HwpSynthetic.placed(
+                        back, treatAsChar: false, verticalRelativeTo: .page, verticalOffset: 22000,
+                        textWrap: .behindText
+                    ), suffix: ""),
+                ])], index: HwpIndex(from: CoreHwp.HwpFile()))
+                let rect = try XCTUnwrap(laid.locator.geometry.units(forPage: 0).first {
+                    $0.attributedString.string == "뒤 표의 글"
+                }).rect
+                let point = CGPoint(x: rect.minX + 8, y: rect.minY + 8)
+                let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                expect(caption.contains(point)).to(beTrue(), description: "\(caption) \(point)")
+                let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
+                expect(clicked).to(name == "없음" ? equal("뒤 표의 글") : beNil(), description: name)
+            }
+        }
+
+        /// 칸마다 든 표가 아래로 길게 겹쳐도, 누른 자리에서 앞에 놓인 것을 표마다 다시 훑지 않는다.
+        func testManyOverlappingTablesAreScannedOnce() async throws {
+            try XCTSkipUnless(HwpCaptionGlyphHitTests.measuresTime)
+            var times: [Duration] = []
+            for count in [17, 68] {
+                let cells = try (0 ..< count).map { _ in
+                    var inner = HwpSynthetic.table(
+                        cellWidth: 20000, rowHeights: [78000], cellParagraphs: [[[try HwpSynthetic.textParagraph("")]]]
+                    )
+                    inner.caption = Support.caption(.bottom, paragraphs: [try HwpSynthetic.textParagraph("")])
+                    return [[Support.host(HwpSynthetic.placed(
+                        inner, treatAsChar: false, textWrap: .inFrontOfText
+                    ), suffix: "")]]
+                }
+                let laid = try await EditorFixture.lay(sections: [Support.section([
+                    Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 40000, rowHeights: Array(repeating: 100, count: count), cellParagraphs: cells
+                    ), treatAsChar: false), suffix: ""),
+                ])], index: HwpIndex(from: CoreHwp.HwpFile()))
+                let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table })
+                guard case let .table(table)? = block.payload else { return fail("표가 없다") }
+                expect(table.rows.count) == count
+                let point = CGPoint(x: block.frame.minX + 30, y: block.frame.maxY - 1)
+                expect(laid.locator.caret(at: point, pageIndex: 0)).toNot(beNil())
+                times.append((0 ..< 10).map { _ in
+                    ContinuousClock().measure { _ = laid.locator.caret(at: point, pageIndex: 0) }
+                }.min() ?? .zero)
+            }
+            // 네 배로 늘린 표는 훑을 것도 네 배다. 앞의 것을 다시 훑으면 열 배를 넘는다.
+            expect(times[1] < times[0] * 8).to(beTrue(), description: "\(times)")
+        }
+
+        /// 빈 글상자를 글 앞에 놓은 문단.
+        private static func box(height: UInt32, verticalOffset: Int32) throws -> CoreHwp.HwpParagraph {
+            var box = HwpSynthetic.floatingShapeObject(
+                width: 20000, height: height, verticalOffset: verticalOffset, textWrap: .inFrontOfText
+            )
+            box.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
+                header: CoreHwp.HwpListHeader(), headerRawPayload: Data(), headerUnknownChildren: [],
+                paragraphArray: [try HwpSynthetic.textParagraph("")]
+            )]
+            var holder = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            holder.ctrlHeaderArray = [.genShapeObject(box)]
+            return holder
         }
 
         /// 칸 뒤로 비치는 것이 캡션이 아니면 종전대로 칸이다. 문서의 다른 자리에 캡션이 있어도 그렇다.
