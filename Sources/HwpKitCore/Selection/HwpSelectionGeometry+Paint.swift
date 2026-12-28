@@ -22,9 +22,12 @@ extension HwpSelectionGeometry {
         let page = paintedPage(pageIndex, units: units)
         let touching = units.indices.filter { page.reaches[$0].contains(point) }
         guard let first = touching.first else { return nil }
-        if touching.count == 1, units[first].rect.contains(point) {
-            // 겹치지 않은 보통 글의 획은 재지 않는다 — 긴 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
-            return (first, page.adornedUnits.contains(first) ? page.line(at: point, ofUnit: first) : nil)
+        if touching.count == 1, units[first].rect.contains(point),
+           !page.adornedUnits.contains(first)
+        {
+            // 겹치지 않은 보통 글의 획은 재지 않는다 — 긴 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰). 글자를 옮기거나
+            // 덧그린 글은 글이 하나뿐이어도 앞 그림이 그 자리를 덮었을 수 있어 아래에서 고른다 (PR 리뷰).
+            return (first, nil)
         }
         let overlapping = Set(touching.map { units[$0].blockIndex })
         var blank: Int?
@@ -113,8 +116,16 @@ extension HwpSelectionGeometry {
         let adornedUnits: Set<Int>
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
-        /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
-        private(set) lazy var paintedBounds = blocks.map(HwpHitTester.paintedBounds)
+        /// 각주 구분선을 긋는 블록과 그 선 — 나눠 쓰는 선은 한 블록만 긋는다 (PR 리뷰).
+        private lazy var separators = HwpPaintListBuilder.drawnSeparators(
+            in: blockOrder.map { (index: $0, block: blocks[$0]) }
+        )
+        /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리, 각주 구분선은 상자 밖에도 그려진다 (PR 리뷰)
+        private(set) lazy var paintedBounds = blocks.indices.map { index in
+            let bounds = HwpHitTester.paintedBounds(of: blocks[index])
+            return separators[index].map(bounds.union) ?? bounds
+        }
+
         /// 잰 단위만 담는다 (`inks(ofUnit:)`)
         private(set) var lineInks: [Int: [HwpDrawnLineInk]]
         private let blocks: [AnyHwpBlock]
@@ -203,7 +214,10 @@ extension HwpSelectionGeometry {
                 drawn[DrawKey(units[ordinal].attributedString, at: units[ordinal].rect.origin)] = ordinal
             }
             // 가리는 자리만 보므로 글꼴 해석기는 주지 않는다. 그림은 저장소에 있어야 테두리까지 나온다.
-            let painted = HwpPaintListBuilder(imageStore: imageStore).paintCommands(for: blocks[blockIndex])
+            let painted = HwpPaintListBuilder(imageStore: imageStore)
+                .paintCommands(
+                    for: blocks[blockIndex], drawsSeparator: separators[blockIndex] != nil
+                )
                 .compactMap { command -> Item? in
                     guard case let .drawText(attributed, origin, _) = command else {
                         return HwpPaintCover(command, isSeeThrough: isSeeThrough).map { .cover($0) }

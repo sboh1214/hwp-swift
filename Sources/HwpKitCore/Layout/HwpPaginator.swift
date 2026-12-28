@@ -134,7 +134,7 @@ public actor HwpPaginator {
     private var truncatedTableRowLimits: [HwpTableOccurrence: Int] = [:]
     /// 배치는 끝났지만 글 앞·뒤로 표의 남은 조각을 기다리느라 아직 탐색 목록에 담지 않은 문단들 (문서 순).
     /// 그 표가 어느 행까지 그려질지는 뒤 본문의 각주까지 놓아 봐야 안다 (`settleOutline`).
-    private var unsettledOutline: [UnsettledOutline] = []
+    private var unsettledOutline = HwpFrontQueue<UnsettledOutline>()
 
     private struct UnsettledOutline {
         let paragraph: CoreHwp.HwpParagraph
@@ -3192,9 +3192,9 @@ private extension HwpPaginator {
         }
         // 남은 표는 시작한 쪽 순서로 쌓인다 — 문단마다 부르므로 모두 훑지 않는다.
         let firstOpenPage = floatingTableCarries.first?.startPageIndex ?? .max
-        let settled = unsettledOutline.prefix { $0.bookmarkPage <= firstOpenPage }
-        settled.forEach(collectSettledOutline)
-        unsettledOutline.removeFirst(settled.count)
+        while let entry = unsettledOutline.popFirst(where: { $0.bookmarkPage <= firstOpenPage }) {
+            collectSettledOutline(entry)
+        }
     }
 
     /// 글 앞·뒤로 표가 행을 남긴 채 끝났으면 어디까지 그렸는지 적는다.
