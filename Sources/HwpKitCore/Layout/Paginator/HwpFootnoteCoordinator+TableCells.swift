@@ -16,7 +16,31 @@ extension HwpFootnoteCoordinator {
         var fresh: CGFloat = 0
     }
 
-    /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
+    /// `childParagraphs`에서 그리지 않는 표와 칸의 문단을 걷지 않게 한 것. 표가 너무 크거나 칸의 자리가 격자 밖이면
+    /// 그리지 않는다. 자식의 서수가 번호 열쇠이므로 그리지 않는 칸의 문단도 컨트롤만 비워 자리에 남긴다. 캡션이 없는
+    /// 표는 종전대로 걷으므로 쓰지 않는다.
+    static func drawn(_ childParagraphs: @escaping ChildParagraphs) -> ChildParagraphs {
+        { ctrl in
+            guard case let .table(table) = ctrl else { return childParagraphs(ctrl) }
+            guard let grid = HwpTableLayout.grid(of: table),
+                  table.cellArray.contains(where: { $0.paragraphArray.contains { $0.ctrlHeaderArray != nil } })
+            else { return [] }
+            let accepted = HwpTableLayout.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
+            guard accepted.count < table.cellArray.count else { return childParagraphs(ctrl) }
+            let drawn = Set(accepted.map(\.index))
+            return table.cellArray.enumerated().flatMap { index, cell in
+                cell.paragraphArray.map { paragraph in
+                    var paragraph = paragraph
+                    if !drawn.contains(index) {
+                        paragraph.ctrlHeaderArray = nil
+                    }
+                    return (paragraph, .table)
+                }
+            }
+        }
+    }
+
+    /// 주어진 grid 행들의 셀 각주가 예약할 높이 — pending/reserved/counter를
     /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
     /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
     ///
@@ -28,18 +52,19 @@ extension HwpFootnoteCoordinator {
     /// 묶음의 각주를 다 재면 느리다.
     mutating func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
+        rows: some RandomAccessCollection<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int = 0,
         freshLimit: CGFloat = .infinity,
         environment: Environment,
-        childParagraphs: ChildParagraphs,
+        childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) -> TableNoteRoom {
         guard isCaptioned || !reservationStopsAtSplit else { return TableNoteRoom() }
         // 앞에서 멈출 수 있는 표는 행마다 필요할 때 꺼낸다.
-        let cells = isCaptioned ? AnySequence(rows.lazy.flatMap { cellsByRow[$0] ?? [] })
-            : AnySequence(Self.cellsInRows(cellsByRow, rows: rows, isCaptioned: false))
+        let rows = rows.lazy.flatMap { cellsByRow[$0] ?? [] }
+        let cells = isCaptioned ? AnySequence(rows) : AnySequence(rows.sorted { $0.index < $1.index })
+        let childParagraphs = isCaptioned ? Self.drawn(childParagraphs) : childParagraphs
         let metrics = footnoteReservationMetrics(environment: environment)
         var measured: [Int: (body: CGFloat, landed: Int)] = [:]
         // 번호의 자릿수가 바뀌면 각주의 줄 수도 바뀔 수 있어 첫 번호마다 따로 잰다.
@@ -83,7 +108,7 @@ extension HwpFootnoteCoordinator {
         inlineTables tables: [(ordinal: Int, table: CoreHwp.HwpTable)],
         ordinals: (here: Range<Int>, fresh: Range<Int>)?,
         environment: Environment,
-        childParagraphs: ChildParagraphs,
+        childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope?
     ) -> TableNoteRoom {
         let metrics = footnoteReservationMetrics(environment: environment)
@@ -96,9 +121,10 @@ extension HwpFootnoteCoordinator {
             state.walksTables = true
             for (ordinal, table) in tables {
                 let numbering = numbering?.container(controlIndex: ordinal).tableCells(of: table)
+                let isCaptioned = HwpTableLayout.drawnCaption(of: table) != nil
+                let childParagraphs = isCaptioned ? Self.drawn(childParagraphs) : childParagraphs
                 for cell in Self.cellsInRows(
-                    HwpTableLayout.cellRowIndex(for: table), rows: nil,
-                    isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil
+                    HwpTableLayout.cellRowIndex(for: table), rows: nil, isCaptioned: isCaptioned
                 ) {
                     body += cellFootnoteBody(
                         of: cell, state: &state, isCaptioned: true, environment: environment,
@@ -155,9 +181,10 @@ extension HwpFootnoteCoordinator {
         through row: Int,
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
         environment: Environment,
-        childParagraphs: ChildParagraphs,
+        childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope.TableCells?
     ) -> CGFloat {
+        let childParagraphs = Self.drawn(childParagraphs)
         while tally.nextRow <= row {
             for cell in Self.cellsInRows(
                 cellsByRow, rows: tally.nextRow ... tally.nextRow, isCaptioned: true
@@ -178,9 +205,10 @@ extension HwpFootnoteCoordinator {
 
     /// 행마다의 셀 각주 수. 수집처럼 안쪽 표의 각주도 센다.
     static func tableCellFootnoteCounts(
-        _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], childParagraphs: ChildParagraphs
+        _ cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], childParagraphs: @escaping ChildParagraphs
     ) -> [Int: Int] {
-        cellsByRow.mapValues { cells in
+        let childParagraphs = drawn(childParagraphs)
+        return cellsByRow.mapValues { cells in
             cells.lazy.flatMap(\.cell.paragraphArray).reduce(0) {
                 $0 + footnoteCount(in: $1, childParagraphs: childParagraphs, walksTables: true, depth: 1)
             }

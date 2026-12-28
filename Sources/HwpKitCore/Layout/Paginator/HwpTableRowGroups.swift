@@ -119,9 +119,11 @@ struct HwpTableRowGroups {
     }
 
     /// 그 행의 칸들이 걸친 행들. 더 내려가는 칸이 시작하는 행 앞에서 끝낸다 — 그 행은 여느 행처럼 남은 자리와
-    /// 견주고(`HwpTableSplitter.fillSegment`), 안 들어가면 제 각주와 함께 다음 조각에 남는다.
+    /// 견주고(`HwpTableSplitter.fillSegment`), 안 들어가면 제 각주와 함께 다음 조각에 남는다. 더 내려가는 칸이 없으면
+    /// 이어지는 데까지(`chain`)와 같다 — 다시 세면 끝이 같은 칸들이 행마다 시작하는 표에서 느리다.
     private func span(at index: Int) -> Group? {
         let (top, bottom) = (rows[index].top, rows[index].bottom)
+        guard rows[index].chain.bottom > bottom else { return chain(at: index) }
         var group = Group(height: max(1, rows[index].drawnBottom - top), bottom: bottom, isMerged: true)
         for row in rows[(index + 1)...] {
             guard row.top < bottom - HwpTableSplitter.fitTolerance,

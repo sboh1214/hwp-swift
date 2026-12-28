@@ -228,6 +228,9 @@ public actor HwpPaginator {
     private var tablesPlacedBeforeText: [Int: Int] = [:]
     /// `tablesPlacedBeforeText`가 속한 문단 (구역·문단 서수). 다른 문단에 들어서면 비운다.
     private var tablesPlacedBeforeTextParagraph: HwpParagraphPath?
+    /// 진입 처리를 마치고 빈 쪽을 넘긴 문단 (구역·문단 서수). 앞 쪽에서 이월된 각주 때문에 새 쪽의 첫 문단도 다음 쪽으로
+    /// 간다 (`linesBesideCellNotes`).
+    private var paragraphLeavingEmptyPage: HwpParagraphPath?
     /// 글줄 앞 표(#190)보다 **앞선** 쪽 장식 컨트롤(머리말·꼬리말·쪽 번호 위치·감추기)의
     /// 서수 — 표를 놓기 전에 등록해 표가 넘긴 쪽부터 장식이 실린다 (종전 순서: 글줄 뒤 방출이
     /// 서수 순으로 등록하므로 표보다 앞선 장식은 표가 흐르기 전에 등록됐다, PR 리뷰). 문단
@@ -897,7 +900,8 @@ private extension HwpPaginator {
         // 표가 그 상태로 쪽을 넘겼다. 되풀이하면 구역 시작 번호가 다시 놓여 쪽 번호가 7·7이
         // 되고(구역 첫 문단의 표가 쪽을 채운 경우), 새 번호 7을 셀 각주가 쓴 뒤 본문 각주가
         // 다시 7)을 받으며, 구역 시작의 미주 확정이 표 셀의 미주를 새 쪽 머리에 낸다 (PR 리뷰).
-        if !isRetryingParagraphWithPlacedTables {
+        // 빈 쪽을 넘긴 문단도 그렇다 — 구역의 첫 문단일 수 있다.
+        if !isRetryingParagraphWithPlacedTables, paragraphLeavingEmptyPage != currentParagraphScope.path {
             // 구역 시작/쪽 나누기 문단: 진행 중인 페이지를 확정하고 이 문단은
             // 다음 호출에서 새 페이지 첫머리로 다시 처리한다.
             if try flushPageBeforeProcessing(paragraph) {
@@ -1300,7 +1304,7 @@ private extension HwpPaginator {
                 appendFlowParagraphAcrossPages(split)
                 return true
             }
-            cacheCurrentPage()
+            leavePageForCellNotes()
             return false
         }
         // 빈 페이지에도 안 들어가는 문단 (여러 페이지에 걸친 라인 캐시)은 1단에서도
@@ -1394,6 +1398,14 @@ private extension HwpPaginator {
         let room = cellNoteRoom(of: tables)
         return !HwpPageEndFit.fits(contentHeightUsed + fitHeight, in: effectiveContentHeight - room.here)
             && HwpPageEndFit.fits(fitHeight, in: freshColumnHeight - room.fresh) ? 0 : nil
+    }
+
+    /// 줄에 놓은 표의 셀 각주와 함께 들어갈 다음 쪽으로 문단을 통째로 넘긴다.
+    private func leavePageForCellNotes() {
+        if contentHeightUsed <= 0 {
+            paragraphLeavingEmptyPage = currentParagraphScope.path
+        }
+        cacheCurrentPage()
     }
 
     /// `isEmpty`인 단을 넘기면 더 넓은 단이 나올 수 있는가. 각주가 없는 새 쪽의 첫 단이나 앞 단들도 빈 단에서는
@@ -5294,6 +5306,8 @@ private extension HwpPaginator {
         let numbering: HwpNumberingScope.TableCells?
         /// 행마다의 셀 각주 수. 나눠 놓을 캡션 있는 표만 센다.
         let counts: [Int: Int]
+        /// 셀 각주가 있는 행들. `counts`를 세지 않았으면 nil이다.
+        let notedRows: [Int]?
         /// 셀 각주가 없다고 아는가. 세지 않은 표는 모른다.
         let isEmpty: Bool
         /// 셀 각주를 걷은 마지막 행 — 나뉜 행이 다음 조각에서 다시 걷혀 각주가 겹치지 않게 한다.
@@ -5310,17 +5324,39 @@ private extension HwpPaginator {
             counts = isCounted ? HwpFootnoteCoordinator.tableCellFootnoteCounts(
                 cellsByRow, childParagraphs: HwpPaginator.noteParagraphs(of:)
             ) : [:]
-            isEmpty = cellsByRow.isEmpty || isCounted && counts.values.allSatisfy { $0 == 0 }
+            notedRows = isCounted ? counts.filter { $0.value > 0 }.keys.sorted() : nil
+            isEmpty = cellsByRow.isEmpty || notedRows?.isEmpty == true
         }
 
         /// `rows`에서 아직 각주를 안 걷은 행.
         func uncollected(in rows: ArraySlice<HwpTableRowFrame>) -> ClosedRange<Int>? {
-            // 행의 칸은 모두 그 행에서 시작한다. 합친 칸이 덮은 행은 비었을 수 있다.
-            guard let first = rows.first(where: { !$0.cells.isEmpty })?.cells.map(\.row).min(),
-                  let last = rows.last(where: { !$0.cells.isEmpty })?.cells.map(\.row).max()
+            // 행의 칸은 모두 그 행에서 시작한다. 합친 칸이 덮은 행은 비었을 수 있다. 끝의 빈 행은 각주가 없으므로 세어도
+            // 된다 — 끝에서부터 빈 행을 되짚으면 행마다 묻는 긴 묶음에서 느리다.
+            guard let index = rows.firstIndex(where: { !$0.cells.isEmpty }),
+                  let first = rows[index].cells.map(\.row).min()
             else { return nil }
+            let last = first + rows.endIndex - 1 - index
             let start = max(first, highestCollectedRow + 1)
             return start <= last ? start ... last : nil
+        }
+
+        /// `rows`에서 아직 안 걷은 각주가 있는 행. 세지 않은 표는 각주가 있는지 모르므로 안 걷은 행 전부다. 각주가 없는
+        /// 행까지 보면, 끝에만 각주가 있는 긴 묶음이 행마다 떨어질 때 O(행²)이 된다.
+        func noted(in rows: ArraySlice<HwpTableRowFrame>) -> ArraySlice<Int> {
+            guard let uncollected = uncollected(in: rows) else { return [] }
+            guard let notedRows else { return Array(uncollected)[...] }
+            let start = Self.firstIndex(in: notedRows, from: uncollected.lowerBound)
+            return notedRows[start ..< max(start, Self.firstIndex(in: notedRows, from: uncollected.upperBound + 1))]
+        }
+
+        /// 차례대로 놓인 `rows`에서 `row`나 그 뒤의 첫 자리.
+        private static func firstIndex(in rows: [Int], from row: Int) -> Int {
+            var (lower, upper) = (0, rows.count)
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                (lower, upper) = rows[middle] < row ? (middle + 1, upper) : (lower, middle)
+            }
+            return lower
         }
 
         /// `rows`의 각주를 걷은 뒤.
@@ -5333,9 +5369,7 @@ private extension HwpPaginator {
         /// `rows`를 싣고 나면. 그 뒤의 각주는 `rows`의 각주만큼 뒤의 번호로 잰다.
         func anticipating(_ rows: ArraySlice<HwpTableRowFrame>) -> CellNotes {
             var notes = collecting(rows)
-            if let uncollected = uncollected(in: rows) {
-                notes.unnumberedCount += uncollected.reduce(0) { $0 + (counts[$1] ?? 0) }
-            }
+            notes.unnumberedCount += noted(in: rows).reduce(0) { $0 + (counts[$1] ?? 0) }
             return notes
         }
     }
@@ -6890,7 +6924,7 @@ private extension HwpPaginator {
     /// 표 세그먼트 크기 산정 전 후보 행의 셀 각주 예약 높이 (HwpFootnoteCoordinator 참조)
     private func anticipatedTableCellFootnoteRoom(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
+        rows: ArraySlice<Int>,
         isCaptioned: Bool,
         unnumberedCount: Int,
         freshLimit: CGFloat,
@@ -6915,11 +6949,10 @@ private extension HwpPaginator {
         of rows: ArraySlice<HwpTableRowFrame>, notes: CellNotes, isCaptioned: Bool,
         freshLimit: CGFloat = .infinity
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
-        guard !notes.isEmpty, let uncollected = notes.uncollected(in: rows),
-              notes.counts.isEmpty || uncollected.contains(where: { notes.counts[$0] ?? 0 > 0 })
-        else { return .init() }
+        let noted = notes.isEmpty ? [] : notes.noted(in: rows)
+        guard !noted.isEmpty else { return .init() }
         return anticipatedTableCellFootnoteRoom(
-            cellsByRow: notes.cellsByRow, rows: uncollected, isCaptioned: isCaptioned,
+            cellsByRow: notes.cellsByRow, rows: noted, isCaptioned: isCaptioned,
             unnumberedCount: notes.unnumberedCount, freshLimit: freshLimit, numbering: notes.numbering
         )
     }
@@ -7314,6 +7347,7 @@ extension HwpPaginator {
                 paragraphMargins: currentParagraphMargins,
                 trailingSpacesBelowLineBox: trailingSpacesBelowLineBox,
                 tablesPlacedBeforeText: ownsTableRecords ? tablesPlacedBeforeText : nil,
+                leavesEmptyPage: paragraphLeavingEmptyPage == currentParagraphScope.path,
                 sideCaptions: retriesWithTables
                     ? sideCaptions.entries(in: currentParagraphScope.path.paragraph) : [:],
                 chromeRegisteredBeforeText: ownsTableRecords ? chromeRegisteredBeforeText : [],
@@ -7364,6 +7398,7 @@ extension HwpPaginator {
             chromeRegisteredBeforeText = state.chromeRegisteredBeforeText
             chromeScannedBefore = state.chromeScannedBefore
         }
+        paragraphLeavingEmptyPage = state.leavesEmptyPage ? currentParagraphScope.path : nil
         nextLogicalPageNumber = state.nextLogicalPageNumber
         pendingPageNumber = state.pendingPageNumber
         pageChrome.resumableState = state.chrome

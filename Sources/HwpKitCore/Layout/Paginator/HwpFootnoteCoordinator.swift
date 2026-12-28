@@ -324,9 +324,10 @@ struct HwpFootnoteCoordinator {
         rows: ClosedRange<Int>?,
         isCaptioned: Bool,
         environment: Environment,
-        childParagraphs: ChildParagraphs,
+        childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
+        let childParagraphs = isCaptioned ? Self.drawn(childParagraphs) : childParagraphs
         for (cellIndex, cell) in Self.cellsInRows(
             cellsByRow, rows: rows, isCaptioned: isCaptioned
         ) {

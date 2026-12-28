@@ -31,19 +31,20 @@ extension HwpFootnoteCoordinator {
     /// 문단을 놓는 동안 미주를 걷지 않게 하고, 직접 미주에 매길 번호를 미리 센다. 미주는 문서나 구역의 끝에 모이므로
     /// 어느 쪽에서 나뉘든, 개체를 어느 쪽에 그리든 차례가 같아야 한다. 문단을 다 놓은 뒤 `collectHeldEndnotes`가
     /// 글상자와 셀의 것까지 문서에 놓인 차례로 걷는다. 문단을 다시 놓을 때마다 불러도 된다.
-    mutating func holdEndnotes(of paragraph: CoreHwp.HwpParagraph, childParagraphs: ChildParagraphs) {
+    mutating func holdEndnotes(of paragraph: CoreHwp.HwpParagraph, childParagraphs: @escaping ChildParagraphs) {
         var preview = self
         preview.previewedNumbers = [:]
-        preview.collectEndnotes(in: paragraph, childParagraphs: childParagraphs, numbering: nil)
+        preview.collectEndnotes(in: paragraph, childParagraphs: Self.drawn(childParagraphs), numbering: nil)
         endnoteNumbers = preview.previewedNumbers
     }
 
     /// `holdEndnotes`가 미룬 문단의 미주를 걷는다. 그 뒤에 놓는 표와 개체에서도 미주는 다시 걷지 않는다.
     mutating func collectHeldEndnotes(
-        of paragraph: CoreHwp.HwpParagraph, childParagraphs: ChildParagraphs, numbering: HwpNumberingScope?
+        of paragraph: CoreHwp.HwpParagraph, childParagraphs: @escaping ChildParagraphs,
+        numbering: HwpNumberingScope?
     ) {
         guard endnoteNumbers != nil else { return }
-        collectEndnotes(in: paragraph, childParagraphs: childParagraphs, numbering: numbering)
+        collectEndnotes(in: paragraph, childParagraphs: Self.drawn(childParagraphs), numbering: numbering)
     }
 
     /// 미주를 다시 만나는 대로 걷는다.
@@ -51,7 +52,7 @@ extension HwpFootnoteCoordinator {
         endnoteNumbers = nil
     }
 
-    /// 미주를 문단에 놓인 차례로 걷는다. 그리지 않는 표에 든 것은 걷지 않는다.
+    /// 미주를 문단에 놓인 차례로 걷는다. 그리지 않는 표에 든 것은 걷지 않는다. `childParagraphs`는 `drawn`이다.
     private mutating func collectEndnotes(
         in paragraph: CoreHwp.HwpParagraph, depth: EndnoteDepth = EndnoteDepth(), childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope?
@@ -62,10 +63,10 @@ extension HwpFootnoteCoordinator {
                 if depth.note == 0 { previewedNumbers?[ordinal] = endnoteCounter }
                 collectEndnotes(list, numbering: container)
             }
-            // 칸이 너무 많은 표는 어디에 있든 그리지 않는다.
-            if case let .table(table) = ctrl, HwpTableLayout.grid(of: table) == nil { continue }
             if case let .table(table) = ctrl, !depth.containerDrawsTables {
-                guard let flow = depth.flow, flow <= HwpPaginator.maximumContainerDepth else { continue }
+                guard let flow = depth.flow, flow <= HwpPaginator.maximumContainerDepth,
+                      HwpTableLayout.grid(of: table) != nil
+                else { continue }
                 var inside = depth.inside(ctrl)
                 inside.note = 1
                 let cells = container?.tableCells(of: table)

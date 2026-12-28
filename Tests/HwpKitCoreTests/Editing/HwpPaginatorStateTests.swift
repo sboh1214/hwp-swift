@@ -54,6 +54,7 @@ import XCTest
             "paragraphMargins": { $0.paragraphMargins.right += 1 },
             "trailingSpacesBelowLineBox": { $0.trailingSpacesBelowLineBox[900] = 1 },
             "tablesPlacedBeforeText": { $0.tablesPlacedBeforeText = [0: 1] },
+            "leavesEmptyPage": { $0.leavesEmptyPage.toggle() },
             "sideCaptions": { $0.sideCaptions = HwpPaginatorStateTests.sideCaptions(inParagraph: 1) },
             "chromeRegisteredBeforeText": { $0.chromeRegisteredBeforeText.insert(4) },
             "chromeScannedBefore": { $0.chromeScannedBefore += 1 },

@@ -56,7 +56,7 @@ import XCTest
                 "currentParagraphFirstPlacedPage", "truncatedTableRowLimits",
                 "pendingMemoBalloons", "paragraphAnchorTop", "lastPlacedSpacingBottom",
                 "currentParagraphMargins", "trailingSpacesBelowLineBox", "tablesPlacedBeforeText",
-                "tablesPlacedBeforeTextParagraph", "chromeRegisteredBeforeText",
+                "tablesPlacedBeforeTextParagraph", "paragraphLeavingEmptyPage", "chromeRegisteredBeforeText",
                 "chromeScannedBefore", "nextLogicalPageNumber", "pendingPageNumber", "pageChrome",
                 "band", "currentParagraphContext", "absoluteCachePlacer", "footnoteCoordinator",
                 "outlineCollector", "sideCaptions",

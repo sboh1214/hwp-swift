@@ -27,7 +27,7 @@ import XCTest
 
             /// `visit`은 각주를 잴 때마다 불린다.
             mutating func room(
-                _ rows: ClosedRange<Int>, limit: CGFloat = .infinity, visit: () -> Void = {}
+                _ rows: ClosedRange<Int>, limit: CGFloat = .infinity, visit: @escaping () -> Void = {}
             ) -> CGFloat {
                 coordinator.anticipatedTableCellFootnoteRoom(
                     cellsByRow: cells, rows: rows, isCaptioned: true, freshLimit: limit, environment: environment,
