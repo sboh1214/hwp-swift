@@ -923,6 +923,7 @@ private extension HwpPaginator {
         // 쪽을 따르는 것은 개요(`collectOutline`의 `currentParagraphFirstPlacedPage`)뿐이다
         // (PR 리뷰: 공개 `unsupportedElements`의 쪽이 표 착지 쪽으로 바뀌면 안 된다).
         let paragraphFirstPage = cachedPages.count + 1
+        holdEndnotes(of: paragraph)
         // 자리 차지 표는 문단 글줄 **앞**에 놓인다 (#190) — 흐름 배치 문단은 표를 먼저
         // 흘리고 글줄이 그 뒤를 따른다. 절대 캐시 배치 문단은 캐시 간격(띠)이 자리다 (#161).
         // 측정 **앞**이어야 한다: 표가 단·쪽을 넘기면 글줄은 그 단 폭으로 재야 하고, 표 셀
@@ -956,6 +957,7 @@ private extension HwpPaginator {
         measureMemo = nil
         recordSpacingBottomForNextBand(of: paragraph)
         collectParagraphFootnotesUnlessPlacedPerFragment(paragraph)
+        collectHeldEndnotes(of: paragraph)
         collectMemos(from: paragraph)
         appendControlBlocks(
             from: paragraph,
@@ -1103,7 +1105,6 @@ private extension HwpPaginator {
         collectedFootnotesDuringPlacement = false
         inlineControlsPlacedPerFragment = [:]
         footnoteCoordinator.resetDeferredNestedFootnotes()
-        footnoteCoordinator.collectsEndnotesPerFragment = HwpInlineNotedTables.hasCaptionedTable(in: paragraph)
         // 변경 추적 문단이면 배치 전에 paraId를 기록한다 — 배치 중 페이지가
         // 캐시될 때마다 (절대 캐시 run·advanceColumn) 그 조각이 막대를 받게 (#7).
         recordTrackChangeParagraphIfNeeded(for: paragraph)
@@ -2277,32 +2278,45 @@ private extension HwpPaginator {
         )
     }
 
-    /// `collectFragmentFootnotes`가 이 조각의 직접 각주와 미주에 매길 번호. 줄에 캡션 표가 없는 문단은 비운다.
+    /// 줄에 캡션 표가 있는 문단이면 미주를 문단을 다 놓은 뒤에 한꺼번에 걷게 한다.
+    private func holdEndnotes(of paragraph: CoreHwp.HwpParagraph) {
+        if HwpInlineNotedTables.hasCaptionedTable(in: paragraph) {
+            footnoteCoordinator.holdEndnotes(
+                of: paragraph, environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:)
+            )
+        } else {
+            footnoteCoordinator.releaseEndnotes()
+        }
+    }
+
+    private func collectHeldEndnotes(of paragraph: CoreHwp.HwpParagraph) {
+        footnoteCoordinator.collectHeldEndnotes(
+            of: paragraph, environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:),
+            numbering: currentParagraphScope
+        )
+    }
+
+    /// 이 조각의 직접 각주와 미주에 매길 번호. 줄에 캡션 표가 없는 문단은 비운다.
     private func noteNumbers(
         in paragraph: CoreHwp.HwpParagraph, ordinals: Range<Int>?, collectsNested: Bool
     ) -> [Int: Int] {
-        guard let ordinals, footnoteCoordinator.collectsEndnotesPerFragment else { return [:] }
-        return footnoteCoordinator.directNoteNumbers(
+        guard let ordinals, let endnotes = footnoteCoordinator.endnoteNumbers else { return [:] }
+        return footnoteCoordinator.directFootnoteNumbers(
             from: paragraph, ordinals: ordinals, collectsNested: collectsNested, environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:)
-        )
+        ).merging(endnotes) { $1 }
     }
 
     /// 아직 놓지 않은 문단의 직접 각주와 미주에 매길 번호. 쪽마다 번호를 새로 매기는 각주는 어느 쪽에서 나뉠지 몰라
     /// 종전대로 직접 각주만 센다.
     private func noteNumbers(in paragraph: CoreHwp.HwpParagraph) -> [Int: Int] {
-        guard HwpInlineNotedTables.hasCaptionedTable(in: paragraph) else { return [:] }
-        let numbers = footnoteCoordinator.directNoteNumbers(
+        guard let endnotes = footnoteCoordinator.endnoteNumbers,
+              currentSectionDef?.footNoteShape.numberingModeRawValue != 2
+        else { return footnoteCoordinator.endnoteNumbers ?? [:] }
+        return footnoteCoordinator.directFootnoteNumbers(
             from: paragraph, ordinals: nil, collectsNested: true, environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:)
-        )
-        guard currentSectionDef?.footNoteShape.numberingModeRawValue == 2 else { return numbers }
-        return numbers.filter { ordinal, _ in
-            if case .endnote = paragraph.ctrlHeaderArray?[ordinal] {
-                return true
-            }
-            return false
-        }
+        ).merging(endnotes) { $1 }
     }
 
     /// run별 텍스트 조각 — 배치 **전에** 한 번에 자른다 (#95). 각주 귀속이 이
@@ -3947,19 +3961,8 @@ private extension HwpPaginator {
             footnoteCoordinator.markPlaced(ordinal, environment: noteEnvironment)
         }
         collectFragmentFootnotes(from: paragraph, ordinals: ordinals, collectsNested: false)
-        for ordinal in ordinals ?? 0 ..< 0 where ctrls.indices.contains(ordinal) {
-            guard case let .table(table) = ctrls[ordinal], Self.waitsForLastFragment(ctrls[ordinal]),
-                  HwpTableLayout.grid(of: table) != nil
-            else { continue }
-            footnoteCoordinator.collectTableCellEndnotes(
-                of: table, ordinal: ordinal, environment: noteEnvironment, childParagraphs: Self.noteParagraphs(of:),
-                numbering: currentParagraphScope.container(controlIndex: ordinal).tableCells(of: table)
-            )
-        }
         for ordinal in placed {
             let numbering = currentParagraphScope.container(controlIndex: ordinal)
-            footnoteCoordinator.placedTable = ordinal
-            defer { footnoteCoordinator.placedTable = nil }
             if case let .table(table) = ctrls[ordinal] {
                 collectTableCellFootnotes(
                     cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
@@ -3968,7 +3971,7 @@ private extension HwpPaginator {
                 )
             } else if restartsNumbering {
                 footnoteCoordinator.collectFootnotes(
-                    insidePlaced: ctrls[ordinal], ordinal: ordinal, environment: noteEnvironment,
+                    insidePlaced: ctrls[ordinal], environment: noteEnvironment,
                     childParagraphs: Self.noteParagraphs(of:), numbering: numbering
                 )
             }
@@ -4313,9 +4316,6 @@ private extension HwpPaginator {
         captionLink: String? = nil,
         numbering: HwpNumberingScope.Container? = nil
     ) {
-        let outerTable = footnoteCoordinator.placedTable
-        footnoteCoordinator.placedTable = controlIndex
-        defer { footnoteCoordinator.placedTable = outerTable }
         switch layoutTable(table, numbering: numbering) {
         case let .failure(element):
             collectedUnsupported.append(HwpUnsupportedElement(

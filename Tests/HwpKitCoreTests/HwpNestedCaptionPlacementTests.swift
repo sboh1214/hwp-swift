@@ -127,7 +127,7 @@ import XCTest
             for (height, margin, rowHeight, count) in [
                 (UInt32(675), CoreHwp.HWPUNIT16(500), UInt32(1000), 1), (675, 500, 80000, 2),
                 (660, 2000, 1000, 1), (660, 2000, 80000, 2), (660, 2000, 72000, 1), (660, 2000, 72500, 2),
-                (675, 0, 70500, 2),
+                (660, 2000, 72025, 2), (660, 2000, 72002, 2), (675, 0, 70500, 2), (675, 0, 70002, 2),
             ] {
                 host.ctrlHeaderArray = [.table(try inner(height: height))]
                 let fragments = try await fragments(

@@ -69,7 +69,7 @@ import XCTest
     final class HwpCaptionEndnoteFragmentTests: XCTestCase, HwpCaptionNoteFragments {
         private typealias Support = TableCaptionSupport
 
-        /// 앞 조각에 놓은 개체의 미주는 각주의 번호 방식과 상관없이 같은 차례로 싣는다.
+        /// 앞 조각에 놓은 개체의 미주는 각주의 번호 방식과 상관없이 문단에 놓인 차례로 싣는다.
         func testEndnotesDoNotFollowTheNumberingOfFootnotes() async throws {
             let direct = try XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주")))
             let table = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
@@ -77,9 +77,9 @@ import XCTest
             )))
             let textbox = try textbox(.endnote)
             for (controls, markers, expected) in [
-                ([table, textbox, direct], [11, 11, 17], ["상자 각주", "직접 미주", "칸 미주"]),
+                ([table, textbox, direct], [11, 11, 17], ["칸 미주", "상자 각주", "직접 미주"]),
                 ([textbox, direct, table], [11, 17, 11], ["상자 각주", "직접 미주", "칸 미주"]),
-                ([direct, table, textbox], [17, 11, 11], ["직접 미주", "상자 각주", "칸 미주"]),
+                ([direct, table, textbox], [17, 11, 11], ["직접 미주", "칸 미주", "상자 각주"]),
             ] {
                 for numberingMode in [UInt32(0), 1, 2] {
                     var host = try HwpSynthetic.splitParagraphWithControlMarkers(
@@ -144,8 +144,8 @@ import XCTest
             }
         }
 
-        /// 저장된 쪽 나눔보다 뒤 조각에 그려진 캡션 표의 셀 미주도 저장된 자리의 차례로 싣는다.
-        func testCellEndnotesFollowTheSavedFragment() async throws {
+        /// 저장된 쪽 나눔이 캡션 표를 그려진 자리와 다른 조각에 두어도 셀 미주는 문단에 놓인 차례로 싣는다.
+        func testCellEndnotesDoNotFollowTheFragments() async throws {
             for numberingMode in [UInt32(0), 1, 2] {
                 // 둘째 조각의 저장된 시작 글자. 표의 표식은 11번째다.
                 for secondStart in [UInt32(6), 19] {
@@ -161,16 +161,35 @@ import XCTest
                         XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
                     ]
                     let pages = try await pages(host: host, numberingMode: numberingMode)
-                    let isLate = secondStart == 19, name = "\(numberingMode) \(secondStart)"
+                    let name = "\(numberingMode) \(secondStart)"
                     expect(pages.prefix(3).map { Support.placed(on: $0).count })
                         .to(equal([0, 2, 0]), description: name)
                     let texts = Support.texts(on: pages)
-                    expect(texts.filter { $0.contains("미주") }).to(equal(
-                        isLate ? ["1) 칸 미주", "2) 직접 미주"] : ["1) 직접 미주", "2) 칸 미주"]
-                    ), description: name)
-                    expect(texts.filter { $0.hasPrefix("가") }.joined())
-                        .to(contain(isLate ? "2)" : "1)"), description: name)
+                    expect(texts.filter { $0.contains("미주") })
+                        .to(equal(["1) 칸 미주", "2) 직접 미주"]), description: name)
+                    expect(texts.filter { $0.hasPrefix("가") }.joined()).to(contain("2)"), description: name)
                 }
+            }
+        }
+
+        /// 캡션 표가 저장된 자리보다 앞 조각에 그려져도 셀 미주는 문단에 놓인 차례로 싣는다.
+        func testCellEndnotesOfATableDrawnBeforeItsSavedFragment() async throws {
+            for numberingMode in [UInt32(0), 1, 2] {
+                var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                    lines: [(5, []), (5, [11, 17]), (5, [])],
+                    segments: [(56000, 1000, 0), (57600, 4400, 6), (0, 4400, 28)]
+                )
+                host.ctrlHeaderArray = try [
+                    .table(HwpSynthetic.placed(Support.table(
+                        caption: Support.caption(.bottom), cell: [Support.noted("칸", .endnote, note: note("칸 미주"))]
+                    ))),
+                    XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
+                ]
+                let texts = try await Support.texts(on: pages(host: host, numberingMode: numberingMode))
+                expect(texts.filter { $0.contains("미주") })
+                    .to(equal(["1) 칸 미주", "2) 직접 미주"]), description: "\(numberingMode)")
+                expect(texts.filter { $0.hasPrefix("가") }.joined())
+                    .to(contain("2)"), description: "\(numberingMode)")
             }
         }
 
@@ -196,6 +215,37 @@ import XCTest
                 expect(body.first).to(contain("2)"), description: name)
                 expect(texts.joined().filter { $0.contains("상자 각주") || $0.contains("미주") })
                     .to(equal(["1) 상자 각주", "2) 직접 미주"]), description: name)
+            }
+        }
+
+        /// 저장된 줄이 없는 문단이 캡션 표의 앞이나 뒤에서 나뉘어도 미주는 문단에 놓인 차례로 한 번씩 싣고, 본문의 참조도
+        /// 같은 번호를 쓴다.
+        func testEndnotesOfAFlowParagraphFollowTheText() async throws {
+            for numberingMode in [UInt32(0), 1, 2] {
+                for (leading, trailing) in [(10, 0), (0, 14), (4, 14), (0, 0)] {
+                    let plain: (Int, [CoreHwp.WCHAR]) = (5, []), object: (Int, [CoreHwp.WCHAR]) = (5, [11])
+                    var lines = [object] + Array(repeating: plain, count: leading)
+                    lines += [object] + Array(repeating: plain, count: trailing) + [(5, [17])]
+                    var host = try HwpSynthetic.splitParagraphWithMixedMarkers(lines: lines, segments: [])
+                    host.ctrlHeaderArray = try [
+                        textbox(.endnote),
+                        .table(HwpSynthetic.placed(Support.table(
+                            caption: Support.caption(.bottom),
+                            cell: [Support.noted("칸", .endnote, note: note("칸 미주"))]
+                        ))),
+                        XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
+                    ]
+                    let pages = try await Support.pages([host], sectionDef: HwpSynthetic.sectionDef(
+                        pageHeight: 33920, footnoteNumberingMode: numberingMode
+                    ))
+                    let texts = pages.map { Support.texts(on: [$0]) }
+                    let name = "\(numberingMode) \(leading) \(trailing)"
+                    let body = texts.map { $0.filter { $0.hasPrefix("가") }.joined() }.filter { !$0.isEmpty }
+                    expect(body.count).to(equal(leading + trailing > 0 ? 2 : 1), description: name)
+                    expect(body.last).to(contain("3)"), description: name)
+                    expect(texts.joined().filter { $0.contains("상자 각주") || $0.contains("미주") })
+                        .to(equal(["1) 상자 각주", "2) 칸 미주", "3) 직접 미주"]), description: name)
+                }
             }
         }
     }

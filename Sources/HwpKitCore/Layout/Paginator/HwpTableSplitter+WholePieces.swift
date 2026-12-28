@@ -161,7 +161,7 @@ extension HwpTableSplitter {
         let bottom = fragments.top.cells.flatMap(\.nestedTables).filter { !$0.isOverlay }.map(\.boxRect.maxY)
             .reduce(fragments.top.rowFrame.maxY, max)
         guard let space = row.cells.map(\.bottomSpace).min(by: { $0.blank < $1.blank }) else { return true }
-        return min(space.blank, row.rowFrame.maxY - bottom - space.padding) <= 0.5
+        return min(space.blank, row.rowFrame.maxY - bottom - space.padding) <= fitTolerance
     }
 
     /// 여러 줄인 문단에서 쪽 끝을 넘으면 안 되는 부분. 캡션이 있는 표가 있는 칸에서는 마지막 줄의 줄 간격을
