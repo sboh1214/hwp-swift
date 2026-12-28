@@ -92,6 +92,7 @@ struct HwpFootnoteCoordinator {
     /// (문단, 폭)별 각주 문단 높이 캐시 — anticipated/collect/이월 예약 경로가
     /// 같은 각주를 반복 CT 레이아웃하지 않게 한다.
     var footnoteHeightCache: [FootnoteHeightKey: CGFloat] = [:]
+    var cellNoteHeights = CellNoteHeights()
     /// 개체를 담는 각주의 블록 높이 캐시 — 위 텍스트 높이 캐시와 값의 의미가
     /// 달라 (개체 하한 포함) 사전을 나눈다.
     var footnoteBlockHeightCache: [FootnoteHeightKey: CGFloat] = [:]

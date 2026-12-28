@@ -4333,8 +4333,12 @@ private extension HwpPaginator {
         let (wasInsideCaption, hadRegisteredChrome) = (isInsideCaption, hasRegisteredCaptionChrome)
         defer { (isInsideCaption, hasRegisteredCaptionChrome) = (wasInsideCaption, hadRegisteredChrome) }
         // 캡션에 든 표는 캡션과 따로 놓는다. 못 그린 캡션의 쪽 장식은 어디에도 걸지 않는다.
-        let inheritsChrome = if case .table = ctrl { false } else { hadRegisteredChrome }
-        let hasSettledCaption = numbering?.captionPage != nil || numbering?.visibleCaption?.paragraphCount == 0
+        var (inheritsChrome, hasSettledCaption) = (hadRegisteredChrome, false)
+        if case let .table(table) = ctrl {
+            inheritsChrome = false
+            hasSettledCaption = numbering?.captionPage != nil || numbering?.visibleCaption?.paragraphCount == 0
+                || HwpTableLayout.drawnCaption(of: table) == nil
+        }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
             where nested.ctrlHeaderArray != nil
         {

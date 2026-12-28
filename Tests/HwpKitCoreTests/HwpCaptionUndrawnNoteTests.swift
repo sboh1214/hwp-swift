@@ -194,16 +194,17 @@ import XCTest
         }
 
         /// 어긋나게 이어진 합친 칸의 끝 행에만 각주가 있어 앞의 묶음이 차례로 떨어져도, 각주가 없는 행은 다시 보지 않는다.
-        /// 시간은 `HWP_PERF=1`일 때만 견준다.
+        /// 그 각주의 문단이 많아도 행마다 다시 걷지 않는다. 시간은 `HWP_PERF=1`일 때만 견준다.
         func testRowsWithoutNotesAreSkippedInLongChains() async throws {
             let measuresTime = HwpCaptionGlyphHitTests.measuresTime
-            func duration(isNoted: Bool) async throws -> TimeInterval {
-                let count = measuresTime ? 12000 : 600
+            func duration(isNoted: Bool, count: Int, paragraphs: Int = 1) async throws -> TimeInterval {
                 var table = HwpSynthetic.table(
                     cellWidth: 10000, rowHeights: Array(repeating: 5, count: count),
                     cellParagraphs: try (0 ..< count).map { row in
                         guard row == count - 1, isNoted else { return [[], []] }
-                        return [[try Support.noted("끝", note: note("각주" + String(repeating: "\n끝", count: 30)))], []]
+                        return [[try Support.noted("끝", note: Array(
+                            repeating: note("각주" + String(repeating: "\n끝", count: 30))[0], count: paragraphs
+                        ))], []]
                     }
                 )
                 // 칸을 번갈아 두 행씩 합쳐 끝까지 잇는다.
@@ -220,13 +221,18 @@ import XCTest
                     [Support.host(HwpSynthetic.placed(table, treatAsChar: false))],
                     sectionDef: HwpSynthetic.sectionDef(pageHeight: 79920)
                 )
-                expect(pages.flatMap(self.notes).count) == (isNoted ? 1 : 0)
+                expect(pages.flatMap(self.notes).count) == (isNoted ? paragraphs : 0)
                 return Date().timeIntervalSince(start)
             }
-            let plain = try await duration(isNoted: false)
-            let noted = try await duration(isNoted: true)
+            let count = measuresTime ? 12000 : 600
+            let plain = try await duration(isNoted: false, count: count)
+            let noted = try await duration(isNoted: true, count: count)
+            let paragraphs = measuresTime ? 400 : 4
+            let short = try await duration(isNoted: true, count: 30, paragraphs: paragraphs)
+            let long = try await duration(isNoted: true, count: count / 4, paragraphs: paragraphs)
             if measuresTime {
                 expect(noted) < plain * 1.6
+                expect(long - short) < plain
             }
         }
     }

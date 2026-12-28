@@ -118,6 +118,20 @@ import XCTest
             }
         }
 
+        /// 행이 없거나 칸이 너무 많아 그리지 않는 표의 캡션은 아무 쪽도 감추지 않는다. 칸에 든 표도 같다.
+        func testCaptionOfAnUndrawnTableHidesNothing() async throws {
+            for (rows, columns) in [(0, 0), (2000, 2000), (1, 1)] {
+                for isNested in [true, false] {
+                    var table = HwpSynthetic.placed(try Support.table(caption: caption(.bottom)))
+                    (table.tableProperty.rowCount, table.tableProperty.columnCount) = (UInt16(rows), UInt16(columns))
+                    if rows == 0 { table.cellArray = [] }
+                    let outer = HwpSynthetic.placed(try Support.table(caption: nil, cell: [Support.host(table)]))
+                    let numbers = try await numbers([Support.host(isNested ? outer : table)])
+                    expect(numbers).to(equal([rows == 1 ? "" : "- 1 -"]), description: "\(rows) \(isNested)")
+                }
+            }
+        }
+
         /// 캡션의 쪽 번호 위치는 등록하는 때와 상관없이 문단에서 뒤에 놓인 것에 진다. 문단이 나뉘어도 같다.
         func testLaterControlWinsOverTheCaption() async throws {
             for lineCount in [1, 16] {

@@ -215,6 +215,32 @@ extension HwpFootnoteCoordinator {
         }
     }
 
+    /// 캡션 표 하나에서 칸마다 재어 둔 각주. 합친 칸이 길게 이어진 표는 행마다 같은 칸을 다시 묻는다 — 문단마다 재어 둔
+    /// 높이(`footnoteHeightCache`)를 찾아 더하기만 해도 각주나 칸이 길면 느리다.
+    struct CellNoteHeights {
+        fileprivate struct Key: Hashable {
+            let cell: Int
+            let firstNumber: Int
+        }
+
+        fileprivate struct Entry {
+            let body: CGFloat
+            let landed: Int
+            let nextNumber: Int
+            let stopped: Bool
+        }
+
+        private var host: HwpParagraphPath?
+        private var controlIndex = 0
+        fileprivate var entries: [Key: Entry] = [:]
+
+        /// 다른 표를 재기 시작하면 비운다.
+        fileprivate mutating func begin(_ table: HwpNumberingScope.Container) {
+            guard host != table.hostPath || controlIndex != table.controlIndex else { return }
+            (host, controlIndex, entries) = (table.hostPath, table.controlIndex, [:])
+        }
+    }
+
     /// 셀 각주들의 본문 높이 합과 그 수. 첫 각주의 번호는 `firstNumber`다. `continues`가 거짓이면 멈춘다.
     private mutating func cellFootnoteBody(
         cells: AnySequence<(index: Int, cell: CoreHwp.HwpTableCell)>,
@@ -227,12 +253,28 @@ extension HwpFootnoteCoordinator {
     ) -> (body: CGFloat, landed: Int) {
         var state = PreflightState(preview: firstNumber, stopped: false, walksTables: isCaptioned)
         var body: CGFloat = 0
+        let remembers = isCaptioned && numbering != nil
+        if remembers, let numbering { cellNoteHeights.begin(numbering.container) }
         for cell in cells {
-            guard continues((body, state.landed)) else { break }
-            body += cellFootnoteBody(
+            guard !state.stopped, continues((body, state.landed)) else { break }
+            let key = CellNoteHeights.Key(cell: cell.index, firstNumber: state.preview)
+            if remembers, let known = cellNoteHeights.entries[key] {
+                body += known.body
+                state.landed += known.landed
+                (state.preview, state.stopped) = (known.nextNumber, known.stopped)
+                continue
+            }
+            let landed = state.landed
+            let height = cellFootnoteBody(
                 of: cell, state: &state, isCaptioned: isCaptioned, environment: environment,
                 childParagraphs: childParagraphs, numbering: numbering
             )
+            body += height
+            if remembers {
+                cellNoteHeights.entries[key] = .init(
+                    body: height, landed: state.landed - landed, nextNumber: state.preview, stopped: state.stopped
+                )
+            }
         }
         return (body, state.landed)
     }
