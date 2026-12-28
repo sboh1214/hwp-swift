@@ -143,6 +143,18 @@ extension HwpHitTester {
         }
     }
 
+    /// 층이 점에 낸 가림이 안쪽 표 위로 솟은 칸의 글뿐인가. 그런 글은 본문의 표에서처럼(`textClaim`) 앞에 놓인 캡션의
+    /// 링크에 진다.
+    func isRaisedCellText(_ layer: HwpBlockContentWalker.ContentLayer, at point: CGPoint) -> Bool {
+        guard case let .nestedTable(nested) = layer, point.y < nested.rect.minY else { return false }
+        var objects = self
+        objects.seesText = false
+        guard case .miss = objects.tableHit(nested.table, at: CGPoint(
+            x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
+        )) else { return false }
+        return true
+    }
+
     /// `hitEligibleFrame`에, 저장된 줄보다 여러 줄로 나뉜 문단이 아래로 나간 자리를 더한 것.
     private func overflowBounds(of block: AnyHwpBlock) -> CGRect {
         var bounds = hitEligibleFrame(for: block)

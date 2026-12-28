@@ -6,6 +6,8 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
+    import CoreText
+
     /// 반복 제목 행의 사본만 골라 복사해도 문단 번호가 같은 칸과 캡션이 서로를 지우지 않는지.
     final class HwpCaptionCopyTests: XCTestCase {
         private typealias Support = TableCaptionSupport
@@ -93,9 +95,64 @@ import XCTest
                 pages: [page], metadata: HwpDocumentMetadata(pageCount: 1), unsupportedElements: []
             ))
             let position = geometry.position(
-                nearest: CGPoint(x: overlap.minX + 2, y: overlap.midY), pageIndex: 0
+                nearest: CGPoint(x: overlap.minX + 2, y: overlap.minY + 1), pageIndex: 0
             )
             expect(position?.unitIndex) == caption.unitIndex
+        }
+
+        /// 캡션 위에 그린 글이 있는 자리를 누르면 문서에서 앞의 것이라도 그 글이고, 캡션의 빈 자리를 누르면 비치는 글이다.
+        func testClickOnACaptionPicksTheTextSeenThere() {
+            func text(_ string: String) -> NSAttributedString {
+                NSAttributedString(string: string, attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String):
+                        CTFontCreateWithName("Menlo" as CFString, 16, nil),
+                ])
+            }
+            func body(_ string: String, zOrder: Int32 = 0) -> AnyHwpBlock {
+                AnyHwpBlock(
+                    frame: CGRect(x: 0, y: 0, width: 300, height: 20), kind: .text, attributedString: text(string),
+                    zOrder: zOrder
+                )
+            }
+            func caption(_ string: String, plane: HwpBlockPaintPlane, zOrder: Int32 = 0) -> AnyHwpBlock {
+                let frame = CGRect(x: 0, y: 0, width: 300, height: 20)
+                var textbox = HwpTextboxFrame(
+                    outerFrame: frame, paragraphs: [HwpLaidOutParagraph(
+                        attributedString: text(string), frame: HwpParagraphFrame(totalHeight: 20, lines: []),
+                        rect: frame, paragraphId: 0
+                    )], borderColor: HwpRGBColor(red: 0, green: 0, blue: 0), borderWidth: 0, fillColor: nil
+                )
+                textbox.hasBackground = false
+                return AnyHwpBlock(
+                    frame: frame, kind: .textbox, payload: .textbox(textbox), paintPlane: plane, zOrder: zOrder
+                )
+            }
+            func pressed(_ blocks: [AnyHwpBlock], x: CGFloat) -> Int? {
+                let size = CGSize(width: 400, height: 400)
+                let margins = HwpPageMargins(top: 0, left: 0, bottom: 0, right: 0)
+                let page = HwpPage(size: size, margins: margins, blocks: blocks, pageNumber: 1)
+                let geometry = HwpSelectionGeometry(document: HwpDocument(
+                    pages: [HwpPage(
+                        size: size, margins: margins, blocks: blocks, pageNumber: 1,
+                        paintList: HwpPaintListBuilder().build(for: page)
+                    )],
+                    metadata: HwpDocumentMetadata(pageCount: 1), unsupportedElements: []
+                ))
+                return geometry.position(nearest: CGPoint(x: x, y: 10), pageIndex: 0)?.blockIndex
+            }
+            let long = "본문의 긴 글이 캡션 아래로 지나간다"
+            // 글 뒤에 놓은 표의 캡션. 문서에서는 나중이다.
+            expect(pressed([body(long), caption("표 1", plane: .behind)], x: 10)) == 0
+            // 글 앞에 놓은 표의 캡션은 글자가 있는 자리만 가린다.
+            expect(pressed([body(long), caption("표 1", plane: .front)], x: 10)) == 1
+            expect(pressed([body(long), caption("표 1", plane: .front)], x: 150)) == 0
+            // 캡션 둘은 겹침 순서로 고른다.
+            expect(pressed([
+                caption("표 1", plane: .front, zOrder: 2), caption("표 2", plane: .front, zOrder: 1),
+            ], x: 10)) == 0
+            // 아무 글자도 없으면 캡션이 아닌 것이다.
+            expect(pressed([body("글"), caption("표 1", plane: .front)], x: 280)) == 0
+            expect(pressed([caption("표 1", plane: .front)], x: 280)) == 0
         }
     }
 #endif

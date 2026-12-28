@@ -1226,8 +1226,8 @@ private extension HwpPaginator {
             paragraphHeight = paragraphFrame.totalHeight
             cacheHeightUsed = false
         }
-        let cachedTrailingSpacing = cacheHeightUsed
-            ? HwpColumnBandController.cachedTrailingSpacing(of: paragraph) : nil
+        let saved = savedLineBoxes(of: paragraph, lines: paragraphFrame.lines, isUsed: cacheHeightUsed)
+        cacheHeightUsed = saved.holdsLines
         // 이 문단이 만들 각주 예약 높이를 미리 반영해 본문/각주 겹침을 막는다.
         let anticipatedFootnotes = anticipatedFootnoteHeight(for: paragraph)
         // 문단-앞 간격은 paragraphHeight에 포함되지만 CoreText는 각 블록(별도
@@ -1246,14 +1246,14 @@ private extension HwpPaginator {
             paragraphFrame: paragraphFrame,
             paragraphHeight: paragraphHeight,
             beforeGap: beforeGap,
-            cachedTrailingSpacing: cachedTrailingSpacing,
+            cachedTrailingSpacing: saved.trailingSpacing,
             reservedFootnoteHeight: fragmentFootnotes == nil ? anticipatedFootnotes : 0,
             splitPolicy: HwpParagraphSplitPolicy(paraShape: index.paraShapeOrDefault(for: paragraph)),
             fragmentFootnotes: fragmentFootnotes,
             fitLines: paragraphFrame.lines.isEmpty
                 ? emptyParagraphLines(paragraph, attributedString: attributedString)
                 : paragraphFrame.lines,
-            cachedLineBoxBottom: cacheHeightUsed ? cachedLineBoxExtent(paragraph) : nil,
+            cachedLineBoxBottom: saved.bottom,
             notedTables: notedTables(in: paragraph, text: attributedString, footnotes: fragmentFootnotes)
         )
         if columnFrames.count > 1 {
@@ -1347,7 +1347,7 @@ private extension HwpPaginator {
             // 캐시 높이(`height(for:fallback:)`)를 썼으면 마지막 줄 몫은 측정값이 아니다 (#166).
             heightIsMeasured: abs(paragraphHeight - paragraphFrame.totalHeight) < 0.01,
             paraShape: index.paraShapeOrDefault(for: paragraph),
-            cachedTrailingSpacing: cachedTrailingSpacing
+            cachedTrailingSpacing: saved.trailingSpacing
         )
         recordFlowTrailingSpace(
             blockHeight: paragraphHeight - beforeGap, fitHeight: fitHeight - beforeGap
@@ -2000,14 +2000,28 @@ private extension HwpPaginator {
         let boxes: CGFloat = if grows {
             frame.lines.map { $0.origin.y + $0.boxHeight }.max() ?? frame.totalHeight
         } else {
-            HwpUnits.points(fromHwpUnit: Int32(clamping: runs[0].reduce(Int.min) {
-                max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
-            } - Int(firstLoc)))
+            max(
+                outgrownLineBoxBottom(of: paragraph, runs: runs, lines: frame.lines),
+                HwpUnits.points(fromHwpUnit: Int32(clamping: runs[0].reduce(Int.min) {
+                    max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
+                } - Int(firstLoc)))
+            )
         }
         let top = currentColumnFrame.minY + absoluteCacheStaleOffset
             + max(0, HwpUnits.points(fromHwpUnit: firstLoc))
         let usableBottom = currentPageGeometry.contentFrame.maxY - footnoteReservedHeight
         return top + boxes > usableBottom + 0.01
+    }
+
+    /// 저장된 줄을 넘친 캡션 표 문단의 우리 줄 상자들의 아래 끝 (`HwpParagraphLayout.outgrownLineBoxBottom`). 그런
+    /// 문단이 아니거나 여러 쪽에 저장된 문단이면 0이다.
+    private func outgrownLineBoxBottom(
+        of paragraph: CoreHwp.HwpParagraph, runs: [[CoreHwp.HwpParaLineSegInternal]], lines: [HwpLineFrame]
+    ) -> CGFloat {
+        guard runs.count == 1 else { return 0 }
+        return HwpParagraphLayout.outgrownLineBoxBottom(of: paragraph, lines: lines) {
+            inlineTableHeights(for: paragraph)
+        } ?? 0
     }
 
     /// `staleShiftOverflows`로 쪽을 넘긴 문단을 새 쪽 머리에 놓는다 — 그 문단의 캐시 위치는 옛 쪽
@@ -2121,7 +2135,8 @@ private extension HwpPaginator {
             )
             recordAbsoluteRunTrailingSpacing(
                 run: run, firstLocation: runFirst, blockHeight: height,
-                isStaleAdjusted: height != cachedHeight
+                isStaleAdjusted: height != cachedHeight,
+                outgrownBottom: outgrownLineBoxBottom(of: paragraph, runs: runs, lines: paragraphFrame.lines)
             )
             lastAbsoluteCacheLoc = run.last?.lineLocation ?? runFirst
             lastAbsoluteCacheAdvance = run.last.map(HwpAbsoluteCachePlacer.signedAdvance(of:)) ?? 0
@@ -2355,11 +2370,13 @@ private extension HwpPaginator {
     /// "블록 아래 − 캐시 잉크"로 재면 재조판으로 늘어난 글자 높이까지 통째로 빼 본문 하한이
     /// 캐시 잉크로 되돌아간다 — 각주 구분선이 커진 글자 위에 그어진다. CT 마지막 줄의
     /// 상자 아래는 낡은 캐시로는 알 수 없으므로 CT 줄 범위 전체를 보수적으로 하한으로 둔다.
+    /// 늘어난 줄이 저장된 줄 간격 안에 들어 커지지 않은 블록은 그 줄의 아래 끝(`outgrownBottom`)까지가 글이다.
     private func recordAbsoluteRunTrailingSpacing(
         run: [CoreHwp.HwpParaLineSegInternal],
         firstLocation: Int32,
         blockHeight: CGFloat,
-        isStaleAdjusted: Bool
+        isStaleAdjusted: Bool,
+        outgrownBottom: CGFloat
     ) {
         guard !isStaleAdjusted else {
             trailingSpacesBelowLineBox[currentBlocks.count - 1] = 0
@@ -2369,7 +2386,7 @@ private extension HwpPaginator {
             max($0, Int($1.lineLocation) + Int(max(0, $1.lineHeight)))
         }
         let inkHeight = max(
-            1, HwpUnits.points(fromHwpUnit: Int32(clamping: inkBottom - Int(firstLocation)))
+            1, outgrownBottom, HwpUnits.points(fromHwpUnit: Int32(clamping: inkBottom - Int(firstLocation)))
         )
         trailingSpacesBelowLineBox[currentBlocks.count - 1] = max(0, blockHeight - inkHeight)
     }
@@ -7021,6 +7038,23 @@ private extension HwpPaginator {
             bottom = max(bottom, Int(segment.lineLocation) + Int(max(0, segment.lineHeight)))
         }
         return max(0, HwpUnits.points(fromHwpUnit: Int32(clamping: bottom - top)))
+    }
+
+    /// 저장된 높이를 쓰는 문단의 줄 상자 범위와 마지막 줄 간격. 줄이 저장된 줄을 넘쳤으면
+    /// (`HwpParagraphLayout.outgrownLineBoxBottom`) 높이만 저장된 것이고 줄은 우리 것이라(`holdsLines`가 거짓) 범위는
+    /// 우리 줄까지 담고 저장된 줄 간격은 없다. 저장된 높이를 쓰지 않으면(`isUsed`) 모두 없다.
+    private func savedLineBoxes(
+        of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame], isUsed: Bool
+    ) -> (holdsLines: Bool, bottom: CGFloat?, trailingSpacing: CGFloat?) {
+        guard isUsed else { return (false, nil, nil) }
+        let bottom = cachedLineBoxExtent(paragraph)
+        let outgrown = HwpParagraphLayout.outgrownLineBoxBottom(of: paragraph, lines: lines) {
+            inlineTableHeights(for: paragraph)
+        }
+        if let bottom, let outgrown, outgrown > bottom {
+            return (false, outgrown, nil)
+        }
+        return (true, bottom, HwpColumnBandController.cachedTrailingSpacing(of: paragraph))
     }
 
     func isValidLineSegmentCache(_ segments: [CoreHwp.HwpParaLineSegInternal]) -> Bool {

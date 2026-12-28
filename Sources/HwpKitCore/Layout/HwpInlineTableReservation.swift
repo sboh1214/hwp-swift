@@ -210,9 +210,7 @@ extension HwpParagraphLayout {
         else { return false }
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
-        if placesCaptionedTable(in: lines, of: paragraph, inlineTableHeights: tableHeights),
-           linesOutgrow(segments.indices, of: paragraph, lines: lines, hosts: hosts)
-        {
+        if captionedLinesOutgrow(paragraph, inlineTableHeights: tableHeights, lines: lines, hosts: hosts) {
             return true
         }
         for (ordinal, height) in tableHeights where ctrls.indices.contains(ordinal) {
@@ -224,6 +222,33 @@ extension HwpParagraphLayout {
             }
         }
         return false
+    }
+
+    /// 캡션이 있는 표를 줄에 놓은 문단의 줄이 저장된 줄을 넘치는가.
+    private static func captionedLinesOutgrow(
+        _ paragraph: CoreHwp.HwpParagraph, inlineTableHeights tableHeights: [Int: CGFloat],
+        lines: [HwpLineFrame], hosts: [Int?]?
+    ) -> Bool {
+        let segments = paragraph.paraLineSeg.paraLineSegInternalArray.indices
+        return placesCaptionedTable(in: lines, of: paragraph, inlineTableHeights: tableHeights)
+            && linesOutgrow(segments, of: paragraph, lines: lines, hosts: hosts)
+    }
+
+    /// 캡션이 있는 표를 줄에 놓은 문단의 줄이 저장된 줄을 넘치면 우리 줄 상자들의 아래 끝(첫 줄 상자의 위 끝부터).
+    /// 늘어난 줄이 저장된 마지막 줄의 줄 간격 안에 들면 저장된 높이로도 뒤 문단을 덮지 않지만, 쪽 끝과 각주는 줄
+    /// 간격을 비우지 않으므로 저장된 줄의 아래 끝으로 견주면 글이 쪽이나 각주로 내려간다.
+    static func outgrownLineBoxBottom(
+        of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame], inlineTableHeights tableHeights: () -> [Int: CGFloat]
+    ) -> CGFloat? {
+        let holdsCaption = paragraph.ctrlHeaderArray?.contains { ctrl in
+            guard case let .table(table) = ctrl else { return false }
+            return HwpTableLayout.drawnCaption(of: table) != nil
+        }
+        guard holdsCaption == true, let first = lines.first, captionedLinesOutgrow(
+            paragraph, inlineTableHeights: tableHeights(), lines: lines,
+            hosts: controlHostSegments(of: paragraph)
+        ) else { return nil }
+        return lines.map { $0.origin.y + $0.boxHeight - first.origin.y }.max()
     }
 
     /// 캡션이 있는 표를 줄에 놓은 문단인가. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과

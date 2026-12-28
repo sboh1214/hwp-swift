@@ -119,5 +119,40 @@ import XCTest
                 }
             }
         }
+
+        /// 칸이나 각주에 든 표에서도 위로 솟은 칸의 글은 위 캡션의 링크에 진다. 칸에 든 도형이 거기까지 덮으면 지지 않는다.
+        func testRaisedTextOfANestedTableYieldsToTheLinkInTheCaptionAbove() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100)])
+            var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            for (isLinked, isInNote) in [(true, false), (false, false), (true, true), (false, true)] {
+                let caption = try isLinked
+                    ? Support.linked(link: "캡션의 링크 글이다")
+                    : HwpSynthetic.textParagraph("캡션의 링크 아닌 글")
+                let host = Support.host(HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.top, paragraphs: [caption], gap: 0), cell: [raised]
+                )), suffix: "")
+                let paragraph = try isInNote ? Support.noted("본문", note: [host]) : Support.host(HwpSynthetic.placed(
+                    HwpSynthetic.table(cellWidth: 30000, rowHeights: [9000], cellParagraphs: [[[host]]]),
+                    treatAsChar: false
+                ), suffix: "")
+                let pages = try await Support.pages(in: [Support.section([paragraph])], index: index)
+                let page = try XCTUnwrap(pages.first)
+                let block = try XCTUnwrap(page.blocks.first { $0.kind == (isInNote ? .footnote : .table) })
+                let nested: HwpNestedTableFrame? = switch block.payload {
+                case let .table(table)?: table.rows.first?.cells.first?.nestedTables.first
+                case let .footnote(note)?: note.nestedTables.first
+                default: nil
+                }
+                let rect = try XCTUnwrap(nested).rect.offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: rect.minX + 12, y: rect.minY - 4))
+                let isLink = if case .hyperlink? = hit { true } else { false }
+                expect(isLink).to(equal(isLinked), description: "\(isInNote) \(String(describing: hit))")
+                expect(hit).toNot(beNil())
+            }
+        }
     }
 #endif

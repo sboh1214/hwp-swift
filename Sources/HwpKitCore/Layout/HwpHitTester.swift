@@ -198,63 +198,84 @@ public struct HwpHitTester {
         at point: CGPoint
     ) -> LayerHit {
         var raised = LayerHit.miss
+        // 안쪽 표 위로 솟은 칸의 글. 앞에 놓인 캡션의 링크에만 진다.
+        var cellText: LayerHit?
         for layer in layers.reversed() {
-            // 안쪽부터 본다 (위에 그려진 것이 이긴다). 자손이 가렸다고 바로
-            // 반환하지 않고 미뤄, 이 층을 **감싼** 링크를
-            // 먼저 확인한다 — 채운 셀을 가진 표나 자손이 가린 글상자를 `%hlk`가
-            // 감싸면 그 링크가 열려야 한다 (R50 #2).
-            let inner: LayerHit
-            var isCaption = false
-            switch layer {
-            case let .nestedTable(nested):
-                inner = tableHit(nested.table, at: CGPoint(
-                    x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
-                ))
-            case let .textbox(textbox):
-                isCaption = !textbox.textbox.paintsBackground
-                inner = containerHit(
-                    paragraphs: textbox.textbox.paragraphs,
-                    images: textbox.textbox.images,
-                    shapes: textbox.textbox.shapes,
-                    textboxes: [], nestedTables: [],
-                    isCaption: isCaption,
-                    at: CGPoint(
-                        x: point.x - textbox.rect.minX,
-                        y: point.y - textbox.rect.minY
-                    )
-                )
-            case .image, .shape:
-                inner = .miss
+            let hit = layerHit(layer, wrappedBy: paragraphs, under: raised, at: point)
+            switch hit {
+            case .found(_, inCaption: true):
+                return hit
+            case .found:
+                return cellText ?? hit
+            case .occluded:
+                guard cellText == nil, isRaisedCellText(layer, at: point) else { return cellText ?? hit }
+                cellText = hit
+            case .miss, .raised:
+                raised = hit
             }
-            if case .found = inner {
-                return inner
-            }
-            // **감싼 링크는 개체 rect 전체의 것**이다 (R60) — 방출이 그 rect로
-            // 내므로 속 빈 도형의 안쪽처럼 칠하지 않은 자리도 이 개체의 링크다.
-            // 반대로 **rect 밖은 아니다** (R62): 자손이 부모를 넘어 그려 `.occluded`
-            // 를 돌려줘도 방출은 부모 rect까지만 링크를 내므로, 그 밖에서 부모
-            // URL을 열면 paint list에 없는 링크가 된다. 자손 순회는 그대로 무제한.
-            // 구제 대상은 `controlIndex` 가 일치하는 링크뿐이라 (R49/R50 #1) 옆의
-            // 다른 링크를 덮었을 뿐인 경우는 여전히 살아나지 않는다.
-            if layer.rect.contains(point),
-               let url = layer.wrapperURL ?? HwpDrawnTextLayout.wrapperHyperlinkURL(
-                   in: paragraphs,
-                   paragraphId: layer.paragraphId,
-                   controlIndex: layer.controlIndex
-               )
-            {
-                return .found(url, inCaption: isCaption)
-            }
-            if case .occluded = inner {
-                return inner.under(raised)
-            }
-            raised = inner.under(raised)
-            // 링크가 없으면 종전대로 **칠한 자리만** 가림으로 접는다 (R54 ①) —
-            // 투명한 안쪽은 아래 블록 몫이다.
-            guard layer.paints(point) else { continue }
-            return LayerHit.occluded(inCaption: isCaption).under(raised)
         }
-        return raised
+        return cellText ?? raised
+    }
+
+    /// 층 하나와 그 위에서 솟은 글자(`raised`)까지 본 답.
+    private func layerHit(
+        _ layer: HwpBlockContentWalker.ContentLayer,
+        wrappedBy paragraphs: [HwpLaidOutParagraph], under raised: LayerHit,
+        at point: CGPoint
+    ) -> LayerHit {
+        // 안쪽부터 본다 (위에 그려진 것이 이긴다). 자손이 가렸다고 바로
+        // 반환하지 않고 미뤄, 이 층을 **감싼** 링크를
+        // 먼저 확인한다 — 채운 셀을 가진 표나 자손이 가린 글상자를 `%hlk`가
+        // 감싸면 그 링크가 열려야 한다 (R50 #2).
+        let inner: LayerHit
+        var isCaption = false
+        switch layer {
+        case let .nestedTable(nested):
+            inner = tableHit(nested.table, at: CGPoint(
+                x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
+            ))
+        case let .textbox(textbox):
+            isCaption = !textbox.textbox.paintsBackground
+            inner = containerHit(
+                paragraphs: textbox.textbox.paragraphs,
+                images: textbox.textbox.images,
+                shapes: textbox.textbox.shapes,
+                textboxes: [], nestedTables: [],
+                isCaption: isCaption,
+                at: CGPoint(
+                    x: point.x - textbox.rect.minX,
+                    y: point.y - textbox.rect.minY
+                )
+            )
+        case .image, .shape:
+            inner = .miss
+        }
+        if case .found = inner {
+            return inner
+        }
+        // **감싼 링크는 개체 rect 전체의 것**이다 (R60) — 방출이 그 rect로
+        // 내므로 속 빈 도형의 안쪽처럼 칠하지 않은 자리도 이 개체의 링크다.
+        // 반대로 **rect 밖은 아니다** (R62): 자손이 부모를 넘어 그려 `.occluded`
+        // 를 돌려줘도 방출은 부모 rect까지만 링크를 내므로, 그 밖에서 부모
+        // URL을 열면 paint list에 없는 링크가 된다. 자손 순회는 그대로 무제한.
+        // 구제 대상은 `controlIndex` 가 일치하는 링크뿐이라 (R49/R50 #1) 옆의
+        // 다른 링크를 덮었을 뿐인 경우는 여전히 살아나지 않는다.
+        if layer.rect.contains(point),
+           let url = layer.wrapperURL ?? HwpDrawnTextLayout.wrapperHyperlinkURL(
+               in: paragraphs,
+               paragraphId: layer.paragraphId,
+               controlIndex: layer.controlIndex
+           )
+        {
+            return .found(url, inCaption: isCaption)
+        }
+        if case .occluded = inner {
+            return inner.under(raised)
+        }
+        // 링크가 없으면 종전대로 **칠한 자리만** 가림으로 접는다 (R54 ①) —
+        // 투명한 안쪽은 아래 블록 몫이다.
+        let seen = inner.under(raised)
+        return layer.paints(point) ? LayerHit.occluded(inCaption: isCaption).under(seen) : seen
     }
 
     /// 필드 스팬 하이퍼링크(%hlk)를 링크 텍스트의 링크 rect(줄 클릭 띠)에서만 히트한다 —
@@ -500,7 +521,7 @@ public struct HwpHitTester {
     /// ① 모든 셀의 내용을 셀 역순으로 → ② 어느 셀이든 채움 ∪ 칸막이(`cell.paints`)다. 셀마다
     /// 내용 → 칠을 섞어 보면 앞 셀에서 뒤 셀 자리로 넘친 개체(R44 #2)가 뒤 셀 채움 위에 그려졌는데
     /// 히트는 뒤 셀 채움에서 멈춘다.
-    private func tableHit(_ table: HwpTableFrame, at point: CGPoint) -> LayerHit {
+    func tableHit(_ table: HwpTableFrame, at point: CGPoint) -> LayerHit {
         // 셀 프레임으로 **미리 거르지 않는다** — 셀 문단·자식이 자기 셀을 넘어
         // 그려질 수 있고 (R44 #2) 자격 영역(`footnoteContentFrame`)은 그 자리를
         // 이미 인정한다. `cellFrame`은 **셀 채움 가림 판정에만** 쓴다.
