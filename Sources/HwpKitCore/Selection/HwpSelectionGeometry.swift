@@ -59,6 +59,22 @@ public final class HwpSelectionGeometry {
         return lines
     }
 
+    /// 단위들 가운데 가장 나중에 그린 것. 단위는 읽는 차례지만 셀 안에서 겹친 표는 겹침 순서로 그린다.
+    private func lastPainted(_ ordinals: [Int], of units: [HwpTextUnit], pageIndex: Int) -> Int? {
+        guard let last = ordinals.last else { return nil }
+        let overlapping = ordinals.filter { units[$0].blockIndex == units[last].blockIndex }
+        guard overlapping.count > 1 else { return last }
+        var found = last
+        HwpBlockContentWalker.walkListedText(
+            block: document.pages[pageIndex].blocks[units[last].blockIndex]
+        ) { attributed, rect, _, _ in
+            found = overlapping.first {
+                units[$0].attributedString === attributed && units[$0].rect == rect
+            } ?? found
+        }
+        return found
+    }
+
     // MARK: - 점 → 위치
 
     /// 페이지 로컬 점에서 가장 가까운 텍스트 위치 (PDF식 관대한 스냅):
@@ -69,7 +85,7 @@ public final class HwpSelectionGeometry {
         let units = units(forPage: pageIndex)
         guard !units.isEmpty else { return nil }
 
-        let ordinal = nearestUnitOrdinal(to: point, in: units)
+        let ordinal = nearestUnitOrdinal(to: point, in: units, pageIndex: pageIndex)
         let unit = units[ordinal]
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: ordinal)
         guard !lines.isEmpty else {
@@ -95,9 +111,13 @@ public final class HwpSelectionGeometry {
         )
     }
 
-    private func nearestUnitOrdinal(to point: CGPoint, in units: [HwpTextUnit]) -> Int {
+    private func nearestUnitOrdinal(
+        to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
+    ) -> Int {
         // 1) 점을 포함하는 단위
-        if let contained = units.lastIndex(where: { $0.rect.contains(point) }) {
+        if let contained = lastPainted(
+            units.indices.filter { units[$0].rect.contains(point) }, of: units, pageIndex: pageIndex
+        ) {
             return contained
         }
         // 2) y 구간이 겹치는 단위 중 수평 최근접 (다단 대응)

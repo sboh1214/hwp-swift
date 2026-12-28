@@ -1439,23 +1439,31 @@ private extension HwpPaginator {
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
         let lines = tables.lines(in: remainder, taking: count)
         guard let last = lines.last, fitsFreshPage(from: last, notes: 0) else { return nil }
-        // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
-        let sharedRoom = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
-            ? cellNoteRoom(of: tables) : nil
-        let remaining = remainder.remainingFitHeight
-        for line in lines where fitsFreshPage(from: line, notes: 0) {
-            let room = sharedRoom ?? cellNoteRoom(of: tables, from: (line, remainder))
-            guard !HwpPageEndFit.fits(remaining + room.here, in: available) else { return nil }
-            guard fitsFreshPage(from: line, notes: room.fresh) else { continue }
-            let before = line - remainder.lineIndex
-            let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
-            if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) {
-                return kept
+        let room = cellNoteRoom(of: tables)
+        guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
+        // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다. 각주가 모두 표에
+        // 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
+        let sharesNotes = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
+        var (low, high) = (0, lines.count)
+        while low < high {
+            let middle = (low + high) / 2
+            let line = lines[middle]
+            if fitsFreshPage(from: line, notes: 0), fitsFreshPage(from: line, notes: sharesNotes
+                ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh)
+            {
+                high = middle
+            } else {
+                low = middle + 1
             }
-            // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
-            return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
         }
-        return nil
+        guard low < lines.count else { return nil }
+        let before = lines[low] - remainder.lineIndex
+        let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
+        if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) {
+            return kept
+        }
+        // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
+        return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
     }
 
     /// 저장된 단 배분이 마지막 조각까지 기다리는 개체를 마지막 단에, 셀 각주와 함께 두는가. 다시 나눠도 그렇게 놓을

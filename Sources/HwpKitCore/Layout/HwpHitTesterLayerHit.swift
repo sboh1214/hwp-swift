@@ -83,7 +83,7 @@ extension HwpHitTester {
         return yielding.map { .yielding($0) }
     }
 
-    /// 블록이 제 프레임 밖에 그린 글이나 개체의 claim. 프레임 위로 솟은 글자뿐이면 양보한다 (`textClaim`).
+    /// 블록이 제 프레임 밖에 그린 글이나 개체의 claim. 링크가 없고 프레임 위로 솟은 글자뿐이면 양보한다 (`textClaim`).
     private func overflowHit(_ block: AnyHwpBlock, index: Int, at point: CGPoint) -> BlockAnswer? {
         let local = CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY)
         let isPainted: Bool
@@ -103,7 +103,9 @@ extension HwpHitTester {
                   Self.textBounds(block.frame, of: plain).minY <= point.y,
                   textPaints(plain, in: block.frame, at: point, overhang: block.linesOutsideFrame)
             else { return nil }
-            guard local.y >= 0 else {
+            guard local.y >= 0
+                || hyperlinkURL(for: block, layers: .miss, at: point, overhang: block.linesOutsideFrame) != nil
+            else {
                 return textClaim(ownHit(for: block, index: index, at: point), of: block, at: point)
             }
             isPainted = true

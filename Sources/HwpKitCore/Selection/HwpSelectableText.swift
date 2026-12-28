@@ -49,6 +49,7 @@ public struct HwpTextUnit {
 /// `HwpBlockContentWalker`를 렌더 (`HwpPaintListBuilder`)와 공유해 선택
 /// 지오메트리가 렌더와 같은 입력을 쓰게 한다 — 계약은
 /// `HwpSelectableTextPaintParityTests`가 고정한다.
+/// 다만 셀 안에서 겹침 순서로 그리는 표도 문서 순서로 읽는다 (`HwpBlockContentWalker.NestedTableOrder`).
 public enum HwpSelectableText {
     public static func units(in page: HwpPage) -> [HwpTextUnit] {
         var units: [HwpTextUnit] = []
@@ -63,7 +64,9 @@ public enum HwpSelectableText {
             // 접합을 판정한다 (`HwpSelectionGeometry.joinsWithPrevious`).
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
-            HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, origin, _ in
+            HwpBlockContentWalker.walkListedText(
+                block: block, nestedTables: .reading
+            ) { attributed, rect, origin, _ in
                 var unit = HwpTextUnit(
                     blockIndex: blockIndex,
                     unitIndex: unitIndex,

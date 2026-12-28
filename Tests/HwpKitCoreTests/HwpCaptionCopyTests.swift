@@ -51,5 +51,51 @@ import XCTest
                 expect(whole).to(equal(expected), description: "\(direction)")
             }
         }
+
+        /// 겹침 순서가 문서 순서와 다른 두 표가 든 칸.
+        private static func page(isFloating: Bool) async throws -> HwpPage {
+            func host(_ texts: [String], order: Int32, caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpParagraph {
+                var table = HwpSynthetic.placed(
+                    try Support.table(caption: caption, cell: texts.map { try HwpSynthetic.textParagraph($0) }),
+                    treatAsChar: !isFloating, textWrap: .inFrontOfText
+                )
+                table.commonCtrlProperty.zOrder = order
+                return Support.host(table, suffix: "")
+            }
+            let cell = try [
+                host(["첫째", "아랫줄"], order: 5, caption: Support.caption(.bottom)),
+                host(["둘째"], order: 3, caption: nil),
+            ]
+            let outer = HwpSynthetic.table(cellWidth: 30000, rowHeights: [9000], cellParagraphs: [[cell]])
+            let pages = try await Support.pages([Support.host(HwpSynthetic.placed(outer, treatAsChar: false))])
+            return try XCTUnwrap(pages.first)
+        }
+
+        /// 칸 안의 표는 겹침 순서로 그려도 문서 순서로 읽는다 — 복사와 검색, 낭독이 이 순서를 쓴다.
+        func testTablesInACellAreReadInDocumentOrder() async throws {
+            for isFloating in [false, true] {
+                let page = try await Self.page(isFloating: isFloating)
+                let texts = HwpSelectableText.units(in: page).map(\.attributedString.string)
+                    .filter { ["첫째", "아랫줄", "둘째", "표 1"].contains($0) }
+                expect(texts).to(equal(["첫째", "아랫줄", "표 1", "둘째"]), description: "\(isFloating)")
+            }
+        }
+
+        /// 겹친 자리를 누르면 읽는 순서와 무관하게 위에 그린 글이다. 첫째 표의 캡션이 둘째 표를 덮는다.
+        func testClickOnOverlappingTablesInACellPicksTheTopOne() async throws {
+            let page = try await Self.page(isFloating: true)
+            let units = HwpSelectableText.units(in: page)
+            let caption = try XCTUnwrap(units.first { $0.attributedString.string == "표 1" })
+            let covered = try XCTUnwrap(units.first { $0.attributedString.string == "둘째" })
+            let overlap = caption.rect.intersection(covered.rect)
+            expect(overlap.height) > 0
+            let geometry = HwpSelectionGeometry(document: HwpDocument(
+                pages: [page], metadata: HwpDocumentMetadata(pageCount: 1), unsupportedElements: []
+            ))
+            let position = geometry.position(
+                nearest: CGPoint(x: overlap.minX + 2, y: overlap.midY), pageIndex: 0
+            )
+            expect(position?.unitIndex) == caption.unitIndex
+        }
     }
 #endif

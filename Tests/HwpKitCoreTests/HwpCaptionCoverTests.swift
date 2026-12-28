@@ -252,6 +252,36 @@ import XCTest
             }
         }
 
+        /// 단보다 아주 넓고 위로 솟은 본문 글자의 링크는 뒤에 놓인 캡션 위에서도 열린다.
+        func testLinkOfARaisedBodyGlyphWiderThanItsColumnOpensOverACaption() {
+            let bodyURL = "https://example.com/body"
+            var stretch = CGAffineTransform(scaleX: 2.5, y: 1)
+            let text = NSAttributedString(string: "글", attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String):
+                    CTFontCreateWithName("Menlo" as CFString, 60, &stretch),
+                HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 40),
+                HwpAttributedStringKey.hyperlink: bodyURL,
+            ])
+            let glyph = AnyHwpBlock(
+                frame: CGRect(x: 50, y: 190, width: 15, height: 60), kind: .text, attributedString: text
+            )
+            let links = HwpDrawnTextLayout.hyperlinkRegions(
+                attributedString: text, origin: glyph.frame.origin, lineWidth: glyph.frame.width
+            )
+            // 링크가 없는 캡션과, 링크가 있는 캡션.
+            let plain = block(captionFrame, .textbox, .textbox(textbox(
+                captionFrame.size, isCaption: true, shapes: [shape(CGRect(origin: .zero, size: captionFrame.size))]
+            )))
+            for x in [CGFloat(70), 100, 145, 160] {
+                expect(links.contains { $0.rect.contains(CGPoint(x: x, y: 180)) })
+                    .to(beTrue(), description: "\(x) \(links)")
+                for (name, caption) in [("plain", plain)] + captions().map({ ($0.name, $0.block) }) {
+                    expect(self.hit([caption, glyph], x: x, y: 180))
+                        .to(equal(.hyperlink(url: bodyURL, blockIndex: 1)), description: "\(name) \(x)")
+                }
+            }
+        }
+
         /// 저장된 높이보다 길어 프레임 아래로 나간 본문의 글도 캡션을 가린다. 캡션까지 닿지 않는 문단은 한 번 재고 나면
         /// 누를 때마다 다시 조판하지 않는다.
         func testBodyTextBelowItsFrameCoversTheCaptionWithoutLayingOutTheRest() {
