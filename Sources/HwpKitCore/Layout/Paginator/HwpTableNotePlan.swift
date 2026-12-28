@@ -10,6 +10,14 @@ struct HwpTableNotePlan {
     struct Segment: Equatable {
         var height: CGFloat
         var maximumRowCount = Int.max
+        /// `maximumRowCount`가 각주의 자리를 비우려는 것인가. 거짓이면 가르지 못하는 합친 칸이 다음 행을 막은 것이다.
+        var endsForNotes = false
+
+        /// `count`행을 실은 조각이 각주의 자리를 비우느라 끝났는가.
+        func endsForNotes(after count: Int) -> Bool {
+            endsForNotes && count == maximumRowCount
+        }
+
         /// 앞에서 센 행의 수마다, 거기서 시작하는 덩어리.
         var groups: [Int: HwpTableRowGroups.Group] = [:]
     }
@@ -141,6 +149,7 @@ struct HwpTableNotePlan {
         return Segment(
             height: column.dropFirst().reduce(pieces[0].bottom) { max($0, $1.stackedBottom) } - pieces[0].top,
             maximumRowCount: pieces[best.end - 1].end,
+            endsForNotes: columnEnd(from: 0, height: room, limit: pieces.count) > best.end,
             groups: Dictionary(uniqueKeysWithValues: column.map { ($0.start, $0.group) })
         )
     }

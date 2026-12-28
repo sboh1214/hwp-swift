@@ -336,5 +336,69 @@ import XCTest
                 }
             }
         }
+
+        /// 글자를 위로 올린 글.
+        private func raised(_ text: String) -> NSAttributedString {
+            NSAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String):
+                    CTFontCreateWithName("Menlo" as CFString, 10, nil),
+                HwpAttributedStringKey.glyphBaselineOffset: NSNumber(value: 10),
+            ])
+        }
+
+        /// 빈 칸과 그 뒤의 캡션 사이에 위로 솟은 글자가 있어도 캡션의 링크가 열린다. 캡션이 없으면 칸이다.
+        func testRaisedGlyphBetweenAClearCellAndACaptionYieldsToTheLink() {
+            let glyph = AnyHwpBlock(
+                frame: CGRect(x: 50, y: 180, width: 200, height: 16), kind: .text, attributedString: raised("솟은 글")
+            )
+            let cover = CGRect(x: 50, y: 100, width: 200, height: 100)
+            let clear = block(cover, .table, .table(table(cover.size)))
+            let point = CGPoint(x: 60, y: 174)
+            for caption in captions() {
+                expect(self.hit([caption.block, glyph], x: point.x, y: point.y))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+                expect(self.hit([caption.block, glyph, clear], x: point.x, y: point.y))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+            }
+            let far = CGRect(x: 50, y: 600, width: 200, height: 40)
+            let other = block(far, .textbox, .textbox(textbox(far.size, isCaption: true)))
+            expect(self.hit([other, glyph], x: point.x, y: point.y))
+                .to(equal(.text(blockIndex: 1, characterIndex: nil)))
+            expect(self.hit([other, glyph, clear], x: point.x, y: point.y))
+                .to(equal(.table(blockIndex: 2, row: 0, col: 0)))
+        }
+
+        /// 빈 칸에 든 캡션의 솟은 글자는, 그 칸을 품은 표 안에서도 뒤에 놓인 캡션의 링크에 진다. 표에 덮인 본문의
+        /// 링크에는 지지 않는다.
+        func testRaisedCaptionGlyphInsideItsTableYieldsToTheCaptionLinkBehindIt() {
+            let cover = CGRect(x: 50, y: 100, width: 200, height: 100)
+            let glyph = HwpLaidOutParagraph(
+                attributedString: raised("솟은 글"), frame: HwpParagraphFrame(totalHeight: 16, lines: []),
+                rect: CGRect(x: 0, y: 0, width: 200, height: 16), paragraphId: 1
+            )
+            let rect = CGRect(x: 0, y: 80, width: 200, height: 16)
+            let cell = CGRect(origin: .zero, size: cover.size)
+            let outer = HwpTableFrame(outerFrame: cell, rows: [HwpTableRowFrame(rowFrame: cell, cells: [
+                HwpTableCellFrame(
+                    cellFrame: cell, row: 0, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: [],
+                    borders: .uniform(width: 0, color: black), fillColor: nil,
+                    textboxes: [HwpCellTextbox(
+                        rect: rect, textbox: textbox(rect.size, isCaption: true, paragraphs: [glyph]),
+                        paintsBehindText: false, zOrder: 0, sourceOrder: 0, controlInstanceId: 1
+                    )]
+                ),
+            ])], borderColor: black, borderWidth: 0)
+            let front = block(cover, .table, .table(outer))
+            let body = AnyHwpBlock(
+                frame: cover, kind: .text, attributedString: NSAttributedString(string: "링크"),
+                hyperlinkURL: "https://example.com/beneath"
+            )
+            for caption in captions() {
+                expect(self.hit([caption.block, front], x: 60, y: 174))
+                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+            }
+            expect(self.hit([body, front], x: 60, y: 174)).to(equal(.table(blockIndex: 1, row: 0, col: 0)))
+            expect(self.hit([front], x: 60, y: 174)).to(equal(.table(blockIndex: 0, row: 0, col: 0)))
+        }
     }
 #endif

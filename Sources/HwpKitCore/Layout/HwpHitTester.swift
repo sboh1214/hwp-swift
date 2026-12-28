@@ -32,6 +32,8 @@ public struct HwpHitTester {
         var settled: HwpHitResult?
         // 아무것도 칠하지 않은 칸의 답. 그 뒤에서 캡션이 답하면 버린다.
         var clearCell: HwpHitResult?
+        // 캡션을 그리는 첫 블록의 자리. 빈 칸이 답할 때 한 번만 찾는다.
+        var firstCaption: Int?
         for (position, (index, block)) in blocks.enumerated().reversed() {
             guard let answer = blockHit(block, index: index, at: point) else { continue }
             if answer.isInCaption {
@@ -44,22 +46,26 @@ public struct HwpHitTester {
                     yielding = nil
                 }
                 aboveEnd = position
-                clearCell = nil
             }
-            if case let .clear(claim) = answer {
-                clearCell = clearCell ?? Self.resolve(claim, under: yielding)
-                guard blocks[..<position].contains(where: \.block.drawsCaption) else { return clearCell }
-                continue
-            }
-            guard clearCell == nil else { return clearCell }
             switch answer {
-            case let .yielding(claim, _):
+            case let .clear(claim):
+                clearCell = clearCell ?? Self.resolve(claim, under: yielding)
+            case .yielding(_, inCaption: false) where clearCell != nil:
+                continue
+            case let .yielding(claim, inCaption):
                 yielding = yielding ?? claim
-            case let .final(result, _), let .clear(result):
-                return Self.resolve(result, under: yielding)
-            }
-            if answer.isInCaption {
+                guard inCaption else { continue }
                 settled = yielding
+                // 캡션의 솟은 글자가 빈 칸에 있거나 그 뒤로 비친다.
+                guard clearCell != nil || block.kind == .table && block.frame.contains(point) else { continue }
+                clearCell = yielding
+            case let .final(result, inCaption):
+                return (inCaption ? nil : clearCell) ?? Self.resolve(result, under: yielding)
+            }
+            if clearCell != nil {
+                let first = firstCaption ?? blocks.firstIndex { $0.block.drawsCaption } ?? blocks.endIndex
+                firstCaption = first
+                guard position > first else { return clearCell }
             }
         }
         return clearCell ?? yielding
@@ -77,10 +83,7 @@ public struct HwpHitTester {
             let layers = containerLayerHit(block: block, point: point)
             // 캡션의 솟은 글자뿐이면 글자 claim처럼 앞 블록의 링크에 양보한다.
             if case let .raised(url) = layers {
-                return .yielding(
-                    url.map { .hyperlink(url: $0, blockIndex: index) }
-                        ?? ownHit(for: block, index: index, at: point), inCaption: true
-                )
+                return raisedClaim(url, of: block, index: index, at: point)
             }
             // 각주는 가림까지 살려 판정한다 — `.occluded`를 nil로 접어 아래
             // 블록으로 내려가면 그 개체 밑에 숨은 링크가 열린다 (R45 #3).
@@ -142,6 +145,12 @@ public struct HwpHitTester {
         if case let .textbox(textbox) = block.payload {
             isCaption = !textbox.paintsBackground
         }
+        // 빈 칸이나 캡션에 든 캡션의 솟은 글자도 같다. 표를 감싼 링크는 표의 자리 전체의 것이다.
+        if case let .raised(url) = layers, isCaption || block.kind == .table,
+           url != nil || blockLevelURL(for: block, at: point) == nil
+        {
+            return raisedClaim(url, of: block, index: index, at: point)
+        }
         if let url = hyperlinkURL(for: block, layers: layers, at: point) {
             return .final(
                 .hyperlink(url: url, blockIndex: index), inCaption: isCaption || layers.isInCaption
@@ -157,6 +166,16 @@ public struct HwpHitTester {
             return .clear(claim)
         }
         return .final(claim, inCaption: layers.isInCaption)
+    }
+
+    /// 캡션의 솟은 글자(`LayerHit.raised`)의 claim.
+    private func raisedClaim(
+        _ url: String?, of block: AnyHwpBlock, index: Int, at point: CGPoint
+    ) -> BlockAnswer {
+        .yielding(
+            url.map { .hyperlink(url: $0, blockIndex: index) } ?? ownHit(for: block, index: index, at: point),
+            inCaption: true
+        )
     }
 
     /// 페이지 좌표의 점을 페이로드 자신의 좌표계로 옮긴다 — `ContentLayer`의

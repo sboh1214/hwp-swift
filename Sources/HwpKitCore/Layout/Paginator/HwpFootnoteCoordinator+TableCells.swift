@@ -75,27 +75,30 @@ extension HwpFootnoteCoordinator {
             : number
     }
 
-    /// 문단의 각주와, 그 줄에 글자처럼 놓은 캡션 표들(`tables`)의 셀 각주가 함께 예약할 높이. 셀 각주는 문단을 놓고
-    /// 표를 그릴 때 걷는다.
+    /// 문단의 각주와, 그 줄에 글자처럼 놓은 표들(`tables`)의 셀 각주가 함께 예약할 높이. 셀 각주는 문단을 다 놓고
+    /// 표를 그릴 때 걷는다. `ordinals`는 문단의 각주 가운데 지금 쪽에서 걷을 것과, 앞 줄을 이 쪽에 남기고 나머지를
+    /// 새 쪽에 놓을 때 거기서 걷을 것이다. nil이면 문단의 각주를 한꺼번에 걷는다.
     mutating func anticipatedFootnoteRoom(
         for paragraph: CoreHwp.HwpParagraph,
         inlineTables tables: [(ordinal: Int, table: CoreHwp.HwpTable)],
+        ordinals: (here: Range<Int>, fresh: Range<Int>)?,
         environment: Environment,
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope?
     ) -> TableNoteRoom {
         let metrics = footnoteReservationMetrics(environment: environment)
-        func total(firstNumber: Int, stopped: Bool, firstOnPage: Bool) -> CGFloat {
-            var state = PreflightState(preview: firstNumber, stopped: stopped)
+        func total(_ ordinals: Range<Int>?, _ state: PreflightState, firstOnPage: Bool) -> CGFloat {
+            var state = state
             var body = anticipatedFootnoteBodyHeight(
                 for: paragraph, state: &state, environment: environment,
-                childParagraphs: childParagraphs, numbering: numbering
+                childParagraphs: childParagraphs, numbering: numbering, ordinals: ordinals
             )
             state.walksTables = true
             for (ordinal, table) in tables {
                 let numbering = numbering?.container(controlIndex: ordinal).tableCells(of: table)
                 for cell in Self.cellsInRows(
-                    HwpTableLayout.cellRowIndex(for: table), rows: nil, isCaptioned: true
+                    HwpTableLayout.cellRowIndex(for: table), rows: nil,
+                    isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil
                 ) {
                     body += cellFootnoteBody(
                         of: cell, state: &state, isCaptioned: true, environment: environment,
@@ -107,14 +110,23 @@ extension HwpFootnoteCoordinator {
                 body: body, landed: state.landed, metrics: metrics, firstOnPage: firstOnPage
             )
         }
+        // 이 쪽에 남는 줄의 각주가 번호를 먼저 쓴다.
+        var kept = PreflightState(preview: footnoteCounter, stopped: false)
+        if let ordinals, ordinals.here.lowerBound < ordinals.fresh.lowerBound {
+            _ = anticipatedFootnoteBodyHeight(
+                for: paragraph, state: &kept, environment: environment, childParagraphs: childParagraphs,
+                numbering: numbering, ordinals: ordinals.here.lowerBound ..< ordinals.fresh.lowerBound,
+                collectsNested: false
+            )
+        }
+        let freshNumber = numberOnFreshPage(after: kept.preview, environment: environment)
         return TableNoteRoom(
             here: total(
-                firstNumber: footnoteCounter, stopped: reservationStopsAtSplit,
+                ordinals?.here, PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit),
                 firstOnPage: pendingFootnotes.isEmpty
             ),
             fresh: total(
-                firstNumber: numberOnFreshPage(after: footnoteCounter, environment: environment),
-                stopped: false, firstOnPage: true
+                ordinals?.fresh, PreflightState(preview: freshNumber, stopped: false), firstOnPage: true
             )
         )
     }

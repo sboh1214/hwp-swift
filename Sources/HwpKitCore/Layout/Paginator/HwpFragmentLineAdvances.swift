@@ -326,10 +326,17 @@ struct HwpFragmentRemainder {
         extra: (Int) -> CGFloat = { _ in 0 }
     ) -> (count: Int, height: CGFloat) {
         let greedy = fit(in: available, extra: extra)
+        let allowed = lines(upTo: greedy.count, policy: policy, columnIsEmpty: columnIsEmpty)
+        return allowed.count < greedy.count ? allowed : greedy
+    }
+
+    /// 다음 줄부터 `count`줄을 넘기지 않게 끊을 때 규칙이 남기는 줄 수와 그 전진량 합.
+    func lines(
+        upTo count: Int, policy: HwpParagraphSplitPolicy, columnIsEmpty: Bool
+    ) -> (count: Int, height: CGFloat) {
         let allowed = policy.allowedCount(
-            fitting: greedy.count, remaining: lines.count - lineIndex, columnIsEmpty: columnIsEmpty
+            fitting: count, remaining: lines.count - lineIndex, columnIsEmpty: columnIsEmpty
         )
-        guard allowed < greedy.count else { return greedy }
         var height: CGFloat = 0
         for offset in 0 ..< allowed {
             height += advances.advance(lineIndex + offset)

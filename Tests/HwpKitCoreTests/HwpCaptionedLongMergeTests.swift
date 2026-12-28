@@ -36,10 +36,14 @@ import XCTest
         private func rowsInFirstColumn(
             noteRow: Int, columns: Int, _ caption: CoreHwp.HwpCaption?
         ) async throws -> Int {
+            try await rowsInFirstColumn(of: table(noteRow: noteRow, caption), columns: columns)
+        }
+
+        private func rowsInFirstColumn(of table: CoreHwp.HwpTable, columns: Int) async throws -> Int {
             let column = CoreHwp.HwpCtrlId.column(HwpSynthetic.column(count: columns, spacing: 1000))
             let pages = try await Support.pages(in: [HwpSynthetic.section(
                 firstParagraphControls: [.section(HwpSynthetic.sectionDef())] + (columns > 1 ? [column] : []),
-                bodyParagraphs: [Support.host(table(noteRow: noteRow, caption), suffix: "")]
+                bodyParagraphs: [Support.host(table, suffix: "")]
             )])
             let tables = Support.placed(on: try XCTUnwrap(pages.first)).filter { $0.kind == .table }
             let left = try XCTUnwrap(tables.map(\.frame.minX).min())
@@ -111,6 +115,36 @@ import XCTest
             for direction in [Support.Direction.top, .bottom] {
                 let rows = try await rowsInFirstColumn(noteRow: 40, columns: 2, Support.caption(direction))
                 expect(rows).to(beGreaterThan(25), description: "\(direction)")
+            }
+        }
+
+        /// 합친 칸이 둘째 행부터 이어져도 같다. 각주의 자리를 비우느라 끝낸 조각이 아니다.
+        func testLongMergedCellBelowTheHeaderFillsTheFirstColumn() async throws {
+            func rows(noteRow: Int, _ caption: CoreHwp.HwpCaption?) async throws -> Int {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 10000, rowHeights: Array(repeating: 2000, count: 60),
+                    cellParagraphs: try (0 ..< 60).map { row in
+                        [[try HwpSynthetic.textParagraph("왼\(row)")], [
+                            try row == noteRow
+                                ? Support.noted("오\(row)", note: [HwpSynthetic.textParagraph("각주")])
+                                : HwpSynthetic.textParagraph("오\(row)"),
+                        ]]
+                    }
+                ), treatAsChar: false)
+                table.cellArray[2].header.cellProperty?.rowSpan = 59
+                table.cellArray[2].header.cellProperty?.height = 118_000
+                table.cellArray = table.cellArray.enumerated()
+                    .filter { $0.offset <= 2 || $0.offset % 2 == 1 }.map(\.element)
+                table.caption = caption
+                return try await rowsInFirstColumn(of: table, columns: 2)
+            }
+            for noteRow in [5, 40] {
+                let plain = try await rows(noteRow: noteRow, nil)
+                expect(plain) > 25
+                for direction in [Support.Direction.top, .bottom, .left] {
+                    let rows = try await rows(noteRow: noteRow, Support.caption(direction))
+                    expect(rows).to(beGreaterThanOrEqualTo(plain - 2), description: "\(noteRow) \(direction)")
+                }
             }
         }
 
