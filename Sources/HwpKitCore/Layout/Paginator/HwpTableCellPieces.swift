@@ -179,9 +179,8 @@ struct HwpTableCellPieces {
               let line = (first.remainder?.frames ?? first.frame.lines[...]).first,
               first.rect.minY + line.baseline > limit
         else { return false }
-        return HwpTableForcedCutLines.visibleTextSize(
-            in: line.attributedRange, of: (first.remainder?.source ?? first).attributedString
-        ) != nil
+        return HwpTableForcedCutLines
+            .visibleTextSize(of: line, in: first.remainder?.source ?? first) != nil
     }
 
     /// 맨 위에 선 문단의 첫 줄이 `limit`을 넘지만 높이가 `height`인 단에는 온전히 들어가는가 — 행 경계에서 끝나는 짧은 조각에

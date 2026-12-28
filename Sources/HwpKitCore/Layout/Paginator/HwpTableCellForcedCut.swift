@@ -39,6 +39,13 @@ struct HwpTableCellForcedCut {
         cell.cellFrame.minY + cell.contentPlacement.leadingMargin
     }
 
+    /// 칸의 맨 위 문단의 상단. 거기 앵커가 걸린 겹쳐 그리는 표는 위에 남길 글이 없어 앵커와 갈라질 수 있다.
+    private var firstTop: CGFloat {
+        let first = isInOrder
+            ? cell.paragraphList.first?.rect.minY : cell.paragraphList.map(\.rect.minY).min()
+        return first ?? -.greatestFiniteMagnitude
+    }
+
     /// 앞 조각에서 이어진 칸인가
     var isContinuation: Bool {
         cell.contentPlacement.isContinuation
@@ -77,16 +84,17 @@ struct HwpTableCellForcedCut {
     /// 전에 놓여 글보다 위에서 시작할 수 있으므로, 앵커가 `cutY` 아래여도 표가 위에서 시작하면 센다 (PR 리뷰). 앵커가
     /// 칸의 맨 위 문단이면 위에 남길 것이 없어 뺀다.
     func overlaySpans(above cutY: CGFloat) -> [UncutSpan] {
-        guard !objects.overlayTables.isEmpty, let first = isInOrder
-            ? cell.paragraphList.first?.rect.minY : cell.paragraphList.map(\.rect.minY).min()
-        else { return [] }
+        guard !objects.overlayTables.isEmpty, !cell.paragraphList.isEmpty else { return [] }
+        let first = firstTop
         let limit = lastAnchorTop(ofTablesAbove: cutY)
         func span(_ table: HwpNestedTableFrame) -> UncutSpan? {
             guard table.anchorTop > first + 0.5, table.anchorTop <= limit else { return nil }
-            // 앵커의 상단에서 자르면 글이 아래로 가고 표도 따라간다.
+            // 앵커의 상단부터 첫 줄의 베이스라인까지에서 자르면 글이 아래로 가고 표도 따라간다 (PR 리뷰).
             let span = UncutSpan(
                 top: min(table.anchorTop, table.rect.minY),
-                bottom: max(table.contentBottom, table.anchorTop + 1)
+                bottom: max(
+                    table.contentBottom, table.anchorTop + 1, (firstBaseline(ofAnchorOf: table) ?? 0) + 0.5
+                )
             )
             return span.top < cutY - 0.5 ? span : nil
         }
@@ -96,6 +104,17 @@ struct HwpTableCellForcedCut {
             let ordered = tables.end(from: tables.leadingCount) { $0.anchorTop <= first + 0.5 }
             let near = tables[ordered...].prefix { $0.anchorTop <= limit }
             return tables[..<tables.leadingCount].compactMap(span) + near.compactMap(span)
+        }
+    }
+
+    /// `table`의 앵커 문단이 이 칸에 있으면 그 첫 줄의 베이스라인
+    private func firstBaseline(ofAnchorOf table: HwpNestedTableFrame) -> CGFloat? {
+        guard let index = cell.contentPlacement.anchorPosition(of: table)?.paragraph,
+              cell.paragraphList.indices ~= index
+        else { return nil }
+        let paragraph = cell.paragraphList[index]
+        return (paragraph.remainder?.frames ?? paragraph.frame.lines[...]).first.map {
+            paragraph.rect.minY + $0.baseline
         }
     }
 
@@ -332,7 +351,8 @@ struct HwpTableCellForcedCut {
     /// 비트맵 스케일 왜곡이라 저작 기하를 유지하고 클립으로 자른다 (R32 #2, 한글: 절단면 클립). 도형·글상자는 잘라
     /// 그릴 수 없어 중심(midY)으로, 쌓인 중첩 표는 상단으로 한 조각에 배정한다 (손실 방지, #13). 칸이 담지 않는
     /// 겹침 개체는 그려진 자리와 상관없이 앵커 문단을 따라가고(`HwpTableCellContentPlacement.freeOverlays`), 겹쳐
-    /// 그리는 표도 그렇다 — 절단선이 그 문단 위로 올라가 있다. 앵커를 앞 조각에 두고 온 표는 그려진 자리로 본다.
+    /// 그리는 표도 그렇다 — 절단선이 그 문단 위로 올라가 있다. 앵커를 앞 조각에 두고 온 표와 앵커가 칸의 맨 위 문단인
+    /// 표는 그려진 자리로 본다.
     private mutating func divideObjects(
         at cutY: CGFloat, _ division: Division, columnHeight: CGFloat?
     ) -> ObjectDivision {
@@ -346,7 +366,8 @@ struct HwpTableCellForcedCut {
             )
         }
         var divider = Divider(
-            cutY: cutY, columnHeight: columnHeight, moved: division.moved, reader: reader
+            cutY: cutY, columnHeight: columnHeight, firstTop: firstTop, moved: division.moved,
+            reader: reader
         )
         let stackedTables = divider.divided(objects.stackedTables)
         let overlayTables = divider.divided(objects.overlayTables)
@@ -377,6 +398,8 @@ private struct Divider {
     /// 단의 높이. 있으면 자를 수 없는 단보다 큰 개체를 가운데가 아니라 **더 많이 보이는** 조각에 둔다 — 가운데로 고르면
     /// 단의 맨 위에서 시작한 개체가 다음 조각의 위로 반 넘게 나간다.
     let columnHeight: CGFloat?
+    /// 칸의 맨 위 문단의 상단
+    let firstTop: CGFloat
     let moved: HwpTableCellForcedCut.MovedParagraphs
     var reader: HwpTableCellObjectReader
     /// 두 조각에 모두 실린 그림의 수
@@ -440,7 +463,14 @@ private struct Divider {
         if place.isFree {
             return followsAnchor
         }
-        return isBelowCut(place.cutTop, drawnTop: place.drawnTop) || place.overlaps && followsAnchor
+        return isBelowCut(place.cutTop, drawnTop: place.drawnTop)
+            || place.overlaps && followsAnchor && isTied(toAnchorAt: place.anchor.top)
+    }
+
+    /// 겹쳐 그리는 표가 `top`에서 시작하는 앵커 문단과 함께 움직이는가. 절단선은 칸의 맨 위 문단 위로는 올라가지 못하므로
+    /// (`overlaySpans`), 그 문단을 따라 보내면 위 간격에 놓인 표가 아래 조각의 상단 위에 그려진다 (PR 리뷰).
+    private func isTied(toAnchorAt top: CGFloat) -> Bool {
+        top > firstTop + 0.5
     }
 
     /// 절단선 아래에 실을 자리인가. 단보다 큰 개체는 가운데가 절단선 아래여도 위에 남을 수 있다. 하나씩 볼 때와 한데 볼 때가
@@ -457,6 +487,7 @@ private struct Divider {
         if rest.overlaps {
             return isBelowCut(rest.cutTop, drawnTop: rest.drawnTop)
                 || rest.line?.paragraph ?? .max >= first && rest.anchorTop >= moved.top - 0.5
+                && isTied(toAnchorAt: rest.overlayAnchorTop)
         }
         return rest.freeParagraph >= first
             && isBelowCut(rest.cutTop, drawnTop: rest.drawnTop)

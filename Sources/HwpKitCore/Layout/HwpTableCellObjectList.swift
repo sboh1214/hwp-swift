@@ -131,6 +131,8 @@ struct HwpTableCellObjectExtent {
     private(set) var holdsLineRemainder = false
     /// 겹쳐 그리는 중첩 표들인가 (`HwpUncutCellObject.overlaps`)
     private(set) var overlaps = false
+    /// 겹쳐 그리는 중첩 표들의 가장 높은 앵커 문단 상단
+    private(set) var overlayAnchorTop = CGFloat.greatestFiniteMagnitude
     /// 칸이 담지 않는 겹침 개체들의 가장 앞 앵커 문단 — 나누기 전 칸에서의 순번
     private(set) var freeParagraph = Int.max
     /// 나머지 가운데 칸이 담는 것들의 가장 높은 그려진 상단
@@ -155,7 +157,10 @@ struct HwpTableCellObjectExtent {
 
     mutating func add(_ object: HwpUncutCellObject, placement: HwpTableCellContentPlacement) {
         holdsLineRemainder = holdsLineRemainder || object.isLineRemainder
-        overlaps = overlaps || object.overlaps
+        if object.overlaps {
+            overlaps = true
+            overlayAnchorTop = min(overlayAnchorTop, object.anchor.top)
+        }
         let owner = object.anchor.line.map(placement.undroppedPosition)
         if let owner {
             line = min(line ?? owner, owner)
@@ -197,6 +202,7 @@ struct HwpTableCellObjectExtent {
     func offsetBy(deltaY: CGFloat, lift: HwpTableCellLineLift?) -> HwpTableCellObjectExtent {
         var copy = self
         copy.anchorTop += deltaY
+        copy.overlayAnchorTop += deltaY
         copy.heldBottom += deltaY
         copy.bottom += deltaY
         copy.restDrawnBottom += deltaY

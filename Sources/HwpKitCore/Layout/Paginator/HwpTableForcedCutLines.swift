@@ -12,11 +12,12 @@ final class HwpTableForcedCutLines {
         let top: CGFloat
         let bottom: CGFloat
         let baseline: CGFloat
-        let range: NSRange
+        let frame: HwpLineFrame
     }
 
     private let paragraph: HwpLaidOutParagraph
-    private let text: NSAttributedString
+    /// 줄들을 잰 문단
+    private let source: HwpLaidOutParagraph
     /// `cutY`보다 위에서 시작하는 줄들
     private let lines: [Line]
     /// 베이스라인이 제 전진량보다 아래에 있는 줄들 — 줄 간격보다 큰 개체나 글자가 든 줄이다.
@@ -32,7 +33,7 @@ final class HwpTableForcedCutLines {
         let measured = paragraph.remainingLines
         guard !measured.frames.isEmpty else { return nil }
         self.paragraph = paragraph
-        text = measured.source.attributedString
+        source = measured.source
         let (start, height) = (paragraph.rect.minY, paragraph.cutBottom - paragraph.rect.minY)
         let isSingle = paragraph.lineCount == 1
         var lines: [Line] = []
@@ -44,7 +45,7 @@ final class HwpTableForcedCutLines {
             let advance = isSingle ? height : measured.advance(ofLine: lines.count, height: height)
             lines.append(Line(
                 top: start + place, bottom: start + place + advance,
-                baseline: start + place + line.baseline, range: line.attributedRange
+                baseline: start + place + line.baseline, frame: line
             ))
             place += advance
         }
@@ -180,24 +181,52 @@ final class HwpTableForcedCutLines {
         if let known = textTops[index] {
             return known
         }
-        let top = Self.visibleTextSize(in: lines[index].range, of: text).map {
+        let top = Self.visibleTextSize(of: lines[index].frame, in: source).map {
             lines[index].baseline - $0 * HwpRenderTuning.Text.baselineAnchorRatio
         }
         textTops[index] = .some(top)
         return top
     }
 
-    /// 빈칸과 개체 표식이 아닌 글자 가운데 가장 큰 글꼴 크기. 그런 글자가 없으면 nil이다.
-    static func visibleTextSize(in range: NSRange, of text: NSAttributedString) -> CGFloat? {
+    /// `paragraph`의 줄 `line`에서 빈칸과 개체 표식이 아닌 글자 가운데 가장 큰 글꼴 크기. 그런 글자가 없어도 탭의 점선이나
+    /// 빈칸에 씌운 장식이 그려지면 줄에서 가장 큰 글꼴 크기고 (PR 리뷰), 아무것도 안 그려지면 nil이다.
+    static func visibleTextSize(
+        of line: HwpLineFrame, in paragraph: HwpLaidOutParagraph
+    ) -> CGFloat? {
         let visible = CharacterSet.whitespacesAndNewlines
             .union(CharacterSet(charactersIn: "\u{FFFC}")).inverted
+        let text = paragraph.attributedString
+        return largestTextSize(in: line.attributedRange, of: text) {
+            $0.rangeOfCharacter(from: visible) != nil
+        } ?? (drawsDecorations(line, in: paragraph)
+            ? largestTextSize(in: line.attributedRange, of: text) { !$0.isEmpty } : nil)
+    }
+
+    /// 글자가 없는 줄에 그려지는 것이 있는가 — 렌더러가 그릴 줄을 그대로 놓아 본다.
+    private static func drawsDecorations(
+        _ line: HwpLineFrame, in paragraph: HwpLaidOutParagraph
+    ) -> Bool {
+        guard HwpDrawnLine.mayDrawDecorations(paragraph.attributedString, in: line.attributedRange)
+        else { return false }
+        let fragment = HwpTableSplitter.paragraphFragment(
+            of: paragraph, lines: [line][...], rect: paragraph.rect, heightIsMeasured: true,
+            hyperlinkURL: nil
+        )
+        return HwpDrawnTextLayout.lines(
+            attributedString: fragment.attributedString, origin: .zero,
+            lineWidth: max(paragraph.rect.width, 1)
+        ).contains(where: \.drawsDecorations)
+    }
+
+    /// `includes`에 드는 글꼴 범위 가운데 가장 큰 글꼴 크기
+    private static func largestTextSize(
+        in range: NSRange, of text: NSAttributedString, where includes: (String) -> Bool
+    ) -> CGFloat? {
         var size: CGFloat?
         text.enumerateAttribute(
             kCTFontAttributeName as NSAttributedString.Key, in: range
         ) { value, range, _ in
-            guard (text.string as NSString).substring(with: range)
-                .rangeOfCharacter(from: visible) != nil
-            else { return }
+            guard includes((text.string as NSString).substring(with: range)) else { return }
             let ref = value as CFTypeRef?
             let isFont = ref.map { CFGetTypeID($0) == CTFontGetTypeID() } ?? false
             size = max(

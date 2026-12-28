@@ -332,6 +332,11 @@ extension HwpDrawnLine {
         HwpAttributedStringKey.glyphBaselineOffset,
     ]
 
+    /// `range`에 빈칸에도 그려질 수 있는 장식이 있는가 — 조판하지 않고 속성만 본다 (`drawsDecorations`).
+    static func mayDrawDecorations(_ text: NSAttributedString, in range: NSRange) -> Bool {
+        holds(blankDecorations + [HwpAttributedStringKey.tabLeader], text, in: range)
+    }
+
     /// 글자가 없어도 이 줄에 그려지는 것이 있는가 — 탭의 점선, 빈칸에 씌운 음영·밑줄·취소선·삽입 표시.
     var drawsDecorations: Bool {
         !HwpDrawnLineInk.decorations(of: self).isEmpty
@@ -349,11 +354,19 @@ extension HwpDrawnLine {
 
     /// 글리프를 옮겨 그리거나 그 밖에 무언가를 덧그리는 글인가 — 조판하지 않고 속성만 본다.
     static func isAdorned(_ attributedString: NSAttributedString) -> Bool {
-        adornments.contains { key in
+        holds(
+            adornments, attributedString, in: NSRange(location: 0, length: attributedString.length)
+        )
+    }
+
+    /// `range`에 `keys` 가운데 하나라도 달려 있는가
+    private static func holds(
+        _ keys: [NSAttributedString.Key], _ text: NSAttributedString, in range: NSRange
+    ) -> Bool {
+        keys.contains { key in
             var found = false
-            attributedString.enumerateAttribute(
-                key, in: NSRange(location: 0, length: attributedString.length),
-                options: .longestEffectiveRangeNotRequired
+            text.enumerateAttribute(
+                key, in: range, options: .longestEffectiveRangeNotRequired
             ) { value, _, stop in
                 found = value != nil
                 stop.pointee = ObjCBool(found)

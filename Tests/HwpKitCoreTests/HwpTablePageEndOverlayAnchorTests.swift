@@ -111,8 +111,8 @@ import XCTest
             }
         }
 
-        /// 겹쳐 그리는 표는 앵커 문단의 위 간격을 두기 전에 놓이므로 글보다 위에서 시작한다. 절단선이 그 간격을 지나면 표와
-        /// 글을 함께 아래로 보낸다 — 글만 따라가면 표가 아래 조각의 상단 위에 그려진다 (PR 리뷰).
+        /// 겹쳐 그리는 표는 앵커 문단의 위 간격을 두기 전에 놓이므로 글보다 위에서 시작한다. 절단선이 그 간격이나 첫 줄의
+        /// 베이스라인 위를 지나면 표와 글을 함께 아래로 보낸다 — 글만 따라가면 표가 아래 조각의 상단 위에 그려진다 (PR 리뷰).
         func testOverlayTablesInTheSpacingAboveTheirAnchorAreNotLeftBehind() throws {
             // 저장값은 두 배다 — 둘째 문단의 위 간격 60pt.
             let index = try HwpTablePageEndPieceTests.index(shapes: [0, 1].reduce(into: [:]) {
@@ -139,7 +139,7 @@ import XCTest
                     let placed = try XCTUnwrap(rows.first?.cells.first)
                     let table = try XCTUnwrap(placed.nestedTables.first).rect
                     expect(placed.paragraphs[1].rect.minY - table.minY).to(beCloseTo(60, within: 0.01))
-                    for remaining in stride(from: table.minY + 2, to: table.minY + 62, by: 5) {
+                    for remaining in stride(from: table.minY + 2, to: table.minY + 68, by: 5) {
                         let fill = HwpTableSplitter.fillSegment(rows: rows[...], remaining: remaining)
                         let label = "표 \(height), \(lineCount)줄, \(remaining)pt"
                         let above = try XCTUnwrap(fill.segment.first?.cells.first)
