@@ -108,6 +108,12 @@ import XCTest
                         path: CGPath(rect: rect, transform: nil), fillColor: nil, strokeColor: nil, strokeWidth: 0
                     ), controlInstanceId: 3, controlIndex: 0, paragraphId: 1
                 )
+                var textbox = HwpCellTextbox(
+                    rect: rect, textbox: HwpTextboxFrame(
+                        outerFrame: rect, paragraphs: [], borderColor: nil, borderWidth: 0, fillColor: nil
+                    ), controlInstanceId: 4, controlIndex: 0, paragraphId: 1
+                )
+                textbox.isLinkResolved = isResolved
                 table.isLinkResolved = isResolved
                 image.isLinkResolved = isResolved
                 shape.isLinkResolved = isResolved
@@ -120,14 +126,15 @@ import XCTest
                     borders: .uniform(width: 0, color: black), fillColor: nil,
                     nestedTables: [table.withTable(table.table).withRect(rect)],
                     images: [image.withRect(rect).withClip(rect).offsetBy(deltaX: 1, deltaY: 1)],
-                    shapes: [shape.withRect(rect)]
+                    shapes: [shape.withRect(rect)],
+                    textboxes: [textbox.withRect(rect).withTextbox(textbox.textbox)]
                 ).resolvingWrapperURLs()
                 let links = cell.nestedTables.map(\.wrapperURL) + cell.images.map(\.wrapperURL)
-                    + cell.shapes.map(\.wrapperURL)
-                expect(links) == Array(repeating: isResolved ? nil : "https://example.com/other", count: 3)
+                    + cell.shapes.map(\.wrapperURL) + cell.textboxes.map(\.wrapperURL)
+                expect(links) == Array(repeating: isResolved ? nil : "https://example.com/other", count: 4)
                 let indices = cell.nestedTables.map(\.controlIndex) + cell.images.map(\.controlIndex)
-                    + cell.shapes.map(\.controlIndex)
-                expect(indices) == [0, 0, 0]
+                    + cell.shapes.map(\.controlIndex) + cell.textboxes.map(\.controlIndex)
+                expect(indices) == [0, 0, 0, 0]
             }
         }
 

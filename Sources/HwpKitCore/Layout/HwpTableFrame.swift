@@ -119,7 +119,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
                 $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             textboxes: textboxes.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             }
         )
         return copy.withBorderContext(borderContext).withSplitContext(splitContext)

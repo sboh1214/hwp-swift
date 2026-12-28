@@ -403,7 +403,9 @@ import XCTest
             expect(box.height).to(beGreaterThan(44.5))
             expect(fragment.frame.height).to(beCloseTo(box.height, within: 0.01))
         }
+    }
 
+    extension HwpNestedCaptionPlacementTests {
         /// 표를 감싼 링크는 그 표의 캡션에서만 열린다. 문단 번호가 같은 다른 문단의 표에는 번지지 않는다.
         func testWrapperLinkDoesNotReachATableInAnotherParagraph() async throws {
             func host(_ first: CoreHwp.HwpCtrlId, _ codes: [CoreHwp.HwpChar]) throws
@@ -436,6 +438,13 @@ import XCTest
             expect(nested.map(\.wrapperURL)) == ["https://example.com/table", nil]
             // 링크가 없는 표도 제 컨트롤의 서수를 지닌다.
             expect(nested.map(\.controlIndex)) == [1, 1]
+            var captions: [HwpCellTextbox] = []
+            HwpBlockContentWalker.walkTable(
+                frame, origin: .zero, onParagraphText: { _, _, _ in }, onCellTextbox: { textbox, _ in
+                    captions.append(textbox)
+                }
+            )
+            expect(captions.map(\.controlIndex)) == [1, 1]
             let opened = try nested.map { nested -> String? in
                 let rect = try XCTUnwrap(nested.caption).rect
                     .offsetBy(dx: block.frame.minX, dy: block.frame.minY)

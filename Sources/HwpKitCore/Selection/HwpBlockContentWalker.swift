@@ -178,7 +178,7 @@ public enum HwpBlockContentWalker {
             switch self {
             case let .image(image): image.linkIndex
             case let .shape(shape): shape.linkIndex
-            case let .textbox(textbox): textbox.controlIndex
+            case let .textbox(textbox): textbox.linkIndex
             case let .nestedTable(nested): nested.linkIndex
             }
         }

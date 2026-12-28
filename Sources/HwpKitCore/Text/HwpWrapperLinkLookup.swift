@@ -19,6 +19,7 @@ extension HwpLinkWrappedObject {
 extension HwpNestedTableFrame: HwpLinkWrappedObject {}
 extension HwpCellImage: HwpLinkWrappedObject {}
 extension HwpCellShape: HwpLinkWrappedObject {}
+extension HwpCellTextbox: HwpLinkWrappedObject {}
 
 /// 개체를 감싼 `%hlk`는 개체 페이로드가 아니라 **부모 문단의 스팬**에 산다 (R49) —
 /// 조회는 (문단 `paraId`, 서수) 열쇠로 그 run을 찾는다. 형태는 둘인데 **규칙은

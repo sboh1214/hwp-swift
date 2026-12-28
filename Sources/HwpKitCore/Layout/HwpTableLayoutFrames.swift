@@ -50,20 +50,22 @@ extension HwpTableLayout {
             isBlank = !nestedTables.isEmpty && Self.isBlank(measured, stacking: nestedTables)
             guard nestedTables.contains(where: \.isHeldByLine) else {
                 lineOrigins = [:]
-                outgrowsSavedLines = false
+                outgrowsSavedLines = nestedTables.contains(where: \.outgrowsReservedLine)
                 return
             }
             let height = frame.totalHeight - spacingBefore
             let anchors = Self.anchorOrigins(in: measured, lineWidth: lineWidth)
             if cachedLineExtent == nil {
                 lineOrigins = Self.measuredOrigins(of: nestedTables, anchors: anchors)
-                outgrowsSavedLines = false
+                outgrowsSavedLines = nestedTables.contains(where: \.outgrowsReservedLine)
             } else {
                 lineOrigins = Self.savedOrigins(
                     of: nestedTables, anchors: anchors, height: height, trailingGap: trailingGap
                 )
                 let bottom = Self.savedBottom(of: nestedTables, at: lineOrigins, measured: measured)
-                outgrowsSavedLines = nestedTables.contains { $0.isHeldByLine && $0.savedLineHeight <= 0 }
+                outgrowsSavedLines = nestedTables.contains {
+                    $0.outgrowsReservedLine || $0.isHeldByLine && $0.savedLineHeight <= 0
+                }
                     || bottom.map { $0 > height + 0.5 } ?? true
                 // 줄이 늘어 마지막 줄 간격으로 내려온 글도 칸이 담는다.
                 if let bottom, HwpParagraphLayout.linesOutgrow(

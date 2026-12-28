@@ -241,6 +241,47 @@ import XCTest
             }
         }
 
+        /// 저장한 뒤에 캡션이 한 줄 늘어 제 줄에 안 들어가는 표도 그 줄에 놓는다 — 아래에 쌓으면 그 표를 담으려고 비운
+        /// 줄이 빈 채로 남아 칸이 표 하나만큼 더 커진다.
+        func testTableThatOutgrewTheLineSavedForItStaysOnThatLine() async throws {
+            func host(_ table: CoreHwp.HwpTable, height: Int32, isInline: Bool = true) throws -> CoreHwp.HwpParagraph {
+                var host = try HwpSynthetic.cachedInlineControlParagraph(segments: [(location: 0, height: height)])
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(table, treatAsChar: isInline))]
+                return host
+            }
+            for direction in [Support.Direction.top, .bottom] {
+                for (length, growth) in [(2, CGFloat(0)), (25, 16)] {
+                    // 전각 25자는 200pt 폭에서 두 줄이다.
+                    let caption = Support.caption(
+                        direction, paragraphs: [Support.numbered(String(repeating: "가", count: length))]
+                    )
+                    // 표 20pt와 간격 8pt, 캡션 한 줄 10pt를 담은 줄.
+                    let captioned = try host(Support.table(caption: caption), height: 3800)
+                    // 캡션 표가 든 표도 캡션만큼 커진다. 줄 상자 10pt와 줄 간격 6pt를 더해 저장된 높이는 54pt다.
+                    var outer = try Support.table(
+                        caption: nil, cell: [host(Support.table(caption: caption), height: 1000, isInline: false)]
+                    )
+                    outer.cellArray[0].header.cellProperty?.height = 100
+                    outer.commonCtrlProperty.height = 4800
+                    for (paragraph, saved) in [(captioned, CGFloat(38)), (try host(outer, height: 4800), 48)] {
+                        let after = try HwpSynthetic.lineSegParagraph(
+                            "다음", segments: [(location: Int32(saved * 100) + 600, height: 1000)]
+                        )
+                        let name = "\(direction) \(length) \(saved)"
+                        // 뒤 문단이 있으면 줄 간격 6pt와 10pt 줄이 더해진다.
+                        for (paragraphs, rest) in [([paragraph], CGFloat(0)), ([paragraph, after], 16)] {
+                            let cell = try await Self.cell(paragraphs)
+                            let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                            expect(box.minY).to(beCloseTo(0, within: 0.01), description: name)
+                            expect(box.height).to(beCloseTo(saved + growth, within: 0.01), description: name)
+                            expect(cell.cellFrame.height)
+                                .to(beCloseTo(saved + growth + rest, within: 0.01), description: name)
+                        }
+                    }
+                }
+            }
+        }
+
         /// 저장된 줄을 버리고 다시 재면, 그 줄이 담지 못하던 캡션 없는 표도 제 줄에 놓는다. 제 글자가 없는 표는 문단
         /// 아래에 쌓는다.
         func testTableItsSavedLineDidNotHoldJoinsTheRemeasuredLine() async throws {

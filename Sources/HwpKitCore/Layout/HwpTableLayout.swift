@@ -507,6 +507,8 @@ extension HwpTableLayout {
                 margins.bottom = min(margins.bottom, spare - margins.top)
             }
             let info = nested.commonCtrlProperty.propertyInfo
+            let savedHeight = CGFloat(nested.commonCtrlProperty.height) / 100
+            let reserved = savedHeight > 0 ? savedHeight : frame.outerFrame.height
             var placed = PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
@@ -519,6 +521,7 @@ extension HwpTableLayout {
                 savedLineHeight: holdingLine?.height ?? 0,
                 growsCell: info.treatAsChar
                     || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),
+                outgrowsReservedLine: holdingLine == nil && line.map { $0.height >= reserved } ?? false,
                 holdsCaption: frame.holdsCaption,
                 isBehindText: !info.treatAsChar && info.textWrap == .behindText,
                 zOrder: nested.commonCtrlProperty.zOrder

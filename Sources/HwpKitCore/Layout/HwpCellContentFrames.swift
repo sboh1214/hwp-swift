@@ -350,6 +350,8 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 (`HwpNestedTableFrame.isLinkResolved`).
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -382,37 +384,21 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
 
     /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
     public func withWrapperURL(_ wrapperURL: String?) -> HwpCellTextbox {
-        HwpCellTextbox(
-            rect: rect,
-            textbox: textbox,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
     }
 
     /// 글상자 레이아웃만 바꾼 사본 (`HwpNestedTableFrame.withTable`과 같은 규칙) —
     /// 반복 머리행 클론 표식을 안쪽 문단까지 내리는 경로가 쓴다 (#75 리뷰 8차).
     public func withTextbox(_ textbox: HwpTextboxFrame) -> HwpCellTextbox {
-        HwpCellTextbox(
-            rect: rect,
-            textbox: textbox,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
     }
 
     public func withRect(_ rect: CGRect) -> HwpCellTextbox {
-        HwpCellTextbox(
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
+    }
+
+    private func copy(rect: CGRect, textbox: HwpTextboxFrame, wrapperURL: String?) -> HwpCellTextbox {
+        var copy = HwpCellTextbox(
             rect: rect,
             textbox: textbox,
             paintsBehindText: paintsBehindText,
@@ -423,5 +409,7 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
     }
 }

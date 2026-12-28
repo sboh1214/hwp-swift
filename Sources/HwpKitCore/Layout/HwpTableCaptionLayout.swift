@@ -422,17 +422,19 @@ extension HwpNestedTableFrame {
     /// 챙기지 않도록 표에서 셈한다.
     var caption: HwpCellTextbox? {
         table.caption.map {
-            HwpCellTextbox(
+            var caption = HwpCellTextbox(
                 rect: $0.rect(beside: rect),
                 textbox: $0.textbox(beside: rect),
                 paintsBehindText: paintsBehindText,
                 zOrder: zOrder,
                 sourceOrder: sourceOrder,
                 controlInstanceId: controlInstanceId,
-                controlIndex: linkIndex,
+                controlIndex: controlIndex,
                 paragraphId: paragraphId,
                 wrapperURL: wrapperURL
             )
+            caption.isLinkResolved = isLinkResolved
+            return caption
         }
     }
 

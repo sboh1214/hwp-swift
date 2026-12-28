@@ -25,6 +25,8 @@ extension HwpTableLayout {
         /// 칸이 담아야 하는 표인가. 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표는 칸을 키우지 않는다
         /// (`growsContainer`와 같은 규칙).
         let growsCell: Bool
+        /// 이 표를 담으려고 비운 저장된 줄에, 저장한 뒤에 커진 표가 안 들어가는가. 아래에 쌓으면 그 줄은 빈 채로 남는다.
+        private(set) var outgrowsReservedLine: Bool
         /// 이 표나 그 칸에 든 표에 캡션이 있는가. 그런 표는 저장된 줄과 저작 높이가 캡션의 자리를 담지 못할 수 있어
         /// 칸이 따로 센다.
         let holdsCaption: Bool
@@ -54,12 +56,14 @@ extension HwpTableLayout {
             }
             lineMargins = outerMargins
             savedLineHeight = .greatestFiniteMagnitude
+            outgrowsReservedLine = false
         }
 
         /// 줄에 놓지 않고 문단 아래에 쌓는다.
         mutating func leaveLine() {
             heldLineTop = nil
             isInline = false
+            outgrowsReservedLine = false
         }
     }
 }
