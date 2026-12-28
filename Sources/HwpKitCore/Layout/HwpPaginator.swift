@@ -4690,7 +4690,7 @@ private extension HwpPaginator {
         // 여백 폴백은 **빈 단의 용량**으로 판정한다 — 이 쪽의 각주 예약(`tableContentHeight`)
         // 으로 재면 앞 문단의 각주 때문에 다음 쪽에 정상적으로 들어갈 여백까지 잃는다 (PR 리뷰).
         var rows = HwpTableRows(frame.rows, joinsCovered: pageBreakMode == .byCell)
-        var margins = margins.fitting(rows: rows, capacity: currentColumnFrame.height)
+        let margins = margins.fitting(rows: rows, capacity: currentColumnFrame.height)
 
         // 셀 각주 수집용 시작 행 인덱스를 표당 한 번만 만든다 (세그먼트마다
         // 전수 스캔 방지, #15; fallback 셀도 실제 행에 귀속, #23).
@@ -4714,6 +4714,14 @@ private extension HwpPaginator {
             header: header.repeated, rows: frame.rows
         )
         defer { flowTableBudget = limits.budget }
+        // 이어지는 조각은 제목 행 반복 높이를 미리 차감한다. 위·아래 바깥 여백도 조각마다 든다 (#190) — 위 여백은 조각
+        // 앞에서 커서로 소비한다. 반복은 제목 행이 **다 나온 뒤**부터다 — 제목 묶음이 갈린 조각 뒤에 반복하면 남은 제목이
+        // 두 번 나온다.
+        var fit = ContinuationFit(
+            margins: margins, repeatedHeight: header.repeatedHeight,
+            headerRepeats: limits.headerRepeats, movesGroups: pageBreakMode != .split,
+            unplacedHeaderRows: header.groupCount
+        )
 
         // 셀 각주를 어느 조각에 실을지는 나눔 방식이 가른다 (`TableCellNotes`).
         var notes = TableCellNotes(cellsByRow: cellsByRow, numbering: cellNumbering)
@@ -4732,19 +4740,7 @@ private extension HwpPaginator {
         while !rows.isEmpty, limits.allows(rows), !stopsForCancellation(),
               isFirstSegment || cachedPages.count < maximumPages
         {
-            // 이어지는 세그먼트는 제목 행 반복 높이를 미리 차감한다. 위·아래 바깥
-            // 여백도 조각마다 든다 (#190) — 위 여백은 조각 앞에서 커서로 소비한다.
-            // 반복은 제목 행이 **다 나온 뒤**부터다 — 제목 묶음이 갈린 조각 뒤에 반복하면 남은 제목이
-            // 두 번 나온다.
             let unplacedHeaderRows = max(0, header.groupCount - cursor)
-            var fit = ContinuationFit(
-                margins: margins,
-                repeatsHeader: !header.repeated.isEmpty && unplacedHeaderRows == 0
-                    && limits.allowsHeader,
-                repeatedHeight: limits.allowsHeader ? header.repeatedHeight : 0,
-                movesGroups: pageBreakMode != .split,
-                unplacedHeaderRows: unplacedHeaderRows
-            )
             let next = pageBreakMode == .split
                 ? nextPageEndFill(
                     rows, fit: &fit, headerRowCount: unplacedHeaderRows, notes: &notes,
@@ -4753,8 +4749,6 @@ private extension HwpPaginator {
                 : nextWholeRowFill(
                     rows, fit: &fit, headerRowCount: unplacedHeaderRows, notes: notes
                 )
-            // 한 번 버린 여백은 남은 조각에도 없다.
-            margins = fit.margins
             let segmentRows = next.fill.segment
             // 자리를 찾던 중에 취소됐으면 그 자리에 억지로 놓지 않는다.
             guard !segmentRows.isEmpty, !stopsForCancellation() else { break }
@@ -4780,7 +4774,7 @@ private extension HwpPaginator {
             } else if let noteRow = next.notesThrough {
                 collectCellNotes(&notes, through: noteRow)
             }
-            contentHeightUsed += margins.top
+            contentHeightUsed += fit.margins.top
             if isFirstSegment {
                 firstSegmentPage = cachedPages.count + 1
             }
@@ -4795,8 +4789,11 @@ private extension HwpPaginator {
             notes.recordFragment(
                 bottom: currentColumnFrame.minY + contentHeightUsed, page: cachedPages.count
             )
-            consumeTableBottomMargin(margins)
+            consumeTableBottomMargin(fit.margins)
             isFirstSegment = false
+            fit = fit.following(
+                next.fill, unplacedHeaderRows: max(0, header.groupCount - cursor)
+            )
         }
         // 세그먼트 상한(또는 취소)에 걸려 **방출되지 않은 행**이 남았다면 기록해
         // 둔다 — 탐색 목록이 그 행의 앵커를 내면 그려진 적 없는 자리를 가리킨다.
@@ -5341,23 +5338,19 @@ private extension HwpPaginator {
         var rest = rows
         fill.advance(&rest)
         var headerRowCount = max(0, headerRowCount - fill.consumed)
-        // 한 번 버린 여백은 남은 조각에도 없다 (`appendTableSegments`).
-        var margins = fit.margins
+        var fit = fit.following(fill, unplacedHeaderRows: headerRowCount)
         for capacity in capacities where !rest.isEmpty {
-            var fit = ContinuationFit(
-                margins: margins, repeatsHeader: fit.repeatedHeight > 0 && headerRowCount == 0,
-                repeatedHeight: fit.repeatedHeight, unplacedHeaderRows: headerRowCount
-            ).refitted(rows: rest, capacity: capacity)
+            var placed = fit.refitted(rows: rest, capacity: capacity)
             let left = rest
             guard let next = freshColumnFill(
-                left, fit: &fit, room: capacity, headerRowCount: headerRowCount,
+                left, fit: &placed, room: capacity, headerRowCount: headerRowCount,
                 waitsForNextPage: { [headerRowCount] in
                     startsOnFreshPage(left, fit: $0, headerRowCount: headerRowCount)
                 }
             ) else { continue }
-            margins = fit.margins
             next.advance(&rest)
             headerRowCount = max(0, headerRowCount - next.consumed)
+            fit = placed.following(next, unplacedHeaderRows: headerRowCount)
         }
         return rest.isEmpty
     }
@@ -5448,7 +5441,9 @@ private extension HwpPaginator {
     struct ContinuationFit {
         private(set) var margins: TableFlowMargins
         private(set) var repeatsHeader: Bool
-        let repeatedHeight: CGFloat
+        private let repeatedHeight: CGFloat
+        /// 이 조각부터 제목을 더 되풀이할 수 있는 횟수 (`HwpTableSegmentLimits.headerRepeats`)
+        private let headerRepeats: Int
         /// 행을 자르지 않고 병합 묶음째 옮기는 표인가 ('셀 단위로 나눔')
         private let movesGroups: Bool
         /// 묶어서 옮길 제목 행 가운데 아직 안 나온 수
@@ -5459,16 +5454,31 @@ private extension HwpPaginator {
         private var fittedColumn: (page: Int, column: Int)?
 
         init(
-            margins: TableFlowMargins, repeatsHeader: Bool, repeatedHeight: CGFloat,
-            movesGroups: Bool = false, unplacedHeaderRows: Int
+            margins: TableFlowMargins, repeatedHeight: CGFloat, headerRepeats: Int,
+            movesGroups: Bool, unplacedHeaderRows: Int
         ) {
             self.margins = margins
-            self.repeatsHeader = repeatsHeader
+            repeatsHeader = headerRepeats > 0 && unplacedHeaderRows == 0
             self.repeatedHeight = repeatedHeight
+            self.headerRepeats = headerRepeats
             self.movesGroups = movesGroups
             self.unplacedHeaderRows = unplacedHeaderRows
             offeredMargins = margins
             offersHeader = repeatsHeader
+        }
+
+        /// `fill`을 놓은 뒤에 올 조각의 것 — 한 번 버린 여백은 남은 조각에도 없고, 되풀이한 제목은 남은 횟수에서 뺀다. 조각을 안
+        /// 놓았으면 들고 온 그대로다. 조각 루프와 뒤 단을 내다보는 곳들이 함께 쓴다 — 따로 셈하면 제목의 몫이 다한 단을
+        /// 다르게 보아 각주가 앞 단의 조각을 덮는다 (PR 리뷰).
+        func following(
+            _ fill: HwpTableSplitter.SegmentFill, unplacedHeaderRows: Int
+        ) -> ContinuationFit {
+            let isPlaced = !fill.segment.isEmpty
+            return ContinuationFit(
+                margins: isPlaced ? margins : offeredMargins, repeatedHeight: repeatedHeight,
+                headerRepeats: headerRepeats - (isPlaced && repeatsHeader ? 1 : 0),
+                movesGroups: movesGroups, unplacedHeaderRows: unplacedHeaderRows
+            )
         }
 
         /// 이 조각 앞에서 미리 차감할 몫 — 제목 행 반복 높이 + 위·아래 여백.
@@ -5815,6 +5825,7 @@ private extension HwpPaginator {
     ) -> [Int] {
         var rest = rows
         var headerRowCount = headerRowCount
+        var fit = fit
         var pieces: [Int] = []
         func fill(_ height: CGFloat, room: CGFloat) -> HwpTableSplitter.SegmentFill {
             wholeRowsFill(
@@ -5825,17 +5836,13 @@ private extension HwpPaginator {
             pieces.append(max(pieces.last ?? -1, HwpTableSplitter.lastRow(of: fill) ?? -1))
             headerRowCount = max(0, headerRowCount - fill.consumed)
             fill.advance(&rest)
+            fit = fit.following(fill, unplacedHeaderRows: headerRowCount)
         }
         place(fill(height, room: room))
-        var margins = fit.margins
         for (capacity, room) in zip(laterColumnHeights(notes: reserved), laterColumnHeights(notes: 0))
             where !rest.isEmpty
         {
-            let fit = ContinuationFit(
-                margins: margins, repeatsHeader: fit.repeatedHeight > 0 && headerRowCount == 0,
-                repeatedHeight: fit.repeatedHeight, movesGroups: true,
-                unplacedHeaderRows: headerRowCount
-            ).refitted(rows: rest, capacity: capacity)
+            fit = fit.refitted(rows: rest, capacity: capacity)
             let pageHeight = currentPageGeometry.contentFrame.height
             let group = HwpTableSplitter.unsplittableHeight(
                 rest, headerRowCount: headerRowCount, limit: pageHeight
@@ -5849,7 +5856,6 @@ private extension HwpPaginator {
             guard HwpTableSplitter.fits(group, in: height)
                 || !HwpTableSplitter.fits(group, in: pageHeight)
             else { break }
-            margins = fit.margins
             place(fill(height, room: room))
         }
         return pieces

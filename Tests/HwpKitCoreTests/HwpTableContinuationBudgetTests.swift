@@ -144,6 +144,30 @@ import XCTest
             }
         }
 
+        /// 내다보는 뒤 단에서 제목의 몫이 다하는 표도 그렇다 (PR 리뷰) — 앞 단은 제목을 되풀이하고 마지막 단은 제목 없이 끝난다.
+        func testNotesAreReservedWhenTheHeaderBudgetEndsInALaterColumn() async throws {
+            typealias Page = HwpTablePageEndGroupCutTests
+            for (header, height) in [(60, 130), (90, 85)] {
+                for count in 3 ... 7 {
+                    let rows = [(header, 0)] + Array(repeating: (height, 0), count: count) + [(30, 2)]
+                    for mode in [UInt32(1), 2] {
+                        let host = try Page.host(rows, mode: mode, headerRowCount: 1)
+                        for (columns, budget) in [(2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3)] {
+                            let pages = try await Self.pages(
+                                columns: columns, [host], budget: .init(headerCells: budget)
+                            )
+                            let label = "\(columns)단, 제목 \(header), 행 \(count)×\(height), 나눔 \(mode), 몫 \(budget)칸"
+                            let drawn = Page.rows(pages).flatMap { $0 }
+                            expect(Set(drawn)).to(equal(Set(rows.indices)), description: label)
+                            expect(drawn.filter { $0 == 0 }.count)
+                                .to(beLessThanOrEqualTo(1 + budget), description: label)
+                            expect(Page.overlap(pages)).to(beLessThanOrEqualTo(0.5), description: label)
+                        }
+                    }
+                }
+            }
+        }
+
         /// 같은 쪽들에 이어지는 글 앞으로 표가 자리 차지 표의 몫을 축내지 않는다 — 쪽을 넘기는 사이에 몫이 줄어 허락한 것보다
         /// 많이 그렸다 (PR 리뷰).
         func testFloatingTablesDoNotSpendTheFlowTablesBudget() async throws {

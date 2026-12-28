@@ -114,8 +114,8 @@ struct HwpTableSegmentLimits {
     /// 더 낼 수 있는 조각 수
     private(set) var segments: Int
     private(set) var budget: HwpTableContinuationBudget
-    /// 되풀이할 제목의 칸 수
-    let headerCells: Int
+    /// 되풀이할 제목의 칸 수 (제목이 없으면 0)
+    private let headerCells: Int
     /// 조각 하나가 이어 받을 수 있는 가장 큰 몫 (`HwpTableContinuationBudget.continuedCount`) — 한 행을 함께 덮는 칸들의
     /// 것이다. 열 수로는 모자란다: 배치는 같은 자리에 겹쳐 놓인 칸도 모두 받는다 (PR 리뷰).
     private let continuedCellLimit: Int
@@ -127,7 +127,7 @@ struct HwpTableSegmentLimits {
     ) {
         self.segments = segments
         self.budget = budget
-        headerCells = HwpTableContinuationBudget.cellCount(of: header)
+        headerCells = header.isEmpty ? 0 : max(1, HwpTableContinuationBudget.cellCount(of: header))
         // 행마다 거기서 시작하는 칸의 몫에서 바로 앞 행까지만 덮는 것의 몫을 뺀 것
         var changes = Array(repeating: 0, count: rows.count + 1)
         for (index, row) in rows.enumerated() {
@@ -152,8 +152,9 @@ struct HwpTableSegmentLimits {
         segments > 0 && budget.continues(rows)
     }
 
-    var allowsHeader: Bool {
-        headerCells <= budget.headerCells
+    /// 제목을 더 되풀이할 수 있는 횟수
+    var headerRepeats: Int {
+        headerCells > 0 ? budget.headerCells / headerCells : 0
     }
 
     /// `rows`의 첫 행부터 조각 하나를 냈다.
