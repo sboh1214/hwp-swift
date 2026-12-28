@@ -560,7 +560,7 @@ extension HwpTableLayout {
             lines: lines,
             inlineObjects: inlineObjects
         ).fitting(tableHeight: tableSize.height)
-        numbering?.recordCaption(frame)
+        numbering?.recordSideCaption(frame)
         return frame
     }
 

@@ -64,11 +64,6 @@ struct HwpNumberingScope {
             paragraph(childIndex: childIndex).number
         }
 
-        /// 최상위 문단 안에서 이 컨트롤의 자리 — 컨트롤 서수와 자식 문단 서수를 번갈아 적는다.
-        var position: [Int] {
-            hostPath.steps.flatMap { [$0.controlIndex, $0.childIndex] } + [controlIndex]
-        }
-
         private var owner: HwpCaptionNumbers.Owner {
             .init(host: hostPath, controlIndex: controlIndex)
         }
@@ -88,18 +83,19 @@ struct HwpNumberingScope {
             sideCaptions?[owner]?.page
         }
 
+        /// 표나 표의 조각과 함께 놓은 캡션.
+        func recordPlacedCaption(_ frame: HwpTableCaptionFrame?, page: Int) {
+            guard frame != nil else { return }
+            recordSideCaption(frame)
+            recordCaptionPage(page)
+        }
+
         func recordCaptionPage(_ page: Int) {
             sideCaptions?.recordPage(page, of: owner)
         }
 
-        /// 조판한 캡션이 보이는데 놓은 쪽은 모르는가 — 칸 안에 그려진 표의 캡션이다.
-        var drawsCaptionInPlace: Bool {
-            guard let entry = sideCaptions?[owner] else { return false }
-            return entry.isLaidOut && entry.page == nil && entry.visible?.paragraphCount != 0
-        }
-
-        func recordCaption(_ frame: HwpTableCaptionFrame?) {
-            guard let frame else { return }
+        func recordSideCaption(_ frame: HwpTableCaptionFrame?) {
+            guard let frame, frame.isBesideTable else { return }
             sideCaptions?.record(frame, of: owner)
         }
 
