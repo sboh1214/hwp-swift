@@ -106,6 +106,8 @@ public actor HwpPaginator {
 
     /// 캡션 안의 컨트롤을 흐름에 놓는 중인가 — 캡션 속 각주와 쪽 장식은 안에 든 표의 칸까지 싣지 않는다.
     private var isInsideCaption = false
+    /// 그리지 않는 칸에 든 것을 흐름에 놓지 않는가 — 노트를 `HwpFootnoteCoordinator.drawn`으로 걷는 표에서다.
+    private var skipsUndrawnCells = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
     private var pendingFootnotes: HwpFootnoteLayout.PendingNotes {
         get { footnoteCoordinator.pendingFootnotes }
@@ -534,14 +536,14 @@ extension HwpPaginator {
         Array(noteParagraphSequence(of: ctrl))
     }
 
-    /// `noteParagraphs(of:)`의 게으른 원본. `drawnOnly`면 그리지 않는 표와 칸의 것을 뺀다.
+    /// `noteParagraphs(of:)`의 게으른 원본. `drawnOnly`면 `HwpFootnoteCoordinator.drawn`을 거친다.
     nonisolated static func noteParagraphSequence(
         of ctrl: CoreHwp.HwpCtrlId, drawnOnly: Bool = false
     ) -> AnySequence<(CoreHwp.HwpParagraph, HwpBlockKind)> {
-        guard case let .table(table) = ctrl else { return childParagraphSequence(of: ctrl) }
         if drawnOnly {
             return AnySequence(HwpFootnoteCoordinator.drawn(noteParagraphs(of:))(ctrl))
         }
+        guard case let .table(table) = ctrl else { return childParagraphSequence(of: ctrl) }
         return AnySequence(table.cellArray.lazy.flatMap(\.paragraphArray).map { ($0, .table) })
     }
 
@@ -904,7 +906,12 @@ private extension HwpPaginator {
         // 되고(구역 첫 문단의 표가 쪽을 채운 경우), 새 번호 7을 셀 각주가 쓴 뒤 본문 각주가
         // 다시 7)을 받으며, 구역 시작의 미주 확정이 표 셀의 미주를 새 쪽 머리에 낸다 (PR 리뷰).
         // 빈 쪽을 넘긴 문단도 그렇다 — 구역의 첫 문단일 수 있다.
-        if !isRetryingParagraphWithPlacedTables, paragraphLeavingEmptyPage != currentParagraphScope.path {
+        let hasLeftEmptyPage = paragraphLeavingEmptyPage == currentParagraphScope.path
+        if hasLeftEmptyPage, !isRetryingParagraphWithPlacedTables {
+            // 쪽마다 번호를 새로 매기면 쪽을 넘기면서 각주 번호가 되돌아갔다. 이 문단은 아직 번호를 쓰지 않았다.
+            applyNewNumbers(in: paragraph, onlyNotes: true)
+        }
+        if !isRetryingParagraphWithPlacedTables, !hasLeftEmptyPage {
             // 구역 시작/쪽 나누기 문단: 진행 중인 페이지를 확정하고 이 문단은
             // 다음 호출에서 새 페이지 첫머리로 다시 처리한다.
             if try flushPageBeforeProcessing(paragraph) {
@@ -3231,14 +3238,15 @@ private extension HwpPaginator {
     /// 새 번호 지정 (nwno)을 카운터에 반영한다. 문단 처리 전에 호출해
     /// 같은 문단의 각주 참조/각주 번호가 재설정된 값부터 시작하게 한다.
     /// (문단 재처리 시에도 같은 값으로 다시 설정되므로 멱등하다.)
-    func applyNewNumbers(in paragraph: CoreHwp.HwpParagraph) {
+    /// `onlyNotes`면 각주와 미주의 번호만이다.
+    func applyNewNumbers(in paragraph: CoreHwp.HwpParagraph, onlyNotes: Bool = false) {
         for ctrl in paragraph.ctrlHeaderArray ?? [] {
             guard case let .newNumber(other) = ctrl,
                   let info = other.newNumberInfo
             else { continue }
             switch info.kind {
             case .page:
-                pendingPageNumber = max(1, Int(info.number))
+                if !onlyNotes { pendingPageNumber = max(1, Int(info.number)) }
             case .footnote:
                 footnoteCounter = max(1, Int(info.number))
             case .endnote:
@@ -4260,7 +4268,9 @@ private extension HwpPaginator {
                     table, controlIndex: anchorIndex, captionLink: captionLink, numbering: numbering
                 )
             }
-            appendNestedControlBlocks(of: ctrl, depth: depth, numbering: numbering)
+            appendNestedControlBlocks(
+                of: ctrl, depth: depth, numbering: numbering, isInCell: container == .tableCell
+            )
         case let .genShapeObject(genShape):
             appendShapeObjectBlocks(
                 components: genShape.shapeComponentArray,
@@ -4317,18 +4327,28 @@ private extension HwpPaginator {
 
     /// 컨테이너 문단 안에 중첩된 컨트롤 (표 셀 안 글상자/이미지 등)을 재귀 방출한다.
     /// `numbering`은 이 컨트롤이 품은 문단들의 번호 열쇠 (#158) — 자식 서수는
-    /// 컨트롤 없는 문단도 차지하므로 `ctrlHeaderArray` 필터 **앞**에서 센다.
+    /// 컨트롤 없는 문단도 차지하므로 `ctrlHeaderArray` 필터 **앞**에서 센다. `isInCell`은 표가 칸 안에 그려졌는가다.
     func appendNestedControlBlocks(
         of ctrl: CoreHwp.HwpCtrlId,
         depth: Int,
-        numbering: HwpNumberingScope.Container? = nil
+        numbering: HwpNumberingScope.Container? = nil,
+        isInCell: Bool = false
     ) {
         guard depth < Self.maximumContainerDepth else { return }
         let containers = ChildContainers(of: ctrl)
-        let wasInsideCaption = isInsideCaption
-        defer { isInsideCaption = wasInsideCaption }
+        let (wasInsideCaption, wasSkippingCells) = (isInsideCaption, skipsUndrawnCells)
+        defer { (isInsideCaption, skipsUndrawnCells) = (wasInsideCaption, wasSkippingCells) }
+        var undrawn: Set<Int> = []
+        if case let .table(table) = ctrl {
+            skipsUndrawnCells = isInCell && wasSkippingCells || footnoteCoordinator.holdsEndnotes
+                || HwpTableLayout.drawnCaption(of: table) != nil
+            if skipsUndrawnCells {
+                guard HwpTableLayout.grid(of: table) != nil else { return }
+                undrawn = HwpTableLayout.undrawnChildren(of: table)
+            }
+        }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
-            where nested.ctrlHeaderArray != nil
+            where nested.ctrlHeaderArray != nil && !undrawn.contains(childIndex)
         {
             isInsideCaption = wasInsideCaption || containers.isCaption(childIndex)
             appendControlBlocks(

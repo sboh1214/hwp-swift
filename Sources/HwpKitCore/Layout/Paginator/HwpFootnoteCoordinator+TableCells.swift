@@ -19,9 +19,20 @@ extension HwpFootnoteCoordinator {
     /// `childParagraphs`에서 그리지 않는 표와 칸의 문단을 걷지 않게 한 것. 표가 너무 크거나 칸의 자리가 격자 밖이면
     /// 그리지 않는다. 자식의 서수가 번호 열쇠이므로 그리지 않는 칸의 문단도 컨트롤만 비워 자리에 남긴다. 캡션 표와, 줄에
     /// 캡션 표가 있는 문단(`holdsEndnotes`)에만 쓴다 — 그 밖의 표는 종전대로 모두 걷는다.
-    static func drawn(_ childParagraphs: @escaping ChildParagraphs) -> ChildParagraphs {
+    ///
+    /// 글상자나 머리말 안의 표도 비운다. 글상자의 것은 흐름이 따로 놓을 때 제 각주를 걷고, 머리말의 것은 그리지 않는다.
+    /// `keepsFlowTables`면 남긴다.
+    static func drawn(
+        _ childParagraphs: @escaping ChildParagraphs, keepsFlowTables: Bool = false
+    ) -> ChildParagraphs {
         { ctrl in
-            guard case let .table(table) = ctrl else { return childParagraphs(ctrl) }
+            guard case let .table(table) = ctrl else {
+                let children = childParagraphs(ctrl)
+                switch ctrl {
+                case .footnote, .endnote: return children
+                default: return keepsFlowTables ? children : children.map { (withoutTables($0), $1) }
+                }
+            }
             guard let grid = HwpTableLayout.grid(of: table),
                   table.cellArray.contains(where: { $0.paragraphArray.contains { $0.ctrlHeaderArray != nil } })
             else { return [] }
@@ -38,6 +49,17 @@ extension HwpFootnoteCoordinator {
                 }
             }
         }
+    }
+
+    /// 문단의 표를 비운 것. 표의 자리는 남긴다.
+    private static func withoutTables(_ paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpParagraph {
+        var paragraph = paragraph
+        for (ordinal, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+            guard case var .table(table) = ctrl else { continue }
+            table.cellArray = []
+            paragraph.ctrlHeaderArray?[ordinal] = .table(table)
+        }
+        return paragraph
     }
 
     /// 주어진 grid 행들의 셀 각주가 예약할 높이 — pending/reserved/counter를

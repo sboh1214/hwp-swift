@@ -39,7 +39,9 @@ extension HwpFootnoteCoordinator {
     mutating func holdEndnotes(of paragraph: CoreHwp.HwpParagraph, childParagraphs: @escaping ChildParagraphs) {
         var preview = self
         preview.previewedNumbers = [:]
-        preview.collectEndnotes(in: paragraph, childParagraphs: Self.drawn(childParagraphs), numbering: nil)
+        preview.collectEndnotes(
+            in: paragraph, childParagraphs: Self.drawn(childParagraphs, keepsFlowTables: true), numbering: nil
+        )
         endnoteNumbers = preview.previewedNumbers
     }
 
@@ -49,7 +51,9 @@ extension HwpFootnoteCoordinator {
         numbering: HwpNumberingScope?
     ) {
         guard endnoteNumbers != nil else { return }
-        collectEndnotes(in: paragraph, childParagraphs: Self.drawn(childParagraphs), numbering: numbering)
+        collectEndnotes(
+            in: paragraph, childParagraphs: Self.drawn(childParagraphs, keepsFlowTables: true), numbering: numbering
+        )
     }
 
     /// 미주를 다시 만나는 대로 걷는다.

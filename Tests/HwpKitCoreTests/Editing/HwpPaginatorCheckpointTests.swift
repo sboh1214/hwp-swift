@@ -75,7 +75,7 @@ import XCTest
                 // 문단 처리가 읽기 전에 다시 정하는 값
                 "paragraphEntryFlow", "collectedFootnotesDuringPlacement",
                 "inlineControlsPlacedPerFragment", "pendingChromeRegistration", "isInsideCaption",
-                "placedSideCaption",
+                "placedSideCaption", "skipsUndrawnCells",
             ]
             let labels = Mirror(reflecting: paginator).children.compactMap(\.label)
                 .filter { $0 != "$defaultActor" }

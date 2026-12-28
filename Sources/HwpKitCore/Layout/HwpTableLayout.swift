@@ -255,6 +255,17 @@ extension HwpTableLayout {
         return accepted
     }
 
+    /// 그리지 않는 칸에 든 문단의 자식 서수.
+    static func undrawnChildren(of table: CoreHwp.HwpTable) -> Set<Int> {
+        guard let grid = grid(of: table) else { return [] }
+        let drawn = Set(acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns).map(\.index))
+        guard drawn.count < table.cellArray.count else { return [] }
+        let offsets = HwpNumberingScope.tableCellOffsets(of: table)
+        return Set(table.cellArray.indices.lazy.filter { !drawn.contains($0) }.flatMap { index in
+            offsets[index] ..< offsets[index] + table.cellArray[index].paragraphArray.count
+        })
+    }
+
     /// 레이아웃이 실제로 그리는 셀 (탐색 목록 순회용).
     ///
     /// `rowLimit`은 세그먼트 상한(`maximumTableSegments`)에 걸려 **방출되지 않은
