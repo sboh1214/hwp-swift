@@ -50,8 +50,9 @@ enum HwpTableSplitter {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
-        // 이미 들어간다고 본 합친 칸 묶음의 끝.
+        // 이미 들어간다고 본 합친 칸 묶음의 끝. 묶음의 칸이 걸친 행이라도 묶음에 안 들었으면 아직 보지 않았다.
         var groupBottom = -CGFloat.greatestFiniteMagnitude
+        var groupEnd = rows.startIndex
         // 이미 실은 행과 그 합친 칸들의 끝.
         var filledBottom = groupBottom
         for (index, row) in zip(rows.indices, rows) {
@@ -65,11 +66,9 @@ enum HwpTableSplitter {
             let prospectiveHeight = rowExtent - segmentStartY
             // 캡션이 있는 표는 행 아래로 나간 줄까지 본다.
             let drawnExtent = groups == nil ? rowExtent : max(rowExtent, drawnBottom(of: row))
-            // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 여느 행처럼 본다.
-            let isInGroup = row.rowFrame.minY < groupBottom - fitTolerance
-                && rowExtent <= groupBottom + fitTolerance
+            // 한 단보다 긴 묶음에서는 첫 행의 칸들만 묶는다 — 뒤 행의 칸이 더 내려가면 거기부터 여느 행처럼 본다.
             if segmentHeight > 0,
-               !isInGroup && drawnExtent - segmentStartY > limit || consumed >= maximumRowCount
+               index >= groupEnd && drawnExtent - segmentStartY > limit || consumed >= maximumRowCount
             {
                 break
             }
@@ -79,7 +78,7 @@ enum HwpTableSplitter {
                ?? groups?.merged(at: index).first(where: { _ in true })
             {
                 if row.rowFrame.minY + group.height - segmentStartY <= limit {
-                    groupBottom = group.bottom
+                    (groupBottom, groupEnd) = (group.bottom, index + group.count)
                 } else if segmentHeight > 0 {
                     break
                 }

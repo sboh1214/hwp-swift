@@ -293,9 +293,9 @@ struct HwpFootnoteCoordinator {
             if inFragment {
                 collectDirectNote(ctrl, ordinal: ordinal)
             }
-            guard depth < Self.maximumDepth else { continue }
             if !includeTableCells, case let .table(table) = ctrl {
-                // 셀의 노트는 표를 놓을 때 걷는다. 미주만 걷을 때는 기다리지 않는다.
+                // 셀의 노트는 표를 놓을 때 걷는다. 미주만 걷을 때는 기다리지 않는다. 흐름이 따로 놓는 표라 깊이 한도의
+                // 글상자에 든 것도 걷는다.
                 if skippedNote == .footnote, HwpTableLayout.grid(of: table) != nil {
                     collectTableCellFootnotes(
                         cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
@@ -306,6 +306,7 @@ struct HwpFootnoteCoordinator {
                 }
                 continue
             }
+            guard depth < Self.maximumDepth else { continue }
             // 앞 조각이 번호를 매겨 둔 컨테이너는 다시 걷지 않고 그 버퍼를 푼다 —
             // 다시 걸으면 번호를 두 번 받아 문서 순서가 어긋난다.
             if depth == 0, skippedNote != .footnote,

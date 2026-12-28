@@ -78,6 +78,29 @@ import XCTest
             }
         }
 
+        /// 캡션에 든 글상자는 흐름이 따로 놓으므로 그 안의 메모 문단은 글상자가 놓인 쪽으로 알린다.
+        func testRecoveredMemoInAnObjectOfACaptionIsReportedWhereTheObjectIs() async throws {
+            var damaged = try HwpSynthetic.textParagraph("안쪽")
+            damaged.memoParagraphGroups = [[CoreHwp.HwpParagraph.parseFailurePlaceholder(
+                record: HwpRecord(tagId: 66, level: 1, payload: Data()), error: .invalidRecordTree(reason: "손상")
+            )]]
+            var textbox = try HwpSynthetic.inlineTextboxObject(width: 5000, height: 2000, text: "")
+            textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [damaged]
+            var caption = HwpSynthetic.paragraphWithInlineControl(prefix: "표", suffix: "")
+            caption.ctrlHeaderArray = [.genShapeObject(textbox)]
+            let table = HwpSynthetic.placed(try Support.table(
+                rows: 80, caption: Support.caption(.top, paragraphs: [caption])
+            ), treatAsChar: false)
+            let paginator = HwpPaginator(
+                sections: [Support.section([Support.host(table, suffix: "")])],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            let pageCount = await paginator.totalPages()
+            expect(pageCount).to(beGreaterThan(1))
+            let reported = await paginator.unsupportedElements()
+            expect(reported.map(\.page)) == [pageCount]
+        }
+
         /// 그리지 못하는 개체도 캡션이 있는 쪽으로 알린다. 흐름이 따로 놓는 표와 글상자는 그것이 놓인 쪽이다.
         func testObjectInACaptionIsReportedWhereItWouldBe() async throws {
             var caption = HwpSynthetic.paragraphWithInlineControl(prefix: "표", suffix: "")

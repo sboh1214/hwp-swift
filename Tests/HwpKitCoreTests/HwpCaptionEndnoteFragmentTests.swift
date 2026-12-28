@@ -218,6 +218,34 @@ import XCTest
             }
         }
 
+        /// 글상자 안의 표는 흐름이 따로 놓는다. 깊이 한도의 글상자에 든 표의 미주도 빠뜨리지 않는다.
+        func testEndnotesOfTablesInNestedTextboxesAreKept() async throws {
+            let noted = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                caption: nil, cell: [Support.noted("칸", .endnote, note: note("안쪽 미주"))]
+            )))
+            for depth in 0 ... 3 {
+                var control = noted
+                for _ in 0 ..< depth {
+                    var textbox = try HwpSynthetic.inlineTextboxObject(width: 20000, height: 5000, text: "상자")
+                    var inner = HwpSynthetic.paragraphWithInlineControl(prefix: "안", suffix: "")
+                    inner.ctrlHeaderArray = [control]
+                    textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [inner]
+                    control = .genShapeObject(textbox)
+                }
+                var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                    lines: [(5, [11]), (5, [11]), (5, [17])], segments: []
+                )
+                host.ctrlHeaderArray = try [
+                    table(Support.caption(.bottom), isNoted: false), control,
+                    XCTUnwrap(HwpSynthetic.noteControl(.endnote, paragraphs: note("직접 미주"))),
+                ]
+                let texts = try await Support.texts(on: Support.pages([host]))
+                expect(texts.filter { $0.contains("미주") })
+                    .to(equal(["1) 안쪽 미주", "2) 직접 미주"]), description: "\(depth)")
+                expect(texts.contains { $0.hasPrefix("칸") }).to(beTrue(), description: "\(depth)")
+            }
+        }
+
         /// 조각의 참조 번호는 그 조각의 서수만 꺼낸다. 조각마다 문단의 미주를 다 옮기면 조각과 미주가 많은 문서가 멈춘다.
         func testFragmentNumbersHoldOnlyTheirOwnOrdinals() throws {
             var host = try HwpSynthetic.textParagraph("가")

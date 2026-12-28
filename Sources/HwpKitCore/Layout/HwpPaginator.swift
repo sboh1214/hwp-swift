@@ -3288,7 +3288,10 @@ private extension HwpPaginator {
                 hint: "손상 문단 복구 (파싱 실패: \(paragraphFailure))"
             ))
         }
-        collectMemoParseFailures(in: paragraph, page: page, numbering: currentParagraphScope)
+        collectMemoParseFailures(
+            in: paragraph, pages: UnsupportedPageContext(page: page, flowPage: cachedPages.count + 1),
+            numbering: currentParagraphScope
+        )
     }
 
     /// 메모 복구 placeholder는 호스트 문단이 정상 파싱되므로 호스트
@@ -3298,26 +3301,35 @@ private extension HwpPaginator {
     /// 유일한 흔적이다 (#65). 재귀는 파스 시점 `maxNestingDepth`로 유한하다. 표의 캡션에 든 것은 `walkUnsupported`처럼
     /// 캡션이 놓인 쪽으로 알린다.
     private func collectMemoParseFailures(
-        in paragraph: CoreHwp.HwpParagraph, page: Int, numbering: HwpNumberingScope?
+        in paragraph: CoreHwp.HwpParagraph, pages: UnsupportedPageContext, depth: Int = 0,
+        numbering: HwpNumberingScope?
     ) {
         for memoParagraph in (paragraph.memoParagraphGroups ?? []).flatMap({ $0 }) {
             if let failure = memoParagraph.parseFailure {
                 collectedUnsupported.append(HwpUnsupportedElement(
                     kind: .placeholder,
-                    page: page,
+                    page: pages.page,
                     hint: "손상 메모 문단 복구 (파싱 실패: \(failure))"
                 ))
             }
-            collectMemoParseFailures(in: memoParagraph, page: page, numbering: nil)
+            collectMemoParseFailures(in: memoParagraph, pages: pages, depth: depth, numbering: nil)
         }
         for (controlIndex, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
             let container = numbering?.container(controlIndex: controlIndex)
             let containers = ChildContainers(of: ctrl)
+            // 캡션 밖에서는 종전대로 문단의 쪽이다.
+            let page = pages.isInCaption ? pages.page(
+                of: ctrl, ordinal: controlIndex, flowReaches: depth <= Self.maximumContainerDepth
+            ) : pages.page
             for (childIndex, child) in Self.childParagraphs(of: ctrl).enumerated() {
+                let isCaption = containers.isCaption(childIndex)
                 collectMemoParseFailures(
                     in: child.0,
-                    page: containers.isCaption(childIndex) ? container?.captionPage ?? page : page,
-                    numbering: container?.paragraph(childIndex: childIndex)
+                    pages: pages.inside(
+                        ctrl, as: containers[childIndex],
+                        page: isCaption ? container?.captionPage ?? page : page, isCaption: isCaption
+                    ),
+                    depth: depth + 1, numbering: container?.paragraph(childIndex: childIndex)
                 )
             }
         }
@@ -5073,12 +5085,10 @@ private extension HwpPaginator {
                 detachCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering, placed: &placed)
                 continue
             }
-            let remaining = remainingForSegment(rows: rows[cursor...], fit: &fit)
+            let height = remainingForSegment(rows: rows[cursor...], fit: &fit)
 
             // 후보 행의 셀 각주 예약 높이를 미리 반영해 세그먼트를 맞춘다 (#6).
-            let room = roomBesideCellNotes(
-                remaining, rows: rows[cursor...], groups: groups, fit: &fit, notes: cellNotes
-            )
+            let room = roomBesideCellNotes(height, rows: rows[cursor...], groups: groups, fit: &fit, notes: cellNotes)
             if placesTopCaptionAlone(&caption, room: fit.captionRoom) {
                 detachCaption(of: frame, instanceId: instanceId, anchor: anchor, numbering: numbering, placed: &placed)
                 continue
@@ -5121,6 +5131,7 @@ private extension HwpPaginator {
             (isFirstSegment, caption.awaitsTop) = (false, false)
             segmentCount += 1
         }
+        growSideCaption()
         // 세그먼트 상한(또는 취소)에 걸려 **방출되지 않은 행**이 남았다면 기록해
         // 둔다 — 탐색 목록이 그 행의 앵커를 내면 그려진 적 없는 자리를 가리킨다.
         // 잘린 표만 담으므로 항목은 사실상 없고(정상 문서는 0개), 조회는
@@ -5241,6 +5252,7 @@ private extension HwpPaginator {
         _ fit: inout ContinuationFit, rows: ArraySlice<HwpTableRowFrame>,
         notes: (ContinuationFit) -> HwpFootnoteCoordinator.TableNoteRoom = { _ in .init() }
     ) {
+        growSideCaption()
         fit.startsColumn = true
         let wanted = fit
         if contentHeightUsed > 0 {
@@ -6031,10 +6043,11 @@ private extension HwpPaginator {
             placedSideCaption = PlacedSideCaption(
                 blockIndex: caption.precedesTable ? index : index + 1,
                 tableRect: currentBlocks[caption.precedesTable ? index + 1 : index].frame,
-                pageIndex: cachedPages.count, columnFrame: currentColumnFrame
+                pageIndex: cachedPages.count, columnFrame: currentColumnFrame,
+                caption: original.caption, instanceId: instanceId, numbering: numbering
             )
-        } else if caption == nil {
-            growSideCaption(of: original, instanceId: instanceId, numbering: numbering)
+        } else if caption == nil, original.caption?.isBesideTable == true {
+            placedSideCaption?.continuedBottom = currentBlocks.last?.frame.maxY
         }
         contentHeightUsed += segmentHeight + (caption?.rooms.vertical ?? 0)
         markBandUsage()
@@ -6042,30 +6055,35 @@ private extension HwpPaginator {
 
     /// 나누어 놓는 표의 첫 조각에 붙인 옆 캡션.
     private struct PlacedSideCaption {
-        var blockIndex: Int
+        let blockIndex: Int
         let tableRect: CGRect
         let pageIndex: Int
         let columnFrame: CGRect
+        let caption: HwpTableCaptionFrame?
+        let instanceId: UInt32
+        let numbering: HwpNumberingScope.Container?
+        /// 그 뒤에 이어 놓은 조각의 아래 끝.
+        var continuedBottom: CGFloat?
     }
 
-    /// 방금 놓은 조각이 옆 캡션이 붙은 첫 조각과 같은 단에 이어지면 거기까지 캡션을 보인다 — 한 단보다 긴 합친 칸이
-    /// 있는 표는 한 단에서도 행마다 갈려, 첫 조각의 높이로 자르면 표 옆에 자리가 남아도 글이 가려진다.
-    private func growSideCaption(
-        of table: HwpTableFrame, instanceId: UInt32, numbering: HwpNumberingScope.Container?
-    ) {
-        guard let caption = table.caption, caption.isBesideTable, let placed = placedSideCaption,
-              placed.pageIndex == cachedPages.count, placed.columnFrame == currentColumnFrame,
-              let bottom = currentBlocks.last?.frame.maxY
+    /// 옆 캡션이 붙은 첫 조각과 같은 단에 이어 놓은 조각까지 캡션을 보인다 — 한 단보다 긴 합친 칸이 있는 표는 한
+    /// 단에서도 행마다 갈려, 첫 조각의 높이로 자르면 표 옆에 자리가 남아도 글이 가려진다. 조각마다 다시 자르지 않게
+    /// 단을 떠나거나 표를 다 놓았을 때 한 번 부른다.
+    private func growSideCaption() {
+        defer { placedSideCaption = nil }
+        guard let placed = placedSideCaption, let caption = placed.caption, let bottom = placed.continuedBottom,
+              placed.pageIndex == cachedPages.count, placed.columnFrame == currentColumnFrame
         else { return }
         var tableRect = placed.tableRect
         tableRect.size.height = bottom - tableRect.minY
         let grown = caption.fitting(tableHeight: tableRect.height)
-        // 블록의 순서가 고르고 읽는 순서라, 오른쪽 캡션은 방금 놓은 조각 뒤로 옮긴다. 사이에는 이 표의 조각만 있다.
+        // 블록의 순서가 고르고 읽는 순서라, 오른쪽 캡션은 마지막 조각 뒤로 옮긴다. 사이에는 이 표의 조각만 있다.
         currentBlocks.remove(at: placed.blockIndex)
-        let blockIndex = caption.precedesTable ? placed.blockIndex : currentBlocks.count
-        currentBlocks.insert(captionBlock(grown, beside: tableRect, instanceId: instanceId), at: blockIndex)
-        placedSideCaption?.blockIndex = blockIndex
-        numbering?.recordSideCaption(grown)
+        currentBlocks.insert(
+            captionBlock(grown, beside: tableRect, instanceId: placed.instanceId),
+            at: caption.precedesTable ? placed.blockIndex : currentBlocks.count
+        )
+        placed.numbering?.recordSideCaption(grown)
     }
 
     // MARK: 개체 (글상자/도형/그림)

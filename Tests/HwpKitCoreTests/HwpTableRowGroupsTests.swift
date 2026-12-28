@@ -75,6 +75,31 @@ final class HwpTableRowGroupsTests: XCTestCase {
         }
     }
 
+    /// 첫 행의 칸이 걸친 행이라도, 더 내려가는 칸 때문에 묶음에 못 든 행은 제 줄이 들어가는지 본다.
+    func testRowSpannedByAShorterGroupFitsItsOwnLine() {
+        for lineHeight in [CGFloat(40), 80] {
+            var frames = rows([20, 20, 20, 20], spans: [3, 3, 1, 1])
+            let line = HwpLineFrame(
+                origin: .zero, width: 50, baseline: 10, attributedRange: NSRange(location: 0, length: 1),
+                boxHeight: lineHeight
+            )
+            let cell = frames[2].cells[0]
+            frames[2] = HwpTableRowFrame(rowFrame: frames[2].rowFrame, cells: [HwpTableCellFrame(
+                cellFrame: cell.cellFrame, row: 2, column: 1, rowSpan: 1, columnSpan: 1,
+                paragraphs: [HwpLaidOutParagraph(
+                    attributedString: NSAttributedString(string: "큰"),
+                    frame: HwpParagraphFrame(totalHeight: 20, lines: [line]), rect: cell.cellFrame, paragraphId: 1
+                )],
+                borders: cell.borders, fillColor: nil
+            )])
+            // 이어진 칸들은 단보다 길어 첫 행의 칸만 묶는다.
+            let groups = HwpTableRowGroups(rows: frames, columnHeight: lineHeight == 80 ? 90 : 70)
+            expect(groups.first(at: 0).count) == 1
+            let fill = HwpTableSplitter.fillSegment(rows: frames[...], remaining: 90, groups: groups)
+            expect(fill.consumed).to(equal(lineHeight == 80 ? 2 : 4), description: "\(lineHeight)")
+        }
+    }
+
     /// 합친 칸이 한 행씩 어긋나게 끝까지 이어져도 행마다 한 번씩만 센다.
     func testStaggeredChainIsCountedOnce() {
         let count = 20000
