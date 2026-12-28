@@ -2172,6 +2172,7 @@ private extension HwpPaginator {
         // 조각에 걸쳐 그려진 마커는 조각마다 **일부**만 갖는다 — 그 일부를 완전한
         // 번호로 바꾸면 다음 쪽에 남은 나머지와 합쳐 깨진다 (번호가 그대로여도).
         let splitMarkers = HwpAbsoluteCachePlacer.ordinalsSpanningSlices(slices.map(\.text))
+        footnoteCoordinator.collectsEndnotesPerFragment = placesNotedObjects
         // 앞 조각이 가져간 각주의 참조 마커는 **뒤 조각에** 그려질 수 있다 (#165의 캐시
         // 귀속) — 그 조각의 재매김 범위에는 없으므로, 수집이 확정한 번호를 들고 가
         // 실제로 그 마커가 나오는 조각에서 적용한다 (아래 `renumberedNoteMarkers`).
@@ -2184,10 +2185,12 @@ private extension HwpPaginator {
             let runFirst = runFirstSegment.lineLocation
             var height = absoluteRunBlockHeight(run: run, firstLocation: runFirst)
             let slice = slices[runIndex]
+            let isLastRun = runIndex == runs.count - 1
             let sliceText = renumberedNoteMarkers(
                 in: slice.text,
                 paragraph: paragraph,
                 ordinals: ordinalRanges?[runIndex],
+                numbers: noteNumbers(in: paragraph, ordinals: ordinalRanges?[runIndex], collectsNested: isLastRun),
                 skipping: splitMarkers,
                 carrying: &carriedNoteNumbers
             )
@@ -2220,7 +2223,6 @@ private extension HwpPaginator {
             )
             lastAbsoluteCacheLoc = run.last?.lineLocation ?? runFirst
             lastAbsoluteCacheAdvance = run.last.map(HwpAbsoluteCachePlacer.signedAdvance(of:)) ?? 0
-            let isLastRun = runIndex == runs.count - 1
             if isLastRun || !placesNotedObjects {
                 collectFragmentFootnotes(
                     from: paragraph, ordinals: ordinalRanges?[runIndex], collectsNested: isLastRun
@@ -2272,6 +2274,17 @@ private extension HwpPaginator {
             includeTableCells: false,
             ordinals: ordinals,
             collectsNested: collectsNested
+        )
+    }
+
+    /// `collectFragmentFootnotes`가 이 조각의 직접 각주와 미주에 매길 번호. 줄에 캡션 표가 없는 문단은 비운다.
+    private func noteNumbers(
+        in paragraph: CoreHwp.HwpParagraph, ordinals: Range<Int>?, collectsNested: Bool
+    ) -> [Int: Int] {
+        guard let ordinals, footnoteCoordinator.collectsEndnotesPerFragment else { return [:] }
+        return footnoteCoordinator.directNoteNumbers(
+            from: paragraph, ordinals: ordinals, collectsNested: collectsNested, environment: noteEnvironment,
+            childParagraphs: Self.noteParagraphs(of:)
         )
     }
 
@@ -2363,6 +2376,7 @@ private extension HwpPaginator {
         in slice: NSAttributedString,
         paragraph: CoreHwp.HwpParagraph,
         ordinals: Range<Int>?,
+        numbers: [Int: Int],
         skipping splitMarkers: Set<Int>,
         carrying carried: inout [Int: HwpControlMarkerReplacement]
     ) -> NSAttributedString {
@@ -2371,7 +2385,7 @@ private extension HwpPaginator {
             // 자동 쪽 번호는 쌓지 않는다 — 쪽마다 값이 달라 뒤 조각에 나르면 옛 쪽 번호가
             // 그려진다. 각주·미주 참조만 남긴다.
             carried.merge(
-                noteReferenceReplacements(for: paragraph, ordinals: ordinals)
+                noteReferenceReplacements(for: paragraph, ordinals: ordinals, numbers: numbers)
                     .filter { ordinal, _ in
                         guard !splitMarkers.contains(ordinal),
                               ctrls.indices.contains(ordinal) else { return false }
@@ -3196,14 +3210,16 @@ private extension HwpPaginator {
     /// — 산식은 HwpFootnoteCoordinator.noteReferenceReplacements 참조.
     func noteReferenceReplacements(
         for paragraph: CoreHwp.HwpParagraph,
-        ordinals: Range<Int>? = nil
+        ordinals: Range<Int>? = nil,
+        numbers: [Int: Int] = [:]
     ) -> [Int: HwpControlMarkerReplacement] {
         footnoteCoordinator.noteReferenceReplacements(
             for: paragraph,
             footnoteShape: currentSectionDef?.footNoteShape,
             endnoteShape: currentSectionDef?.endNoteShape,
             pageNumber: pendingPageNumber ?? nextLogicalPageNumber,
-            ordinals: ordinals
+            ordinals: ordinals,
+            numbers: numbers
         )
     }
 
@@ -3924,7 +3940,7 @@ private extension HwpPaginator {
                 )
             } else if restartsNumbering {
                 footnoteCoordinator.collectFootnotes(
-                    insidePlaced: ctrls[ordinal], environment: noteEnvironment,
+                    insidePlaced: ctrls[ordinal], ordinal: ordinal, environment: noteEnvironment,
                     childParagraphs: Self.noteParagraphs(of:), numbering: numbering
                 )
             }

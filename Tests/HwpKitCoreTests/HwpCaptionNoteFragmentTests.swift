@@ -154,9 +154,14 @@ import XCTest
                         host.paraText?.charArray[index] = .init(type: .extended, value: CoreHwp.WCHAR(marker))
                     }
                     let pages = try await pages(host: host, numberingMode: numberingMode)
-                    let notes = Support.texts(on: pages).filter { $0.contains("각주") || $0.contains("미주") }
+                    let texts = Support.texts(on: pages)
+                    let notes = texts.filter { $0.contains("각주") || $0.contains("미주") }
+                    let name = "\(numberingMode) \(expected)"
                     expect(notes).to(equal(expected.enumerated().map { "\($0.offset + 1)) \($0.element)" }),
-                                     description: "\(numberingMode) \(expected)")
+                                     description: name)
+                    // 본문의 참조도 직접 미주와 같은 번호다.
+                    let number = try XCTUnwrap(expected.firstIndex(of: "직접 미주")) + 1
+                    expect(texts.first { $0.hasPrefix("가") }).to(contain("\(number))"), description: name)
                 }
             }
         }
@@ -170,6 +175,31 @@ import XCTest
                 expect(pages.prefix(2).map { Support.placed(on: $0).count })
                     .to(equal([1, 2]), description: "\(numberingMode)")
                 expect(Support.texts(on: pages).filter { $0.contains("상자 각주") }.count) == 1
+            }
+        }
+
+        /// 저장된 쪽 나눔은 글상자를 앞 조각에 두는데 그려진 줄은 다음 조각이라도 미주를 한 번 싣고, 뒤의 번호도 잇는다.
+        func testEndnotesOfAnObjectDrawnAfterItsSavedFragmentAreKept() async throws {
+            for numberingMode in [UInt32(0), 1, 2] {
+                // 둘째 조각의 저장된 시작 글자. 글상자의 표식은 11번째다.
+                for secondStart in [UInt32(6), 19] {
+                    var host = try HwpSynthetic.splitParagraphWithControlMarkers(
+                        lines: [(5, false), (5, true), (5, true)],
+                        segments: [(60000, 1000, 0), (30000, 4400, secondStart), (0, 4400, 20)], markerCode: 11
+                    )
+                    host.ctrlHeaderArray = try [
+                        textbox(.endnote), .table(HwpSynthetic.placed(Support.table(
+                            caption: Support.caption(.bottom),
+                            cell: [Support.noted("칸", .endnote, note: note("칸 미주"))]
+                        ))),
+                    ]
+                    let pages = try await pages(host: host, numberingMode: numberingMode)
+                    let name = "\(numberingMode) \(secondStart)"
+                    expect(pages.prefix(3).map { Support.placed(on: $0).count })
+                        .to(equal([0, 1, 2]), description: name)
+                    expect(Support.texts(on: pages).filter { $0.contains("각주") || $0.contains("미주") })
+                        .to(equal(["1) 상자 각주", "2) 칸 미주"]), description: name)
+                }
             }
         }
 

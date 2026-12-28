@@ -12,13 +12,14 @@ extension HwpFootnoteCoordinator {
     /// 본문 문단의 extended 마커 치환: 각주/미주 참조 위치 (ext17)에는
     /// 위 첨자 번호를, 자동 쪽 번호 (atno kind 0)에는 논리 쪽 번호를 넣는다.
     /// 번호 미리보기는 collectFootnotes/collectEndnotes가 부여할 값과 같은
-    /// 순서로 계산한다 (컨트롤당 1씩 증가).
+    /// 순서로 계산한다 (컨트롤당 1씩 증가). `numbers`에 있는 서수는 그 번호를 쓴다 (`directNoteNumbers`).
     func noteReferenceReplacements(
         for paragraph: CoreHwp.HwpParagraph,
         footnoteShape: CoreHwp.HwpFootnoteShape?,
         endnoteShape: CoreHwp.HwpFootnoteShape?,
         pageNumber: Int,
-        ordinals: Range<Int>? = nil
+        ordinals: Range<Int>? = nil,
+        numbers: [Int: Int] = [:]
     ) -> [Int: HwpControlMarkerReplacement] {
         guard let ctrls = paragraph.ctrlHeaderArray else { return [:] }
         var replacements: [Int: HwpControlMarkerReplacement] = [:]
@@ -35,7 +36,7 @@ extension HwpFootnoteCoordinator {
             case .footnote:
                 replacements[ctrlIndex] = HwpControlMarkerReplacement(
                     text: HwpTextRunBuilder.noteNumberText(
-                        number: footnotePreview,
+                        number: numbers[ctrlIndex] ?? footnotePreview,
                         footnoteShape: footnoteShape
                     ),
                     isSuperscript: true
@@ -44,7 +45,7 @@ extension HwpFootnoteCoordinator {
             case .endnote:
                 replacements[ctrlIndex] = HwpControlMarkerReplacement(
                     text: HwpTextRunBuilder.noteNumberText(
-                        number: endnotePreview,
+                        number: numbers[ctrlIndex] ?? endnotePreview,
                         footnoteShape: endnoteShape
                     ),
                     isSuperscript: true
