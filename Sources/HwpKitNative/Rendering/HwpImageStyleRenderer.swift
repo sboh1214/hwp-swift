@@ -5,8 +5,8 @@ import HwpKitCore
 
 /// 표 107 그림 스타일 (crop/밝기/명암/효과)을 디코딩된 CGImage에 적용한다.
 ///
-/// crop은 `HwpImageRenderStyle.cropped` (원본 크기 HWPUNIT → 픽셀,
-/// 96 DPI 고정)가 `CGImage.cropping`으로 수행하고, 밝기/명암/GRAY_SCALE/
+/// crop은 `HwpImageRenderStyle.pixelCropRect` (원본 크기 HWPUNIT → 픽셀,
+/// 96 DPI 고정)로 `CGImage.cropping`을 수행하고, 밝기/명암/GRAY_SCALE/
 /// BLACK_WHITE는 CoreImage 필터로 적용한다. 결과는 호출자
 /// (`HwpPageImageProvider`)가 캐시한다.
 enum HwpImageStyleRenderer {
@@ -21,7 +21,15 @@ enum HwpImageStyleRenderer {
     ) -> CGImage {
         guard let style else { return image }
 
-        let result = style.cropped(image, originalSize: originalSize)
+        var result = image
+        if let cropRect = style.pixelCropRect(
+            imageWidth: image.width,
+            imageHeight: image.height,
+            originalWidth: originalSize.map { Int($0.width.rounded()) },
+            originalHeight: originalSize.map { Int($0.height.rounded()) }
+        ), let cropped = result.cropping(to: cropRect) {
+            result = cropped
+        }
         guard style.hasColorAdjustments else { return result }
         return adjusted(result, style: style)
     }

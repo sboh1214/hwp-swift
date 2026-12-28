@@ -129,6 +129,18 @@ public struct HwpImageAdapter {
         ))
     }
 
+    /// 뒤가 비치는 화소가 있을 수 있는 그림인가 — 풀지 않고 머리 정보만 읽는다. 못 푸는 그림의 자리에는 빈 상자가 그려지므로
+    /// 비치지 않는다.
+    func mayBeTransparent(_ bytes: Data) -> Bool {
+        guard case .success = detectFormat(bytes),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let (width, height) = Self.pixelDimensions(of: source),
+              !Self.exceedsPixelLimit(width: width, height: height)
+        else { return false }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        return properties?[kCGImagePropertyHasAlpha] as? Bool ?? false
+    }
+
     /// 소스의 선언된 픽셀 차원 (디코드 전). 없거나 0이면 nil.
     private static func pixelDimensions(of source: CGImageSource) -> (Int, Int)? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

@@ -4808,7 +4808,10 @@ private extension HwpPaginator {
             if notes.hasUncollectedNotes(through: highestEmittedRow), !stopsAdvancing {
                 advancePage()
             }
-            collectCellNotes(&notes, through: highestEmittedRow)
+            // 문서의 마지막 쪽을 확정했으면 실을 쪽이 없다.
+            if !stopsAdvancing {
+                collectCellNotes(&notes, through: highestEmittedRow)
+            }
         }
         return firstSegmentPage
     }

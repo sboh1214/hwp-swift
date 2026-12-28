@@ -54,8 +54,7 @@ extension HwpSelectionGeometry {
                     return (ordinal, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
-            case let .cover(cover)
-                where !isCovered && cover.contains(point) && isOpaque(cover, at: point):
+            case let .cover(cover) where !isCovered && cover.contains(point):
                 isCovered = true
             case .text, .cover:
                 continue
@@ -74,19 +73,6 @@ extension HwpSelectionGeometry {
         let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
         guard page.shiftedUnits.contains(unitOrdinal) else { return nil }
         return page.inks(ofUnit: unitOrdinal).lastIndex { $0.contains(point) }
-    }
-
-    /// `cover`가 덮은 자리의 점을 정말 가리는가 — 그림의 비치는 자리로는 뒤의 글이 보인다 (PR 리뷰).
-    private func isOpaque(_ cover: HwpPaintCover, at point: CGPoint) -> Bool {
-        guard let image = cover.image else { return true }
-        // 푼 그림은 재고 나면 버린다.
-        let opacity = autoreleasepool {
-            imageOpacities.opacity(of: image.binItemId, style: image.style) {
-                document.imageStore.data(forBinItemId: image.binItemId)
-                    .flatMap { try? HwpImageAdapter().decodeData($0).get() }
-            }
-        }
-        return opacity?.covers(point, in: image.rect) ?? true
     }
 
     private func paintedPage(_ pageIndex: Int, units: [HwpTextUnit]) -> PaintedPage {
@@ -132,6 +118,8 @@ extension HwpSelectionGeometry {
         /// 블록마다 그 글의 단위들
         private let ordinals: [Int: [Int]]
         private var items: [Int: [Item]] = [:]
+        /// 뒤가 비칠 수 있는 그림인가 — 그림마다 머리 정보를 한 번만 읽는다.
+        private var seeThroughImages: [UInt32: Bool] = [:]
 
         enum Item {
             /// 단위의 순번
@@ -210,24 +198,33 @@ extension HwpSelectionGeometry {
             let painted = HwpPaintListBuilder(imageStore: imageStore).paintCommands(for: blocks[blockIndex])
                 .compactMap { command -> Item? in
                     guard case let .drawText(attributed, origin, _) = command else {
-                        return HwpPaintCover(command).map { .cover($0) }
+                        return HwpPaintCover(command, isSeeThrough: isSeeThrough).map { .cover($0) }
                     }
                     return drawn[DrawKey(attributed, at: origin)].map { .text($0) }
                 }
             items[blockIndex] = painted
             return painted
         }
+
+        private func isSeeThrough(_ binItemId: UInt32) -> Bool {
+            if let known = seeThroughImages[binItemId] {
+                return known
+            }
+            let result = imageStore.data(forBinItemId: binItemId)
+                .map(HwpImageAdapter().mayBeTransparent) ?? false
+            seeThroughImages[binItemId] = result
+            return result
+        }
     }
 }
 
 /// 그리기 명령 하나가 아래에 그려진 것을 가리는 자리. 비쳐 보이는 칠과 선은 가리지 않고, 선만 두른 도형은 속이 비친다.
+/// 투명도가 있는 그림도 통째로 가리지 않는다 — 어느 화소가 비치는지 보려면 글을 끄는 동안 그림을 풀어야 한다 (PR 리뷰).
 struct HwpPaintCover {
     private var rect: CGRect?
     private var paths: [CGPath] = []
-    /// 비치는 자리가 있을 수 있는 그림과 그것을 그린 자리
-    private(set) var image: (binItemId: UInt32, rect: CGRect, style: HwpImageRenderStyle?)?
 
-    init?(_ command: HwpPaintCommand) {
+    init?(_ command: HwpPaintCommand, isSeeThrough: (_ binItemId: UInt32) -> Bool) {
         switch command {
         case let .fillRect(filled, color):
             guard color.alpha >= 1 else { return nil }
@@ -245,9 +242,9 @@ struct HwpPaintCover {
             guard !paths.isEmpty else { return nil }
         case let .drawImage(_, drawn), let .drawPlaceholder(drawn, _):
             rect = drawn
-        case let .drawImageReference(binItemId, drawn, style, clipRect):
+        case let .drawImageReference(binItemId, drawn, _, clipRect):
+            guard !isSeeThrough(binItemId) else { return nil }
             rect = clipRect.map(drawn.intersection) ?? drawn
-            image = (binItemId, drawn, style)
         case .drawText, .hyperlink:
             return nil
         }
