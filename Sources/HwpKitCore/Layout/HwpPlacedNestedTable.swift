@@ -14,6 +14,8 @@ extension HwpTableLayout {
         /// 표와 캡션을 함께 담는 저장된 줄의 위 (문단 첫 줄 기준). 있으면 그 줄에 놓고, 없으면 문단
         /// 아래에 쌓는다. 저장된 줄이 없는 문단에서는 0이고 우리가 조판하는 줄에 놓는다.
         private(set) var heldLineTop: CGFloat?
+        /// 글자처럼 놓은 표가 아직 제 줄에 놓일 수 있는가. 저장된 줄이 표를 담지 못해 아래에 쌓는 표도 그렇다.
+        private(set) var isInline: Bool
         /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
         private(set) var lineMargins: HwpObjectAnchorGeometry.OuterMargins
         /// 표에 적힌 바깥 여백.
@@ -44,8 +46,12 @@ extension HwpTableLayout {
             boxHeight + lineMargins.vertical
         }
 
-        /// 저장된 줄 대신 우리가 조판하는 줄에 놓는다. 그 줄은 표와 캡션, 바깥 여백을 모두 담는다.
+        /// 저장된 줄 대신 우리가 조판하는 줄에 놓는다. 그 줄은 표와 캡션, 바깥 여백을 모두 담으므로, 저장된 줄이 담지
+        /// 못해 아래에 쌓던 표도 제 줄에 놓는다 — 줄에는 어차피 그 표의 자리를 비운다.
         mutating func leaveSavedLine() {
+            if isInline {
+                heldLineTop = heldLineTop ?? 0
+            }
             lineMargins = outerMargins
             savedLineHeight = .greatestFiniteMagnitude
         }
@@ -53,6 +59,7 @@ extension HwpTableLayout {
         /// 줄에 놓지 않고 문단 아래에 쌓는다.
         mutating func leaveLine() {
             heldLineTop = nil
+            isInline = false
         }
     }
 }

@@ -327,7 +327,7 @@ struct HwpFootnoteCoordinator {
         childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
-        let childParagraphs = isCaptioned ? Self.drawn(childParagraphs) : childParagraphs
+        let childParagraphs = isCaptioned || holdsEndnotes ? Self.drawn(childParagraphs) : childParagraphs
         for (cellIndex, cell) in Self.cellsInRows(
             cellsByRow, rows: rows, isCaptioned: isCaptioned
         ) {

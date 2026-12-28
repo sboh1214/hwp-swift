@@ -83,13 +83,6 @@ struct HwpNumberingScope {
             sideCaptions?[owner]?.page
         }
 
-        /// 표나 표의 조각과 함께 놓은 캡션.
-        func recordPlacedCaption(_ frame: HwpTableCaptionFrame?, page: Int) {
-            guard frame != nil else { return }
-            recordSideCaption(frame)
-            recordCaptionPage(page)
-        }
-
         func recordCaptionPage(_ page: Int) {
             sideCaptions?.recordPage(page, of: owner)
         }

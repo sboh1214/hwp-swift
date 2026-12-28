@@ -240,5 +240,49 @@ import XCTest
                 }
             }
         }
+
+        /// 저장된 줄을 버리고 다시 재면, 그 줄이 담지 못하던 캡션 없는 표도 제 줄에 놓는다. 제 글자가 없는 표는 문단
+        /// 아래에 쌓는다.
+        func testTableItsSavedLineDidNotHoldJoinsTheRemeasuredLine() async throws {
+            for isAnchored in [true, false] {
+                // 60pt로 그려지지만 저장된 높이는 20pt다.
+                var plain = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 12000, rowHeights: [6000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("앞")]]]
+                ))
+                plain.commonCtrlProperty.height = 2000
+                var captioned = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 12000, rowHeights: [2200],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("뒤")]]]
+                ))
+                captioned.caption = Support.caption(.top)
+                // 120pt 표 뒤의 글 열네 자는 200pt 칸에서 한 줄이 더 든다.
+                var host = try HwpSynthetic.columnCacheParagraph(
+                    String(repeating: "가", count: 14), segments: [
+                        .init(textIndex: 0, location: 0, height: 2000, width: 20000),
+                        .init(textIndex: 8, location: 2600, height: 4000, width: 20000),
+                    ]
+                )
+                host.paraText?.charArray.insert(
+                    contentsOf: Array(repeating: .init(type: .extended, value: 11), count: 2), at: 0
+                )
+                host.ctrlHeaderArray = [.table(plain), .table(captioned)]
+                if !isAnchored {
+                    host.paraText?.charArray.remove(at: 1)
+                    host.ctrlHeaderArray = [.table(captioned), .table(plain)]
+                }
+                let cell = try await Self.cell([host])
+                let first = try XCTUnwrap(cell.nestedTables.first { $0.caption == nil }).boxRect
+                let second = try XCTUnwrap(cell.nestedTables.first { $0.caption != nil }).boxRect
+                expect(first.maxY).to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: "\(isAnchored)")
+                if isAnchored {
+                    expect(first.minY).to(beCloseTo(cell.paragraphs[0].rect.minY, within: 0.01))
+                    expect(second.minY).to(beGreaterThanOrEqualTo(first.maxY - 0.01))
+                    expect(cell.cellFrame.height).to(beCloseTo(122, within: 0.01))
+                } else {
+                    expect(first.minY).to(beGreaterThanOrEqualTo(second.maxY - 0.01))
+                }
+            }
+        }
     }
 #endif

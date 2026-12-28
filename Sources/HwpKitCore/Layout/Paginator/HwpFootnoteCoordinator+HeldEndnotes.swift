@@ -28,6 +28,11 @@ extension HwpFootnoteCoordinator {
         }
     }
 
+    /// 줄에 캡션 표가 있어 미주를 한꺼번에 걷는 문단을 놓는 중인가.
+    var holdsEndnotes: Bool {
+        endnoteNumbers != nil
+    }
+
     /// 문단을 놓는 동안 미주를 걷지 않게 하고, 직접 미주에 매길 번호를 미리 센다. 미주는 문서나 구역의 끝에 모이므로
     /// 어느 쪽에서 나뉘든, 개체를 어느 쪽에 그리든 차례가 같아야 한다. 문단을 다 놓은 뒤 `collectHeldEndnotes`가
     /// 글상자와 셀의 것까지 문서에 놓인 차례로 걷는다. 문단을 다시 놓을 때마다 불러도 된다.

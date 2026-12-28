@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 // MARK: - 절단선이 지나면 안 되는 것 (캡션이 있는 안쪽 표와, 그런 표와 한 행에 놓인 한 줄짜리 문단)
 
@@ -137,12 +138,10 @@ extension HwpTableSplitter {
         var blankLowest = lowest
         for cell in row.cells {
             for paragraph in cell.paragraphs {
-                let text = paragraph.attributedString.string
-                let bottom = paragraph.rect.minY + firstLineHeight(of: paragraph)
-                if !HwpTableLayout.PlacedCellContent.isBlank(text) {
+                if let bottom = firstVisibleLineBottom(of: paragraph) {
                     lowest = min(lowest, bottom)
-                } else if !text.contains("\u{FFFC}") {
-                    blankLowest = min(blankLowest, bottom)
+                } else if !paragraph.attributedString.string.contains("\u{FFFC}") {
+                    blankLowest = min(blankLowest, paragraph.rect.minY + firstLineHeight(of: paragraph))
                 }
             }
             for nested in cell.nestedTables {
@@ -152,6 +151,22 @@ extension HwpTableSplitter {
             lowest = objects.map(\.maxY).reduce(lowest, min)
         }
         return lowest < .greatestFiniteMagnitude ? lowest : blankLowest
+    }
+
+    /// 글이 보이는 첫 줄의 아래. 글이 없는 문단이면 nil이다.
+    private static func firstVisibleLineBottom(of paragraph: HwpLaidOutParagraph) -> CGFloat? {
+        let text = paragraph.attributedString.string as NSString
+        let firstBottom = paragraph.rect.minY + firstLineHeight(of: paragraph)
+        var bottom = paragraph.rect.minY
+        for (index, (line, advance)) in zip(paragraph.frame.lines, lineAdvances(of: paragraph)).enumerated() {
+            bottom += advance
+            let range = NSIntersectionRange(line.attributedRange, NSRange(location: 0, length: text.length))
+            if !HwpTableLayout.PlacedCellContent.isBlank(text.substring(with: range)) {
+                return index == 0 ? firstBottom : bottom
+            }
+        }
+        // 줄에 들지 않은 글은 첫 줄로 본다.
+        return HwpTableLayout.PlacedCellContent.isBlank(text as String) ? nil : firstBottom
     }
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서

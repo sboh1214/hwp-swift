@@ -16,10 +16,12 @@ import XCTest
         }
 
         /// 그리지 않는 칸에 노트가 든 안쪽 표를 품은 칸 문단. 표 전체를 안 그리거나, 격자 밖의 둘째 칸만 안 그린다.
+        /// `kind`가 nil이면 노트 없이 같은 꼴이다.
         private func holder(
-            _ kind: CoreHwp.HwpOtherCtrlId, isTooLarge: Bool, lines: Int = 1
+            _ kind: CoreHwp.HwpOtherCtrlId?, isTooLarge: Bool, lines: Int = 1
         ) throws -> CoreHwp.HwpParagraph {
-            let undrawn = try Support.noted("속", kind, note: note("안 그린 노트", lines: lines))
+            let undrawn = try kind.map { try Support.noted("속", $0, note: note("안 그린 노트", lines: lines)) }
+                ?? HwpSynthetic.textParagraph("속")
             var table = try HwpSynthetic.placed(Support.table(
                 caption: nil, cell: isTooLarge ? [undrawn] : [HwpSynthetic.textParagraph("칸")]
             ))
@@ -83,6 +85,61 @@ import XCTest
             }
         }
 
+        /// 그리지 않는 칸에만 노트가 있는 표는 노트가 없는 표와 같은 쪽에 놓인다 — 문단의 나머지를 기다리지 않는다.
+        func testUndrawnNotesDoNotMoveTheTable() async throws {
+            func layout(
+                _ kind: CoreHwp.HwpOtherCtrlId?, isTooLarge: Bool, isCaptioned: Bool
+            ) async throws -> [[CGRect]] {
+                let holding = HwpSynthetic.placed(try Support.table(
+                    caption: isCaptioned ? Support.caption(.bottom) : nil,
+                    cell: [holder(kind, isTooLarge: isTooLarge)]
+                ))
+                let captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)))
+                var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                    lines: [(5, isCaptioned ? [11] : [11, 11])] + Array(repeating: (5, []), count: 7), segments: []
+                )
+                host.ctrlHeaderArray = [.table(holding)] + (isCaptioned ? [] : [.table(captioned)])
+                let above = try (0 ..< 6).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                let pages = try await Support.pages(
+                    above + [host], sectionDef: HwpSynthetic.sectionDef(pageHeight: 30000)
+                )
+                expect(pages.flatMap(self.notes)).to(beEmpty())
+                return pages.map { Support.placed(on: $0).map(\.frame) }
+            }
+            for isTooLarge in [true, false] {
+                for isCaptioned in [true, false] {
+                    let plain = try await layout(nil, isTooLarge: isTooLarge, isCaptioned: isCaptioned)
+                    expect(plain.count) == 2
+                    expect(plain[0].count) == (isCaptioned ? 2 : 3)
+                    for kind in [CoreHwp.HwpOtherCtrlId.footnote, .endnote] {
+                        let noted = try await layout(kind, isTooLarge: isTooLarge, isCaptioned: isCaptioned)
+                        expect(noted).to(equal(plain), description: "\(isTooLarge) \(isCaptioned) \(kind)")
+                    }
+                }
+            }
+        }
+
+        /// 줄에 캡션 표가 있는 문단에서는 캡션이 없는 옆 표도 그려지는 각주만 싣는다.
+        func testUndrawnFootnotesOfATableBesideACaptionedTableAreIgnored() async throws {
+            var tooLarge = HwpSynthetic.placed(try Support.table(
+                caption: nil, cell: [Support.noted("큰", note: note("큰 표 각주"))]
+            ))
+            (tooLarge.tableProperty.rowCount, tooLarge.tableProperty.columnCount) = (2000, 2000)
+            let plain = try [true, false].map {
+                HwpSynthetic.placed(try Support.table(caption: nil, cell: [holder(.footnote, isTooLarge: $0)]))
+            }
+            let captioned = HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.bottom), cell: [Support.noted("칸", note: note("칸 각주"))]
+            ))
+            for (index, undrawn) in ([tooLarge] + plain).enumerated() {
+                for tables in [[undrawn, captioned], [captioned, undrawn]] {
+                    let host = Support.joined(tables.map { Support.host($0) })
+                    let pages = try await Support.pages([host])
+                    expect(pages.map(self.notes)).to(equal([["1) 칸 각주"]]), description: "\(index)")
+                }
+            }
+        }
+
         /// 구역의 첫 문단이 앞 구역에서 이월된 각주 때문에 다음 쪽으로 가도, 구역의 시작 번호와 첫 쪽 감추기는 한 번만
         /// 적용한다. 그 쪽 뒤에서 이어 조판해도 그렇다.
         func testSectionStartIsAppliedOnceBesideCarriedNotes() async throws {
@@ -137,9 +194,11 @@ import XCTest
         }
 
         /// 어긋나게 이어진 합친 칸의 끝 행에만 각주가 있어 앞의 묶음이 차례로 떨어져도, 각주가 없는 행은 다시 보지 않는다.
+        /// 시간은 `HWP_PERF=1`일 때만 견준다.
         func testRowsWithoutNotesAreSkippedInLongChains() async throws {
+            let measuresTime = HwpCaptionGlyphHitTests.measuresTime
             func duration(isNoted: Bool) async throws -> TimeInterval {
-                let count = 12000
+                let count = measuresTime ? 12000 : 600
                 var table = HwpSynthetic.table(
                     cellWidth: 10000, rowHeights: Array(repeating: 5, count: count),
                     cellParagraphs: try (0 ..< count).map { row in
@@ -166,7 +225,9 @@ import XCTest
             }
             let plain = try await duration(isNoted: false)
             let noted = try await duration(isNoted: true)
-            expect(noted) < plain * 1.6
+            if measuresTime {
+                expect(noted) < plain * 1.6
+            }
         }
     }
 #endif

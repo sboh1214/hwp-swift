@@ -17,8 +17,8 @@ extension HwpFootnoteCoordinator {
     }
 
     /// `childParagraphs`에서 그리지 않는 표와 칸의 문단을 걷지 않게 한 것. 표가 너무 크거나 칸의 자리가 격자 밖이면
-    /// 그리지 않는다. 자식의 서수가 번호 열쇠이므로 그리지 않는 칸의 문단도 컨트롤만 비워 자리에 남긴다. 캡션이 없는
-    /// 표는 종전대로 걷으므로 쓰지 않는다.
+    /// 그리지 않는다. 자식의 서수가 번호 열쇠이므로 그리지 않는 칸의 문단도 컨트롤만 비워 자리에 남긴다. 캡션 표와, 줄에
+    /// 캡션 표가 있는 문단(`holdsEndnotes`)에만 쓴다 — 그 밖의 표는 종전대로 모두 걷는다.
     static func drawn(_ childParagraphs: @escaping ChildParagraphs) -> ChildParagraphs {
         { ctrl in
             guard case let .table(table) = ctrl else { return childParagraphs(ctrl) }
@@ -119,10 +119,10 @@ extension HwpFootnoteCoordinator {
                 childParagraphs: childParagraphs, numbering: numbering, ordinals: ordinals
             )
             state.walksTables = true
+            let childParagraphs = Self.drawn(childParagraphs)
             for (ordinal, table) in tables {
                 let numbering = numbering?.container(controlIndex: ordinal).tableCells(of: table)
                 let isCaptioned = HwpTableLayout.drawnCaption(of: table) != nil
-                let childParagraphs = isCaptioned ? Self.drawn(childParagraphs) : childParagraphs
                 for cell in Self.cellsInRows(
                     HwpTableLayout.cellRowIndex(for: table), rows: nil, isCaptioned: isCaptioned
                 ) {

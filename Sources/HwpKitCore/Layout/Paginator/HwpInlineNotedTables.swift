@@ -35,7 +35,7 @@ struct HwpInlineNotedTables {
             return nil
         }
         guard Self.hasCaptionedTable(in: paragraph) else { return nil }
-        let tables = inline.filter { HwpTableLayout.grid(of: $0.table) != nil && holdsFootnotes(.table($0.table)) }
+        let tables = inline.filter { holdsFootnotes(.table($0.table)) }
         var locations: [Int] = []
         attributedString.enumerateAttribute(
             HwpAttributedStringKey.controlIndex, in: NSRange(location: 0, length: attributedString.length)

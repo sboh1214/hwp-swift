@@ -428,7 +428,7 @@ extension HwpTableLayout {
                     )
                 )
             }
-            func content(prefersSavedLines: Bool) -> PlacedCellContent {
+            func measuredContent(prefersSavedLines: Bool) -> PlacedCellContent {
                 PlacedCellContent(
                     paragraph: paragraph,
                     measured: measure(prefersSavedLines: prefersSavedLines),
@@ -438,17 +438,19 @@ extension HwpTableLayout {
                     lineWidth: innerWidth
                 )
             }
-            var placed = content(prefersSavedLines: true)
-            // 제 글자가 없는 표(깨진 문서)는 줄에 자리가 없다.
-            let unanchored = placed.unanchoredTables
-            if !unanchored.isEmpty {
+            func content(prefersSavedLines: Bool) -> PlacedCellContent {
+                let placed = measuredContent(prefersSavedLines: prefersSavedLines)
+                // 제 글자가 없는 표(깨진 문서)는 줄에 자리가 없다.
+                let unanchored = placed.unanchoredTables
+                guard !unanchored.isEmpty else { return placed }
                 for index in nestedTables.indices
                     where unanchored.contains(nestedTables[index].controlIndex)
                 {
                     nestedTables[index].leaveLine()
                 }
-                placed = content(prefersSavedLines: true)
+                return measuredContent(prefersSavedLines: prefersSavedLines)
             }
+            var placed = content(prefersSavedLines: true)
             // 줄이 갈리는 자리는 폭만 정하므로 한 번만 다시 재면 된다.
             if placed.outgrowsSavedLines {
                 for index in nestedTables.indices {
@@ -500,6 +502,7 @@ extension HwpTableLayout {
                 paragraphId: paragraph.paraHeader.paraId,
                 frame: frame,
                 heldLineTop: holdingLine?.top ?? (isInline && lines == nil ? 0 : nil),
+                isInline: isInline,
                 lineMargins: margins,
                 outerMargins: HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty),
                 savedLineHeight: holdingLine?.height ?? 0,

@@ -86,6 +86,18 @@ import XCTest
             }
         }
 
+        /// 옆 칸의 문단이 빈 줄로 시작하면 그 줄은 남는 것으로 치지 않는다 — 다음 쪽에도 안 들어가는 표를 보내려고 빈 줄만
+        /// 있는 조각을 남기지 않는다.
+        func testBlankFirstLineBesideTheTableDoesNotKeepAnEmptyFragment() async throws {
+            for text in ["\n글\n글", " \n\n글"] {
+                let fragments = try await fragments([
+                    [try HwpSynthetic.textParagraph(""), try host(750)], [try HwpSynthetic.textParagraph(text)],
+                ])
+                let first = try XCTUnwrap(fragments.first)
+                expect(first.nested.count).to(equal(1), description: "\(text.debugDescription) \(first.frame)")
+            }
+        }
+
         /// 캡션 있는 표가 앞 쪽에 실린 뒤에도 그 행은 한 줄짜리 문단과 안쪽 표를 가르지 않는다.
         func testLaterFragmentsOfTheRowStillKeepTablesWhole() async throws {
             let (first, plain) = try (host(80), host(80, isCaptioned: false, prefix: "줄머리", suffix: "줄꼬리"))

@@ -106,6 +106,10 @@ public actor HwpPaginator {
 
     /// 캡션 안의 컨트롤을 흐름에 놓는 중인가 — 캡션 속 각주는 안에 든 표의 칸까지 싣지 않는다.
     private var isInsideCaption = false
+    /// 지금 놓는 표. 캡션을 놓는 쪽에 캡션의 쪽 장식을 등록하는 데 쓴다.
+    private var tableBeingPlaced: CoreHwp.HwpTable?
+    /// 지금 걷는 캡션의 쪽 장식을 캡션을 놓을 때 이미 등록했는가.
+    private var hasRegisteredCaptionChrome = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
     private var pendingFootnotes: HwpFootnoteLayout.PendingNotes {
         get { footnoteCoordinator.pendingFootnotes }
@@ -534,11 +538,14 @@ extension HwpPaginator {
         Array(noteParagraphSequence(of: ctrl))
     }
 
-    /// `noteParagraphs(of:)`의 게으른 원본.
+    /// `noteParagraphs(of:)`의 게으른 원본. `drawnOnly`면 그리지 않는 표와 칸의 것을 뺀다.
     nonisolated static func noteParagraphSequence(
-        of ctrl: CoreHwp.HwpCtrlId
+        of ctrl: CoreHwp.HwpCtrlId, drawnOnly: Bool = false
     ) -> AnySequence<(CoreHwp.HwpParagraph, HwpBlockKind)> {
         guard case let .table(table) = ctrl else { return childParagraphSequence(of: ctrl) }
+        if drawnOnly {
+            return AnySequence(HwpFootnoteCoordinator.drawn(noteParagraphs(of:))(ctrl))
+        }
         return AnySequence(table.cellArray.lazy.flatMap(\.paragraphArray).map { ($0, .table) })
     }
 
@@ -1380,7 +1387,8 @@ private extension HwpPaginator {
     ) -> HwpInlineNotedTables? {
         isInsideCaption ? nil : HwpInlineNotedTables(
             paragraph: paragraph, attributedString: text, fragmentFootnotes: footnotes,
-            waitsForLastFragment: Self.waitsForLastFragment, holdsFootnotes: { Self.containsFootnotes($0) }
+            waitsForLastFragment: { Self.waitsForLastFragment($0, drawnOnly: true) },
+            holdsFootnotes: { Self.containsFootnotes($0, drawnOnly: true) }
         )
     }
 
@@ -1654,7 +1662,7 @@ private extension HwpPaginator {
     private func canSplitAtEntry(_ split: FlowSplitInput, cacheHeightUsed: Bool) -> Bool {
         guard split.paragraphFrame.lines.count > 1,
               split.fragmentFootnotes != nil || split.notedTables?.holdsEveryFootnote == true
-              || !Self.hasFootnotes(split.paragraph),
+              || !Self.hasFootnotes(split.paragraph, drawnOnly: footnoteCoordinator.holdsEndnotes),
               !hasParagraphBoundControls(split.paragraph)
         else { return false }
         return !cacheHeightUsed
@@ -1665,25 +1673,27 @@ private extension HwpPaginator {
     /// 문단이 **각주**를 품는지 (직접 또는 컨테이너 안 — 미주 안 각주 포함) — 예약 높이 0을 "각주
     /// 없음"으로 읽으면 이월 각주가 분할 지점에서 멈춘 쪽(`reservationStopsAtSplit`)에서 각주 문단이
     /// 새는다 (PR 리뷰). 미주는 세지 않는다 — 쪽에 실리지 않고 번호도 쪽마다 되돌리지 않는다.
-    static func hasFootnotes(_ paragraph: CoreHwp.HwpParagraph) -> Bool {
+    static func hasFootnotes(_ paragraph: CoreHwp.HwpParagraph, drawnOnly: Bool) -> Bool {
         (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
             if case .footnote = ctrl {
                 return true
             }
-            return containsFootnotes(ctrl)
+            return containsFootnotes(ctrl, drawnOnly: drawnOnly)
         }
     }
 
     /// 컨트롤이 품은 문단(셀·글상자·미주 문단·자식) 어딘가에 **각주**가 있는지 — `containsNotes`와
     /// 같은 순회에서 미주만 뺀 것.
-    nonisolated static func containsFootnotes(_ ctrl: CoreHwp.HwpCtrlId, depth: Int = 0) -> Bool {
+    nonisolated static func containsFootnotes(
+        _ ctrl: CoreHwp.HwpCtrlId, depth: Int = 0, drawnOnly: Bool
+    ) -> Bool {
         guard depth < maximumContainerDepth else { return false }
-        for (nested, _) in noteParagraphSequence(of: ctrl) {
+        for (nested, _) in noteParagraphSequence(of: ctrl, drawnOnly: drawnOnly) {
             for child in nested.ctrlHeaderArray ?? [] {
                 if case .footnote = child {
                     return true
                 }
-                if containsFootnotes(child, depth: depth + 1) {
+                if containsFootnotes(child, depth: depth + 1, drawnOnly: drawnOnly) {
                     return true
                 }
             }
@@ -3952,7 +3962,8 @@ private extension HwpPaginator {
             where ctrls.indices.contains(ordinal)
             && inlineControlsPlacedPerFragment[ordinal] == nil
             && Self.isTreatAsChar(ctrls[ordinal])
-            && (placesNotedObjects || !Self.waitsForLastFragment(ctrls[ordinal]))
+            && (placesNotedObjects
+                || !Self.waitsForLastFragment(ctrls[ordinal], drawnOnly: footnoteCoordinator.holdsEndnotes))
         {
             let children = numbering.container(controlIndex: ordinal)
             if appendInlineControlBlock(ctrls[ordinal], controlIndex: ordinal, numbering: children) {
@@ -3982,10 +3993,8 @@ private extension HwpPaginator {
         for ordinal in placed {
             let numbering = currentParagraphScope.container(controlIndex: ordinal)
             if case let .table(table) = ctrls[ordinal] {
-                // 칸이 너무 많아 그리지 않는 표는 건너뛴다.
-                guard HwpTableLayout.grid(of: table) != nil else { continue }
                 collectTableCellFootnotes(
-                    cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
+                    cellsByRow: notedCells(of: table), rows: nil,
                     isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,
                     numbering: numbering.tableCells(of: table)
                 )
@@ -4068,6 +4077,8 @@ private extension HwpPaginator {
         controlIndex: Int,
         numbering: HwpNumberingScope.Container?
     ) -> Bool {
+        tableBeingPlaced = table
+        defer { tableBeingPlaced = nil }
         guard case let .success(frame) = layoutTable(table, numbering: numbering),
               appendInlineAnchoredTable(
                   frame.linkingCaption(to: captionLink(of: controlIndex)),
@@ -4105,16 +4116,19 @@ private extension HwpPaginator {
     }
 
     /// 컨트롤이 품은 문단(셀·글상자·자식) 어딘가에 각주·미주가 있는지 — 깊이 상한은
-    /// 컨테이너 재귀 상한과 같다. 조각별 배치가 이런 개체를 마지막 조각 뒤로 남긴다.
-    nonisolated static func containsNotes(_ ctrl: CoreHwp.HwpCtrlId, depth: Int = 0) -> Bool {
+    /// 컨테이너 재귀 상한과 같다. 조각별 배치가 이런 개체를 마지막 조각 뒤로 남긴다. 줄에 캡션 표가 있는 문단은
+    /// 그려지는 노트만 걷으므로 여기서도 그것만 본다(`drawnOnly`).
+    nonisolated static func containsNotes(
+        _ ctrl: CoreHwp.HwpCtrlId, depth: Int = 0, drawnOnly: Bool
+    ) -> Bool {
         guard depth < maximumContainerDepth else { return false }
-        for (nested, _) in noteParagraphSequence(of: ctrl) {
+        for (nested, _) in noteParagraphSequence(of: ctrl, drawnOnly: drawnOnly) {
             for child in nested.ctrlHeaderArray ?? [] {
                 switch child {
                 case .footnote, .endnote:
                     return true
                 default:
-                    if containsNotes(child, depth: depth + 1) {
+                    if containsNotes(child, depth: depth + 1, drawnOnly: drawnOnly) {
                         return true
                     }
                 }
@@ -4124,8 +4138,8 @@ private extension HwpPaginator {
     }
 
     /// 줄에 놓이지만 문단의 마지막 조각을 놓은 뒤에 그리는 개체인지.
-    static func waitsForLastFragment(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
-        isTreatAsChar(ctrl) && containsNotes(ctrl)
+    static func waitsForLastFragment(_ ctrl: CoreHwp.HwpCtrlId, drawnOnly: Bool) -> Bool {
+        isTreatAsChar(ctrl) && containsNotes(ctrl, drawnOnly: drawnOnly)
     }
 
     /// 글자처럼 취급(표 70 `treatAsChar`) 컨트롤인지 — `appendControlBlock`이 개체
@@ -4286,7 +4300,9 @@ private extension HwpPaginator {
             }
             appendNestedControlBlocks(of: ctrl, depth: depth, numbering: numbering)
         case .header, .footer, .pageNumberPosition, .pageHide:
-            pageChrome.register(ctrl, numbering: numbering)
+            if !hasRegisteredCaptionChrome {
+                pageChrome.register(ctrl, numbering: numbering)
+            }
         case .footnote, .endnote:
             // 각주/미주는 collectFootnotes(from:depth:)가 컨트롤 블록 방출 전에
             // 수집한다 (참조 위치 페이지 귀속).
@@ -4314,12 +4330,14 @@ private extension HwpPaginator {
     ) {
         guard depth < Self.maximumContainerDepth else { return }
         let containers = ChildContainers(of: ctrl)
-        let wasInsideCaption = isInsideCaption
-        defer { isInsideCaption = wasInsideCaption }
+        let (wasInsideCaption, hadRegisteredChrome) = (isInsideCaption, hasRegisteredCaptionChrome)
+        defer { (isInsideCaption, hasRegisteredCaptionChrome) = (wasInsideCaption, hadRegisteredChrome) }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
             where nested.ctrlHeaderArray != nil
         {
-            isInsideCaption = wasInsideCaption || containers.isCaption(childIndex)
+            let isCaption = containers.isCaption(childIndex)
+            isInsideCaption = wasInsideCaption || isCaption
+            hasRegisteredCaptionChrome = hadRegisteredChrome || isCaption && numbering?.captionPage != nil
             appendControlBlocks(
                 from: nested, depth: depth + 1, container: containers[childIndex],
                 numbering: numbering?.paragraph(childIndex: childIndex)
@@ -4346,6 +4364,8 @@ private extension HwpPaginator {
             appendPlaceholderBlock(hint: element.hint)
         case let .success(laidOut):
             let frame = laidOut.linkingCaption(to: captionLink)
+            tableBeingPlaced = table
+            defer { tableBeingPlaced = nil }
             // 글자처럼 취급 표 (표 70): FFFC 앵커 라인 위치에 인라인 배치.
             // 줄 공간은 run delegate가 표 크기로 예약했으므로 흐름을 추가
             // 소비하지 않는다 (noori 실측: 캐시 줄 높이 = 표 높이).
@@ -4358,7 +4378,7 @@ private extension HwpPaginator {
                 // 경로와 같은 규약이다 (#164 리뷰). 문단 단위 수집은 표 셀을 건너뛰므로
                 // (`includeTableCells: false`) 여기서 담지 않으면 그 각주가 통째로 빠진다.
                 collectTableCellFootnotes(
-                    cellsByRow: HwpTableLayout.cellRowIndex(for: table),
+                    cellsByRow: notedCells(of: table),
                     rows: nil,
                     isCaptioned: frame.caption != nil,
                     numbering: numbering?.tableCells(of: table)
@@ -4466,6 +4486,7 @@ private extension HwpPaginator {
             pendingChromeRegistration = PendingChromeRegistration(
                 tableOrdinal: ordinal, controls: ctrls, numbering: numbering
             )
+            tableBeingPlaced = table
             // 진단이 보고할 쪽은 표의 첫 조각이 **실제로 놓인** 쪽이다 — 조각을 내기 전에
             // 단·쪽을 넘길 수 있으므로 놓기 전 값이 아니라 방출이 돌려준 값을 쓴다 (PR 리뷰).
             let firstSegmentPage = appendFlowTableSegments(
@@ -4475,7 +4496,7 @@ private extension HwpPaginator {
                 margins: TableFlowMargins(outerMargins: table.commonCtrlProperty.marginArray),
                 anchorsHorizontally: true
             )
-            pendingChromeRegistration = nil
+            (pendingChromeRegistration, tableBeingPlaced) = (nil, nil)
             // 조각을 하나도 안 낸 표(행 없는 표)는 놓인 것이 아니다 — 기록하면 글줄 앞에 아무것도
             // 없는데 문단 위 간격을 걷고 띠를 닫는다 (PR 리뷰). 종전 경로가 그대로 처리한다.
             guard let firstSegmentPage else { continue }
@@ -4715,7 +4736,7 @@ private extension HwpPaginator {
             frame, caption: frame.caption, height: frame.flowBlockHeight, boxOrigin: position,
             instanceId: table.commonCtrlProperty.instanceId
         )
-        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
+        recordPlacedCaption(caption, numbering: numbering)
         return true
     }
 
@@ -4741,7 +4762,7 @@ private extension HwpPaginator {
             instanceId: table.commonCtrlProperty.instanceId,
             paintPlane: Self.floatingPaintPlane(info), zOrder: table.commonCtrlProperty.zOrder
         )
-        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
+        recordPlacedCaption(caption, numbering: numbering)
         return true
     }
 
@@ -4785,6 +4806,46 @@ private extension HwpPaginator {
         currentBlocks.append(contentsOf: blocks.compactMap { $0 })
         bandHasNonTextContent = true
         return caption
+    }
+
+    /// 표나 표의 조각과 함께 놓은 캡션을 적는다.
+    private func recordPlacedCaption(_ caption: HwpTableCaptionFrame?, numbering: HwpNumberingScope.Container?) {
+        guard caption != nil else { return }
+        numbering?.recordSideCaption(caption)
+        recordCaptionPage(numbering: numbering)
+    }
+
+    /// 캡션을 이 쪽에 놓았다고 적고, 캡션에 든 쪽 장식을 이 쪽에 등록한다. 캡션의 나머지 컨트롤은 표를 다 놓은 뒤에
+    /// 걷으므로(`appendNestedControlBlocks`), 거기서 등록하면 여러 쪽에 걸친 표의 마지막 쪽에 걸린다.
+    private func recordCaptionPage(numbering: HwpNumberingScope.Container?) {
+        numbering?.recordCaptionPage(cachedPages.count + 1)
+        guard let table = tableBeingPlaced, let numbering, numbering.captionPage != nil else { return }
+        let offset = HwpNumberingScope.captionChildOffset(of: table)
+        for (index, paragraph) in (table.caption?.paragraphArray ?? []).enumerated() {
+            registerPageChrome(in: paragraph, depth: 1, numbering: numbering.paragraph(childIndex: offset + index))
+        }
+    }
+
+    /// 문단과 그 안의 개체에 든 쪽 장식을 `appendControlBlocks`가 걷는 차례로 등록한다.
+    private func registerPageChrome(in paragraph: CoreHwp.HwpParagraph, depth: Int, numbering: HwpNumberingScope) {
+        for (ordinal, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+            let container = numbering.container(controlIndex: ordinal)
+            switch ctrl {
+            case .header, .footer, .pageNumberPosition, .pageHide:
+                pageChrome.register(ctrl, numbering: container)
+            case .footnote, .endnote:
+                continue
+            default:
+                guard depth < Self.maximumContainerDepth else { continue }
+                for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
+                    where nested.ctrlHeaderArray != nil
+                {
+                    registerPageChrome(
+                        in: nested, depth: depth + 1, numbering: container.paragraph(childIndex: childIndex)
+                    )
+                }
+            }
+        }
     }
 
     private func captionBlock(
@@ -4934,7 +4995,7 @@ private extension HwpPaginator {
               let band = floatingTableBand(for: table.commonCtrlProperty, frame: frame)
         else { return false }
         collectTableCellFootnotes(
-            cellsByRow: HwpTableLayout.cellRowIndex(for: table),
+            cellsByRow: notedCells(of: table),
             rows: nil,
             isCaptioned: frame.caption != nil,
             numbering: numbering?.tableCells(of: table)
@@ -6017,7 +6078,7 @@ private extension HwpPaginator {
             width: width, height: 0
         )
         currentBlocks.append(captionBlock(caption, beside: tableRect, instanceId: instanceId))
-        numbering?.recordCaptionPage(cachedPages.count + 1)
+        recordCaptionPage(numbering: numbering)
         bandHasNonTextContent = true
         contentHeightUsed += height
         markBandUsage()
@@ -6079,7 +6140,7 @@ private extension HwpPaginator {
             sideRoom: original.captionRooms.left,
             instanceId: instanceId
         )
-        numbering?.recordPlacedCaption(caption, page: cachedPages.count + 1)
+        recordPlacedCaption(caption, numbering: numbering)
         if let caption, caption.isBesideTable {
             let index = currentBlocks.count - 2
             placedSideCaption = PlacedSideCaption(
@@ -6900,6 +6961,14 @@ private extension HwpPaginator {
             childParagraphs: Self.noteParagraphs(of:),
             numbering: currentParagraphScope
         )
+    }
+
+    /// 셀 각주를 걷을 칸들. 줄에 캡션 표가 있는 문단에서는 칸이 너무 많아 그리지 않는 표의 것을 걷지 않는다.
+    private func notedCells(
+        of table: CoreHwp.HwpTable
+    ) -> [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]] {
+        footnoteCoordinator.holdsEndnotes && HwpTableLayout.grid(of: table) == nil
+            ? [:] : HwpTableLayout.cellRowIndex(for: table)
     }
 
     /// 표 셀 각주를 수집한다. rows가 nil이면 전체 (HwpFootnoteCoordinator 참조)
