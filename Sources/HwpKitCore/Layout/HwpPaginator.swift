@@ -4836,11 +4836,10 @@ private extension HwpPaginator {
         var closedColumn: (page: Int, column: Int)?
         /// 마지막 조각이 놓인 쪽과, 그 쪽에 놓은 이 표의 조각들의 바닥 (절대 y)
         private var fragmentBottom: (page: Int, y: CGFloat)?
-        /// 표에 셀 각주가 하나라도 있는가 — 물을 때 한 번만 훑는다. 예약 높이로 묻지 않는다: 앞 각주가
-        /// 갈라져 새 각주를 못 싣는 쪽(`reservationStopsAtSplit`)에서는 각주가 있어도 0이다.
-        private(set) lazy var holdsNotes = cellsByRow.values.contains { cells in
-            cells.contains { $0.cell.paragraphArray.contains(where: HwpPaginator.hasFootnotes) }
-        }
+        /// 표에 셀 각주가 하나라도 있는가 — 만들 때 한 번만 훑는다. 물을 때 훑으면 이 값을 복사해 쓰는 곳에서 조각마다 표를
+        /// 처음부터 다시 훑는다 (PR 리뷰). 예약 높이로 묻지 않는다: 앞 각주가 갈라져 새 각주를 못 싣는
+        /// 쪽(`reservationStopsAtSplit`)에서는 각주가 있어도 0이다.
+        let holdsNotes: Bool
 
         init(
             cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
@@ -4849,6 +4848,9 @@ private extension HwpPaginator {
             self.cellsByRow = cellsByRow
             self.numbering = numbering
             lastRow = cellsByRow.keys.max() ?? -1
+            holdsNotes = cellsByRow.values.contains { cells in
+                cells.contains { $0.cell.paragraphArray.contains(where: HwpPaginator.hasFootnotes) }
+            }
         }
 
         /// 이 쪽(`page`)에 이미 놓은 조각들의 바닥. 없으면 nil이다 — 조각마다 새 단이므로 있으면 앞 단의 것이다.
@@ -4917,7 +4919,6 @@ private extension HwpPaginator {
         _ rows: HwpTableRows, fit: inout ContinuationFit,
         headerRowCount: Int, notes: TableCellNotes
     ) -> TableSegmentFill {
-        var notes = notes
         if let closed = notes.closedColumn, closed == (cachedPages.count, columnIndex) {
             advanceColumn()
         }
@@ -5073,6 +5074,8 @@ private extension HwpPaginator {
                 refitContinuation(&fit, rows: rows)
             }
         }
+        // 자리를 찾던 중에 취소됐으면 버려질 쪽에 맞춰 행을 자르지 않는다 (PR 리뷰).
+        guard !isCutShort else { return (.init(segment: [], consumed: 0), nil) }
         let filled = plan ?? forcedFill(rows, fit: &fit)
         guard notes.holdsNotes else { return (filled, nil) }
         // 조각의 한도에 이 쪽에서 걸릴 수 있으면 각주 자리를 미리 비우지 않고, 표의 끝을 다음 쪽에 남긴다.
@@ -5690,11 +5693,14 @@ private extension HwpPaginator {
         } else if defersGroup || contentHeightUsed > 0 {
             advanceColumn { needed(group, onFreshPage: $0) }
         }
+        func refitted() -> CGFloat? {
+            let ownNotes = anticipated(group)
+            refitContinuation(&fit, rows: rows, reserved: ownNotes)
+            remaining = tableContentHeight - contentHeightUsed - fit.headerAllowance
+            return settled(in: remaining)
+        }
         // 빈 단에서 묶음과 제 각주가 제목·여백 때문에 안 들어가는 것이면 제자리에서 다시 맞춘다.
-        let ownNotes = anticipated(group)
-        refitContinuation(&fit, rows: rows, reserved: ownNotes)
-        remaining = tableContentHeight - contentHeightUsed - fit.headerAllowance
-        if let height = settled(in: remaining) {
+        if let height = refitted() {
             return height
         }
         // 첫 행이 제 각주까지는 빈 쪽에도 안 들어갈 때만 그 행을 가른다. 첫 행이 낮아 뒤 행까지 담기면 그 각주도 비운다.
@@ -5702,6 +5708,15 @@ private extension HwpPaginator {
         while true {
             let height = max(1, remaining - reserved)
             let own = anticipated(height)
+            // 병합 칸의 큰 개체 때문에 함께 담긴 뒤 행의 각주도 앞 단의 조각을 덮지 않는다 (PR 리뷰).
+            if !HwpTableSplitter.fits(own, in: noteRoom), !stopsAdvancing {
+                advancePage()
+                if let height = refitted() {
+                    return height
+                }
+                reserved = anticipated(firstRow)
+                continue
+            }
             guard !HwpTableSplitter.fits(own, in: reserved) else { return height }
             reserved = own
         }

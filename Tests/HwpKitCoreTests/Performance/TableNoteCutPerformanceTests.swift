@@ -52,5 +52,34 @@ import XCTest
                 expect(elapsed) < .seconds(Self.isFull ? 60 : 10)
             }
         }
+
+        /// 각주가 있는지 조각마다 표의 칸을 모두 다시 훑지 않는다 (PR 리뷰).
+        func testPiecesDoNotRescanTheTableForNotes() async throws {
+            let rowCount = Self.isFull ? 4000 : 1500
+            func elapsed(lastCell lineCount: Int, pageBreak: UInt32) async throws -> Duration {
+                var cells = try Support.lines("행", rowCount).map { [$0] }
+                cells.append(try Support.lines("줄", lineCount))
+                let paginator = FloatingTablePrecedesTextSupport.paginator(
+                    pageHeight: 30000, bodyParagraphs: [try Support.host(
+                        rowHeights: Array(repeating: 15000, count: rowCount) + [3000], cells: cells,
+                        pageBreakProperty: pageBreak
+                    )]
+                )
+                let clock = ContinuousClock()
+                let start = clock.now
+                _ = try await paginator.page(at: rowCount / 2)
+                return clock.now - start
+            }
+            for pageBreak in [1, 2] as [UInt32] {
+                let long = Self.isFull ? 30000 : 12000
+                let small = try await elapsed(lastCell: 1, pageBreak: pageBreak)
+                let large = try await elapsed(lastCell: long, pageBreak: pageBreak)
+                print("HWP_PERF note scan: 나눔=\(pageBreak) small=\(small) large=\(large)")
+                // 마지막 칸의 조판은 1초 안쪽이다. 조각마다 훑으면 열 배가 든다.
+                expect(large).to(
+                    beLessThan((small + .seconds(Self.isFull ? 4 : 2)) * 2), description: "나눔 \(pageBreak)"
+                )
+            }
+        }
     }
 #endif

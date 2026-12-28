@@ -25,13 +25,15 @@ extension HwpLineBreaker {
     ///
     /// 합친 줄의 origin은 앞 줄의 것이 아니다 — 폭 0인 표식 줄은 가운데·오른쪽 정렬에서 줄 한가운데·끝에 선다.
     /// 한글은 줄보다 넓은 개체를 정렬과 무관하게 줄머리(문단의 첫 줄이면 첫 줄 들여쓰기)에 두고 오른쪽으로
-    /// 넘긴다 (같은 날 실측 — `overflowStartAligned`와 같은 규칙). 측정과 렌더가 이 코어를 함께 쓰므로 줄 수·
-    /// 앵커가 한 자리를 본다.
+    /// 넘긴다 (같은 날 실측 — `overflowStartAligned`와 같은 규칙). 개체가 줄에 들면 정렬을 따른다: CoreText는 개체에
+    /// 뒤 글자가 붙어(닫는 문장 부호·끊지 않는 빈칸) 함께 넘칠 때도 표식을 갈라 놓는다 (PR 리뷰). 측정과 렌더가 이
+    /// 코어를 함께 쓰므로 줄 수·앵커가 한 자리를 본다.
     static func joiningControlOnlyLines(
         _ lines: [CTLine],
         origins: [CGPoint],
         typesetter: CTTypesetter,
-        in attributedString: NSAttributedString
+        in attributedString: NSAttributedString,
+        containerWidth: CGFloat
     ) -> (lines: [CTLine], origins: [CGPoint]) {
         guard lines.count > 1 else { return (lines, origins) }
         var joinedLines: [CTLine] = []
@@ -58,13 +60,31 @@ extension HwpLineBreaker {
             guard isProbed || lineEnd(lines[last]) == start + length else { continue }
             // 탭 자리는 단의 왼쪽 끝에서 센다 — 놓일 자리를 주지 않으면 들여쓴 만큼 밀려 끝난다 (PR 리뷰).
             let indent = lineHeadIndent(at: start, in: attributedString)
-            joinedLines[joinedLines.count - 1] = CTTypesetterCreateLineWithOffset(
+            let line = CTTypesetterCreateLineWithOffset(
                 typesetter, CFRange(location: start, length: length), Double(indent)
             )
-            joinedOrigins[joinedOrigins.count - 1].x = indent
+            joinedLines[joinedLines.count - 1] = line
+            joinedOrigins[joinedOrigins.count - 1].x = indent + alignmentOffset(
+                of: line, at: start, containerWidth: containerWidth, in: attributedString
+            )
             index = last + 1
         }
         return (joinedLines, joinedOrigins)
+    }
+
+    /// 줄머리에서 잰 정렬 자리 — 오른쪽·가운데 정렬에서 남는 폭과 그 절반이고, 줄보다 넓으면 0이다.
+    private static func alignmentOffset(
+        of line: CTLine, at location: Int, containerWidth: CGFloat,
+        in attributedString: NSAttributedString
+    ) -> CGFloat {
+        let slack = max(0, lineAvailableWidth(
+            at: location, containerWidth: containerWidth, in: attributedString
+        ) - contentWidth(of: line))
+        switch textAlignment(of: paragraphStyle(in: attributedString, at: location)) {
+        case .right: return slack
+        case .center: return slack / 2
+        default: return 0
+        }
     }
 
     /// 글자를 `end`에서 끊은 청크의 줄 가운데, 뒤 개체에 매달린 공백이 잘려 `joiningControlOnlyLines`가 합치지

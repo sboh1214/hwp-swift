@@ -69,7 +69,8 @@ enum HwpLineBreaker {
             var framedOrigins = [CGPoint](repeating: .zero, count: framed.count)
             CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &framedOrigins)
             let (lines, origins) = joiningControlOnlyLines(
-                framed, origins: framedOrigins, typesetter: typesetter, in: attributedString
+                framed, origins: framedOrigins, typesetter: typesetter, in: attributedString,
+                containerWidth: lineWidth
             )
             let aligned = overflowStartAligned(origins, lines: lines, in: attributedString)
             return (lines, lineEndSpacingAligned(

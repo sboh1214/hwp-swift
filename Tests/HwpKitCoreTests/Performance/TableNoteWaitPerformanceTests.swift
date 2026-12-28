@@ -74,6 +74,48 @@ import XCTest
             }
         }
 
+        /// 기다리다가 취소되면 그 자리에 맞춰 행을 자르지 않고 바로 그친다 (PR 리뷰) — 그 쪽은 버려진다.
+        func testCancellingTheWaitDoesNotCutTheRow() async throws {
+            let host = try Self.wideRow(
+                cells: Self.isFull ? 60000 : 16000, blocks: true, textWrap: .topAndBottom
+            )
+            let paginator = FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 30000, bodyParagraphs: [
+                    try Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 2000),
+                    try HwpSynthetic.pageBreakParagraph("새 쪽"), host,
+                ]
+            )
+            _ = try await paginator.page(at: 0)
+            let probe = CancellationProbe()
+            await paginator.observeCancellationChecks { probe.check() }
+            _ = try? await Task { try await paginator.page(at: 100_000) }.value
+            let end = ContinuousClock().now
+            let isCut = await paginator.isCutShort
+            expect(isCut) == true
+            let elapsed = try end - XCTUnwrap(probe.cancelled)
+            print("HWP_PERF note wait (취소): \(elapsed)")
+            // 자르면 칸 16,000개에 0.7초가 든다.
+            expect(elapsed) < .milliseconds(Self.isFull ? 400 : 200)
+        }
+
+        /// 다섯째 확인(표가 자리를 기다리는 동안)에서 취소하고 그때를 적는다.
+        private final class CancellationProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            private var checks = 0
+            private(set) var cancelled: ContinuousClock.Instant?
+
+            func check() {
+                let cancels = lock.withLock {
+                    checks += 1
+                    guard checks == 5 else { return false }
+                    cancelled = ContinuousClock().now
+                    return true
+                }
+                guard cancels else { return }
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+
         /// 한 글자짜리 칸 `count`개가 나란한 행. `blocks`면 마지막 칸의 첫 줄에 큰 그림이 있다.
         private static func wideRow(
             cells count: Int, blocks: Bool, textWrap: CoreHwp.HwpCommonCtrlTextWrap,
@@ -183,7 +225,7 @@ import XCTest
             let paginator = FloatingTablePrecedesTextSupport.paginator(
                 pageHeight: 30000, bodyParagraphs: body
             )
-            // 문서의 마지막 쪽에서는 기다리지 않고 거기서 자른다 — 그 앞쪽까지 기다린다.
+            // 표가 놓이기 전에 그친다.
             await paginator.overrideMaximumPages(pages + 1)
             let clock = ContinuousClock()
             let start = clock.now

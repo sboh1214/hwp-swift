@@ -202,5 +202,27 @@ import XCTest
             expect(Self.rows(pages)).to(equal([[0], [1]]))
             expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5))
         }
+
+        /// 병합 칸의 큰 그림이 낮은 행 경계에서 시작하지 못해 뒤 행까지 함께 담는 조각도, 그 행의 각주가 같은 표의 앞 단
+        /// 조각을 덮으면 다음 쪽에 놓는다 (PR 리뷰).
+        func testNotesOfRowsHeldByATallPictureStayBelowTheEarlierPiece() async throws {
+            for (rows, picture) in [
+                ([(160, 0), (30, 0), (40, 3), (130, 0)], 190),
+                ([(160, 0), (30, 0), (40, 3), (40, 0), (40, 0), (40, 0)], 100),
+            ] as [([Row], UInt32)] {
+                var host = try Self.host(rows, spans: [(1, rows.count - 1)])
+                guard case var .table(table)? = host.ctrlHeaderArray?.first else { return fail("표가 없다") }
+                var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                paragraph.ctrlHeaderArray = [
+                    .genShapeObject(HwpSynthetic.inlineShapeObject(width: 1000, height: picture * 100)),
+                ]
+                table.cellArray[rows.count].paragraphArray = [paragraph]
+                host.ctrlHeaderArray = [.table(table)]
+                let pages = try await Self.pages(columns: 2, [host])
+                expect(Self.rows(pages).flatMap { $0 }) == Array(rows.indices)
+                expect(Self.rows([pages[0]])) == [[0]]
+                expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5), description: "그림 \(picture)pt")
+            }
+        }
     }
 #endif

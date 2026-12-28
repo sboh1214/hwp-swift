@@ -93,6 +93,30 @@ import XCTest
             }
         }
 
+        /// 줄에 드는 개체는 뒤 글자가 붙어 함께 넘쳐도 정렬을 따른다 (PR 리뷰) — 표식이 없을 때와 같은 자리다.
+        func testJoinedLineObjectThatFitsFollowsTheAlignment() throws {
+            // 첫 줄 폭은 400pt − 들여쓰기, 개체는 거기서 5pt 모자란다. 12pt 글자 하나는 7.2pt다.
+            for (indent, head) in [(Int32(0), CGFloat(0)), (4000, 20)] {
+                for (alignment, slack) in [
+                    (ObjectLineAlignment.both, CGFloat(0)), (.left, 0), (.right, 5), (.center, 2.5),
+                ] {
+                    for suffix in ["", "가", ".", ")", "\u{A0}", ". 다음 글"] {
+                        for markers in [0, 1, 2] {
+                            let lines = drawnLines(try objectParagraph(
+                                objectWidth: UInt32((395 - head) * 100), suffix: suffix,
+                                markers: markers, alignment: alignment, indent: indent
+                            ))
+                            let label = "\(alignment) '\(suffix)' 표식 \(markers) 들여쓰기 \(head)"
+                            expect(lines.first?.range.length).to(equal(markers + 1), description: label)
+                            expect(lines.first?.originX).to(
+                                beCloseTo(head + slack, within: 0.01), description: label
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         /// 구역·단 정의가 아닌 컨트롤은 폭이 없어도 제 줄을 남기고 개체는 다음 줄에 놓인다 — 한글 12.30 미리보기
         /// 실측 (2026-12-25): 링크 시작·머리말·쪽 감추기·책갈피. 정의 뒤에 섞여도 그렇다.
         func testOtherControlsBeforeTheObjectKeepTheirOwnLine() throws {
@@ -261,7 +285,8 @@ import XCTest
                 var origins = [CGPoint](repeating: .zero, count: lines.count)
                 CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &origins)
                 return HwpLineBreaker.joiningControlOnlyLines(
-                    lines, origins: origins, typesetter: typesetter, in: attributed
+                    lines, origins: origins, typesetter: typesetter, in: attributed,
+                    containerWidth: width
                 )
             }
             let first = try XCTUnwrap(frame(0, prefix.utf16.count))

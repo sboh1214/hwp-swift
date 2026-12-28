@@ -327,7 +327,7 @@ extension HwpLineBreaker {
 
     /// `location`에서 시작하는 줄의 가용 폭 — 줄 머리 들여쓰기(`lineHeadIndent`)에서 오른쪽
     /// 여백(`availableLineWidth`)까지.
-    private static func lineAvailableWidth(
+    static func lineAvailableWidth(
         at location: Int, containerWidth: CGFloat, in attributedString: NSAttributedString
     ) -> CGFloat {
         availableLineWidth(
