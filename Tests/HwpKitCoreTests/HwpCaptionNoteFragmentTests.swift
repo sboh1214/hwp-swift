@@ -144,6 +144,57 @@ import XCTest
             }
         }
 
+        /// 넓은 단에서 너비의 비보다 훨씬 크게 줄어드는 글과 표도 넓은 단에 놓는다. 내어쓴 글은 좁은 단에서 한 줄에 한
+        /// 글자씩 놓이고, 단 너비를 따르는 표는 늘어난 너비를 모두 첫 칸이 받는다.
+        func testHeightsThatShrinkMoreThanTheWidthGrowsStillFitTheWideColumn() async throws {
+            let hanging = HwpSynthetic.outlineIndex(paraShapes: [0: CoreHwp.HwpParaShape(
+                hwpxProperty1: 0, marginLeft: 0, marginRight: 0, indent: -24000, paragraphSpacingTop: 0,
+                paragraphSpacingBottom: 0, lineSpacing: 160, tabDefId: 0, numberingOrBulletId: 0,
+                borderFillId: 0, borderSpacingLeft: 0, borderSpacingRight: 0, borderSpacingTop: 0,
+                borderSpacingBottom: 0, property3: 0, lineSpacing2: 160
+            )])
+            let long = String(repeating: "가", count: 500)
+            var table = HwpSynthetic.table(cellWidth: 12000, rowHeights: [2000], cellParagraphs: [[
+                [try HwpSynthetic.textParagraph(String(repeating: "가", count: 750))],
+                [try Support.noted("칸", note: note("칸 각주"))],
+            ]])
+            table.cellArray[0].header.cellProperty?.width = 1000
+            table.commonCtrlProperty.width = 13000
+            table.commonCtrlProperty.propertyInfo.widthRelativeToRawValue =
+                CoreHwp.HwpCommonCtrlObjectWidthRelativeTo.column.rawValue
+            table.commonCtrlProperty.propertyInfo.widthRelativeTo = .column
+            table.caption = Support.caption(.bottom)
+            let text = HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.bottom), cell: [Support.noted("칸", note: note("칸 각주"))]
+            ))
+            for (name, host, index) in [
+                ("내어쓰기", Support.host(text, suffix: long), hanging),
+                ("단 너비 표", Support.host(HwpSynthetic.placed(table)), HwpIndex(from: CoreHwp.HwpFile())),
+            ] {
+                // 앞 글이 없거나, 좁은 단에 조금 있거나, 첫 쪽을 꼭 채워 새 쪽의 빈 단에서 시작한다.
+                for leading in [0, 3, 91] {
+                    var host = host
+                    host.paraLineSeg.paraLineSegInternalArray = []
+                    let pages = try await Support.pages(in: [HwpSynthetic.section(
+                        firstParagraphControls: [
+                            .section(HwpSynthetic.sectionDef()), .column(HwpSynthetic.column(
+                                count: 2, widths: [13000, 27000], gaps: [1000, 0]
+                            )),
+                        ], bodyParagraphs: (0 ..< leading).map { try HwpSynthetic.textParagraph("\($0)") } + [host]
+                    )], index: index)
+                    let (page, name) = (try XCTUnwrap(pages.last), "\(name) \(leading)")
+                    let text = try XCTUnwrap(page.blocks.last { $0.kind == .text }).frame
+                    expect(text.minX).to(beCloseTo(230.23, within: 0.01), description: name)
+                    let noteTop = try XCTUnwrap(page.blocks.first { $0.kind == .footnote }).frame.minY
+                    expect(text.maxY).to(beLessThan(noteTop), description: name)
+                    let placed = Support.placed(on: page).map(\.frame)
+                    expect(placed.count).to(equal(2), description: name)
+                    expect(placed.allSatisfy { $0.minX == text.minX && $0.minY >= text.minY && $0.maxY <= text.maxY })
+                        .to(beTrue(), description: name)
+                }
+            }
+        }
+
         /// 저장된 단 배분이 표를 앞의 좁은 단에 두어도, 넓은 단에 각주와 함께 들어가면 배분을 버리고 거기 놓는다.
         func testSavedColumnsGiveWayToTheColumnWhereTheNotesFit() async throws {
             let (length, narrow) = (900, 19)

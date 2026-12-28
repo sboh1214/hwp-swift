@@ -383,6 +383,13 @@ struct HwpFragmentRemainder {
         return advances.fitHeight(from: lineIndex, through: lines.count - 1)
     }
 
+    /// 끝의 `count`줄을 뺀 남은 줄만으로도 `room`을 넘치는가. 줄의 자리를 알 수 없으면(평균 전진량) 거짓이다.
+    func overflows(_ room: CGFloat, droppingLast count: Int) -> Bool {
+        let end = lines.count - 1 - count
+        guard advances.strictlyIncreasing, end >= lineIndex else { return false }
+        return !HwpPageEndFit.fits(advances.fitHeight(from: lineIndex, through: end), in: room)
+    }
+
     /// 아직 놓지 않은 줄들의 문자열 범위 (문단 조판 문자열 기준).
     func remainingRange(in attributedString: NSAttributedString) -> NSRange? {
         guard lineIndex < lines.count else { return nil }

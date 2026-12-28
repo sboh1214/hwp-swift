@@ -43,13 +43,26 @@ public struct HwpSearchMatch: Sendable, Hashable, Identifiable {
     /// 반복 표 머리행 dedup이 문단을 가리는 열쇠. 캡션의 문단은 번호가 같은 칸이나 다른 캡션과 갈린다.
     public let paragraphKey: HwpTextParagraphKey?
 
-    /// 스캔이 낸 매치를 고쳐 다시 만들 때는 그 매치의 `paragraphKey`도 넘긴다. 안 넘기면 `paragraphId`만으로 정한다.
+    /// 문단의 열쇠를 `paragraphId`만으로 정한다.
     public init(
         selection: HwpTextSelection,
         paragraphId: UInt32? = nil,
         isRepeatedTableHeaderClone: Bool = false,
-        snippet: HwpSearchSnippet? = nil,
-        paragraphKey: HwpTextParagraphKey? = nil
+        snippet: HwpSearchSnippet? = nil
+    ) {
+        self.init(
+            selection: selection, paragraphId: paragraphId,
+            isRepeatedTableHeaderClone: isRepeatedTableHeaderClone, snippet: snippet, paragraphKey: nil
+        )
+    }
+
+    /// 스캔이 낸 매치를 고쳐 다시 만들 때는 그 매치의 `paragraphKey`를 넘긴다. nil이면 `paragraphId`만으로 정한다.
+    public init(
+        selection: HwpTextSelection,
+        paragraphId: UInt32?,
+        isRepeatedTableHeaderClone: Bool,
+        snippet: HwpSearchSnippet?,
+        paragraphKey: HwpTextParagraphKey?
     ) {
         self.selection = selection
         self.paragraphId = paragraphId

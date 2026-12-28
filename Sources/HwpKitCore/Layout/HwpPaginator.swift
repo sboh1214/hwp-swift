@@ -1417,21 +1417,43 @@ private extension HwpPaginator {
         defer { columnIndex = current }
         var seen: Set<CGFloat> = [isLater ? currentColumnFrame.width : remainder.measuredWidth]
         for index in columnFrames.indices where !isLater || index > current {
-            let width = columnFrames[index].width
-            // 너비로 어림해 단 넷을 넘는 글은 재지 않는다 — 단마다 남은 글 전체를 다시 재면 긴 문단이 느리다.
-            guard seen.insert(width).inserted, remainder.advances.tailFits(
-                from: line, in: 4 * room * max(1, width / remainder.measuredWidth)
-            ) else { continue }
+            guard seen.insert(columnFrames[index].width).inserted else { continue }
+            columnIndex = index
             var tail = remainder
             tail.place(line - remainder.lineIndex)
-            columnIndex = index
-            remeasureRemainderIfNeeded(&tail, attributedString: source.text, placement: source.placement)
-            if tail.advances.tailFits(from: tail.lineIndex, in: room) {
+            if remeasuredTailFits(tail, in: room, remeasuring: source) {
                 return true
             }
         }
         return false
     }
+
+    /// 지금 단의 너비로 다시 잰 `tail`이 `room`에 들어가는가. 앞부분부터 재다가 `room`을 넘치면 멈춘다 — 단마다 남은
+    /// 글 전체를 다시 재면 긴 문단이 느리다. 잰 너비와의 비로 어림해 거르면 안 된다: 내어쓴 글이나 단 너비를 따르는
+    /// 표의 높이는 너비가 느는 것보다 훨씬 크게 줄기도 한다.
+    private func remeasuredTailFits(
+        _ tail: HwpFragmentRemainder, in room: CGFloat, remeasuring source: RemeasuredText
+    ) -> Bool {
+        let length = tail.remainingRange(in: source.text)?.length ?? 0
+        var limit = Self.firstTrialLength
+        while limit < length, tail.measuredWidth != currentColumnFrame.width {
+            var head = tail
+            remeasureRemainderIfNeeded(
+                &head, attributedString: source.text, placement: source.placement, limit: limit
+            )
+            // 잘린 끝줄은 뒷글이 이어지면 달라지므로 보지 않는다.
+            if head.overflows(room, droppingLast: 1) {
+                return false
+            }
+            limit *= 4
+        }
+        var tail = tail
+        remeasureRemainderIfNeeded(&tail, attributedString: source.text, placement: source.placement)
+        return tail.advances.tailFits(from: tail.lineIndex, in: room)
+    }
+
+    /// `remeasuredTailFits`가 처음 재 보는 글자 수(UTF-16). 모자라면 네 배씩 늘린다.
+    private static let firstTrialLength = 512
 
     /// 문단의 아직 안 걷은 각주와 표들의 셀 각주가 함께 예약할 높이. `tail`이 있으면 새 쪽에는 그 줄부터만 놓는다.
     private func cellNoteRoom(
@@ -2944,15 +2966,19 @@ private extension HwpPaginator {
     /// (`markedAsMeasuredLineFragment` — 조각을 접으면 한글의 줄바꿈과 갈린다); 문단 머리부터
     /// 통째로 옮긴 나머지는 문단이라 그 규칙을 따른다. 텍스트 몫은 `layout`의 높이에서 문단 위
     /// 간격(첫 조각 앞에서 커서로 이미 소비)을 뺀 것이다.
+    ///
+    /// `limit`이 있으면 나머지의 앞 `limit` 글자(UTF-16)만 잰다.
     private func remeasureRemainderIfNeeded(
         _ remainder: inout HwpFragmentRemainder,
         attributedString: NSAttributedString,
-        placement: HwpFragmentPlacement
+        placement: HwpFragmentPlacement,
+        limit: Int = .max
     ) {
         guard remainder.heightIsMeasured, remainder.canRemeasure,
               currentColumnFrame.width != remainder.measuredWidth,
-              let range = remainder.remainingRange(in: attributedString), range.length > 0
+              var range = remainder.remainingRange(in: attributedString), range.length > 0
         else { return }
+        range.length = min(range.length, limit)
         let fragment = placedFragment(
             HwpParagraphLayout.continuationFragment(of: attributedString, range: range),
             reservedWidth: placement.reservedWidth

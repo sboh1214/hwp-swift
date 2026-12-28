@@ -71,6 +71,19 @@ import XCTest
             }
         }
 
+        /// 문단의 열쇠가 생기기 전의 네 인자 initializer도 함수로 그대로 넘길 수 있다.
+        func testSearchMatchKeepsTheInitializerWithoutAKey() {
+            let make: (HwpTextSelection, UInt32?, Bool, HwpSearchSnippet?) -> HwpSearchMatch =
+                HwpSearchMatch.init(selection:paragraphId:isRepeatedTableHeaderClone:snippet:)
+            let position = HwpTextPosition(pageIndex: 0, blockIndex: 0, unitIndex: 0, characterOffset: 0)
+            let match = make(HwpTextSelection(anchor: position, focus: position), 7, false, nil)
+            expect(match.paragraphKey) == HwpTextParagraphKey(paragraphId: 7)
+            expect(match) == HwpSearchMatch(
+                selection: match.selection, paragraphId: 7, isRepeatedTableHeaderClone: false, snippet: nil,
+                paragraphKey: match.paragraphKey
+            )
+        }
+
         /// 겹침 순서가 문서 순서와 다른 두 표가 든 칸.
         private static func page(isFloating: Bool) async throws -> HwpPage {
             func host(_ texts: [String], order: Int32, caption: CoreHwp.HwpCaption?) throws -> CoreHwp.HwpParagraph {
