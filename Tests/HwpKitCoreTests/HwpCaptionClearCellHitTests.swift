@@ -52,6 +52,51 @@ import XCTest
             }
         }
 
+        /// 칸에 겹쳐 그린 앞 표의 빈 칸으로 비치는 뒤 글은 그 글이고, 그 칸을 칠했거나 글상자가 덮었으면 보이지 않으므로 아니다.
+        /// 글상자가 그 칸 밖으로 나가 덮은 자리도 그렇다.
+        func testOnlyTheTextSeenThroughAnEmptyCellIsPicked() async throws {
+            for cover in ["", "바탕", "글상자", "넘친 글상자"] {
+                let isOutside = cover == "넘친 글상자"
+                var front = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [isOutside ? 1000 : 4000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("")]]]
+                ), treatAsChar: false, textWrap: .inFrontOfText)
+                front.commonCtrlProperty.zOrder = 9
+                front.caption = Support.caption(.bottom, paragraphs: [try HwpSynthetic.textParagraph("")])
+                front.cellArray[0].header.cellProperty?.borderFillId = cover == "바탕" ? 7 : 0
+                if cover.hasSuffix("글상자") {
+                    var box = HwpSynthetic.floatingShapeObject(
+                        width: 20000, height: 4000, verticalOffset: isOutside ? 1500 : 0, textWrap: .inFrontOfText
+                    )
+                    box.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
+                        header: CoreHwp.HwpListHeader(), headerRawPayload: Data(), headerUnknownChildren: [],
+                        paragraphArray: [try HwpSynthetic.textParagraph("")]
+                    )]
+                    var holder = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                    holder.ctrlHeaderArray = [.genShapeObject(box)]
+                    front.cellArray[0].paragraphArray = [holder]
+                }
+                let back = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [2000],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("뒤 표의 글")]]]
+                ), treatAsChar: false)
+                let cell = [Support.host(front, suffix: ""), Support.host(back, suffix: "칸의 글")]
+                let laid = try await EditorFixture.lay(sections: [Support.section([
+                    Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[cell]]
+                    ), treatAsChar: false), suffix: ""),
+                ])], index: HwpCaptionOverflowingGlyphHitTests.filledIndex)
+                let units = laid.locator.geometry.units(forPage: 0)
+                for text in ["칸의 글", "뒤 표의 글"].dropFirst(isOutside ? 1 : 0) {
+                    let rect = try XCTUnwrap(units.first { $0.attributedString.string.hasSuffix(text) }).rect
+                    let point = CGPoint(x: rect.minX + 8, y: rect.minY + 8)
+                    let clicked = try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)
+                    expect(clicked?.hasSuffix(text) == true)
+                        .to(equal(cover.isEmpty), description: "\(cover) \(text) \(clicked ?? "-")")
+                }
+            }
+        }
+
         /// 칸 뒤로 비치는 것이 캡션이 아니면 종전대로 칸이다. 문서의 다른 자리에 캡션이 있어도 그렇다.
         func testLinkOfTheBodyUnderAnUnfilledTableStaysClosed() async throws {
             for hasCaption in [false, true] {

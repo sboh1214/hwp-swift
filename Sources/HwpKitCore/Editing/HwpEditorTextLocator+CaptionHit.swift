@@ -93,25 +93,25 @@ extension HwpEditorTextLocator {
         // 앞에서부터 `count`개 가운데 점에 글자를 칠한 맨 위의 것. 조판해야 알므로 캡션을 만났을 때만 본다. 각주의
         // 자리 밖으로 나간 각주의 표도 캡션 앞에 놓였으면 밑의 본문이 아니라 각주를 누른 것이다.
         func paintedText(above count: Int) -> HwpEditorContainerFinder.Container? {
-            blocks.prefix(count).lazy.compactMap { [self] index, block in
+            blocks.prefix(count).lazy.compactMap { [self] index, block -> HwpEditorContainerFinder.Painted? in
                 if case let .table(table) = block.payload {
-                    return finder.paintedText(in: table, origin: block.frame.origin)
+                    return finder.painted(in: table, origin: block.frame.origin)
                 }
                 if case let .textbox(textbox) = block.payload {
-                    return finder.paintsText(textbox, origin: block.frame.origin) ? .notEditable : nil
+                    return finder.paintsText(textbox, origin: block.frame.origin) ? .text(.notEditable) : nil
                 }
                 if case let .footnote(footnote) = block.payload {
-                    if finder.covers(footnote, origin: block.frame.origin) { return .notEditable }
+                    if finder.covers(footnote, origin: block.frame.origin) { return .text(.notEditable) }
                     guard let found = finder.container(in: block, isUnderCaption: true) else { return nil }
                     if case .caption(isPainted: false) = found { return nil }
-                    return .notEditable
+                    return .text(.notEditable)
                 }
                 guard let text = HwpBlockContentWalker.plainText(of: block),
                       let ordinal = pageIndex(page).textOrdinals[ObjectIdentifier(text)],
                       geometry.paintsText(at: point, pageIndex: page, unitOrdinal: ordinal)
                 else { return nil }
-                return bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable
-            }.first
+                return .text(bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable)
+            }.first?.text
         }
         // 앞에 놓인 표의 빈 칸으로 비치는 글자. 편집하지 않는 글자는 배경으로 깐 것일 수 있어 그 칸에 진다.
         func textThroughClearCell(above count: Int) -> HwpEditorContainerFinder.Container? {
@@ -171,6 +171,17 @@ private struct HwpEditorContainerFinder {
         indirect case throughCaption(Container)
     }
 
+    /// 점에 보이는 맨 위의 것.
+    enum Painted {
+        case text(Container)
+        /// 바탕이나 테두리를 칠한 표와 글상자. 그 아래의 글자는 보이지 않는다.
+        case cover
+
+        var text: Container? {
+            if case let .text(container) = self { container } else { nil }
+        }
+    }
+
     /// 표의 칸에 든 표 가운데 `isAroundCaption(of:origin:)`인 것이 있는가. 되풀이한 제목 행에서는 그런 표를 품은 칸
     /// 전체를 센다 — 거기에는 캐럿을 두지 않는다.
     func isAroundCaption(in table: HwpTableFrame, origin: CGPoint) -> Bool {
@@ -186,7 +197,7 @@ private struct HwpEditorContainerFinder {
     func isAroundCaption(of nested: HwpNestedTableFrame, origin: CGPoint) -> Bool {
         let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
         if nested.sharesObjectOrder,
-           rect.contains(point) || paintedText(in: nested.table, origin: rect.origin) != nil
+           rect.contains(point) || painted(in: nested.table, origin: rect.origin)?.text != nil
         {
             return true
         }
@@ -263,9 +274,9 @@ private struct HwpEditorContainerFinder {
         guard isInCaption || isUnderCaption else { return nil }
         // 나란히 놓인 다른 표의 칸이나 칸 밖으로 나간 글자가 캡션의 빈 자리에 보여도 각주의 것이다.
         let isOnFootnote = isInTable || tables.contains { nested in
-            paintedText(in: nested.table, origin: CGPoint(
+            painted(in: nested.table, origin: CGPoint(
                 x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
-            )) != nil
+            ))?.text != nil
         }
         guard isInCaption else { return isOnFootnote ? .notEditable : nil }
         return isOnFootnote ? .throughCaption(.notEditable) : .caption(isPainted: false)
@@ -325,9 +336,9 @@ private struct HwpEditorContainerFinder {
                     noteText(of: cell)
                     continue
                 }
-                func paintedAbove() -> Container? {
-                    paintedText(in: cells[(index + 1)...], origin: origin)
-                        ?? paintedText(in: layers.prefix(offset), of: cell, origin: origin)
+                func paintedAbove() -> Painted? {
+                    painted(in: cells[(index + 1)...], origin: origin)
+                        ?? painted(in: layers.prefix(offset), of: cell, origin: origin)
                 }
                 var found = container(
                     of: layer, in: cell, origin: origin, isUnderCaption: isInCaption || picksGlyphs
@@ -343,15 +354,17 @@ private struct HwpEditorContainerFinder {
                     isInCaption = clearCell == nil
                 case .caption(isPainted: true)?:
                     // 이 표보다 앞에 놓인 문단의 빈 자리는 글자와 캡션을 가리지 않는다.
-                    return paintedAbove().map(Container.throughCaption) ?? .caption(isPainted: true)
+                    return paintedAbove()?.text.map(Container.throughCaption) ?? .caption(isPainted: true)
                 case let found?:
                     if isInCaption || picksGlyphs {
-                        if let text = paintedAbove() {
-                            return .throughCaption(text)
-                        }
                         // 문단이나 앞에 놓인 칸의 빈 자리로 비치는 글자도 그 글자를 누른 것이다.
-                        guard paintedText(in: [layer], of: cell, origin: origin) == nil
-                        else { return .throughCaption(found) }
+                        let own = painted(in: [layer], of: cell, origin: origin)?.text.map { _ in Painted.text(found) }
+                        switch paintedAbove() ?? own {
+                        case let .text(text)?: return .throughCaption(text)
+                        // 앞에 놓인 것이 칠한 바탕에 가려 보이지 않는다.
+                        case .cover?: continue
+                        case nil: break
+                        }
                     }
                     if clearCell == nil {
                         // 문단의 빈 자리는 다른 칸에서 내려온 표를 가리지 않는다.
@@ -367,7 +380,7 @@ private struct HwpEditorContainerFinder {
                 }
             }
         }
-        if isInCaption || picksGlyphs, let text = paintedText(in: table, origin: origin) {
+        if isInCaption || picksGlyphs, let text = painted(in: table, origin: origin)?.text {
             return .throughCaption(text)
         }
         if let clearCell {
@@ -418,32 +431,40 @@ private struct HwpEditorContainerFinder {
         }
     }
 
-    /// 표에서 점에 글자를 칠한 맨 위의 칸. 글자 위치로 옮겨져 칸이나 표 밖에 그려진 글자도 본다.
-    func paintedText(in table: HwpTableFrame, origin: CGPoint) -> Container? {
-        paintedText(in: table.rows.flatMap(\.cells)[...], origin: origin)
+    /// 표가 점에 칠한 맨 위의 것. 글자 위치로 옮겨져 칸이나 표 밖에 그려진 글자도 본다. 칸의 바탕은 모든 칸의 내용보다
+    /// 아래다.
+    func painted(in table: HwpTableFrame, origin: CGPoint) -> Painted? {
+        let cells = table.rows.flatMap(\.cells)
+        if let content = painted(in: cells[...], origin: origin) {
+            return content
+        }
+        let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        return cells.contains { $0.paints(local) } ? .cover : nil
     }
 
-    private func paintedText(in cells: ArraySlice<HwpTableCellFrame>, origin: CGPoint) -> Container? {
-        cells.reversed().lazy.compactMap { paintedText(in: layers(of: $0)[...], of: $0, origin: origin) }.first
+    private func painted(in cells: ArraySlice<HwpTableCellFrame>, origin: CGPoint) -> Painted? {
+        cells.reversed().lazy.compactMap { painted(in: layers(of: $0)[...], of: $0, origin: origin) }.first
     }
 
-    private func paintedText(
+    private func painted(
         in layers: ArraySlice<HwpBlockContentWalker.ContentLayer?>, of cell: HwpTableCellFrame, origin: CGPoint
-    ) -> Container? {
-        layers.lazy.compactMap { layer in
+    ) -> Painted? {
+        layers.lazy.compactMap { layer -> Painted? in
             switch layer {
             case nil:
-                paintsText(cell, origin: origin) ? .cell(cell) : nil
+                return paintsText(cell, origin: origin) ? .text(.cell(cell)) : nil
             case let .nestedTable(nested)?:
-                paintedText(in: nested.table, origin: CGPoint(
+                return painted(in: nested.table, origin: CGPoint(
                     x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
                 ))
             case let .textbox(textbox)?:
-                paintsText(textbox.textbox, origin: CGPoint(
+                guard !paintsText(textbox.textbox, origin: CGPoint(
                     x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY
-                )) ? .notEditable : nil
+                )) else { return .text(.notEditable) }
+                return textbox.textbox.paintsBackground
+                    && textbox.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point) ? .cover : nil
             case .image?, .shape?:
-                nil
+                return nil
             }
         }.first
     }
