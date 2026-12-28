@@ -94,7 +94,7 @@ public enum HwpTextSearcher {
     public static func deduplicatingRepeatedTableHeaders(
         _ matches: [HwpSearchMatch]
     ) -> [HwpSearchMatch] {
-        var contributed = Set<HwpContributedParagraph>()
+        var contributed = Set<HwpTextParagraphKey>()
         var results: [HwpSearchMatch] = []
         appendDeduplicating(
             matches, into: &results, contributed: &contributed
@@ -111,7 +111,7 @@ public enum HwpTextSearcher {
     static func appendDeduplicating(
         _ matches: [HwpSearchMatch],
         into results: inout [HwpSearchMatch],
-        contributed: inout Set<HwpContributedParagraph>
+        contributed: inout Set<HwpTextParagraphKey>
     ) {
         var index = matches.startIndex
         while index < matches.endIndex {
@@ -122,7 +122,7 @@ public enum HwpTextSearcher {
             }
             let group = matches[groupStart ..< index]
             guard let first = group.first else { continue }
-            if let paragraph = first.contribution {
+            if let paragraph = first.paragraphKey {
                 let isNew = contributed.insert(paragraph).inserted
                 if !isNew, first.isRepeatedTableHeaderClone {
                     continue
@@ -169,7 +169,7 @@ public enum HwpTextSearcher {
                     snippet: budget.snippetPadding > 0
                         ? snippet(for: found, in: text, padding: budget.snippetPadding)
                         : nil,
-                    contribution: HwpContributedParagraph(unit)
+                    paragraphKey: HwpTextParagraphKey(unit)
                 ))
                 if budget.isFull(results.count) {
                     return

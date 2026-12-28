@@ -1394,12 +1394,43 @@ private extension HwpPaginator {
             && HwpPageEndFit.fits(fitHeight, in: freshColumnHeight - room.fresh) ? 0 : nil
     }
 
-    /// `isEmpty`인 단을 넘기면 더 넓은 단이 나올 수 있는가. 각주가 없는 새 쪽의 첫 단에서는 넘겨도 그대로다.
+    /// `isEmpty`인 단을 넘기면 더 넓은 단이 나올 수 있는가. 각주가 없는 새 쪽의 첫 단이나 앞 단들도 빈 단에서는
+    /// 넘겨도 그대로다.
     private func canLeaveColumn(isEmpty: Bool) -> Bool {
         !didFinishPagination && (
-            !isEmpty || band.columnIndex > 0 || footnoteReservedHeight > 0
+            !isEmpty || band.columnIndex > 0 && !currentBlocks.isEmpty || footnoteReservedHeight > 0
                 || currentColumnFrame.minY > currentPageGeometry.contentFrame.minY + 0.5
         )
+    }
+
+    /// 새 쪽의 단 가운데 `line`부터 문단 끝까지가 `room`에 들어가는 단이 있는가. 줄을 잰 단과 너비가 다른 단은
+    /// 거기 놓을 때와 같이 다시 잰다(`source`). `isLater`면 이 단보다 뒤에 있는, 너비가 다른 단만 본다.
+    private func columnFitsTail(
+        of remainder: HwpFragmentRemainder, from line: Int, in room: CGFloat,
+        remeasuring source: RemeasuredText?, isLater: Bool = false
+    ) -> Bool {
+        if !isLater, remainder.advances.tailFits(from: line, in: room) {
+            return true
+        }
+        guard let source, remainder.heightIsMeasured, remainder.canRemeasure else { return false }
+        let current = columnIndex
+        defer { columnIndex = current }
+        var seen: Set<CGFloat> = [isLater ? currentColumnFrame.width : remainder.measuredWidth]
+        for index in columnFrames.indices where !isLater || index > current {
+            let width = columnFrames[index].width
+            // 너비로 어림해 단 넷을 넘는 글은 재지 않는다 — 단마다 남은 글 전체를 다시 재면 긴 문단이 느리다.
+            guard seen.insert(width).inserted, remainder.advances.tailFits(
+                from: line, in: 4 * room * max(1, width / remainder.measuredWidth)
+            ) else { continue }
+            var tail = remainder
+            tail.place(line - remainder.lineIndex)
+            columnIndex = index
+            remeasureRemainderIfNeeded(&tail, attributedString: source.text, placement: source.placement)
+            if tail.advances.tailFits(from: tail.lineIndex, in: room) {
+                return true
+            }
+        }
+        return false
     }
 
     /// 문단의 아직 안 걷은 각주와 표들의 셀 각주가 함께 예약할 높이. `tail`이 있으면 새 쪽에는 그 줄부터만 놓는다.
@@ -1421,19 +1452,24 @@ private extension HwpPaginator {
         )
     }
 
+    /// 너비가 다른 단에서 다시 잴 문단의 조판 문자열과 조각 문맥.
+    private typealias RemeasuredText = (text: NSAttributedString, placement: HwpFragmentPlacement)
+
     /// 나머지에서 이 단에 실으려는 `count`줄에 마지막 조각까지 기다리는 개체(`HwpInlineNotedTables`)의 줄이 드는데,
     /// 남은 줄이 셀 각주와 함께 `available`에 다 안 들어가면 그 앞에서 끊은 줄. 새 쪽에도 그 줄부터 문단 끝까지가
     /// 각주와 함께 안 들어가면 다음 개체를 보고, 다 그러면 nil이라 종전대로 싣는다.
     private func linesBeforeNotedTables(
         _ tables: HwpInlineNotedTables?, of remainder: HwpFragmentRemainder, taking count: Int,
-        in available: CGFloat, beforeGap: CGFloat, policy: HwpParagraphSplitPolicy, columnIsEmpty: Bool
+        in available: CGFloat, beforeGap: CGFloat, policy: HwpParagraphSplitPolicy, columnIsEmpty: Bool,
+        remeasuring source: RemeasuredText? = nil
     ) -> (count: Int, height: CGFloat)? {
         guard let tables else { return nil }
-        // `line`부터 문단 끝까지가 `notes`와 함께 새 쪽에 들어가는가.
-        func fitsFreshPage(from line: Int, notes: CGFloat) -> Bool {
+        // `line`부터 문단 끝까지가 `notes`와 함께 새 쪽의 단에 들어가는가.
+        func fitsFreshPage(from line: Int, notes: CGFloat, isLater: Bool = false) -> Bool {
             let isWhole = line == remainder.lineIndex && remainder.isAtParagraphStart
-            return remainder.advances.tailFits(
-                from: line, in: freshColumnHeight - notes - (isWhole ? beforeGap : 0)
+            return columnFitsTail(
+                of: remainder, from: line, in: freshColumnHeight - notes - (isWhole ? beforeGap : 0),
+                remeasuring: source, isLater: isLater
             )
         }
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다.
@@ -1444,13 +1480,14 @@ private extension HwpPaginator {
         // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다. 각주가 모두 표에
         // 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
         let sharesNotes = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
+        func freshNotes(from line: Int) -> CGFloat {
+            sharesNotes ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh
+        }
         var (low, high) = (0, lines.count)
         while low < high {
             let middle = (low + high) / 2
             let line = lines[middle]
-            if fitsFreshPage(from: line, notes: 0), fitsFreshPage(from: line, notes: sharesNotes
-                ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh)
-            {
+            if fitsFreshPage(from: line, notes: 0), fitsFreshPage(from: line, notes: freshNotes(from: line)) {
                 high = middle
             } else {
                 low = middle + 1
@@ -1459,7 +1496,9 @@ private extension HwpPaginator {
         guard low < lines.count else { return nil }
         let before = lines[low] - remainder.lineIndex
         let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
-        if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) {
+        if kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination && fitsFreshPage(
+            from: lines[low], notes: freshNotes(from: lines[low]), isLater: true
+        ) {
             return kept
         }
         // 새 쪽에서도 규칙을 지키면 표의 줄까지 실어야 하므로 규칙을 버린다.
@@ -1482,7 +1521,11 @@ private extension HwpPaginator {
         let whole = remainder(of: split)
         return linesBeforeNotedTables(
             tables, of: whole, taking: whole.lines.count, in: 0, beforeGap: split.beforeGap,
-            policy: .none, columnIsEmpty: false
+            policy: .none, columnIsEmpty: false, remeasuring: (split.attributedString, fragmentPlacement(
+                attributedString: split.attributedString, paragraphFrame: split.paragraphFrame,
+                paragraphHeight: split.paragraphHeight, hyperlinkURL: nil, paragraphId: nil,
+                paraShape: index.paraShapeOrDefault(for: split.paragraph)
+            ))
         ) == nil
     }
 
@@ -2092,6 +2135,10 @@ private extension HwpPaginator {
                 runs: runs, paragraph: paragraph, controlCount: controlCount
             )
         )
+        // 줄에 캡션 표가 있는 문단은 각주를 품은 개체도 앞 조각의 제 줄에 각주와 함께 놓는다. 마지막 조각까지
+        // 미루면 그 줄이 이미 확정된 앞 쪽에 있어 개체가 문단 아래로 간다.
+        let placesNotedObjects = runs.count > 1 && ordinalRanges != nil
+            && notedTables(in: paragraph, text: attributedString, footnotes: nil) != nil
         // 조각에 걸쳐 그려진 마커는 조각마다 **일부**만 갖는다 — 그 일부를 완전한
         // 번호로 바꾸면 다음 쪽에 남은 나머지와 합쳐 깨진다 (번호가 그대로여도).
         let splitMarkers = HwpAbsoluteCachePlacer.ordinalsSpanningSlices(slices.map(\.text))
@@ -2153,7 +2200,9 @@ private extension HwpPaginator {
             // 리뷰). 마지막 조각은 종전대로 문단 단위 방출이 맡는다.
             if runIndex < runs.count - 1 {
                 registerPageChromeForCurrentFragment(from: paragraph)
-                appendInlineControlBlocksForCurrentFragment(from: paragraph)
+                appendInlineControlBlocksForCurrentFragment(
+                    from: paragraph, placesNotedObjects: placesNotedObjects
+                )
             }
         }
         collectedFootnotesDuringPlacement = ordinalRanges != nil
@@ -2713,7 +2762,7 @@ private extension HwpPaginator {
             if let kept = linesBeforeNotedTables(
                 notedTables, of: remainder, taking: columnIsEmpty ? max(1, takeCount) : takeCount,
                 in: effectiveContentHeight - contentHeightUsed, beforeGap: beforeGap, policy: splitPolicy,
-                columnIsEmpty: columnIsEmpty
+                columnIsEmpty: columnIsEmpty, remeasuring: (attributedString, placement)
             ) {
                 (takeCount, takenHeight) = kept
             } else if columnIsEmpty, takeCount == 0 {
@@ -3785,27 +3834,47 @@ private extension HwpPaginator {
     /// 미루므로, 개체만 앞 쪽에 놓으면 참조와 각주가 다른 쪽에 갈린다. (2) 줄 안 배치가
     /// 성립하지 않아 흐름 폴백으로 가는 개체(`appendInlineControlBlock` false) — 흐름
     /// 블록은 쪽·단을 넘길 수 있고, 조각 사이에서 넘기면 절대 캐시 run 루프가 다음
-    /// 반복 머리에서 거의 빈 쪽을 확정한다.
-    private func appendInlineControlBlocksForCurrentFragment(from paragraph: CoreHwp.HwpParagraph) {
+    /// 반복 머리에서 거의 빈 쪽을 확정한다. `placesNotedObjects`면 (1)도 지금 놓고 그 노트를 이 쪽에 담는다.
+    private func appendInlineControlBlocksForCurrentFragment(
+        from paragraph: CoreHwp.HwpParagraph, placesNotedObjects: Bool = false
+    ) {
         guard let ctrls = paragraph.ctrlHeaderArray, currentParagraphContext != nil else { return }
         let numbering = currentParagraphScope
         for ordinal in inlineAnchoredControlOrdinals()
             where ctrls.indices.contains(ordinal)
             && inlineControlsPlacedPerFragment[ordinal] == nil
             && Self.isTreatAsChar(ctrls[ordinal])
-            && !Self.waitsForLastFragment(ctrls[ordinal])
+            && (placesNotedObjects || !Self.waitsForLastFragment(ctrls[ordinal]))
         {
-            if appendInlineControlBlock(
-                ctrls[ordinal],
-                controlIndex: ordinal,
-                numbering: numbering.container(controlIndex: ordinal)
-            ) {
+            let children = numbering.container(controlIndex: ordinal)
+            if appendInlineControlBlock(ctrls[ordinal], controlIndex: ordinal, numbering: children) {
+                if placesNotedObjects {
+                    collectNotes(insideInlineObject: ctrls[ordinal], ordinal: ordinal, numbering: children)
+                }
                 // 이 시점의 `cachedPages.count + 1`이 곧 이 조각의 쪽이다 — 흐름 분할은
                 // `advanceColumn` **전**에, 절대 캐시 run은 다음 반복 머리의
                 // `cacheCurrentPage` **전**에 여기를 부르고, 줄 안 배치 경로는 쪽을
                 // 확정하지 않으므로 그 사이에 밀리지 않는다.
                 inlineControlsPlacedPerFragment[ordinal] = cachedPages.count + 1
             }
+        }
+    }
+
+    /// 앞 조각의 쪽에 놓은 개체 안의 각주를 그 쪽에 담는다. 표는 문단 단위 방출이 놓을 때와 같이 셀에서 걷는다.
+    private func collectNotes(
+        insideInlineObject ctrl: CoreHwp.HwpCtrlId, ordinal: Int, numbering: HwpNumberingScope.Container?
+    ) {
+        if case let .table(table) = ctrl {
+            collectTableCellFootnotes(
+                cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
+                isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,
+                numbering: numbering?.tableCells(of: table)
+            )
+        } else {
+            footnoteCoordinator.collectNotes(
+                insidePlaced: ctrl, ordinal: ordinal, environment: noteEnvironment,
+                childParagraphs: Self.noteParagraphs(of:), numbering: numbering
+            )
         }
     }
 

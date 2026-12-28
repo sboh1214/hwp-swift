@@ -57,6 +57,16 @@ import XCTest
                 for matches in [found[1], found[0] + found[1]] {
                     let listed = HwpTextSearcher.deduplicatingRepeatedTableHeaders(matches)
                     expect(listed).to(equal(Array(matches.prefix(2))), description: "\(direction)")
+                    // 발췌를 붙여 다시 만든 매치도 같은 문단으로 다룬다.
+                    let copies = matches.map { match in
+                        HwpSearchMatch(
+                            selection: match.selection, paragraphId: match.paragraphId,
+                            isRepeatedTableHeaderClone: match.isRepeatedTableHeaderClone,
+                            snippet: HwpSearchSnippet(text: "제목", matchRange: 0 ..< 2), paragraphKey: match.paragraphKey
+                        )
+                    }
+                    expect(HwpTextSearcher.deduplicatingRepeatedTableHeaders(copies).map(\.selection))
+                        .to(equal(listed.map(\.selection)), description: "\(direction)")
                 }
             }
         }
@@ -105,6 +115,10 @@ import XCTest
                 nearest: CGPoint(x: overlap.minX + 2, y: overlap.minY + 1), pageIndex: 0
             )
             expect(position?.unitIndex) == caption.unitIndex
+            // 화면에서 멀어진 쪽은 글자의 자리도 함께 버린다.
+            expect(Array(geometry.textBoundsCache.keys)) == [0]
+            geometry.evictUnits(keeping: 1 ..< 3)
+            expect(geometry.textBoundsCache.isEmpty) == true
         }
 
         /// 캡션 위에 그린 글이 있는 자리를 누르면 문서에서 앞의 것이라도 그 글이고, 캡션의 빈 자리를 누르면 비치는 글이다.

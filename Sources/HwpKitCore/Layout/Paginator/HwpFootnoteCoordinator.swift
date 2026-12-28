@@ -99,6 +99,8 @@ struct HwpFootnoteCoordinator {
     /// 문서 순서대로 받아 두고 **배치만** 마지막 조각으로 미룬다. 열쇠(서수)가
     /// 문단 안에서만 유일하므로 문단마다 비운다 (`resetDeferredNestedFootnotes`).
     private(set) var deferredNestedFootnotes: [Int: [DeferredNote]] = [:]
+    /// 앞 조각의 쪽에 이미 놓은 컨테이너의 서수. 안쪽 각주도 그 쪽에 담았으므로 마지막 조각이 다시 걷지 않는다.
+    private var placedContainers: Set<Int> = []
     /// 각주·미주 식별자 일련번호 (#165 리뷰) — **절대 리셋하지 않는다**. 표시 번호는
     /// 쪽마다 새로 시작할 수 있어 (표 134 모드 2) 이월된 각주와 새 각주가 같은 값을
     /// 갖는데, 배치는 "같은 각주의 이어지는 문단"을 그 값으로 가르기 때문이다.
@@ -284,7 +286,9 @@ struct HwpFootnoteCoordinator {
             }
             // 앞 조각이 번호를 매겨 둔 컨테이너는 다시 걷지 않고 그 버퍼를 푼다 —
             // 다시 걸으면 번호를 두 번 받아 문서 순서가 어긋난다.
-            if depth == 0, flushDeferredNestedNotes(at: ordinal, environment: environment) {
+            if depth == 0, placedContainers.contains(ordinal)
+                || flushDeferredNestedNotes(at: ordinal, environment: environment)
+            {
                 continue
             }
             // 이 조각이 배치하는 컨테이너(각주)의 자식은 **그 조각**이 걷는다 —
@@ -293,6 +297,28 @@ struct HwpFootnoteCoordinator {
             guard isPlacedByThisFragment(ctrl) ? inFragment : collectsNested
             else { continue }
             walkChildren(of: ctrl, ordinal: ordinal)
+        }
+    }
+
+    /// 앞 조각의 쪽에 놓은 컨테이너의 안쪽 각주를 이 쪽에 담는다. 번호는 그 조각의 수집이 이미 매겼고, 쪽마다
+    /// 새로 매기는 문서는 지금 걷는다.
+    mutating func collectNotes(
+        insidePlaced ctrl: CoreHwp.HwpCtrlId,
+        ordinal: Int,
+        environment: Environment,
+        childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.Container?
+    ) {
+        placedContainers.insert(ordinal)
+        guard environment.footnoteShape?.numberingModeRawValue == 2 else {
+            _ = flushDeferredNestedNotes(at: ordinal, environment: environment)
+            return
+        }
+        for (childIndex, (nested, _)) in childParagraphs(ctrl).enumerated() where nested.ctrlHeaderArray != nil {
+            collectFootnotes(
+                from: nested, depth: 1, includeTableCells: false, environment: environment,
+                childParagraphs: childParagraphs, numbering: numbering?.paragraph(childIndex: childIndex)
+            )
         }
     }
 
@@ -468,6 +494,7 @@ struct HwpFootnoteCoordinator {
     /// 비어 있다 (빈 run으로 그 순회를 건너뛴 문단만 잔여가 남는다).
     mutating func resetDeferredNestedFootnotes() {
         deferredNestedFootnotes.removeAll(keepingCapacity: true)
+        placedContainers.removeAll(keepingCapacity: true)
     }
 
     /// 미주는 페이지 하단이 아니라 문서/구역 끝에 모아 배치한다 (표 134 bits 8-9).

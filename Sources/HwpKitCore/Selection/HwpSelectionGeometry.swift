@@ -289,7 +289,7 @@ public final class HwpSelectionGeometry {
         // 이미 복사에 기여한 문단 식별자 — 반복 제목 행 클론을 출처 identity로
         // 중복 제거한다 (텍스트 일치가 아니라 paraId — 같은 텍스트의 데이터 셀을
         // 오탐하지 않음, #8). 원본 헤더와 클론은 같은 paraId를 공유한다.
-        var contributed = Set<HwpContributedParagraph>()
+        var contributed = Set<HwpTextParagraphKey>()
         for pageIndex in start.pageIndex ... end.pageIndex {
             for unit in units(forPage: pageIndex) {
                 let unitStart = HwpTextPosition(
@@ -325,7 +325,7 @@ public final class HwpSelectionGeometry {
                 // 넣어야 복사가 비지 않는다. 하이라이트는 항상 남는다 (#8, #21 보정).
                 // 빈 조각은 글자를 기여하지 않으므로 dedup의 출처로 세지도, 제외하지도
                 // 않는다 — 클론 시작에서 끝난 선택도 앞 문단의 종결 개행을 지켜야 한다.
-                if upper > lower, let paragraph = HwpContributedParagraph(unit) {
+                if upper > lower, let paragraph = HwpTextParagraphKey(unit) {
                     let isNew = contributed.insert(paragraph).inserted
                     if !isNew, Self.isRepeatedHeaderClone(unit.attributedString) {
                         continue

@@ -59,7 +59,7 @@ public extension HwpSelectionGeometry {
         return rects
     }
 
-    /// `pageRange` 밖 페이지의 단위 캐시를 버린다.
+    /// `pageRange` 밖 페이지의 단위 캐시와 단위마다 글자가 닿는 자리(`textBoundsCache`)를 버린다.
     ///
     /// 이 클래스에는 축출이 하나도 없었다 — 선택은 사용자가 훑은 페이지만
     /// 만지므로 문제가 없었지만, 검색은 전 문서를 스캔해 1,030쪽 전부의
@@ -70,6 +70,7 @@ public extension HwpSelectionGeometry {
     /// 그대로 유효하다.
     func evictUnits(keeping pageRange: Range<Int>) {
         unitCache = unitCache.filter { pageRange.contains($0.key) }
+        textBoundsCache = textBoundsCache.filter { pageRange.contains($0.key) }
     }
 }
 
