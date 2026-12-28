@@ -399,8 +399,8 @@ import XCTest
                 .to(equal(.table(blockIndex: 2, row: 0, col: 0)))
         }
 
-        /// 빈 칸에 든 캡션의 솟은 글자는, 그 칸을 품은 표 안에서도 뒤에 놓인 캡션의 링크에 진다. 표에 덮인 본문의
-        /// 링크에는 지지 않는다.
+        /// 빈 칸이나 각주에 든 캡션의 솟은 글자는, 그것을 품은 블록 안에서도 뒤에 놓인 캡션의 링크에 진다. 표에 덮인
+        /// 본문의 링크에는 지지 않는다.
         func testRaisedCaptionGlyphInsideItsTableYieldsToTheCaptionLinkBehindIt() {
             let cover = CGRect(x: 50, y: 100, width: 200, height: 100)
             let glyph = HwpLaidOutParagraph(
@@ -408,26 +408,34 @@ import XCTest
                 rect: CGRect(x: 0, y: 0, width: 200, height: 16), paragraphId: 1
             )
             let rect = CGRect(x: 0, y: 80, width: 200, height: 16)
+            let caption = HwpCellTextbox(
+                rect: rect, textbox: textbox(rect.size, isCaption: true, paragraphs: [glyph]),
+                paintsBehindText: false, zOrder: 0, sourceOrder: 0, controlInstanceId: 1
+            )
             let cell = CGRect(origin: .zero, size: cover.size)
             let outer = HwpTableFrame(outerFrame: cell, rows: [HwpTableRowFrame(rowFrame: cell, cells: [
                 HwpTableCellFrame(
                     cellFrame: cell, row: 0, column: 0, rowSpan: 1, columnSpan: 1, paragraphs: [],
                     borders: .uniform(width: 0, color: black), fillColor: nil,
-                    textboxes: [HwpCellTextbox(
-                        rect: rect, textbox: textbox(rect.size, isCaption: true, paragraphs: [glyph]),
-                        paintsBehindText: false, zOrder: 0, sourceOrder: 0, controlInstanceId: 1
-                    )]
+                    textboxes: [caption]
                 ),
             ])], borderColor: black, borderWidth: 0)
             let front = block(cover, .table, .table(outer))
+            let note = block(cover, .footnote, .footnote(HwpFootnoteBlock(
+                frame: cover, paragraphs: [], number: 1, separatorLine: .zero, textboxes: [caption]
+            )))
             let body = AnyHwpBlock(
                 frame: cover, kind: .text, attributedString: NSAttributedString(string: "링크"),
                 hyperlinkURL: "https://example.com/beneath"
             )
             for caption in captions() {
-                expect(self.hit([caption.block, front], x: 60, y: 174))
-                    .to(equal(.hyperlink(url: captionURL, blockIndex: 0)), description: caption.name)
+                for front in [front, note] {
+                    expect(self.hit([caption.block, front], x: 60, y: 174)).to(
+                        equal(.hyperlink(url: captionURL, blockIndex: 0)), description: "\(caption.name) \(front.kind)"
+                    )
+                }
             }
+            expect(self.hit([note], x: 60, y: 174)).to(equal(.footnote(blockIndex: 0, number: 1)))
             expect(self.hit([body, front], x: 60, y: 174)).to(equal(.table(blockIndex: 1, row: 0, col: 0)))
             expect(self.hit([front], x: 60, y: 174)).to(equal(.table(blockIndex: 0, row: 0, col: 0)))
         }

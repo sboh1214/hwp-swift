@@ -145,8 +145,8 @@ public struct HwpHitTester {
         if case let .textbox(textbox) = block.payload {
             isCaption = !textbox.paintsBackground
         }
-        // 빈 칸이나 캡션에 든 캡션의 솟은 글자도 같다. 표를 감싼 링크는 표의 자리 전체의 것이다.
-        if case let .raised(url) = layers, isCaption || block.kind == .table,
+        // 빈 칸이나 각주나 캡션에 든 캡션의 솟은 글자도 같다. 표를 감싼 링크는 표의 자리 전체의 것이다.
+        if case let .raised(url) = layers, isCaption || block.kind == .table || block.kind == .footnote,
            url != nil || blockLevelURL(for: block, at: point) == nil
         {
             return raisedClaim(url, of: block, index: index, at: point)

@@ -34,7 +34,7 @@ struct HwpInlineNotedTables {
             }
             return nil
         }
-        guard inline.contains(where: { HwpTableLayout.drawnCaption(of: $0.table) != nil }) else { return nil }
+        guard Self.hasCaptionedTable(in: paragraph) else { return nil }
         let tables = inline.filter { HwpTableLayout.grid(of: $0.table) != nil && holdsFootnotes(.table($0.table)) }
         var locations: [Int] = []
         attributedString.enumerateAttribute(
@@ -56,6 +56,14 @@ struct HwpInlineNotedTables {
             }
             return holdsFootnotes(ctrl)
         }.count
+    }
+
+    /// 문단의 줄에 글자처럼 놓은, 캡션을 그리는 표가 있는가.
+    static func hasCaptionedTable(in paragraph: CoreHwp.HwpParagraph) -> Bool {
+        (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
+            guard case let .table(table) = ctrl else { return false }
+            return table.commonCtrlProperty.propertyInfo.treatAsChar && HwpTableLayout.drawnCaption(of: table) != nil
+        }
     }
 
     /// 다음 줄부터 `count`줄 가운데 마지막 조각까지 기다리는 개체가 있는 줄들.

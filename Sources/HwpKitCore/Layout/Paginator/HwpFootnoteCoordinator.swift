@@ -101,11 +101,14 @@ struct HwpFootnoteCoordinator {
     private(set) var deferredNestedFootnotes: [Int: [DeferredNote]] = [:]
     /// 앞 조각의 쪽에 이미 놓은 컨테이너의 서수. 안쪽 각주도 그 쪽에 담았으므로 마지막 조각이 다시 걷지 않는다.
     private var placedContainers: Set<Int> = []
-    /// 조각마다 그 조각에 저장된 개체 안의 미주까지 걷는가. 미주는 문서나 구역의 끝에 모이므로 개체를 어느 쪽에 놓든,
-    /// 각주의 번호를 어떻게 매기든 문단에 놓인 차례로 걷는다. 문단마다 정한다 (`resetDeferredNestedFootnotes`).
+    /// 조각마다 그 조각에 놓인(저장된 줄이 있으면 저장된) 개체 안의 미주까지 걷는가. 미주는 문서나 구역의 끝에
+    /// 모이므로 개체를 어느 쪽에 그리든, 각주의 번호를 어떻게 매기든 문단에 놓인 차례로 걷는다. 줄에 캡션 표가 있는
+    /// 문단만 그렇다. 문단마다 정한다 (`resetDeferredNestedFootnotes`).
     var collectsEndnotesPerFragment = false
     /// 앞 조각에서 안쪽 미주를 이미 걷은 컨테이너의 서수
     private var endnotesCollected: Set<Int> = []
+    /// 지금 놓는 표의 컨트롤 서수. 앞 조각에서 셀의 미주를 걷은 표는 놓을 때 각주만 걷는다.
+    var placedTable: Int?
     /// nil이 아니면 노트를 담지 않고 번호만 세어, 직접 각주와 미주의 번호를 서수마다 적는다 (`directNoteNumbers`).
     private var previewedNumbers: [Int: Int]?
     /// 지금 걷지 않고 지나가는 노트의 종류
@@ -345,6 +348,11 @@ struct HwpFootnoteCoordinator {
         childParagraphs: ChildParagraphs,
         numbering: HwpNumberingScope.TableCells? = nil
     ) {
+        let outer = skippedNote
+        defer { skippedNote = outer }
+        if let placedTable, endnotesCollected.contains(placedTable) {
+            skippedNote = .endnote
+        }
         for (cellIndex, cell) in Self.cellsInRows(
             cellsByRow, rows: rows, isCaptioned: isCaptioned
         ) {
@@ -576,16 +584,39 @@ extension HwpFootnoteCoordinator {
         }
     }
 
+    /// 앞 조각에 저장된 표의 셀 미주를 걷는다. 표를 뒤 조각에 놓더라도 미주의 차례는 저장된 자리를 따른다. 각주는
+    /// 표를 놓는 쪽에 실으므로 놓을 때 걷는다.
+    mutating func collectTableCellEndnotes(
+        of table: CoreHwp.HwpTable,
+        ordinal: Int,
+        environment: Environment,
+        childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.TableCells?
+    ) {
+        guard endnotesCollected.insert(ordinal).inserted else { return }
+        skippedNote = .footnote
+        defer { skippedNote = nil }
+        collectTableCellFootnotes(
+            cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
+            isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,
+            environment: environment, childParagraphs: childParagraphs, numbering: numbering
+        )
+    }
+
     /// 이 조각의 수집이 직접 각주와 미주(컨트롤 서수)에 매길 번호. 수집과 같은 걷기로 세므로 본문의 참조가 같은 번호를
-    /// 쓴다 — 직접 것만 세면 앞에 놓인 글상자 안의 노트만큼 어긋난다.
+    /// 쓴다 — 직접 것만 세면 앞에 놓인 글상자 안의 노트만큼 어긋난다. `ordinals`가 nil이면 아직 놓지 않은 문단
+    /// 전체다.
     func directNoteNumbers(
         from paragraph: CoreHwp.HwpParagraph,
-        ordinals: Range<Int>,
+        ordinals: Range<Int>?,
         collectsNested: Bool,
         environment: Environment,
         childParagraphs: ChildParagraphs
     ) -> [Int: Int] {
         var preview = self
+        if ordinals == nil {
+            preview.resetDeferredNestedFootnotes()
+        }
         preview.previewedNumbers = [:]
         preview.collectFootnotes(
             from: paragraph, includeTableCells: false, ordinals: ordinals, collectsNested: collectsNested,
