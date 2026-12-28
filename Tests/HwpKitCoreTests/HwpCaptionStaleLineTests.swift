@@ -326,10 +326,19 @@ import XCTest
         /// 표가 제 줄에 남고 줄의 수가 그대로여도, 큰 글자가 다음 줄로 넘어가 그 줄이 높아지면 뒤 문단이 내려간다.
         func testLargeTextMovedToTheNextLinePushesTheNextParagraph() async throws {
             typealias Shapes = HwpCaptionGlyphHitTests
-            for spacing in [Int32(0), 600] {
+            // 행 병합으로만 덮인 행이 있는 표는 우리 높이가 한글보다 크다. 그 몫만 빼고 견준다.
+            for (spacing, isMerged) in [(Int32(0), false), (600, false), (0, true), (600, true)] {
                 var table = HwpSynthetic.placed(HwpSynthetic.table(
-                    cellWidth: 25000, rowHeights: [4000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                    cellWidth: 25000, rowHeights: isMerged ? [2000, 2000] : [4000],
+                    cellParagraphs: Array(
+                        repeating: [[try HwpSynthetic.textParagraph("칸")]], count: isMerged ? 2 : 1
+                    )
                 ))
+                if isMerged {
+                    table.cellArray.removeLast()
+                    table.cellArray[0].header.cellProperty?.rowSpan = 2
+                    table.cellArray[0].header.cellProperty?.height = 4000
+                }
                 table.caption = Support.caption(.right, paragraphs: [try HwpSynthetic.textParagraph("옆")])
                 // 저장된 첫 줄은 표와 작은 글 열여섯 자와 큰 글 석 자까지다. 우리는 큰 글부터 둘째 줄이다.
                 var paragraph = try HwpSynthetic.columnCacheParagraph("", segments: [
@@ -356,7 +365,8 @@ import XCTest
                 )
                 expect(lines.count) == 2
                 // 표 줄 40pt와 그 줄 간격, 큰 글 줄 30pt.
-                expect(next.frame.minY - host.frame.minY).to(beGreaterThan(70), description: "\(spacing)")
+                expect(next.frame.minY - host.frame.minY)
+                    .to(beGreaterThan(70), description: "\(spacing) \(isMerged)")
             }
         }
     }

@@ -8,6 +8,44 @@ import XCTest
 #if canImport(CoreText)
     /// 캡션 있는 표의 조각에 행을 얼마나 싣는지.
     final class HwpCaptionedRowFitTests: XCTestCase {
+        /// 단을 넘긴 표가 끝낸 앞 단의 아래에는 칸 간격이 남지 않는다. 단 구분선과 다음 단 띠는 그려진 표의 아래 끝부터다.
+        func testRowSpacingIsDroppedWithTheColumn() async throws {
+            var checksBand = false
+            for pageHeight in stride(from: UInt32(80188), through: 84188, by: 1000) {
+                for direction in [nil, Support.Direction.top, .bottom, .right] {
+                    var columns = HwpSynthetic.column(count: 2, spacing: 1000)
+                    (columns.dividerType, columns.dividerThickness) = (1, 1)
+                    var table = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 10000, rowHeights: Array(repeating: 2000, count: 25), cellSpacing: 2000,
+                        cellParagraphs: try (0 ..< 25).map { [[try HwpSynthetic.textParagraph("\($0)")]] }
+                    ), treatAsChar: false)
+                    table.caption = direction.map { Support.caption($0) }
+                    var next = try HwpSynthetic.textParagraph("새 띠")
+                    next.ctrlHeaderArray = [.column(HwpSynthetic.column(count: 1))]
+                    let sectionDef = HwpSynthetic.sectionDef(pageHeight: pageHeight)
+                    let pages = try await Support.pages(in: [HwpSynthetic.section(
+                        firstParagraphControls: [.section(sectionDef), .column(columns)],
+                        bodyParagraphs: [Support.host(table, suffix: ""), next]
+                    )])
+                    let page = try XCTUnwrap(pages.first)
+                    let tables = Support.placed(on: page).filter { $0.kind == .table }.map(\.frame)
+                    expect(Set(tables.map(\.minX)).count) == 2
+                    let drawn = try XCTUnwrap(tables.map(\.maxY).max())
+                    let name = "\(direction.map { "\($0)" } ?? "none") \(pageHeight)"
+                    let divider = try XCTUnwrap(page.blocks.first { $0.kind == .shape && $0.role == .pageChrome })
+                    expect(divider.frame.maxY).to(beCloseTo(drawn, within: 0.1), description: name)
+                    let content = HwpPageGeometry.compute(
+                        pageDef: sectionDef.pageDef, sectionDef: sectionDef
+                    ).contentFrame
+                    guard drawn < content.maxY - 12 else { continue }
+                    checksBand = true
+                    let text = page.blocks.first { $0.attributedString?.string.contains("새 띠") == true }
+                    expect(text?.frame.minY ?? 0).to(beCloseTo(drawn, within: 0.1), description: name)
+                }
+            }
+            expect(checksBand) == true
+        }
+
         private typealias Support = TableCaptionSupport
 
         private let content = HwpFlowTableHorizontalPlacementTests.geometry.contentFrame

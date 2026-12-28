@@ -1752,11 +1752,12 @@ private extension HwpPaginator {
         guard HwpParagraphLayout.placesCaptionedTable(
             in: fragments.flatMap { $0?.lines ?? [] }, of: paragraph, inlineTableHeights: inlineTableHeights
         ) else { return false }
+        let hosts = HwpParagraphLayout.controlHostSegments(of: paragraph)
         var start = 0
         return zip(runs, fragments).contains { run, fragment in
             defer { start += run.count }
             return HwpParagraphLayout.linesOutgrow(
-                start ..< start + run.count, of: paragraph, lines: fragment?.lines ?? []
+                start ..< start + run.count, of: paragraph, lines: fragment?.lines ?? [], hosts: hosts
             )
         }
     }
@@ -3104,13 +3105,15 @@ private extension HwpPaginator {
         /// 표의 캡션이나 거기 든 것의 안인가. `page`는 그것이 놓인 쪽이다.
         var isInCaption = false
 
-        /// `ordinal`번째 컨트롤이 실제로 그려진 쪽.
-        func page(of ctrl: CoreHwp.HwpCtrlId, ordinal: Int) -> Int {
+        /// `ordinal`번째 컨트롤이 실제로 그려진 쪽. `flowReaches`는 흐름이 이 깊이까지 내려오는가다.
+        func page(of ctrl: CoreHwp.HwpCtrlId, ordinal: Int, flowReaches: Bool) -> Int {
             if let placed = placedPages[ordinal] {
                 return placed
             }
             // 캡션에 든 것은 흐름이 따로 놓을 때만 문단 끝의 쪽이다.
-            let staysInCaption = isInCaption && !HwpPaginator.flowPlaces(ctrl, inside: parentContainer)
+            let leavesForFlow = hasFlowFallback && flowReaches
+                && HwpPaginator.flowPlaces(ctrl, inside: parentContainer)
+            let staysInCaption = isInCaption && !leavesForFlow
             return staysInCaption || HwpPaginator.rendersInsideParent(ctrl, container: parentContainer)
                 ? page : flowPage
         }
@@ -3149,7 +3152,9 @@ private extension HwpPaginator {
             // 이어진다 (`rendersInsideParent`) — 컨테이너가 소비하지 않는 중첩 컨트롤
             // (OLE·수식·oleArray 품은 도형)은 `appendControlBlocks`가 마지막 조각 뒤
             // 흐름에 내므로 그 쪽은 `flowPage`다 (AGENTS.md "조각의 줄 앵커").
-            let page = pages.page(of: ctrl, ordinal: controlIndex)
+            let page = pages.page(
+                of: ctrl, ordinal: controlIndex, flowReaches: containerDepth <= Self.maximumContainerDepth
+            )
             if let element = unsupportedDetector.classify(ctrl: ctrl, page: page) {
                 collectedUnsupported.append(element)
             } else if pages.parentContainer == .textbox, Self.flowPlaces(ctrl, inside: .textbox),
@@ -3157,7 +3162,6 @@ private extension HwpPaginator {
             {
                 // 글상자와 표의 캡션이 직접 그리지 않는 개체는 흐름이 놓는다. 각주와 미주에는 흐름이 없고, 흐름은
                 // 깊이 한도에서 멈춘다. 그 깊이의 글상자는 아래에서 보고하고 멈추므로 그때 여기 오는 것은 캡션뿐이다.
-                let page = pages.isInCaption ? pages.page : page
                 collectedUnsupported.append(
                     pages.hasFlowFallback ? Self.containerDepthElement(page: page)
                         : HwpUnsupportedElement(kind: .placeholder, page: page, hint: "각주·미주 안 중첩 개체")
@@ -4766,7 +4770,7 @@ private extension HwpPaginator {
                 record(&placed, bottom: drawnTableBottom, endsForNotes: segmentRows.count == room.maximumRowCount)
             }
             consumeTableBottomMargin(margins)
-            keepRowSpacing(after: segmentRows, before: rows[cursor...], isCaptioned: fit.isCaptioned)
+            keepRowSpacing(after: segmentRows, before: rows[cursor...], isCaptioned: fit.isCaptioned, &placed)
             (isFirstSegment, caption.awaitsTop) = (false, false)
             segmentCount += 1
         }
@@ -4782,12 +4786,14 @@ private extension HwpPaginator {
     }
 
     /// 같은 단에 이어 놓을 다음 행 앞의 칸 간격을 비운다 — 조각은 첫 행 앞의 간격 없이 그려진다. 단을 넘기면
-    /// 없어진다. 캡션이 없는 표는 종전대로 비우지 않는다.
+    /// 무른다(`advanceForSegment`). 캡션이 없는 표는 종전대로 비우지 않는다.
     private func keepRowSpacing(
-        after segment: [HwpTableRowFrame], before rows: ArraySlice<HwpTableRowFrame>, isCaptioned: Bool
+        after segment: [HwpTableRowFrame], before rows: ArraySlice<HwpTableRowFrame>, isCaptioned: Bool,
+        _ placed: inout ContinuationFit.Placed
     ) {
         guard isCaptioned, let next = rows.first, let bottom = segment.last?.rowFrame.maxY else { return }
-        contentHeightUsed += max(0, next.rowFrame.minY - bottom)
+        placed.rowSpacing = max(0, next.rowFrame.minY - bottom)
+        contentHeightUsed += placed.rowSpacing
     }
 
     private typealias SegmentRoom = HwpTableNotePlan.Segment
@@ -4891,6 +4897,8 @@ private extension HwpPaginator {
         fit.startsColumn = true
         let wanted = fit
         if contentHeightUsed > 0 {
+            // 그리지 않을 칸 간격이 단 구분선과 다음 단 띠를 내린다.
+            contentHeightUsed = max(0, contentHeightUsed - fit.placed.rowSpacing)
             advanceColumn()
         }
         while true {
@@ -5187,6 +5195,8 @@ private extension HwpPaginator {
             var bottom: CGFloat = 0
             /// 마지막으로 놓은 것이, 뒤 단의 각주 자리를 비우느라 끝낸 조각인가.
             var endsForNotes = false
+            /// 마지막 조각 아래에 비워 둔 칸 간격.
+            var rowSpacing: CGFloat = 0
         }
 
         init(

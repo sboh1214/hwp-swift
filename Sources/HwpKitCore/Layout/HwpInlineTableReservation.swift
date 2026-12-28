@@ -211,7 +211,7 @@ extension HwpParagraphLayout {
         let hosts = controlHostSegments(of: paragraph)
         let tallest = segments.map(\.lineHeight).max() ?? 0
         if placesCaptionedTable(in: lines, of: paragraph, inlineTableHeights: tableHeights),
-           linesOutgrow(segments.indices, of: paragraph, lines: lines)
+           linesOutgrow(segments.indices, of: paragraph, lines: lines, hosts: hosts)
         {
             return true
         }
@@ -247,29 +247,35 @@ extension HwpParagraphLayout {
 
     /// 저장된 줄 `segments`의 글을 지금 조판한 `lines`가 그 줄들을 넘치는가. 줄의 수가 그대로여도 개체가 낮은
     /// 줄로 넘어가면 그렇다. 앞줄로 올라온 개체와 다음 줄로 넘어간 큰 글자는 그 줄을 높이므로, 줄들의 아래 끝이
-    /// 내려가도 그렇다.
+    /// 내려가도 그렇다. `hosts`는 `controlHostSegments(of:)`다.
     static func linesOutgrow(
-        _ segments: Range<Int>, of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]
+        _ segments: Range<Int>, of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame], hosts: [Int?]?
     ) -> Bool {
         guard lines.count <= segments.count else { return true }
         guard let ctrls = paragraph.ctrlHeaderArray else { return false }
-        let hosts = controlHostSegments(of: paragraph)
-        var movesUp = false
-        var knowsHeights = true
+        let savedLines = Array(paragraph.paraLineSeg.paraLineSegInternalArray[segments])
+        // 우리 높이가 한글보다 큰 표(`rowsHaveOwnCells`가 거짓)는 줄이 그대로여도 그 줄을 저장된 것보다 높인다.
+        // 다른 줄까지 못 견주지 않게 그 줄이 높아진 만큼만 뺀다.
+        var excess: CGFloat = 0
+        var bottom: CGFloat = 0
         for (number, line) in lines.enumerated() {
+            var movesUp = false
+            var untrusted: CGFloat = 0
             for anchor in line.inlineAnchors where anchor.width > 0 && ctrls.indices.contains(anchor.controlIndex) {
                 let saved = hosts?[anchor.controlIndex] ?? segments.upperBound - 1
                 guard segments.lowerBound + number <= saved else { return true }
                 movesUp = movesUp || segments.lowerBound + number < saved
                 if case let .table(table) = ctrls[anchor.controlIndex], !rowsHaveOwnCells(table) {
-                    // 우리 높이가 한글보다 큰 표가 든 줄은 그대로여도 저장된 줄보다 높다.
-                    knowsHeights = false
+                    untrusted = max(untrusted, anchor.ascent)
                 }
             }
+            // 줄의 높이를 그 표가 정했을 때만이다.
+            if untrusted > 0, !movesUp, untrusted + 0.5 >= line.baseline / line.objectBaselineRatio {
+                excess += max(0, line.boxHeight - HwpUnits.points(fromHwpUnit: savedLines[number].lineHeight))
+            }
+            bottom = max(bottom, line.origin.y + line.boxHeight - excess)
         }
-        let savedLines = paragraph.paraLineSeg.paraLineSegInternalArray[segments]
-        guard movesUp || knowsHeights, let first = lines.first, let savedFirst = savedLines.first else { return false }
-        let bottom = lines.map { $0.origin.y + $0.boxHeight }.max() ?? 0
+        guard let first = lines.first, let savedFirst = savedLines.first else { return false }
         let savedBottom = savedLines.map { Int($0.lineLocation) + Int($0.lineHeight) }.max() ?? 0
         return bottom - first.origin.y > CGFloat(savedBottom - Int(savedFirst.lineLocation)) / 100 + 0.5
     }

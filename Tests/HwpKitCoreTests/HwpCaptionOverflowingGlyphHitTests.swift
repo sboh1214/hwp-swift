@@ -217,14 +217,6 @@ import XCTest
 
         /// 바탕을 칠한 칸에 든 캡션의 빈 자리로는 그 칸이 비친다. 칸이 가린 본문을 누르지 않는다.
         func testBlankCaptionInAFilledCellHidesTheTextUnderIt() async throws {
-            // 단색, 배경색, 무늬색, 무늬 없음, 덧붙은 크기.
-            let index = HwpIndex(
-                charShapes: [:], paraShapes: [:], borderFills: [7: CoreHwp.HwpBorderFill(
-                    fillInfo: [1, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0]
-                )], tabDefs: [:], styles: [:], bullets: [:], numberings: [:], binData: [:],
-                faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
-                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
-            )
             let captioned = Support.host(HwpSynthetic.placed(try Support.table(caption: Support.caption(
                 .right, paragraphs: [HwpSynthetic.textParagraph("")], width: 6000, gap: 0
             )), treatAsChar: false))
@@ -239,7 +231,7 @@ import XCTest
                 }
                 let laid = try await EditorFixture.lay(sections: [Support.section([
                     paragraph, HwpSynthetic.textParagraph(String(repeating: "본문", count: 200)),
-                ])], index: index)
+                ])], index: Self.filledIndex)
                 let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
                 // 캡션에 걸친 본문 줄.
                 let units = laid.locator.geometry.units(forPage: 0)
@@ -253,6 +245,48 @@ import XCTest
                     expect(clicked == nil).to(equal(isFilled), description: "\(depth) \(clicked ?? "")")
                 }
             }
+        }
+
+        /// 폭 1pt인 왼쪽 캡션의 글자는 뒤에 그리는 표의 첫 칸까지 나간다. 칸이 비어 있으면 캡션의 글자가 보이고,
+        /// 칸을 칠했거나 칸의 글자가 그 위에 있으면 칸이 보인다.
+        func testCaretDoesNotEnterTheCellOverACaptionGlyph() async throws {
+            for (isFilled, text, depth) in [
+                (false, "", 0), (true, "", 0), (false, "칸칸", 0), (false, "", 1), (true, "", 1), (false, "칸칸", 1),
+            ] {
+                var table = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                    .left, paragraphs: [HwpSynthetic.textParagraph("가")], width: 0, gap: 0
+                ), cell: [HwpSynthetic.textParagraph(text)]), treatAsChar: false)
+                table.cellArray[0].header.cellProperty?.borderFillId = isFilled ? 7 : 0
+                var paragraph = Support.host(table, suffix: "")
+                if depth == 1 {
+                    paragraph = Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[[paragraph]]]
+                    ), treatAsChar: false), suffix: "")
+                }
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([paragraph])], index: Self.filledIndex
+                )
+                let caption = try HwpCaptionGlyphHitTests.caption(on: laid.document.pages[0]).rect
+                let point = CGPoint(x: caption.minX + 6, y: caption.minY + 5)
+                let caret = laid.locator.caret(at: point, pageIndex: 0)
+                expect(caret == nil).to(
+                    equal(!isFilled && text.isEmpty), description: "\(isFilled) \(text) \(depth)"
+                )
+                // 캡션의 글자가 없는 자리는 칸이다.
+                expect(laid.locator.caret(at: CGPoint(x: point.x + 20, y: point.y), pageIndex: 0)).toNot(beNil())
+            }
+        }
+
+        /// 7번 채우기가 단색인 색인.
+        private static var filledIndex: HwpIndex {
+            // 단색, 배경색, 무늬색, 무늬 없음, 덧붙은 크기.
+            HwpIndex(
+                charShapes: [:], paraShapes: [:], borderFills: [7: CoreHwp.HwpBorderFill(
+                    fillInfo: [1, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0]
+                )], tabDefs: [:], styles: [:], bullets: [:], numberings: [:], binData: [:],
+                faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:], faceNamesJapanese: [:],
+                faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
         }
 
         /// 문단이 많은 칸을 눌러도 누른 자리 가까이의 문단만 조판한다.

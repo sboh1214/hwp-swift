@@ -66,7 +66,8 @@ extension HwpTableLayout {
                     || bottom.map { $0 > height + 0.5 } ?? true
                 // 줄이 늘어 마지막 줄 간격으로 내려온 글도 칸이 담는다.
                 if let bottom, HwpParagraphLayout.linesOutgrow(
-                    paragraph.paraLineSeg.paraLineSegInternalArray.indices, of: paragraph, lines: frame.lines
+                    paragraph.paraLineSeg.paraLineSegInternalArray.indices, of: paragraph, lines: frame.lines,
+                    hosts: HwpParagraphLayout.controlHostSegments(of: paragraph)
                 ) {
                     trailingGap = min(trailingGap, height - bottom)
                 }
@@ -250,8 +251,8 @@ extension HwpTableLayout {
         private(set) var entries: [Entry] = []
         /// 마지막 줄 상자나 그 아래 표의 끝.
         private(set) var bottom: CGFloat
-        /// 캡션이 있고 칸이 담아야 하는 표와 그 뒤 글줄의 끝. 그런 표가 없으면 nil이다. 줄에 놓인 표도 앞에 쌓은
-        /// 표가 줄을 밀어내면 저장된 높이 밖으로 나간다.
+        /// 캡션이 있는 표가 든 칸이 담아야 하는 표와 글줄의 끝. 담을 표가 없거나 캡션이 있는 표가 없는 칸이면 nil이다.
+        /// 줄에 놓인 표도 앞에 쌓은 표가 줄을 밀어내면 저장된 높이 밖으로 나간다.
         private(set) var captionedBottom: CGFloat?
         /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓인 표가 자리를 쓰지 않는 칸인가. 캡션이 있는 표가 든 칸이 그렇다.
         let overlaysFloat: Bool
@@ -272,12 +273,12 @@ extension HwpTableLayout {
                 // 캡션이 있는 표는 줄 간격을 표와 다음 문단 사이에 둔다 — 한글은 표를 줄 위에 놓는다. 줄
                 // 간격이 글자보다 좁으면 줄 상자가 문단 아래로 나가므로 그만큼 더 내린다.
                 let textBottom = cursorY - (overlaysFloat ? content.trailingGap : 0)
-                var tablesTop = flowing.contains(where: \.holdsCaption) ? textBottom : cursorY
+                var tablesTop = textBottom
                 if !flowing.isEmpty {
                     cursorY = max(cursorY, tablesTop) + height
                     // 한글이 다음 문단을 내려 비워 둔 자리가 있으면 거기에 놓는다.
                     let earliest = content.isBlank ? paragraphTop : tablesTop
-                    if flowing.contains(where: \.holdsCaption), contents.indices.contains(index + 1),
+                    if overlaysFloat, contents.indices.contains(index + 1),
                        let distance = content.savedDistance(to: contents[index + 1]),
                        paragraphTop + distance < cursorY,
                        paragraphTop + distance - height >= earliest - 0.5
@@ -286,10 +287,6 @@ extension HwpTableLayout {
                         cursorY = tablesTop + height
                     }
                     bottom = tablesTop + height
-                }
-                let holdsCaptioned = content.nestedTables.contains { $0.isHeldByLine && $0.holdsCaption }
-                if captionedBottom != nil || holdsCaptioned || flowing.contains(where: \.holdsCaption) {
-                    captionedBottom = bottom
                 }
                 var flowTop = tablesTop
                 entries.append(Entry(top: paragraphTop, tableTops: stacked.map { table in
@@ -302,6 +299,8 @@ extension HwpTableLayout {
                     return flowTop
                 }))
             }
+            captionedBottom = overlaysFloat && contents.contains { $0.nestedTables.contains(where: \.growsCell) }
+                ? bottom : nil
         }
     }
 

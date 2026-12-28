@@ -62,11 +62,19 @@ import XCTest
             ))
             var nested = HwpSynthetic.paragraphWithInlineControl(prefix: "안쪽", suffix: "")
             nested.ctrlHeaderArray = [undrawn]
+            // 각주에는 흐름이 없어 수식도 그려지지 않는다.
+            var equation = nested
+            equation.ctrlHeaderArray = [.equation(CoreHwp.HwpShapeControl(
+                ctrlId: .equation, commonCtrlProperty: CoreHwp.HwpCommonCtrlProperty(),
+                rawPayload: Data(), rawTrailing: Data(), shapeComponentArray: [], eqEditArray: [],
+                eqEditRecords: [], ctrlDataRecords: [], unknownChildren: []
+            ))]
             var textbox = try HwpSynthetic.inlineTextboxObject(width: 5000, height: 2000, text: "")
             textbox.shapeComponentArray[0].textBoxListArray[0].paragraphArray = [nested]
             for (control, page) in [
                 (undrawn, 1),
                 (try XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: [nested])), 1),
+                (try XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: [equation])), 1),
                 (.genShapeObject(textbox), 3),
                 (.table(try Support.table(caption: nil, cell: [heading().0])), 3),
             ] {

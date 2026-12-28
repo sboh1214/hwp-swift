@@ -5,7 +5,7 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 저장된 줄에 놓인 캡션 표가 다른 표와 한 칸에 있을 때 칸의 높이.
+    /// 캡션 표가 다른 표와 한 칸에 있을 때 칸의 높이.
     final class HwpNestedCaptionHeldTableTests: XCTestCase {
         private typealias Support = TableCaptionSupport
 
@@ -21,8 +21,13 @@ import XCTest
                 segments: [(location: 1600, height: 4000)]
             )
             second.ctrlHeaderArray = [.table(HwpSynthetic.placed(try Support.table(caption: caption)))]
+            return try await Self.cell([first, second])
+        }
+
+        /// 문단들을 담은 한 칸짜리 표의 칸. 저장된 높이는 1pt다.
+        private static func cell(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> HwpTableCellFrame {
             var table = HwpSynthetic.placed(
-                try Support.table(caption: nil, cell: [first, second]), treatAsChar: false
+                try Support.table(caption: nil, cell: paragraphs), treatAsChar: false
             )
             table.cellArray[0].header.cellProperty?.height = 100
             let pages = try await Support.pages([Support.host(table)])
@@ -30,6 +35,41 @@ import XCTest
                 guard case let .table(frame) = block.payload else { return nil }
                 return frame.rows.first?.cells.first
             }.first)
+        }
+
+        /// 캡션이 있는 표가 든 칸은 그 표가 글 뒤로 놓였어도 다른 문단에 쌓은 캡션 없는 표까지 담는다. 캡션이 있는
+        /// 표가 없는 칸은 종전대로 저장된 높이다.
+        func testPlainTableStackedBesideAnOverlaidCaptionedTableStaysInTheCell() async throws {
+            for (caption, isFirst) in [
+                (Support.caption(.top), true), (Support.caption(.top), false),
+                (Support.caption(.right), true), (nil, true),
+            ] {
+                func host(
+                    _ caption: CoreHwp.HwpCaption?, _ wrap: CoreHwp.HwpCommonCtrlTextWrap, at location: Int32
+                ) throws -> CoreHwp.HwpParagraph {
+                    var paragraph = try HwpSynthetic.lineSegParagraph(
+                        "글", segments: [(location: location, height: 1000)]
+                    )
+                    paragraph.paraText?.charArray.append(CoreHwp.HwpChar(type: .extended, value: 11))
+                    paragraph.ctrlHeaderArray = [.table(HwpSynthetic.placed(
+                        try Support.table(caption: caption), treatAsChar: false, textWrap: wrap
+                    ))]
+                    return paragraph
+                }
+                let cell = try await Self.cell([
+                    host(isFirst ? caption : nil, isFirst ? .behindText : .topAndBottom, at: 0),
+                    host(isFirst ? nil : caption, isFirst ? .topAndBottom : .behindText, at: 1600),
+                ])
+                let plain = try XCTUnwrap(isFirst ? cell.nestedTables.last : cell.nestedTables.first)
+                let name = "\(caption == nil) \(isFirst)"
+                expect(plain.caption == nil).to(beTrue(), description: name)
+                expect(plain.boxRect.maxY <= cell.cellFrame.maxY + 0.01)
+                    .to(equal(caption != nil), description: "\(name) \(plain.boxRect) \(cell.cellFrame)")
+                for paragraph in cell.paragraphs where caption != nil {
+                    expect(paragraph.rect.minY + 10)
+                        .to(beLessThanOrEqualTo(cell.cellFrame.maxY + 0.01), description: name)
+                }
+            }
         }
 
         /// 앞에 쌓은 표가 줄을 밀어내린 만큼 칸도 커진다. 글 앞으로 놓인 표는 줄을 밀지 않는다.
