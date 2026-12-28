@@ -94,10 +94,10 @@ public enum HwpTextSearcher {
     public static func deduplicatingRepeatedTableHeaders(
         _ matches: [HwpSearchMatch]
     ) -> [HwpSearchMatch] {
-        var contributedParagraphIds = Set<UInt32>()
+        var contributed = Set<HwpContributedParagraph>()
         var results: [HwpSearchMatch] = []
         appendDeduplicating(
-            matches, into: &results, contributedParagraphIds: &contributedParagraphIds
+            matches, into: &results, contributed: &contributed
         )
         return results
     }
@@ -111,7 +111,7 @@ public enum HwpTextSearcher {
     static func appendDeduplicating(
         _ matches: [HwpSearchMatch],
         into results: inout [HwpSearchMatch],
-        contributedParagraphIds: inout Set<UInt32>
+        contributed: inout Set<HwpContributedParagraph>
     ) {
         var index = matches.startIndex
         while index < matches.endIndex {
@@ -122,14 +122,11 @@ public enum HwpTextSearcher {
             }
             let group = matches[groupStart ..< index]
             guard let first = group.first else { continue }
-            if first.isRepeatedTableHeaderClone,
-               let paragraphId = first.paragraphId,
-               contributedParagraphIds.contains(paragraphId)
-            {
-                continue
-            }
-            if let paragraphId = first.paragraphId {
-                contributedParagraphIds.insert(paragraphId)
+            if let paragraph = first.contribution {
+                let isNew = contributed.insert(paragraph).inserted
+                if !isNew, first.isRepeatedTableHeaderClone {
+                    continue
+                }
             }
             results.append(contentsOf: group)
         }
@@ -171,7 +168,8 @@ public enum HwpTextSearcher {
                     isRepeatedTableHeaderClone: isClone,
                     snippet: budget.snippetPadding > 0
                         ? snippet(for: found, in: text, padding: budget.snippetPadding)
-                        : nil
+                        : nil,
+                    contribution: HwpContributedParagraph(unit)
                 ))
                 if budget.isFull(results.count) {
                     return

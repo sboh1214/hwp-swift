@@ -16,10 +16,12 @@ import XCTest
         }
 
         /// 표 하나를 칸에 담은 본문 문단.
-        private func outer(_ cell: [CoreHwp.HwpParagraph]) -> CoreHwp.HwpParagraph {
+        private func outer(
+            _ cell: [CoreHwp.HwpParagraph], textWrap: CoreHwp.HwpCommonCtrlTextWrap = .topAndBottom
+        ) -> CoreHwp.HwpParagraph {
             Support.host(HwpSynthetic.placed(HwpSynthetic.table(
                 cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[cell]]
-            ), treatAsChar: false), suffix: "")
+            ), treatAsChar: false, textWrap: textWrap), suffix: "")
         }
 
         /// 첫 줄에서 내린 글자가 둘째 줄의 글자와 겹치면, 누른 것은 나중에 그린 둘째 줄의 글자다. 칸에 든 캡션 표의 칸도
@@ -147,6 +149,36 @@ import XCTest
                     expect(clicked?.hasSuffix(text) ?? isInNote)
                         .to(beTrue(), description: "편집기 \(name) \(clicked ?? "-")")
                 }
+            }
+        }
+
+        /// 칸에 든 캡션 표의 글자나 본문의 글자가 앞에 놓인 다른 표의 빈 칸으로 비치면, 편집기에서 누른 것은 그 글자다.
+        func testClickThroughTheEmptyCellOfATableInFrontPicksTheVisibleText() async throws {
+            let nested = Support.host(HwpSynthetic.placed(
+                try Support.table(caption: Support.caption(.bottom), cell: [HwpSynthetic.textParagraph("안쪽 칸의 글")]),
+                treatAsChar: false
+            ), suffix: "")
+            var front = HwpSynthetic.placed(HwpSynthetic.table(
+                cellWidth: 40000, rowHeights: [9000], cellParagraphs: [[[try HwpSynthetic.textParagraph("앞")]]]
+            ), treatAsChar: false, textWrap: .inFrontOfText)
+            front.commonCtrlProperty.zOrder = 9
+            let hosts = [Support.host(front, suffix: ""), outer([nested], textWrap: .behindText)]
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section(hosts + [HwpSynthetic.textParagraph("본문의 글")])],
+                index: HwpCaptionGlyphHitTests.index()
+            )
+            let units = laid.locator.geometry.units(forPage: 0)
+            func rect(_ text: String) throws -> CGRect {
+                try XCTUnwrap(units.first { $0.attributedString.string == text }).rect
+            }
+            let (cell, body) = try (rect("안쪽 칸의 글"), rect("본문의 글"))
+            expect(cell.minY) < body.minY - 4
+            for (point, text) in [
+                (CGPoint(x: cell.minX + 8, y: cell.minY + 4), "안쪽 칸의 글"),
+                (CGPoint(x: body.minX + 8, y: body.minY + 8), "본문의 글"),
+                (CGPoint(x: cell.maxX - 4, y: cell.minY + 8), "앞"),
+            ] {
+                expect(try HwpCaptionGlyphHitTests.clickedText(at: point, in: laid)) == text
             }
         }
 

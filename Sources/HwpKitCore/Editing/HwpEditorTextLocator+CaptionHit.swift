@@ -113,6 +113,12 @@ extension HwpEditorTextLocator {
                 return bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable
             }.first
         }
+        // 앞에 놓인 표의 빈 칸으로 비치는 글자. 편집하지 않는 글자는 배경으로 깐 것일 수 있어 그 칸에 진다.
+        func textThroughClearCell(above count: Int) -> HwpEditorContainerFinder.Container? {
+            guard let text = paintedText(above: count) else { return nil }
+            if case .notEditable = text { return nil }
+            return text
+        }
         var isInCaption = false
         // 바탕을 칠하지 않은 칸. 그 뒤에 캡션의 글자가 보이면 캡션을 누른 것이다.
         var clearCell: HwpEditorContainerFinder.Container?
@@ -138,14 +144,14 @@ extension HwpEditorTextLocator {
                 isInCaption = false
                 guard case let .table(table) = block.payload,
                       finder.isClear(found, in: table, origin: block.frame.origin)
-                else { return clearCell ?? found }
+                else { return textThroughClearCell(above: offset + 1) ?? clearCell ?? found }
             }
         }
         if let clearCell {
-            return clearCell
+            return textThroughClearCell(above: blocks.count) ?? clearCell
         }
         // 캡션이 없으면 겹쳐 그리는 표에서 칸이 없는 자리다.
-        return isInCaption ? paintedText(above: blocks.count) ?? .caption(isPainted: false) : .body
+        return paintedText(above: blocks.count) ?? (isInCaption ? .caption(isPainted: false) : .body)
     }
 }
 

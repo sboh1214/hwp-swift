@@ -33,13 +33,16 @@ public struct HwpSearchSnippet: Sendable, Hashable {
 /// (`sorted { $0.start < $1.start }`).
 public struct HwpSearchMatch: Sendable, Hashable, Identifiable {
     public let selection: HwpTextSelection
-    /// 출처 문단 식별자 — 반복 표 머리행 dedup의 판정 키.
+    /// 출처 문단 식별자.
     public let paragraphId: UInt32?
     /// 쪽에 걸친 표의 반복 머리행 클론에서 나온 매치인가.
     public let isRepeatedTableHeaderClone: Bool
     /// `snippetPadding > 0`으로 스캔했을 때만 채워진다. 기본이 nil인 이유:
     /// 매치당 `String` 하나는 스캔(문자열 순회) 비용을 압도한다.
     public let snippet: HwpSearchSnippet?
+    /// 반복 표 머리행 dedup의 판정 키. 캡션의 문단은 번호가 같은 칸이나 다른 캡션과 갈린다. 자리(`selection`)가 정하는
+    /// 값이라 동등성에는 들지 않는다.
+    let contribution: HwpContributedParagraph?
 
     public init(
         selection: HwpTextSelection,
@@ -47,10 +50,34 @@ public struct HwpSearchMatch: Sendable, Hashable, Identifiable {
         isRepeatedTableHeaderClone: Bool = false,
         snippet: HwpSearchSnippet? = nil
     ) {
+        self.init(
+            selection: selection, paragraphId: paragraphId,
+            isRepeatedTableHeaderClone: isRepeatedTableHeaderClone, snippet: snippet,
+            contribution: paragraphId.map(HwpContributedParagraph.init(paragraphId:))
+        )
+    }
+
+    init(
+        selection: HwpTextSelection, paragraphId: UInt32?, isRepeatedTableHeaderClone: Bool,
+        snippet: HwpSearchSnippet?, contribution: HwpContributedParagraph?
+    ) {
         self.selection = selection
         self.paragraphId = paragraphId
         self.isRepeatedTableHeaderClone = isRepeatedTableHeaderClone
         self.snippet = snippet
+        self.contribution = contribution
+    }
+
+    public static func == (lhs: HwpSearchMatch, rhs: HwpSearchMatch) -> Bool {
+        lhs.selection == rhs.selection && lhs.paragraphId == rhs.paragraphId
+            && lhs.isRepeatedTableHeaderClone == rhs.isRepeatedTableHeaderClone && lhs.snippet == rhs.snippet
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(selection)
+        hasher.combine(paragraphId)
+        hasher.combine(isRepeatedTableHeaderClone)
+        hasher.combine(snippet)
     }
 
     public var id: HwpTextPosition {

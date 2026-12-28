@@ -567,7 +567,7 @@ public final class HwpSearchController {
             HwpTextSearcher.appendDeduplicating(
                 unitMatches,
                 into: &state.navigable,
-                contributedParagraphIds: &state.contributedParagraphIds
+                contributed: &state.contributed
             )
             if probeLimit > 0, state.navigable.count >= probeLimit {
                 return

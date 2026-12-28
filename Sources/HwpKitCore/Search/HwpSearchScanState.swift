@@ -15,12 +15,12 @@ extension HwpSearchController {
     struct ScanState {
         var collected: [HwpSearchMatch]
         var navigable: [HwpSearchMatch]
-        var contributedParagraphIds: Set<UInt32>
+        var contributed: Set<HwpContributedParagraph>
 
         init(collected: [HwpSearchMatch], navigable: [HwpSearchMatch]) {
             self.collected = collected
             self.navigable = navigable
-            contributedParagraphIds = Set(navigable.compactMap(\.paragraphId))
+            contributed = Set(navigable.compactMap(\.contribution))
         }
     }
 

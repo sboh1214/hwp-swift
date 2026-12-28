@@ -8,7 +8,7 @@ import XCTest
 #if canImport(CoreText)
     import CoreText
 
-    /// 반복 제목 행의 사본만 골라 복사해도 문단 번호가 같은 칸과 캡션이 서로를 지우지 않는지.
+    /// 반복 제목 행의 사본만 골라 복사하거나 찾아도 문단 번호가 같은 칸과 캡션이 서로를 지우지 않는지.
     final class HwpCaptionCopyTests: XCTestCase {
         private typealias Support = TableCaptionSupport
 
@@ -51,6 +51,13 @@ import XCTest
                 expect(clones).to(equal(expected), description: "\(direction)")
                 let whole = try copied(from: 0, to: pages.count - 1)
                 expect(whole).to(equal(expected), description: "\(direction)")
+                let found = pages[0 ... 1].enumerated().map { index, page in
+                    HwpTextSearcher.matches(in: page, pageIndex: index, query: HwpSearchQuery(text: "제목"))
+                }
+                for matches in [found[1], found[0] + found[1]] {
+                    let listed = HwpTextSearcher.deduplicatingRepeatedTableHeaders(matches)
+                    expect(listed).to(equal(Array(matches.prefix(2))), description: "\(direction)")
+                }
             }
         }
 
