@@ -71,7 +71,7 @@ public final class HwpSelectionGeometry {
         let units = units(forPage: pageIndex)
         guard !units.isEmpty else { return nil }
 
-        let ordinal = nearestUnitOrdinal(to: point, in: units, pageIndex: pageIndex)
+        let (ordinal, pressedLine) = nearestUnit(to: point, in: units, pageIndex: pageIndex)
         let unit = units[ordinal]
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: ordinal)
         guard !lines.isEmpty else {
@@ -84,7 +84,7 @@ public final class HwpSelectionGeometry {
         }
 
         // 줄: y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = raisedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) ?? lines.min { lhs, rhs in
+        let line = pressedLine ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!
@@ -97,11 +97,11 @@ public final class HwpSelectionGeometry {
         )
     }
 
-    private func nearestUnitOrdinal(
+    private func nearestUnit(
         to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> Int {
+    ) -> PressedUnit {
         // 1) 점을 포함하는 단위
-        if let contained = visibleUnit(
+        if let contained = pressedUnit(
             at: point, among: units.indices.filter { units[$0].rect.contains(point) }, pageIndex: pageIndex
         ) {
             return contained
@@ -115,13 +115,13 @@ public final class HwpSelectionGeometry {
             distance(point.x, toRange: units[$0].rect.minX ... units[$0].rect.maxX)
                 < distance(point.x, toRange: units[$1].rect.minX ... units[$1].rect.maxX)
         }) {
-            return nearest
+            return (nearest, nil)
         }
         // 3) y 최근접 단위 (본문 위 = 첫 단위, 아래 = 마지막 단위로 자연 수렴)
-        return units.indices.min(by: {
+        return (units.indices.min(by: {
             distance(point.y, toRange: units[$0].rect.minY ... units[$0].rect.maxY)
                 < distance(point.y, toRange: units[$1].rect.minY ... units[$1].rect.maxY)
-        })!
+        })!, nil)
     }
 
     private func distance(_ value: CGFloat, toRange range: ClosedRange<CGFloat>) -> CGFloat {

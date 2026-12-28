@@ -101,5 +101,55 @@ import XCTest
                 }
             }
         }
+
+        /// 글상자의 글자가 그 틀 밖의 캡션 위에 그려져 있으면, 누른 것은 그 밑의 글이 아니라 글상자다.
+        func testGlyphOfATextboxDrawnOverACaptionDoesNotLetTheCaretIn() async throws {
+            let lines = try (0 ..< 6).map { _ in try HwpSynthetic.textParagraph("본문의 글이 이어진다") }
+            for isNested in [false, true] {
+                for (text, wrap) in [
+                    ("상자의 글", CoreHwp.HwpCommonCtrlTextWrap.inFrontOfText), ("", .inFrontOfText),
+                    ("상자의 글", .behindText),
+                ] {
+                    var captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                        .top, paragraphs: Array(repeating: HwpSynthetic.textParagraph(""), count: 5), gap: 0
+                    )), treatAsChar: false, textWrap: .inFrontOfText)
+                    captioned.commonCtrlProperty.zOrder = 1
+                    var box = HwpSynthetic.floatingShapeObject(
+                        width: 10000, height: 2000, verticalOffset: 4000, textWrap: wrap
+                    )
+                    box.commonCtrlProperty.zOrder = 2
+                    // 본문에서는 종이의 왼쪽 끝부터 센다.
+                    box.commonCtrlProperty.horizontalOffset = isNested ? 0 : 8504
+                    var raised = try HwpSynthetic.textParagraph(text)
+                    var shapes = CoreHwp.HwpParaCharShape()
+                    (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+                    raised.paraCharShape = shapes
+                    box.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
+                        header: CoreHwp.HwpListHeader(), headerRawPayload: Data(), headerUnknownChildren: [],
+                        paragraphArray: [raised]
+                    )]
+                    var holder = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                    holder.ctrlHeaderArray = [.genShapeObject(box)]
+                    let paragraphs = [Support.joined([Support.host(captioned, suffix: ""), holder])] + lines
+                    let laid = try await EditorFixture.lay(
+                        sections: [Support.section(isNested ? [Support.host(HwpSynthetic.placed(HwpSynthetic.table(
+                            cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[paragraphs]]
+                        ), treatAsChar: false), suffix: "")] : paragraphs)],
+                        index: HwpCaptionGlyphHitTests.index(shapes: [0, -100].map {
+                            try HwpCaptionGlyphHitTests.shape(position: $0)
+                        })
+                    )
+                    let page = laid.document.pages[0]
+                    let caption = try HwpCaptionGlyphHitTests.caption(on: page).rect
+                    let unit = try XCTUnwrap(HwpSelectableText.units(in: page).first { $0.rect.width == 100 })
+                    // 글자는 상자의 위 끝 위로 10pt까지 그려진다.
+                    let point = CGPoint(x: unit.rect.minX + 12, y: unit.rect.minY - 4)
+                    expect(caption.contains(point)).to(beTrue(), description: "\(caption) \(point)")
+                    let caret = laid.locator.caret(at: point, pageIndex: 0)
+                    let isCovered = !text.isEmpty && wrap == .inFrontOfText
+                    expect(caret == nil).to(equal(isCovered), description: "\(isNested) \(text) \(wrap)")
+                }
+            }
+        }
     }
 #endif

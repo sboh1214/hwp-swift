@@ -2,69 +2,63 @@ import CoreGraphics
 import Foundation
 
 extension HwpSelectionGeometry {
+    /// 누른 단위. 가장 가까운 줄이 아니라 글자를 칠한 줄을 눌렀으면 그 줄도 든다.
+    typealias PressedUnit = (ordinal: Int, line: HwpDrawnLine?)
+
     /// 점을 담은 단위들(`ordinals`, 문서 순서) 가운데 누른 것. 겹친 단위는 문서에서 나중의 것이다.
     ///
     /// 표 캡션은 바탕이 없어 아래의 글이 비치고, 캡션이 있는 표가 든 칸의 표들은 문서 순서와 다르게 쌓인다. 그래서
     /// 캡션을 그리는 블록이 걸리면 그린 차례를 위에서부터 보아 글자가 보이는 것을 고른다(`raisedUnits`). 보이는 글자가
     /// 없으면 캡션이 아닌 맨 위의 것이다. 다만 줄에 놓인 표의 캡션 아래에는 그 표를 품은 문단이 비워 둔 자리뿐이라,
     /// 개체의 자리로 걸린 문단은 캡션에 진다.
-    func visibleUnit(at point: CGPoint, among ordinals: [Int], pageIndex: Int) -> Int? {
-        let raised = raisedUnits(at: point, over: ordinals, pageIndex: pageIndex)
+    func pressedUnit(at point: CGPoint, among ordinals: [Int], pageIndex: Int) -> PressedUnit? {
+        let last = ordinals.last.map { PressedUnit($0, nil) }
         let page = document.pages[pageIndex]
         let units = units(forPage: pageIndex)
-        guard ordinals.count > 1 || !raised.isEmpty,
-              Set((ordinals + raised).map { units[$0].blockIndex }).contains(where: { page.blocks[$0].drawsCaption })
-        else { return ordinals.last }
+        let candidates = ordinals + raisedUnits(at: point, over: ordinals, pageIndex: pageIndex)
+        guard candidates.contains(where: { units[$0].isInCaption }) || candidates.count > 1 && Set(
+            candidates.map { units[$0].blockIndex }
+        ).contains(where: { page.blocks[$0].drawsCaption }) else { return last }
         // 겹친 문단이 많아도 그리기 명령마다 다시 훑지 않게 글로 찾는다.
-        let known = Dictionary(grouping: ordinals + raised) { ObjectIdentifier(units[$0].attributedString) }
-        let outside = Set(raised)
-        var top: Int?
+        let known = Dictionary(grouping: candidates) { ObjectIdentifier(units[$0].attributedString) }
+        var top: (ordinal: Int, rank: Int)?
         var isCovered = false
         for command in page.paintList.commands.reversed() {
             switch command {
             case let .drawText(text, origin, _):
                 guard let ordinal = known[ObjectIdentifier(text)]?.first(where: { units[$0].rect.origin == origin }),
-                      !isCovered || !outside.contains(ordinal)
+                      !isCovered || units[ordinal].rect.contains(point)
                 else { continue }
-                guard !paintsText(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) else { return ordinal }
-                if let top, !units[top].isInCaption || units[ordinal].isInCaption
-                    || isOnInlineObject(point, pageIndex: pageIndex, unitOrdinal: ordinal)
-                {
-                    continue
+                guard !paintsText(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) else {
+                    return (ordinal, displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal))
                 }
-                top = ordinal
+                let rank = isOnInlineObject(point, pageIndex: pageIndex, unitOrdinal: ordinal)
+                    ? 2 : units[ordinal].isInCaption ? 1 : 0
+                if rank < top?.rank ?? .max {
+                    top = (ordinal, rank)
+                }
             default:
                 // 칠한 바탕 아래의 글은 보이지 않는다.
                 guard command.covers(point) else { continue }
                 if let top {
-                    return top
+                    return (top.ordinal, nil)
                 }
                 isCovered = true
             }
         }
-        return top ?? ordinals.last
+        return top.map { ($0.ordinal, nil) } ?? last
     }
 
     /// 제 자리 밖에 있는 점에 글자를 칠한 단위들. 글자 위치를 옮겼거나 단보다 넓은 글자가 그렇다. 캡션의 글자와
-    /// 캡션 위에 그린 글자만 센다. 글꼴에 따라 글자의 위 끝이 앞 문단의 아래와 겹치므로, 점을 담은 문단의 글자도
-    /// 보이면 캡션끼리나 캡션이 아닌 것끼리는 자리가 먼저다.
+    /// 캡션 위에 그린 글자만 센다.
     private func raisedUnits(at point: CGPoint, over ordinals: [Int], pageIndex: Int) -> [Int] {
         let extents = paintedExtents(forPage: pageIndex)
-        guard !extents.isEmpty else { return [] }
         let units = units(forPage: pageIndex)
-        let isOnCaption = ordinals.contains { units[$0].isInCaption }
-        let reaching = units.indices.filter { ordinal in
+        let raised = extents.indices.filter { ordinal in
             extents[ordinal].contains(point) && !units[ordinal].rect.contains(point)
-                && (isOnCaption || units[ordinal].isInCaption)
+                && displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) != nil
         }
-        guard !reaching.isEmpty else { return [] }
-        let shown = Set(ordinals.filter {
-            paintsText(at: point, pageIndex: pageIndex, unitOrdinal: $0)
-        }.map { units[$0].isInCaption })
-        return reaching.filter {
-            !shown.contains(units[$0].isInCaption)
-                && paintsText(at: point, pageIndex: pageIndex, unitOrdinal: $0)
-        }
+        return (ordinals + raised).contains { units[$0].isInCaption } ? raised : []
     }
 
     /// 단위마다 글자를 칠한 범위. 캡션을 그리는 쪽에서만 재고, 끌어서 고르는 동안 거듭 불리므로 쪽마다 한 번만 잰다.
@@ -83,14 +77,18 @@ extension HwpSelectionGeometry {
         return extents
     }
 
-    /// 단위가 제 자리 밖에 있는 점에 글자를 칠했으면 그 줄. 가까운 줄이 아니라 옮겨진 글자의 줄이다.
-    func raisedLine(at point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> HwpDrawnLine? {
-        guard !units(forPage: pageIndex)[unitOrdinal].rect.contains(point),
-              !paintedExtents(forPage: pageIndex).isEmpty,
-              let index = textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
-                  .lastIndex(where: { $0.painted.contains { $0.contains(point) } })
+    /// 글자 위치를 옮겼거나 단위의 자리 밖으로 나간 글자를 점에 칠한 줄. 글꼴에 따라 글자의 위 끝이 앞 문단의 아래와
+    /// 겹치므로, 옮기지 않은 글자는 첫 줄 상자의 위 끝부터 센다(`HwpEditorTextLocator`와 같다).
+    private func displacedLine(at point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> HwpDrawnLine? {
+        let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
+        let regions = textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
+        if let index = regions.lastIndex(where: { $0.moved.contains { $0.contains(point) } }) {
+            return lines[index]
+        }
+        guard let first = lines.first, point.y >= first.boxTop,
+              !units(forPage: pageIndex)[unitOrdinal].rect.contains(point)
         else { return nil }
-        return drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)[index]
+        return regions.lastIndex { $0.boxes.contains { $0.contains(point) } }.map { lines[$0] }
     }
 
     /// 단위의 글자가 점에 있는가.

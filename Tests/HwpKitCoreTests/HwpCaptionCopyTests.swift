@@ -222,5 +222,55 @@ import XCTest
             table = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
             expect(string(at: CGPoint(x: table.minX + 3, y: table.minY + 8), on: page)) == "가"
         }
+
+        /// 위치를 `shape`로 옮긴 글. `start`번째 글자부터 옮긴다.
+        private func moved(
+            _ text: String, from start: UInt32 = 0, shape: UInt32
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = try HwpSynthetic.textParagraph(text)
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = start == 0 ? ([0], [shape]) : ([0, start], [0, shape])
+            paragraph.paraCharShape = shapes
+            return paragraph
+        }
+
+        /// 캡션과 칸의 글자가 둘 다 제 자리 밖에서 만나면 위에 그린 칸의 글자다.
+        func testClickWhereCaptionAndCellGlyphsMeetPicksTheTopOne() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [0, 100, -100].map { try Shapes.shape(position: $0) })
+            let table = HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.top, paragraphs: [moved("내린 캡션", shape: 1)], gap: 800),
+                cell: [moved("올린 칸", shape: 2)]
+            ), treatAsChar: false)
+            let pages = try await Support.pages(in: [Support.section([Support.host(table, suffix: "")])], index: index)
+            let geometry = geometry(try XCTUnwrap(pages.first))
+            let units = geometry.units(forPage: 0)
+            let caption = try XCTUnwrap(units.first { $0.attributedString.string == "내린 캡션" })
+            let cell = try XCTUnwrap(units.first { $0.attributedString.string == "올린 칸" })
+            let point = CGPoint(x: cell.rect.minX + 4, y: caption.rect.maxY + 1)
+            expect(cell.rect.minY) > point.y
+            let position = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0))
+            expect([position.blockIndex, position.unitIndex]) == [cell.blockIndex, cell.unitIndex]
+        }
+
+        /// 둘째 줄에서 첫 줄 오른쪽의 빈 자리로 올린 글자를 누르면 첫 줄의 끝이 아니라 그 글자다.
+        func testClickOnAGlyphRaisedIntoTheLineAbovePicksIt() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [0, -100].map { try Shapes.shape(position: $0) })
+            let table = HwpSynthetic.placed(try Support.table(
+                caption: Support.caption(.top, paragraphs: [moved("가\n나다라마바", from: 2, shape: 1)])
+            ), treatAsChar: false)
+            let pages = try await Support.pages(in: [Support.section([Support.host(table, suffix: "")])], index: index)
+            let geometry = geometry(try XCTUnwrap(pages.first))
+            let caption = try XCTUnwrap(geometry.units(forPage: 0).first { $0.isInCaption })
+            // 첫 줄의 글자는 10pt에서 끝나고, 올린 글자는 6pt에서 16pt까지다.
+            for (x, isAtStart) in [(CGFloat(1), true), (31, false)] {
+                let position = try XCTUnwrap(geometry.position(
+                    nearest: CGPoint(x: caption.rect.minX + x, y: caption.rect.minY + 13), pageIndex: 0
+                ))
+                expect(position.characterOffset)
+                    .to(isAtStart ? equal(2) : beGreaterThan(3), description: "\(x)")
+            }
+        }
     }
 #endif

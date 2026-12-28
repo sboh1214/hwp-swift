@@ -54,6 +54,30 @@ import XCTest
             }
         }
 
+        /// 손상되어 대신 넣은 메모 문단도 캡션이 있는 쪽으로 알린다.
+        func testRecoveredMemoInACaptionIsReportedOnThePageHoldingTheCaption() async throws {
+            var damaged = try HwpSynthetic.textParagraph("캡션")
+            damaged.memoParagraphGroups = [[CoreHwp.HwpParagraph.parseFailurePlaceholder(
+                record: HwpRecord(tagId: 66, level: 1, payload: Data()), error: .invalidRecordTree(reason: "손상")
+            )]]
+            for (direction, isLast) in [(Support.Direction.top, false), (.bottom, true)] {
+                let table = HwpSynthetic.placed(try Support.table(
+                    rows: 80, caption: Support.caption(direction, paragraphs: [damaged])
+                ), treatAsChar: false)
+                let paginator = HwpPaginator(
+                    sections: [Support.section([Support.host(table)])], index: HwpIndex(from: CoreHwp.HwpFile()),
+                    fontResolver: .testDeterministic
+                )
+                var pageCount = 0
+                while try await paginator.page(at: pageCount) != nil {
+                    pageCount += 1
+                }
+                expect(pageCount).to(beGreaterThan(1), description: "\(direction)")
+                let reported = await paginator.unsupportedElements()
+                expect(reported.map(\.page)).to(equal([isLast ? pageCount : 1]), description: "\(direction)")
+            }
+        }
+
         /// 그리지 못하는 개체도 캡션이 있는 쪽으로 알린다. 흐름이 따로 놓는 표와 글상자는 그것이 놓인 쪽이다.
         func testObjectInACaptionIsReportedWhereItWouldBe() async throws {
             var caption = HwpSynthetic.paragraphWithInlineControl(prefix: "표", suffix: "")

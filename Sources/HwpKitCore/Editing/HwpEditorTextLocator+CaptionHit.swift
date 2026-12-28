@@ -116,6 +116,9 @@ extension HwpEditorTextLocator {
                 if case let .table(table) = block.payload {
                     return finder.paintedText(in: table, origin: block.frame.origin)
                 }
+                if case let .textbox(textbox) = block.payload {
+                    return finder.paintsText(textbox, origin: block.frame.origin) ? .notEditable : nil
+                }
                 if case .footnote = block.payload {
                     guard let found = finder.container(in: block, isUnderCaption: true) else { return nil }
                     if case .caption(isPainted: false) = found { return nil }
@@ -445,10 +448,21 @@ private struct HwpEditorContainerFinder {
                 paintedText(in: nested.table, origin: CGPoint(
                     x: origin.x + nested.rect.minX, y: origin.y + nested.rect.minY
                 ))
-            default:
+            case let .textbox(textbox)?:
+                paintsText(textbox.textbox, origin: CGPoint(
+                    x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY
+                )) ? .notEditable : nil
+            case .image?, .shape?:
                 nil
             }
         }.first
+    }
+
+    /// 글상자가 점에 글자를 칠했는가. 글자는 글상자나 그것을 품은 칸의 밖에도 칠해진다. 캡션은 `caption(_:frame:)`이 본다.
+    func paintsText(_ textbox: HwpTextboxFrame, origin: CGPoint) -> Bool {
+        textbox.paintsBackground && tester.paragraphsPaint(
+            textbox.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        )
     }
 
     func paintsText(
