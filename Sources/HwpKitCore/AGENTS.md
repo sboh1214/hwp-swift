@@ -1190,7 +1190,8 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
   표에 걸린다. 저장된 줄의 높이가 0이면(깨진 문서) 비울 자리가 없어 앞뒤의 글이 표와 겹친다. 이런 때는 문단의 저장된 줄을 버리고 우리가 조판한 줄로 다시 잰다(`outgrowsSavedLines`·
   `leaveSavedLine`) — 표는 우리 줄에 놓이고 칸은 그 높이만큼 커진다. 글이 없는 줄은 덮어도 되므로 따지지
   않는다. 문단에 제 글자가 없는 표(깨진 문서)는 줄에 자리가 없으므로 아래에 쌓는다(`unanchoredTables`).
-  떠 있는 개체는 줄에 놓인 표와 겹칠 수 있으므로 그런 표도 z 순서대로 그린다(`sharesObjectOrder`).
+  떠 있는 개체는 줄에 놓인 표와 겹칠 수 있으므로 그런 표도 z 순서대로 그린다(`sharesObjectOrder`). 선택·복사·검색·
+  낭독의 차례는 그래도 문서 순서다(`NestedTableOrder.reading`) — 겹친 자리를 누를 때만 그린 차례로 고른다(`lastPainted`).
   가로는 잰 줄이 아니라 그려진 줄에서 잰다(`inlineAnchorLefts`) — 빈칸을 벌려 그리는 배분·양쪽 정렬 줄에서 표가
   앞 글자를 덮지 않는다. 캡션 안의 그림·도형도 같다(`movingInlineAnchorsToDrawnLines`). 본문의 줄에 놓인 개체와 칸
   안의 그림·도형은 종전대로 잰 줄의 자리다.
