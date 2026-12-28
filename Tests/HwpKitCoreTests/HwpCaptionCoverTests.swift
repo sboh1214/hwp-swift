@@ -442,6 +442,34 @@ import XCTest
     }
 
     extension HwpCaptionCoverTests {
+        /// 도형이 칠하지 않은 자리로 비치는 캡션의 링크는 열린다. 캡션이 아닌 링크는 종전대로 도형에 가린다.
+        func testCaptionLinkSeenThroughAShapeOpens() {
+            let body = AnyHwpBlock(
+                frame: captionFrame, kind: .text, attributedString: NSAttributedString(string: "링크"),
+                hyperlinkURL: "https://example.com/body"
+            )
+            for fill in [nil, black.cgColor] {
+                let ellipse = block(CGRect(x: 60, y: 140, width: 100, height: 60), .shape, .shape(HwpShapeGeometry(
+                    path: CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 100, height: 60), transform: nil),
+                    fillColor: fill, strokeColor: black.cgColor, strokeWidth: 2
+                )))
+                // 안쪽과 모서리와 선 위.
+                for (x, y, isPainted) in [
+                    (CGFloat(110), CGFloat(170), fill != nil), (62, 152, false), (60.5, 170, true),
+                ] {
+                    let name = "\(fill != nil) \(x)"
+                    let shown = HwpHitResult.shape(blockIndex: 1)
+                    for caption in captions() {
+                        expect(self.hit([caption.block, ellipse], x: x, y: y)).to(
+                            equal(isPainted ? shown : .hyperlink(url: captionURL, blockIndex: 0)),
+                            description: "\(caption.name) \(name)"
+                        )
+                    }
+                    expect(self.hit([body, ellipse], x: x, y: y)).to(equal(shown), description: name)
+                }
+            }
+        }
+
         /// 솟은 글의 뒤를 칸의 개체가 덮고 있으면, 그 개체에 링크가 있든 없든 캡션의 링크는 열리지 않는다.
         func testObjectBehindRaisedCellTextHidesTheLinkInTheCaptionAbove() async throws {
             typealias Shapes = HwpCaptionGlyphHitTests

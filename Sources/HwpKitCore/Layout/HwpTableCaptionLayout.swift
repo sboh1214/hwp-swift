@@ -408,13 +408,13 @@ extension HwpNestedTableFrame {
     }
 
     /// 캡션이 있는 표를 감싼 링크를 문단에서 표로 옮긴다. `links`는 표가 놓인 문단 하나의 링크다 — 저장된 문단
-    /// 번호는 흔히 겹친다. 링크가 없는 표가 다른 문단의 링크를 열지 않게 찾는 열쇠도 지운다.
+    /// 번호는 흔히 겹친다. 링크가 없는 표가 다른 문단의 링크를 열지 않게 다시 찾지 않는다고 적는다.
     func resolvingCaptionLink(in links: [HwpWrapperLinkKey: String]) -> HwpNestedTableFrame {
         guard table.caption != nil else { return self }
         var resolved = withWrapperURL(links[HwpWrapperLinkKey(
             paragraphId: paragraphId, controlIndex: controlIndex
         )])
-        if resolved.wrapperURL == nil { resolved.controlIndex = -1 }
+        resolved.isLinkResolved = true
         return resolved
     }
 
@@ -429,7 +429,7 @@ extension HwpNestedTableFrame {
                 zOrder: zOrder,
                 sourceOrder: sourceOrder,
                 controlInstanceId: controlInstanceId,
-                controlIndex: controlIndex,
+                controlIndex: linkIndex,
                 paragraphId: paragraphId,
                 wrapperURL: wrapperURL
             )
@@ -680,12 +680,12 @@ extension HwpTableLayout {
         return (
             collected.images.map {
                 var image = $0.withWrapperURL(link($0.controlIndex))
-                if image.wrapperURL == nil { image.controlIndex = -1 }
+                image.isLinkResolved = true
                 return image
             },
             collected.shapes.map {
                 var shape = $0.withWrapperURL(link($0.controlIndex))
-                if shape.wrapperURL == nil { shape.controlIndex = -1 }
+                shape.isLinkResolved = true
                 return shape
             }
         )

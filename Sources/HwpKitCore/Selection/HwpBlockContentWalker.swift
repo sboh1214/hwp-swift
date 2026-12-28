@@ -173,13 +173,13 @@ public enum HwpBlockContentWalker {
             }
         }
 
-        /// 이 층을 낸 `ctrlHeaderArray` 서수 — 감싼 `%hlk` 스팬과 잇는 열쇠 (R50)
-        var controlIndex: Int {
+        /// 감싼 `%hlk` 스팬과 잇는 열쇠 (R50) — 이 층을 낸 `ctrlHeaderArray` 서수.
+        var linkIndex: Int {
             switch self {
-            case let .image(image): image.controlIndex
-            case let .shape(shape): shape.controlIndex
+            case let .image(image): image.linkIndex
+            case let .shape(shape): shape.linkIndex
             case let .textbox(textbox): textbox.controlIndex
-            case let .nestedTable(nested): nested.controlIndex
+            case let .nestedTable(nested): nested.linkIndex
             }
         }
 

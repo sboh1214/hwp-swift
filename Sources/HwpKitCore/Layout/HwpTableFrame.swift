@@ -110,13 +110,13 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             images: images.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             shapes: shapes.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             textboxes: textboxes.map {
                 $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))

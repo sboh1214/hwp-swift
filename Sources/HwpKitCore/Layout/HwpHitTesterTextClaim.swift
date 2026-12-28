@@ -11,7 +11,7 @@ extension HwpHitTester {
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
         case yielding(HwpHitResult, inCaption: Bool = false)
-        /// 표가 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
+        /// 표나 도형이 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
         case clear(HwpHitResult)
 
         /// 표 캡션이 낸 답인가.
@@ -20,6 +20,18 @@ extension HwpHitTester {
             case let .final(_, inCaption), let .yielding(_, inCaption): inCaption
             case .clear: false
             }
+        }
+    }
+
+    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리다.
+    func isUnpainted(_ block: AnyHwpBlock, layers: LayerHit, at point: CGPoint) -> Bool {
+        switch (block.payload, layers) {
+        case (.table, .miss):
+            true
+        case let (.shape(geometry), _):
+            !geometry.paints(CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY))
+        default:
+            false
         }
     }
 

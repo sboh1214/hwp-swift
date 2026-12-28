@@ -3,6 +3,23 @@ import Foundation
 
 // MARK: - 감싼 링크 조회
 
+/// 감싼 링크를 조판할 때 미리 찾아 둘 수 있는 개체.
+protocol HwpLinkWrappedObject {
+    var controlIndex: Int { get }
+    var isLinkResolved: Bool { get }
+}
+
+extension HwpLinkWrappedObject {
+    /// 감싼 링크를 찾는 서수 — 이미 찾아본 개체는 음수라 어느 링크와도 맞지 않는다.
+    var linkIndex: Int {
+        isLinkResolved ? -1 : controlIndex
+    }
+}
+
+extension HwpNestedTableFrame: HwpLinkWrappedObject {}
+extension HwpCellImage: HwpLinkWrappedObject {}
+extension HwpCellShape: HwpLinkWrappedObject {}
+
 /// 개체를 감싼 `%hlk`는 개체 페이로드가 아니라 **부모 문단의 스팬**에 산다 (R49) —
 /// 조회는 (문단 `paraId`, 서수) 열쇠로 그 run을 찾는다. 형태는 둘인데 **규칙은
 /// 하나여야 한다** (R63): 히트는 점 조회(`wrapperHyperlinkURL`), 방출은 일괄

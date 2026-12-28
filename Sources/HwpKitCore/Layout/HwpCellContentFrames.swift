@@ -26,7 +26,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 와 같은 값) — `%hlk`가 개체를 감쌌을 때 그 링크가 **이 개체의 것**인지
     /// 판별하는 열쇠다 (R50). 링크는 개체가 아니라 부모 문단의 U+FFFC run에
     /// 붙으므로, 지점 포함만으로 구제하면 옆의 다른 링크 텍스트까지 살아난다.
-    public internal(set) var controlIndex: Int
+    public let controlIndex: Int
     /// 이 개체를 낸 문단의 `paraId` — `controlIndex` 는 문단마다 0부터 다시
     /// 시작하므로 (`ctrlHeaderArray.enumerated()`) 여러 문단을 가진 셀·글상자에서는
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
@@ -35,6 +35,9 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -76,6 +79,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         )
         copy.sharesObjectOrder = sharesObjectOrder
         copy.isOverlay = isOverlay
+        copy.isLinkResolved = isLinkResolved
         return copy
     }
 
@@ -123,7 +127,7 @@ public struct HwpCellImage: Sendable, Hashable {
     /// 와 같은 값) — `%hlk`가 개체를 감쌌을 때 그 링크가 **이 개체의 것**인지
     /// 판별하는 열쇠다 (R50). 링크는 개체가 아니라 부모 문단의 U+FFFC run에
     /// 붙으므로, 지점 포함만으로 구제하면 옆의 다른 링크 텍스트까지 살아난다.
-    public internal(set) var controlIndex: Int
+    public let controlIndex: Int
     /// 이 개체를 낸 문단의 `paraId` — `controlIndex` 는 문단마다 0부터 다시
     /// 시작하므로 (`ctrlHeaderArray.enumerated()`) 여러 문단을 가진 셀·글상자에서는
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
@@ -132,6 +136,9 @@ public struct HwpCellImage: Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -181,9 +188,8 @@ public struct HwpCellImage: Sendable, Hashable {
         return visibleRect.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2)
     }
 
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellImage {
-        HwpCellImage(
+    private func copy(rect: CGRect, clipRect: CGRect?, wrapperURL: String?) -> HwpCellImage {
+        var copy = HwpCellImage(
             rect: rect,
             binItemId: binItemId,
             style: style,
@@ -198,44 +204,23 @@ public struct HwpCellImage: Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
+    }
+
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellImage {
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// rect만 바꾼 사본 — 분할/정렬 이동 시 나머지 필드 누락을 막는다.
     public func withRect(_ rect: CGRect) -> HwpCellImage {
-        HwpCellImage(
-            rect: rect,
-            binItemId: binItemId,
-            style: style,
-            borderColor: borderColor,
-            borderWidth: borderWidth,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            clipRect: clipRect,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// 가시 영역만 바꾼 사본 (분할 조각 배정)
     public func withClip(_ clipRect: CGRect?) -> HwpCellImage {
-        HwpCellImage(
-            rect: rect,
-            binItemId: binItemId,
-            style: style,
-            borderColor: borderColor,
-            borderWidth: borderWidth,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            clipRect: clipRect,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// rect·clipRect를 함께 이동한 사본 — 분할 세그먼트 rebase에서 클립이
@@ -264,7 +249,7 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// 와 같은 값) — `%hlk`가 개체를 감쌌을 때 그 링크가 **이 개체의 것**인지
     /// 판별하는 열쇠다 (R50). 링크는 개체가 아니라 부모 문단의 U+FFFC run에
     /// 붙으므로, 지점 포함만으로 구제하면 옆의 다른 링크 텍스트까지 살아난다.
-    public internal(set) var controlIndex: Int
+    public let controlIndex: Int
     /// 이 개체를 낸 문단의 `paraId` — `controlIndex` 는 문단마다 0부터 다시
     /// 시작하므로 (`ctrlHeaderArray.enumerated()`) 여러 문단을 가진 셀·글상자에서는
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
@@ -273,6 +258,9 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -310,9 +298,8 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
         geometry.paintedRect(in: rect)
     }
 
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellShape {
-        HwpCellShape(
+    private func copy(rect: CGRect, wrapperURL: String?) -> HwpCellShape {
+        var copy = HwpCellShape(
             rect: rect,
             geometry: geometry,
             paintsBehindText: paintsBehindText,
@@ -323,20 +310,17 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
+    }
+
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellShape {
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 
     public func withRect(_ rect: CGRect) -> HwpCellShape {
-        HwpCellShape(
-            rect: rect,
-            geometry: geometry,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 }
 

@@ -303,6 +303,8 @@ import XCTest
                     return true
                 }
                 expect(opens) == isLinked
+                // 링크를 찾아 두어도 제 컨트롤의 서수는 남는다.
+                expect(box.shapes.map(\.controlIndex)) == [1, 1]
             }
         }
 

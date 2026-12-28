@@ -162,10 +162,8 @@ public struct HwpHitTester {
             guard case .occluded = layers else { return nil }
         }
         let claim = ownHit(for: block, index: index, at: point)
-        if case .table = block.payload, case .miss = layers {
-            return .clear(claim)
-        }
-        return .final(claim, inCaption: layers.isInCaption)
+        return isUnpainted(block, layers: layers, at: point)
+            ? .clear(claim) : .final(claim, inCaption: layers.isInCaption)
     }
 
     /// 캡션의 솟은 글자(`LayerHit.raised`)의 claim.
@@ -264,7 +262,7 @@ public struct HwpHitTester {
            let url = layer.wrapperURL ?? HwpDrawnTextLayout.wrapperHyperlinkURL(
                in: paragraphs,
                paragraphId: layer.paragraphId,
-               controlIndex: layer.controlIndex
+               controlIndex: layer.linkIndex
            )
         {
             return .found(url, inCaption: isCaption)

@@ -110,12 +110,12 @@ public struct HwpPaintListBuilder: Sendable {
         objects.images.map {
             WrappedObjectRef(
                 rect: $0.visibleRect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         } + objects.shapes.map {
             WrappedObjectRef(
                 rect: $0.rect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         } + objects.allTextboxes.map {
             WrappedObjectRef(
@@ -125,7 +125,7 @@ public struct HwpPaintListBuilder: Sendable {
         } + objects.nestedTables.map {
             WrappedObjectRef(
                 rect: $0.rect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         }
     }
