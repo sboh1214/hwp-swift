@@ -1297,7 +1297,7 @@ run 블록 #165와 같은 표) 각주 이어짐의 본문 하한(`footnoteBodyBo
 - **탐색 목록은 보이는 글만 따른다** — 가려진 줄의 책갈피는 빼고, 그 문단에 놓인 표와 글상자는 흐름이
   그리므로 안의 책갈피를 남긴다(`HwpOutlineCollector.RenderContext.tableCaption`). 흐름에 놓이는 표는
   바깥 표의 깊이를 물려받지 않는다(`HwpOutlineCollector.Depth`, 너무 깊은 표를 알리는 진단도
-  캡션에서는 처음부터 센다). 다만 흐름은 `maximumContainerDepth`에서 멈추므로, 그보다 깊은 캡션에서 흐름이
+  캡션에서는 처음부터 센다. 글상자에 든 표는 종전대로 바깥 표에 이어 세므로, 흐름이 그린 표를 너무 깊다고 알리기도 한다). 다만 흐름은 `maximumContainerDepth`에서 멈추므로, 그보다 깊은 캡션에서 흐름이
   놓을 개체는 그려지지 않는다. 진단이 그것을 "중첩 컨테이너"로 알린다(`flowPlaces`). 각주와 미주에는 그 흐름이
   없어, 거기 놓인 표의 캡션이나 글상자에 든 표와 글상자도 그려지지 않는다. 진단은 "각주·미주 안 중첩 개체"로
   알린다(`UnsupportedPageContext.hasFlowFallback`). 옆 캡션에서 무엇이
