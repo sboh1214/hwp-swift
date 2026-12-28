@@ -18,8 +18,6 @@ import Foundation
 /// 것을 놓친다 (PR 리뷰).
 struct HwpDrawnLineInk {
     private(set) var rects: [CGRect] = []
-    /// 글자 위치·첨자로 옮겨진 글자가 있는가
-    private(set) var isShifted = false
 
     func contains(_ point: CGPoint) -> Bool {
         rects.contains { $0.contains(point) }
@@ -88,7 +86,6 @@ struct HwpDrawnLineInk {
                 }
             }
         }
-        isShifted = layers[0].marks.contains { $0.band.offset != 0 }
         for (marks, _) in layers {
             for overhang in marks.compactMap(\.overhang) {
                 append(overhang.extent, band: overhang.band, line: line)

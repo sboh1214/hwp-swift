@@ -4273,7 +4273,10 @@ private extension HwpPaginator {
         if controlIndex != nil, startFloatingTableCarry(frame, table: table, spec: spec) {
             return true
         }
-        appendFloatingBlock(spec, commonProperty: table.commonCtrlProperty)
+        // 본문 문단의 표가 여기 오면 쪽에 들어가거나 넘친 채 두는 표다 — 들어가는지 다시 셈하지 않는다.
+        appendFloatingBlock(
+            spec, commonProperty: table.commonCtrlProperty, restrictsToPage: controlIndex == nil
+        )
         return true
     }
 
@@ -6231,10 +6234,12 @@ private extension HwpPaginator {
         appendFloatingBlock(spec, commonProperty: commonProperty)
     }
 
-    /// 글 앞/뒤로 등 흐름을 소비하지 않는 개체를 기준 + 오프셋 위치에 배치한다.
+    /// 글 앞/뒤로 등 흐름을 소비하지 않는 개체를 기준 + 오프셋 위치에 배치한다. `restrictsToPage`가 아니면 쪽을 넘는지 보지
+    /// 않는다 — 부른 쪽이 이미 정했다. 여기서 다른 여유로 다시 보면 꼭 맞는 표가 본문 흐름을 통째로 다음 쪽으로 넘긴다 (PR 리뷰).
     private func appendFloatingBlock(
         _ spec: ObjectBlockSpec,
-        commonProperty: CoreHwp.HwpCommonCtrlProperty
+        commonProperty: CoreHwp.HwpCommonCtrlProperty,
+        restrictsToPage: Bool = true
     ) {
         let info = commonProperty.propertyInfo
         // 기준 + 오프셋 (음수 오프셋 허용)
@@ -6245,9 +6250,11 @@ private extension HwpPaginator {
             fromHwpUnit: Int32(bitPattern: commonProperty.verticalOffset)
         )
         var frame = anchoredObjectFrame(spec, info: info, offsetX: offsetX, offsetY: offsetY)
-        frame = restrictedToPageFrame(
-            frame, spec: spec, info: info, offsetX: offsetX, offsetY: offsetY
-        )
+        if restrictsToPage {
+            frame = restrictedToPageFrame(
+                frame, spec: spec, info: info, offsetX: offsetX, offsetY: offsetY
+            )
+        }
         // 글 앞/뒤로 개체는 블록 배열 순서(선택/복사)를 논리대로 두고, 페인트·
         // 히트만 평면·zOrder로 정렬한다 — behind는 텍스트 뒤, inFront는 앞 (#8/#9/#10).
         let plane: HwpBlockPaintPlane = info.textWrap == .behindText ? .behind : .front

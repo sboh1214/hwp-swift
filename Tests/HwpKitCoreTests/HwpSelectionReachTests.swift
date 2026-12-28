@@ -9,6 +9,7 @@ import XCTest
 /// 글을 눌러도 뒤의 글이 골라진다.
 final class HwpSelectionReachTests: XCTestCase {
     private typealias Ink = HwpSelectionDecorationInkTests
+    private typealias Order = HwpSelectionPaintOrderTests
 
     /// 그림자의 사본은 글자 크기의 몇 배까지 떨어질 수 있다.
     func testAFarShadowIsPicked() throws {
@@ -29,6 +30,51 @@ final class HwpSelectionReachTests: XCTestCase {
                 )
             }
             expect(picked).to(equal(block), description: "그림자 \(String(describing: offset))")
+        }
+    }
+
+    /// 덧그린 것을 누르면 그것이 딸린 줄에서 고른다 (PR 리뷰) — 다음 줄의 빈자리로 내려온 그림자·밑줄이다. 그 자리의 다음 줄
+    /// 끝이 아니다. 다음 줄이 글자를 그린 자리는 그 줄이고, 아무것도 안 칠한 자리는 높이로 고른 줄이다.
+    func testAdornmentsArePickedOnTheirOwnLine() throws {
+        let first = String(repeating: "W", count: 20)
+        for behind in [false, true] {
+            for (name, added) in [
+                ("그림자", [
+                    HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                    HwpAttributedStringKey.shadowOffsetX: NSNumber(value: 0),
+                    HwpAttributedStringKey.shadowOffsetY: NSNumber(value: 12),
+                ]),
+                ("", [:]),
+            ] as [(String, [NSAttributedString.Key: Any])] {
+                let text = NSMutableAttributedString(string: first, attributes: Ink.attributes(added))
+                text.append(NSAttributedString(string: "\nWW", attributes: Ink.attributes()))
+                let blocks = [AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 60), kind: .text,
+                    attributedString: text, paintPlane: .front
+                )] + (behind ? [AnyHwpBlock(
+                    frame: CGRect(x: 50, y: 100, width: 300, height: 60), kind: .text,
+                    attributedString: NSAttributedString(string: "W", attributes: Ink.attributes()),
+                    paintPlane: .behind
+                )] : [])
+                let geometry = Order.geometry([Order.page(blocks)])
+                let lines = geometry.drawnLines(pageIndex: 0, unitOrdinal: 0)
+                expect(lines.count) == 2
+                let y = lines[0].baselineOrigin.y - 4 + 12
+                expect(y).to(beGreaterThan(lines[1].selectionRect.minY))
+                expect(y).to(beLessThan(lines[1].selectionRect.maxY))
+                for (x, line) in [
+                    (lines[1].selectionRect.maxX + 60, name.isEmpty ? 1 : 0),
+                    (lines[1].selectionRect.minX + 3, 1),
+                ] {
+                    let picked = try XCTUnwrap(
+                        geometry.position(nearest: CGPoint(x: x, y: y), pageIndex: 0)
+                    )
+                    let label = "\(name) 뒤의 글 \(behind) \(x)"
+                    expect(picked.blockIndex).to(equal(0), description: label)
+                    expect(picked.characterOffset <= first.count ? 0 : 1)
+                        .to(equal(line), description: label)
+                }
+            }
         }
     }
 
@@ -96,7 +142,6 @@ final class HwpSelectionReachTests: XCTestCase {
 
     /// 칠한 자리는 모두 후보에 든다 — 덧그리는 것이 늘어도 후보를 따로 셈하지 않으므로 빠지지 않는다.
     func testEverythingPaintedIsWithinReach() throws {
-        typealias Order = HwpSelectionPaintOrderTests
         let gray = CGColor(gray: 0.5, alpha: 1)
         let far = [HwpAttributedStringKey.shadowOffsetX, HwpAttributedStringKey.shadowOffsetY]
         var cases: [(String, [NSAttributedString.Key: Any])] = [

@@ -4,7 +4,7 @@ import Foundation
 // MARK: - 겹친 글에서 고르기
 
 extension HwpSelectionGeometry {
-    /// 점을 포함하는 단위 가운데 그 자리에 **보이는** 것.
+    /// 점을 포함하는 단위 가운데 그 자리에 **보이는** 것과, 거기에 칠한 줄(`lineIndex`).
     ///
     /// 단위의 상자는 단 폭 전체라 짧은 글의 상자도 옆에 보이는 다른 글을 덮는다. 상자만 견주면 글 뒤로 표의 보이는 글을
     /// 눌러도 그 위를 지나는 본문 줄의 끝이 골라진다 (PR 리뷰). 그래서 겹친 블록을 위에 그려진 것부터 훑어 이 자리에 글자를
@@ -13,14 +13,19 @@ extension HwpSelectionGeometry {
     /// 그려지므로 (캐시보다 큰 글꼴과 줄 안 개체, 글자 위치) 후보는 상자가 아니라 놓인 줄들의 자리로 추린다 (PR 리뷰).
     ///
     /// 블록 배열은 문서 순서라 누름 판정과 같은 페인트 순서로 견준다 — 뒤에 놓인 본문이 글 앞으로 표에 가려져 있을 수 있다.
-    func topmostUnitOrdinal(
+    ///
+    /// 줄은 칠한 자리를 재어 고른 때만 안다 — 옮겨진 글자·그림자·밑줄은 다른 줄의 자리에 놓일 수 있어 높이로 다시 고르면 그 줄의
+    /// 끝이 된다 (PR 리뷰). 모르면 nil이고, 줄 상자로 고른다. 겹치면 나중에 그려진 줄이다.
+    func topmostText(
         at point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> Int? {
+    ) -> (ordinal: Int, lineIndex: Int?)? {
         let page = paintedPage(pageIndex, units: units)
         let touching = units.indices.filter { page.reaches[$0].contains(point) }
         guard let first = touching.first else { return nil }
         if touching.count == 1, units[first].rect.contains(point) {
-            return first
+            // 겹치지 않은 보통 글의 획은 재지 않는다 — 긴 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
+            return (first, page.adornedUnits.contains(first)
+                ? page.lineIndex(at: point, ofUnit: first) : nil)
         }
         let overlapping = Set(touching.map { units[$0].blockIndex })
         var blank: Int?
@@ -32,26 +37,26 @@ extension HwpSelectionGeometry {
                 at: point, inBlock: blockIndex, of: page, isCovered: isCovered
             )
             if found.isPainted, let ordinal = found.ordinal ?? blank {
-                return ordinal
+                return (ordinal, found.lineIndex)
             }
             isCovered = isCovered || found.isPainted
             blank = blank ?? found.ordinal
         }
-        return blank
+        return blank.map { ($0, nil) }
     }
 
-    /// 한 블록에서 이 자리를 위에서부터 보아 고른 단위와, 거기에 무엇이든 칠해져 있는가. 칠에 가려지거나 빈자리면 상자가
+    /// 한 블록에서 이 자리를 위에서부터 보아 고른 단위와 거기에 칠한 줄, 그리고 무엇이든 칠해져 있는가. 칠에 가려지거나 빈자리면 상자가
     /// 점을 담는 맨 위의 단위다 — 채운 칸이면 그 칸의 글이다. `isCovered`면 위의 블록이 이미 덮은 자리다.
     private func topmostUnit(
         at point: CGPoint, inBlock blockIndex: Int, of page: PaintedPage, isCovered: Bool
-    ) -> (ordinal: Int?, isPainted: Bool) {
+    ) -> (ordinal: Int?, lineIndex: Int?, isPainted: Bool) {
         var boxed: Int?
         var isCovered = isCovered
         for item in page.items(ofBlock: blockIndex).reversed() {
             switch item {
             case let .text(ordinal) where page.reaches[ordinal].contains(point):
-                if !isCovered, page.inks(ofUnit: ordinal).contains(where: { $0.contains(point) }) {
-                    return (ordinal, true)
+                if !isCovered, let lineIndex = page.lineIndex(at: point, ofUnit: ordinal) {
+                    return (ordinal, lineIndex, true)
                 }
                 boxed = boxed ?? (page.units[ordinal].rect.contains(point) ? ordinal : nil)
             case let .cover(cover) where !isCovered && cover.contains(point):
@@ -63,16 +68,7 @@ extension HwpSelectionGeometry {
                 break
             }
         }
-        return (boxed, isCovered)
-    }
-
-    /// 글자 위치·첨자로 옮겨진 글자가 있는 단위에서 이 자리에 글자를 그린 줄 — 겹치면 나중에 그려진 줄이다. 옮겨진 글자가
-    /// 없는 단위거나 빈자리면 nil이고, 줄 상자로 고른다. 옮겨진 글자는 다른 줄의 자리에 놓일 수 있다 (PR 리뷰). 글자의 획은
-    /// 옮겨진 글자가 있을 때만 잰다 — 긴 보통 문단을 처음 누를 때마다 모두 재면 느리다 (PR 리뷰).
-    func shiftedLineIndex(at point: CGPoint, unitOrdinal: Int, pageIndex: Int) -> Int? {
-        let page = paintedPage(pageIndex, units: units(forPage: pageIndex))
-        guard page.shiftedUnits.contains(unitOrdinal) else { return nil }
-        return page.inks(ofUnit: unitOrdinal).lastIndex { $0.contains(point) }
+        return (boxed, nil, isCovered)
     }
 
     private func paintedPage(_ pageIndex: Int, units: [HwpTextUnit]) -> PaintedPage {
@@ -105,8 +101,9 @@ extension HwpSelectionGeometry {
         /// 글꼴의 크기로 어림하지 않는다 (PR 리뷰): 보통 글은 줄째로 획의 자리를 얻고, 장식·그림자처럼 덧그리는 것이 있는
         /// 글은 칠한 자리(`inks(ofUnit:)`)를 모두 재어 합친다 — 따로 셈하면 칠이 하나 늘 때마다 후보에서 빠진다.
         let reaches: [CGRect]
-        /// 글자 위치·첨자로 옮겨진 글자가 있는 단위들 — 끄는 점마다 긴 문단의 글자 모양을 모두 훑지 않게 적어 둔다 (PR 리뷰).
-        let shiftedUnits: Set<Int>
+        /// 글자를 옮기거나 덧그리는 단위들 (`HwpDrawnLine.isAdorned`) — 끄는 점마다 긴 문단의 글자 모양을 모두 훑지 않게 적어
+        /// 둔다 (PR 리뷰). 칠한 자리는 이미 재어 두었다.
+        let adornedUnits: Set<Int>
         /// 블록이 그려지는 차례
         private(set) lazy var blockOrder = AnyHwpBlock.paintOrdered(blocks).map(\.0)
         /// 블록마다 무엇이든 칠해질 수 있는 자리 — 표·글상자의 개체와 테두리는 상자 밖에도 그려진다 (PR 리뷰)
@@ -151,7 +148,6 @@ extension HwpSelectionGeometry {
             self.units = units
             self.lines = lines
             var measured: [Int: [HwpDrawnLineInk]] = [:]
-            var shifted: Set<Int> = []
             reaches = units.indices.map { ordinal in
                 let text = units[ordinal].attributedString
                 let reach = HwpHitTester.textBounds(
@@ -161,16 +157,18 @@ extension HwpSelectionGeometry {
                 guard HwpDrawnLine.isAdorned(text) else {
                     return lines[ordinal].reduce(reach) { $0.union($1.glyphBounds) }
                 }
-                if HwpDrawnTextLayout.carriesGlyphOffset(text) {
-                    shifted.insert(ordinal)
-                }
                 let inks = lines[ordinal].map { HwpDrawnLineInk(line: $0, in: text) }
                 measured[ordinal] = inks
                 return inks.flatMap(\.rects).reduce(reach) { $0.union($1) }
             }
             lineInks = measured
-            shiftedUnits = shifted
+            adornedUnits = Set(measured.keys)
             ordinals = Dictionary(grouping: units.indices) { units[$0].blockIndex }
+        }
+
+        /// 단위에서 이 자리를 칠한 줄 — 겹치면 나중에 그려진 줄이고, 빈자리면 nil이다.
+        func lineIndex(at point: CGPoint, ofUnit ordinal: Int) -> Int? {
+            inks(ofUnit: ordinal).lastIndex { $0.contains(point) }
         }
 
         /// 단위의 줄마다 글자가 칠해진 자리

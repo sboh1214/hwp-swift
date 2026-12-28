@@ -152,9 +152,10 @@ final class HwpSelectionInkTests: XCTestCase {
         for index in 0 ..< 5 {
             let x = (Self.offset(index, in: geometry) + Self.offset(index + 1, in: geometry)) / 2
             expect(Self.picked(x, in: geometry)).to(equal(index == 2 ? 1 : 0), description: "\(index)")
-            expect(geometry.shiftedLineIndex(
-                at: CGPoint(x: x, y: 132), unitOrdinal: 0, pageIndex: 0
-            )).to(index == 2 ? equal(0) : beNil(), description: "\(index)")
+            // 옮겨 간 자리에는 옆 글자들의 칠이 없다.
+            expect(geometry.topmostText(
+                at: CGPoint(x: x, y: 132), in: geometry.units(forPage: 0), pageIndex: 0
+            )?.lineIndex).to(index == 2 ? equal(0) : beNil(), description: "\(index)")
         }
     }
 

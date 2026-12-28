@@ -63,14 +63,14 @@ public final class HwpSelectionGeometry {
     // MARK: - 점 → 위치
 
     /// 페이지 로컬 점에서 가장 가까운 텍스트 위치 (PDF식 관대한 스냅):
-    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프(옮겨진 글자는 그 줄) → 글리프 x 질의. 포함 단위가 없으면
+    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프(옮기거나 덧그린 것은 그 줄) → 글리프 x 질의. 포함 단위가 없으면
     /// y가 겹치는 단위 중 수평 최근접 (다단), 그것도 없으면 y 최근접 단위.
     /// 페이지에 텍스트가 없으면 nil.
     public func position(nearest point: CGPoint, pageIndex: Int) -> HwpTextPosition? {
         let units = units(forPage: pageIndex)
         guard !units.isEmpty else { return nil }
 
-        let ordinal = nearestUnitOrdinal(to: point, in: units, pageIndex: pageIndex)
+        let (ordinal, paintedLine) = nearestText(to: point, in: units, pageIndex: pageIndex)
         let unit = units[ordinal]
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: ordinal)
         guard !lines.isEmpty else {
@@ -82,10 +82,8 @@ public final class HwpSelectionGeometry {
             )
         }
 
-        // 줄: 옮겨진 글자를 눌렀으면 그 글자의 줄, 아니면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let shifted = lines.count > 1
-            ? shiftedLineIndex(at: point, unitOrdinal: ordinal, pageIndex: pageIndex) : nil
-        let line = shifted.map { lines[$0] } ?? lines.min { lhs, rhs in
+        // 줄: 이 자리를 칠한 줄, 모르면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
+        let line = paintedLine.map { lines[$0] } ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!
@@ -98,11 +96,11 @@ public final class HwpSelectionGeometry {
         )
     }
 
-    private func nearestUnitOrdinal(
+    private func nearestText(
         to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
-    ) -> Int {
+    ) -> (ordinal: Int, lineIndex: Int?) {
         // 1) 점을 포함하는 단위
-        if let contained = topmostUnitOrdinal(at: point, in: units, pageIndex: pageIndex) {
+        if let contained = topmostText(at: point, in: units, pageIndex: pageIndex) {
             return contained
         }
         // 2) y 구간이 겹치는 단위 중 수평 최근접 (다단 대응)
@@ -114,13 +112,13 @@ public final class HwpSelectionGeometry {
             distance(point.x, toRange: units[$0].rect.minX ... units[$0].rect.maxX)
                 < distance(point.x, toRange: units[$1].rect.minX ... units[$1].rect.maxX)
         }) {
-            return nearest
+            return (nearest, nil)
         }
         // 3) y 최근접 단위 (본문 위 = 첫 단위, 아래 = 마지막 단위로 자연 수렴)
-        return units.indices.min(by: {
+        return (units.indices.min(by: {
             distance(point.y, toRange: units[$0].rect.minY ... units[$0].rect.maxY)
                 < distance(point.y, toRange: units[$1].rect.minY ... units[$1].rect.maxY)
-        })!
+        })!, nil)
     }
 
     private func distance(_ value: CGFloat, toRange range: ClosedRange<CGFloat>) -> CGFloat {

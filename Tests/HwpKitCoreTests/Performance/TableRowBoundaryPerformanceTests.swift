@@ -91,30 +91,49 @@ import XCTest
             expect(seconds) < (Self.isFull ? 2.0 : 1.0)
         }
 
-        /// 문단이 많은 병합 칸을 조각마다 행 경계에서 갈라도 남은 문단을 훑거나 베끼지 않는다 (PR 리뷰).
+        /// 문단이 많은 병합 칸을 조각마다 행 경계에서 갈라도 남은 문단을 훑거나 베끼지 않는다 (PR 리뷰) — 문단 한 쌍이 겹쳐 칸이
+        /// 차례대로가 아니어도 같다.
         func testCarryingATallSpanDoesNotRescanItsParagraphs() throws {
             let count = Self.isFull ? 40000 : 20000
             let paragraph = try HwpSynthetic.textParagraph("문단")
-            var rows = try Self.rows(
+            let frames = try Array(Self.rows(
                 spans: [Array(repeating: paragraph, count: count)], rowCount: count / 10,
                 rowHeight: 16000
-            )
-            var paragraphCount = 0
-            var pieceCount = 0
-            let seconds = Self.seconds("paragraphs=\(count)") {
-                while !rows.isEmpty, pieceCount < count {
-                    let fill = HwpTableSplitter.fillWholeRows(rows: rows, remaining: 200) { _ in
-                        .tooTall
+            ))
+            for overlap in [0, 5] as [CGFloat] {
+                var rows = HwpTableRows(Self.overlappingSecondParagraph(of: frames, by: overlap))
+                var paragraphCount = 0
+                var pieceCount = 0
+                let seconds = Self.seconds("paragraphs=\(count) overlap=\(overlap)") {
+                    while !rows.isEmpty, pieceCount < count {
+                        let fill = HwpTableSplitter.fillWholeRows(rows: rows, remaining: 200) { _ in
+                            .tooTall
+                        }
+                        paragraphCount += fill.segment.flatMap(\.cells).filter { $0.column == 0 }
+                            .map(\.paragraphList.count).reduce(0, +)
+                        fill.advance(&rows)
+                        pieceCount += 1
                     }
-                    paragraphCount += fill.segment.flatMap(\.cells).filter { $0.column == 0 }
-                        .map(\.paragraphList.count).reduce(0, +)
-                    fill.advance(&rows)
-                    pieceCount += 1
                 }
+                expect(paragraphCount).to(equal(count), description: "겹침 \(overlap)")
+                expect(pieceCount).to(equal(count / 10), description: "겹침 \(overlap)")
+                expect(seconds).to(beLessThan(Self.isFull ? 5.0 : 2.5), description: "겹침 \(overlap)")
             }
-            expect(paragraphCount) == count
-            expect(pieceCount) == count / 10
-            expect(seconds) < (Self.isFull ? 5.0 : 2.5)
+        }
+
+        /// 첫 칸의 둘째 문단을 `overlap`만큼 올려 첫 문단과 겹친 행들
+        private static func overlappingSecondParagraph(
+            of rows: [HwpTableRowFrame], by overlap: CGFloat
+        ) -> [HwpTableRowFrame] {
+            guard overlap > 0, let first = rows.first, let cell = first.cells.first else { return rows }
+            var paragraphs = cell.paragraphs
+            paragraphs[1] = paragraphs[1].offsetBy(deltaY: -overlap)
+            let edited = cell.replacingContents(
+                frame: cell.cellFrame, paragraphs: .init(paragraphs), objects: cell.objects
+            )
+            return [HwpTableRowFrame(
+                rowFrame: first.rowFrame, cells: [edited] + first.cells.dropFirst()
+            )] + rows.dropFirst()
         }
     }
 #endif

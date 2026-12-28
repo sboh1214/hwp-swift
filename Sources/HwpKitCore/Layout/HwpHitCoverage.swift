@@ -424,7 +424,7 @@ extension HwpHitTester {
     /// 격차다 (#200 리뷰 검증). 옮겨진 run의 잉크 오버행은 가로 여유가 글꼴 줄 높이로 덮는다.
     ///
     /// `includingOverhang`은 옮겨지지 않은 글자의 잉크 오버행까지 덮는다 — 줄 상자가 아니라 칠해진 글자로 고르는 글
-    /// 선택(`HwpSelectionGeometry.topmostUnitOrdinal`)의 후보다.
+    /// 선택(`HwpSelectionGeometry.topmostText`)의 후보다.
     static func textBounds(
         _ rect: CGRect, of attributed: NSAttributedString, includingOverhang: Bool = false
     ) -> CGRect {
