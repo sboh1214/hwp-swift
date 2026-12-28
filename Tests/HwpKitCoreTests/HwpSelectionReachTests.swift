@@ -149,6 +149,53 @@ final class HwpSelectionReachTests: XCTestCase {
         }
     }
 
+    /// 그림자는 제 글자보다 먼저, 앞선 글자들보다는 나중에 그려진다 — 앞 글자를 덮은 그림자를 누르면 그것을 드리운 뒤 글자고, 뒤 글자에
+    /// 덮인 그림자를 누르면 그 뒤 글자다 (PR 리뷰).
+    func testAShadowCoversOnlyTheTextDrawnBeforeIt() throws {
+        for isContinuous in [false, true] {
+            for dx in [-30, 30] as [CGFloat] {
+                var shadow: [NSAttributedString.Key: Any] = [
+                    HwpAttributedStringKey.shadowColor: CGColor(gray: 0.6, alpha: 1),
+                    HwpAttributedStringKey.shadowOffsetX: NSNumber(value: Double(dx)),
+                    HwpAttributedStringKey.shadowOffsetY: NSNumber(value: 0),
+                ]
+                if isContinuous {
+                    shadow[HwpAttributedStringKey.shadowContinuous] = true
+                }
+                // 왼쪽으로 드리운 그림자는 앞 글자 위에, 오른쪽으로 드리운 그림자는 뒤 글자 아래에 있다.
+                let runs = dx < 0 ? [Ink.attributes(), Ink.attributes(shadow)]
+                    : [Ink.attributes(shadow), Ink.attributes()]
+                let text = NSMutableAttributedString()
+                for attributes in runs {
+                    text.append(NSAttributedString(string: "WWWWW", attributes: attributes))
+                }
+                let geometry = Order.geometry([Order.page([AnyHwpBlock(
+                    frame: CGRect(x: 100, y: 100, width: 300, height: 20), kind: .text,
+                    attributedString: text
+                )])])
+                let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: 0).first)
+                func start(_ index: Int) -> CGFloat {
+                    line.baselineOrigin.x + CTLineGetOffsetForStringIndex(line.line, index, nil)
+                }
+                let width = start(1) - start(0)
+                let boundary = start(5)
+                // 앞 다섯 글자의 끝 30pt와, 그 뒤 30pt
+                for x in stride(from: boundary - 29, to: boundary + 29, by: 2) {
+                    let picked = geometry.position(
+                        nearest: CGPoint(x: x, y: line.baselineOrigin.y - 4), pageIndex: 0
+                    )?.characterOffset
+                    // 연속 그림자는 가장 멀리 간 사본이 맨 위다.
+                    let castsLeft = dx < 0 && x < boundary
+                    let source = castsLeft ? x - dx : x
+                    expect(picked).to(
+                        equal(Int(((source - start(0)) / width).rounded())),
+                        description: "그림자 \(dx), 연속 \(isContinuous), x \(x - boundary)"
+                    )
+                }
+            }
+        }
+    }
+
     /// 결합 부호나 오른쪽에서 왼쪽으로 가는 글의 자간이 글자의 폭보다 좁으면 진행 폭이 음수다 — 음영과 밑줄은 거꾸로 간
     /// 자리에 그려진다. 글자는 위로 옮겨 띄우므로, 떠난 자리에서 밑줄은 그은 선만 칠한 자리다.
     func testDecorationsOfANegativeAdvanceArePicked() throws {

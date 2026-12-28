@@ -160,7 +160,8 @@ extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
             defer { bottom = Swift.max(bottom, paragraph.rect.maxY) }
             return paragraph.rect.minY >= bottom - 0.5
         }
-        var copy = isInOrder ? self : HwpTableCellParagraphs(array)
+        // 흩어진 문단은 어디까지 다음 조각에 걸리는지 앞에서부터 셀 수 없으므로 줄 자리도 여기서 모두 잰다 (`measuringLines`).
+        var copy = isInOrder ? self : HwpTableCellParagraphs(array.map(\.measuredForCuts))
         copy.isInOrder = isInOrder
         if !isInOrder {
             var extent = HwpTableCellParagraphExtent()
@@ -175,16 +176,12 @@ extension HwpTableCellContentList where Element == HwpLaidOutParagraph {
     /// `limit`보다 위에서 시작하는 문단들의 줄 자리를 미리 잰 목록 (`HwpLaidOutParagraph.measuredForCuts`).
     ///
     /// 그 앞쪽만 재어 따로 든다(`head`) — 여러 쪽에 걸친 칸은 조각마다 다시 재는데, 그때마다 남은 문단을 모두 훑거나 함께
-    /// 쓰는 배열을 베끼면 쪽 수 × 문단 수가 든다 (PR 리뷰). 차례대로 놓이지 않은 칸은 뒤 문단이 모두 `limit` 아래인 자리까지다.
+    /// 쓰는 배열을 베끼면 쪽 수 × 문단 수가 든다 (PR 리뷰). 차례대로 놓이지 않은 칸은 차례를 볼 때 모두 재었다.
     func measuringLines(above limit: CGFloat) -> HwpTableCellParagraphs {
         guard let isInOrder else { return checkingOrder().measuringLines(above: limit) }
-        let end = !isInOrder
-            ? head.count + scatteredExtents[first...].prefix { $0.top + offset < limit }.count
-            : end(from: 0) { $0.rect.minY < limit }
-        guard end > 0 else { return self }
-        return dropping(end).prepending(self[..<end].map {
-            $0.rect.minY < limit ? $0.measuredForCuts : $0
-        })
+        guard isInOrder else { return self }
+        let end = end(from: 0) { $0.rect.minY < limit }
+        return end > 0 ? dropping(end).prepending(self[..<end].map(\.measuredForCuts)) : self
     }
 
     /// 차례대로 놓이지 않은 칸의 남은 문단이 차지하는 범위. 차례대로거나 아직 재지 않았으면 nil — 첫 문단의 상단부터

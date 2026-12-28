@@ -4836,6 +4836,9 @@ private extension HwpPaginator {
         /// 처음부터 다시 훑는다 (PR 리뷰).
         let notedCellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]]
         let numbering: HwpNumberingScope.TableCells?
+        /// 각주가 있는 칸들이 행 차례로 저장됐는가. 아니면 행을 더 담을 때 예약이 도리어 줄 수 있다: 뒤 행의 칸이 먼저 저장됐고 그
+        /// 각주가 저장된 분할 지점에서 갈리면, 앞 행의 각주는 그 나머지와 함께 다음 쪽으로 간다 (PR 리뷰).
+        let isStoredInRowOrder: Bool
         /// 각주가 있든 없든 칸이 시작하는 마지막 행
         let lastRow: Int
         /// 이미 실은 최상위 행 — 갈라진 행의 각주가 조각마다 되풀이되는 것을 막는다.
@@ -4868,6 +4871,10 @@ private extension HwpPaginator {
                 }
                 return noted.isEmpty ? nil : noted
             }
+            let ranges = notedCellsByRow.sorted { $0.key < $1.key }.map { _, cells in
+                (first: cells.map(\.index).min() ?? 0, last: cells.map(\.index).max() ?? 0)
+            }
+            isStoredInRowOrder = zip(ranges, ranges.dropFirst()).allSatisfy { $0.last < $1.first }
         }
 
         /// 이 쪽(`page`)에 이미 놓은 조각들의 바닥. 없으면 nil이다 — 조각마다 새 단이므로 있으면 앞 단의 것이다.
@@ -5684,9 +5691,9 @@ private extension HwpPaginator {
                 }
             }
             // 병합 칸을 행 경계에서 가르는 조각도 있으므로(`wholeRowsFill`) 행의 바닥마다 본다.
-            let bottom = HwpTableSplitter.lastRowBottom(rows, within: remaining) {
-                fitsWithOwnNotes($0, in: remaining)
-            }
+            let bottom = HwpTableSplitter.lastRowBottom(
+                rows, within: remaining, fitsEveryAbove: notes.isStoredInRowOrder
+            ) { fitsWithOwnNotes($0, in: remaining) }
             guard !cutsSpan, bottom ?? 0 <= group else { return bottom }
             return fitsWithOwnNotes(group, in: remaining) ? group : nil
         }
@@ -5795,11 +5802,14 @@ private extension HwpPaginator {
         let noted = notes.notedRows(in: candidates)
         var reserved: CGFloat = 0
         // 마지막으로 참이었던 행이 놓이는 가장 뒤 각주 행이다.
-        let placed = Self.partition(0 ..< noted.count) {
-            guard let height = reserve(through: noted[$0]) else { return false }
+        func isPlaced(_ index: Int) -> Bool {
+            guard let height = reserve(through: noted[index]) else { return false }
             reserved = height
             return true
         }
+        let placed = notes.isStoredInRowOrder
+            ? Self.partition(0 ..< noted.count, where: isPlaced)
+            : (noted.indices.last(where: isPlaced) ?? -1) + 1
         let here = heightHere(reserving: reserved)
         guard placed < noted.count, rows.indices.contains(noted[placed]) else {
             return (here, reserved)

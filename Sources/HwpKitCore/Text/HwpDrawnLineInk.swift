@@ -17,9 +17,10 @@ import Foundation
 /// (`HwpRunDecorationLines`·`HwpGlyphAdornments`·`HwpTabLeader`) — 여기서 따로 어림하면 큰 개체 옆의 밑줄처럼 멀리 그려진
 /// 것을 놓친다 (PR 리뷰).
 struct HwpDrawnLineInk {
-    /// 칠한 자리와, 그것이 제 글자에서 오른쪽으로 밀린 거리 (그림자·양각의 사본). 위에 그려지는 것이 앞이다 — 글자, 사본, 음영의
-    /// 차례고, 가는 선은 어디 두어도 거의 같다.
-    private var paints: [(rect: CGRect, shift: CGFloat)] = []
+    /// 칠한 자리와, 그것이 제 글자에서 오른쪽으로 밀린 거리 (그림자·양각의 사본). 위에 그려지는 것이 앞이다: 렌더러
+    /// (`HwpPageLayer.drawRun`)는 run마다 사본들과 글자를 차례로 그리므로, 뒤 run의 그림자가 앞 run의 글자를 덮는다 (PR 리뷰).
+    /// 음영은 맨 아래고, 가는 선은 어디 두어도 거의 같다.
+    private var paints: [(rect: CGRect, shift: CGFloat, order: Int)] = []
 
     var rects: [CGRect] {
         paints.map(\.rect)
@@ -38,6 +39,8 @@ struct HwpDrawnLineInk {
         var offset: CGFloat = 0
         /// 사본이 오른쪽으로 밀린 거리
         var shift: CGFloat = 0
+        /// 그리는 차례 — 클수록 위다. 사본이 없는 run들은 앞 run과 같은 차례다.
+        var order = 0
 
         var height: CGFloat {
             ascent + descent
@@ -61,6 +64,7 @@ struct HwpDrawnLineInk {
         let runs = CTLineGetGlyphRuns(line.line) as? [CTRun] ?? []
         // 글자들과, 그림자·양각이 옮겨 그리는 사본들. 사본이 없는 run은 그 층에서 빈틈이다.
         var layers: [(marks: [Mark], shift: CGFloat)] = [([], 0)]
+        var order = 0
         for run in runs {
             let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
             guard let extent = line.advance(of: run) else { continue }
@@ -77,9 +81,12 @@ struct HwpDrawnLineInk {
             guard drawsGlyphs else { continue }
             paints += HwpGlyphAdornments.emphasisDots(
                 of: run, attributes: attributes, lineOrigin: CGPoint(x: line.baselineOrigin.x, y: 0)
-            ).map { ($0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY), 0) }
+            ).map { ($0.offsetBy(dx: 0, dy: line.baselineOrigin.y - $0.minY - $0.maxY), 0, .max) }
             let raised = (attributes[HwpAttributedStringKey.glyphBaselineOffset] as? NSNumber)
                 .map { CGFloat($0.doubleValue) } ?? 0
+            // 사본들을 차례로 그린 뒤 글자를 그린다.
+            let copyOrder = order
+            order += copies.count > 1 ? copies.count : 0
             for (layer, copy) in copies.enumerated() {
                 if layer == layers.count {
                     layers.append(([], 0))
@@ -87,6 +94,7 @@ struct HwpDrawnLineInk {
                 layers[layer].shift = copy.dx
                 var band = Self.band(of: run, in: line, offset: raised - copy.dy)
                 band.shift = copy.dx
+                band.order = layer == 0 ? order : copyOrder + layer
                 let originX = line.baselineOrigin.x + copy.dx
                 layers[layer].marks += Self.marks(of: run, band: band, originX: originX) { index in
                     let location = index + shift
@@ -101,7 +109,8 @@ struct HwpDrawnLineInk {
             }
             join(marks.sorted { $0.start < $1.start }, line: line)
         }
-        paints += Self.decorationRects(of: line).map { ($0, 0) }
+        paints.sort { $0.order > $1.order }
+        paints += Self.decorationRects(of: line).map { ($0, 0, .min) }
     }
 
     /// 글꼴의 높이 — 위로 `offset`만큼 옮긴 자리에서 줄 상자를 넘는 몫은 뺀다. 온통 상자 밖이면 높이가 0 이하다.
@@ -227,7 +236,8 @@ struct HwpDrawnLineInk {
                 extent: min(extent.lowerBound, stroke.lowerBound)
                     ... max(extent.upperBound, stroke.upperBound),
                 band: band, overhang: isTall ? (stroke, Band(
-                    ascent: ink.maxY, descent: -ink.minY, offset: band.offset, shift: band.shift
+                    ascent: ink.maxY, descent: -ink.minY, offset: band.offset, shift: band.shift,
+                    order: band.order
                 )) : nil
             )
         }
@@ -252,6 +262,7 @@ struct HwpDrawnLineInk {
                     var between = current.band
                     between.ascent = min(between.ascent, mark.band.ascent)
                     between.descent = min(between.descent, mark.band.descent)
+                    between.order = min(between.order, mark.band.order)
                     append(current.extent.upperBound ... extent.lowerBound, band: between, line: line)
                 }
             }
@@ -269,7 +280,7 @@ struct HwpDrawnLineInk {
         _ extent: ClosedRange<CGFloat>, band: Band, line: HwpDrawnLine
     ) {
         guard band.height > 0 else { return }
-        paints.append((Self.rect(extent, band: band, line: line), band.shift))
+        paints.append((Self.rect(extent, band: band, line: line), band.shift, band.order))
     }
 
     private static func rect(

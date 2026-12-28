@@ -391,18 +391,22 @@ extension HwpTableSplitter {
     /// 첫 행부터 `height` 안에서 끝나는 행들의 바닥(`HwpTableRows.rowBottoms(within:)`) 가운데 `fits`를 지키고 첫 행의 병합
     /// 칸을 가를 수 있는 가장 아래 것 — 그 칸이 한 줄도 못 보이거나 떠 있는 개체가 걸치는 경계는 고르지 않는다. 없으면 nil.
     ///
-    /// `fits`는 앞쪽 바닥들만 지켜야 하지만, 막힌 경계는 어디에나 있을 수 있어 아래부터 하나씩 본다 (PR 리뷰).
+    /// `fitsEveryAbove`면 `fits`를 지키는 바닥 위의 바닥들도 그것을 지킨다 (이분 탐색). 막힌 경계는 어디에나 있을 수 있어
+    /// 아래부터 하나씩 본다 (PR 리뷰).
     static func lastRowBottom(
-        _ rows: HwpTableRows, within height: CGFloat, where fits: (CGFloat) -> Bool = { _ in true }
+        _ rows: HwpTableRows, within height: CGFloat, fitsEveryAbove: Bool = true,
+        where fits: (CGFloat) -> Bool = { _ in true }
     ) -> CGFloat? {
         let bottoms = rows.rowBottoms(within: height)
-        guard let first = rows.first, let lowest = bottoms.lastFitting(fits) else { return nil }
+        guard let first = rows.first,
+              let lowest = fitsEveryAbove ? bottoms.lastFitting(fits) : bottoms.last(where: fits)
+        else { return nil }
         let top = first.rowFrame.minY
         // 경계마다 칸의 내용을 모두 다시 늘어놓지 않게 한 번 갖춰 둔다.
         var spans = first.cells.filter { $0.rowSpan > 1 && $0.cellFrame.maxY > top + bottoms[0] }
             .map { $0.preparedForCuts(above: top + lowest) }
         return bottoms.last { bottom in
-            guard bottom <= lowest else { return false }
+            guard bottom <= lowest, fitsEveryAbove || fits(bottom) else { return false }
             guard let blocking = spans.firstIndex(where: {
                 blocksStart($0, of: first, at: top + bottom)
             }) else { return true }
