@@ -493,7 +493,7 @@ extension HwpTableLayout {
             images: laidOut.images,
             shapes: laidOut.shapes,
             textboxes: laidOut.textboxes
-        ).withBottomSpace(cell.bottomSpace(below: laidOut, in: cellRect, padding: margins.bottom))
+        ).withSplitContext(cell.splitContext(below: laidOut, in: cellRect, padding: margins.bottom))
     }
 
     /// laidOutContents 결과 묶음
@@ -525,12 +525,13 @@ extension HwpTableLayout {
         // 콘텐츠 하단은 문단뿐 아니라 중첩 표·이미지 자식의 extent도 포함해야
         // 한다 — 문단만 보면 slack이 과대돼 자식이 셀 하단을 넘긴다 (#7).
         // 문단은 마지막 줄 상자 아래까지다 — 줄 간격 여분·아래 간격은 범위 밖 (#193).
-        let bottom = ([contents.paragraphContentBottom].compactMap { $0 }
+        // 아무것도 없는 칸은 내릴 것도 없다 — 내린 거리를 남기면 빈자리가 없는 칸으로 친다(`SplitContext.blank`).
+        guard let bottom = ([contents.paragraphContentBottom].compactMap { $0 }
             + contents.nestedTables.map(\.boxRect.maxY)
             + contents.images.map(\.rect.maxY)
             + contents.shapes.map(\.rect.maxY)
             + contents.textboxes.map(\.rect.maxY))
-            .max() ?? (cellRect.minY + margins.top)
+            .max() else { return contents }
         let slack = cellRect.maxY - margins.bottom - bottom
         guard slack > 0.5 else { return contents }
         let offset = alignment == .center ? slack / 2 : slack

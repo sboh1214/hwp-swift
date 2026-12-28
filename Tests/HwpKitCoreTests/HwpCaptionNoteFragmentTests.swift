@@ -303,6 +303,29 @@ import XCTest
             expect(placed.allSatisfy { $0.minX == text.minX && $0.minY >= text.minY && $0.maxY <= text.maxY }) == true
         }
 
+        /// 칸이 너무 많아 그리지 않는 표가 캡션 표와 같은 조각에 있어도 그 안의 각주는 걷지 않는다. 칸의 자리를 다 채워
+        /// 보지도 않는다.
+        func testFootnotesOfATableTooLargeToDrawAreNotCollected() async throws {
+            var huge = try HwpSynthetic.placed(Support.table(
+                caption: nil, cell: [Support.noted("큰", .footnote, note: note("큰 각주"))]
+            ))
+            (huge.tableProperty.rowCount, huge.tableProperty.columnCount) = (2000, 2000)
+            huge.cellArray[0].header.cellProperty?.rowSpan = 2000
+            huge.cellArray[0].header.cellProperty?.columnSpan = 2000
+            var host = try HwpSynthetic.splitParagraphWithMixedMarkers(
+                lines: [(5, [11]), (5, [11]), (5, [17])],
+                segments: [(50000, 4400, 0), (56000, 4400, 14), (0, 1000, 28)]
+            )
+            host.ctrlHeaderArray = try [
+                table(Support.caption(.bottom), isNoted: true), .table(huge),
+                XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: note("직접 각주"))),
+            ]
+            let start = Date()
+            let pages = try await pages(host: host, numberingMode: 0)
+            expect(pages.prefix(2).map(self.notes)) == [["1) 칸 각주"], ["2) 직접 각주"]]
+            expect(Date().timeIntervalSince(start)) < 1
+        }
+
         /// 저장된 쪽 나눔은 글상자를 캡션 표와 같은 조각에 두는데 다음 조각에 그려지면, 글상자의 각주는 그 쪽에서 번호를
         /// 받는다. 앞 쪽의 셀 각주가 뒤 번호를 갖지 않는다.
         func testFootnotesOfAnObjectDrawnAfterItsSavedFragmentAreNumberedThere() async throws {

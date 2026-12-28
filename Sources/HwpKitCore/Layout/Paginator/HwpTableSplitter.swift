@@ -45,7 +45,7 @@ enum HwpTableSplitter {
         groups: HwpTableRowGroups? = nil,
         chosen: [Int: HwpTableRowGroups.Group] = [:]
     ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
-        let allowsRounding = groups != nil || rows.first?.holdsCaptionedTable == true
+        let allowsRounding = groups != nil || rows.first?.keepsPiecesWhole == true
         let limit = remaining + (allowsRounding ? fitTolerance : 0)
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
@@ -304,9 +304,9 @@ extension HwpTableSplitter {
         let frames = splitRect(cell.cellFrame, at: cutY)
         var topParagraphs: [HwpLaidOutParagraph] = []
         var bottomParagraphs: [HwpLaidOutParagraph] = []
-        let holdsCaptionedTable = cell.holdsCaptionedTable
+        let keepsPiecesWhole = cell.keepsPiecesWhole
         for paragraph in cell.paragraphs {
-            if visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable).maxY <= cutY + 0.5 {
+            if visibleRect(of: paragraph, besideCaptionedTable: keepsPiecesWhole).maxY <= cutY + 0.5 {
                 topParagraphs.append(paragraph)
             } else if paragraph.rect.minY >= cutY - 0.5 {
                 bottomParagraphs.append(paragraph)
@@ -345,12 +345,11 @@ extension HwpTableSplitter {
                 images: objects.images,
                 shapes: objects.shapes,
                 textboxes: objects.textboxes
-            ).withBottomSpace(cell.bottomSpace)
+            ).withSplitContext(cell.splitContext)
         }
-        return (
-            fragment(frames.top, topParagraphs, topNested, objects.top),
-            fragment(frames.bottom, bottomParagraphs, bottomNested, objects.bottom)
-        )
+        var bottom = fragment(frames.bottom, bottomParagraphs, bottomNested, objects.bottom)
+        bottom.splitContext.followsCaptionedTable = keepsPiecesWhole
+        return (fragment(frames.top, topParagraphs, topNested, objects.top), bottom)
     }
 
     /// 셀 개체를 조각에 배정한다. 그림은 절단면에 걸치면 양쪽 조각에 각자의
@@ -601,13 +600,13 @@ extension HwpTableSplitter {
         // 전진량은 pass 불변이라 1회만 계산한다 — pass마다 재구축하면 상한 안에서도
         // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
         let cellCandidates = row.cells.map { cell in
-            let holdsCaptionedTable = cell.holdsCaptionedTable
+            let keepsPiecesWhole = cell.keepsPiecesWhole
             return cell.paragraphs.compactMap { paragraph -> CutCandidate? in
                 guard paragraph.rect.height > 0, paragraph.frame.lines.count > 1 else {
                     return nil
                 }
                 var advances = lineAdvances(of: paragraph)
-                let rect = visibleRect(of: paragraph, besideCaptionedTable: holdsCaptionedTable)
+                let rect = visibleRect(of: paragraph, besideCaptionedTable: keepsPiecesWhole)
                 advances[advances.count - 1] -= paragraph.rect.height - rect.height
                 return (rect, advances, keepsLineBoxes
                     ? tallLineBottoms(of: paragraph.frame.lines, advances: advances) : [:])

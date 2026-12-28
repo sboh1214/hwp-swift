@@ -3970,6 +3970,8 @@ private extension HwpPaginator {
         for ordinal in placed {
             let numbering = currentParagraphScope.container(controlIndex: ordinal)
             if case let .table(table) = ctrls[ordinal] {
+                // 칸이 너무 많아 그리지 않는 표는 건너뛴다.
+                guard HwpTableLayout.grid(of: table) != nil else { continue }
                 collectTableCellFootnotes(
                     cellsByRow: HwpTableLayout.cellRowIndex(for: table), rows: nil,
                     isCaptioned: HwpTableLayout.drawnCaption(of: table) != nil,

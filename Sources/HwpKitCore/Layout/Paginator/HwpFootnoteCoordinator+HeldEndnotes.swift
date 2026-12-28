@@ -62,10 +62,10 @@ extension HwpFootnoteCoordinator {
                 if depth.note == 0 { previewedNumbers?[ordinal] = endnoteCounter }
                 collectEndnotes(list, numbering: container)
             }
+            // 칸이 너무 많은 표는 어디에 있든 그리지 않는다.
+            if case let .table(table) = ctrl, HwpTableLayout.grid(of: table) == nil { continue }
             if case let .table(table) = ctrl, !depth.containerDrawsTables {
-                guard let flow = depth.flow, flow <= HwpPaginator.maximumContainerDepth,
-                      HwpTableLayout.grid(of: table) != nil
-                else { continue }
+                guard let flow = depth.flow, flow <= HwpPaginator.maximumContainerDepth else { continue }
                 var inside = depth.inside(ctrl)
                 inside.note = 1
                 let cells = container?.tableCells(of: table)

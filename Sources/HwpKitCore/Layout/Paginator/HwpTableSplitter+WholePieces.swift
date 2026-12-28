@@ -4,9 +4,9 @@ import CoreGraphics
 
 extension HwpTableRowFrame {
     /// 캡션이 있는 안쪽 표가 있는 행인가. 그런 행만 나누지 못하는 것을 쪽 끝에 걸치지 않게 자른다 — 다른 행은
-    /// 종전대로 나눈다.
-    var holdsCaptionedTable: Bool {
-        cells.contains(where: \.holdsCaptionedTable)
+    /// 종전대로 나눈다. 그 표를 실은 뒤의 조각도 같은 행이다.
+    var keepsPiecesWhole: Bool {
+        cells.contains(where: \.keepsPiecesWhole)
     }
 }
 
@@ -15,12 +15,17 @@ extension HwpTableCellFrame {
     var holdsCaptionedTable: Bool {
         nestedTables.contains(where: \.table.holdsCaption)
     }
+
+    /// 캡션이 있는 안쪽 표가 있거나, 앞 조각에 실은 칸인가.
+    var keepsPiecesWhole: Bool {
+        splitContext.followsCaptionedTable || holdsCaptionedTable
+    }
 }
 
 extension HwpTableFrame {
     /// 이 표나 칸에 든 표에 캡션이 있는가.
     var holdsCaption: Bool {
-        caption != nil || rows.contains(where: \.holdsCaptionedTable)
+        caption != nil || rows.contains { $0.cells.contains(where: \.holdsCaptionedTable) }
     }
 }
 
@@ -53,7 +58,7 @@ extension HwpTableSplitter {
         proposed cutY: CGFloat,
         keepsUnsplittable: Bool
     ) -> CGFloat? {
-        guard keepsUnsplittable || row.holdsCaptionedTable else {
+        guard keepsUnsplittable || row.keepsPiecesWhole else {
             return alignedCut(for: row, proposed: cutY, around: [])
         }
         let room = cutY - row.rowFrame.minY
@@ -151,20 +156,23 @@ extension HwpTableSplitter {
 
     /// 캡션이 있는 안쪽 표가 있는 행을 가르고 나니 아래 조각에 칸의 안쪽 여백만 남았는가. 그러면 행을 거기서
     /// 끝낸다 — 남기면 다음 쪽에 빈 띠만 놓인다. 더 보낼 곳이 없는 표가 절단선을 넘은 채 위 조각에 남을 때도
-    /// 그렇다. 내용이 가장 많은 칸에도 여백 위에 빈자리가 있으면 행의 저작 높이이므로 남긴다.
+    /// 그렇다. 내용이 가장 많은 칸에도 여백 위에 빈자리가 있으면 행의 저작 높이이므로 남긴다. 빈자리는 그 칸의 내용과
+    /// 여백으로 잰다 — 다른 칸의 것을 섞으면 남은 저작 높이를 여백으로 친다.
     static func leavesOnlyPadding(
         of row: HwpTableRowFrame,
         in fragments: (top: HwpTableRowFrame, bottom: HwpTableRowFrame)
     ) -> Bool {
-        guard row.holdsCaptionedTable, fragments.bottom.cells.allSatisfy({ cell in
+        guard row.keepsPiecesWhole, fragments.bottom.cells.allSatisfy({ cell in
             cell.rowSpan <= 1 && cell.paragraphs.isEmpty && cell.nestedTables.isEmpty
                 && cell.images.isEmpty && cell.shapes.isEmpty && cell.textboxes.isEmpty
         }) else { return false }
-        // 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 행보다 아래로 나가도 행의 높이와 무관하다.
-        let bottom = fragments.top.cells.flatMap(\.nestedTables).filter { !$0.isOverlay }.map(\.boxRect.maxY)
-            .reduce(fragments.top.rowFrame.maxY, max)
-        guard let space = row.cells.map(\.bottomSpace).min(by: { $0.blank < $1.blank }) else { return true }
-        return min(space.blank, row.rowFrame.maxY - bottom - space.padding) <= fitTolerance
+        guard let fewest = row.cells.map(\.splitContext.blank).min(), fewest > fitTolerance else { return true }
+        return row.cells.filter { $0.splitContext.blank <= fewest + fitTolerance }.allSatisfy { cell in
+            // 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 행보다 아래로 나가도 행의 높이와 무관하다.
+            let bottom = cell.nestedTables.filter { !$0.isOverlay }.map(\.boxRect.maxY)
+                .reduce(fragments.top.rowFrame.maxY, max)
+            return row.rowFrame.maxY - bottom - cell.splitContext.padding <= fitTolerance
+        }
     }
 
     /// 여러 줄인 문단에서 쪽 끝을 넘으면 안 되는 부분. 캡션이 있는 표가 있는 칸에서는 마지막 줄의 줄 간격을

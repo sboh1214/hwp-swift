@@ -26,15 +26,17 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     /// 그리는 차례(#246). 셀 혼자로는 알 수 없어 표가 셀 배치에서 셈해 싣는다 (`HwpTableFrame.init`,
     /// `HwpBorderChaining`). 기본은 맥락 없는 칸 혼자의 테두리.
     var borderContext: HwpBorderContext = .none
-    /// 칸을 배치할 때 내용 아래에 둔 높이. 행을 나눌 때 남은 띠가 안쪽 여백뿐인지 가린다
-    /// (`HwpTableSplitter.leavesOnlyPadding`).
-    var bottomSpace = BottomSpace()
+    /// 행을 나눌 때 조각의 내용만으로는 알 수 없는 것.
+    var splitContext = SplitContext()
 
-    struct BottomSpace: Hashable {
+    /// 칸을 배치할 때 내용 아래에 둔 높이로는 남은 띠가 안쪽 여백뿐인지 가린다 (`HwpTableSplitter.leavesOnlyPadding`).
+    struct SplitContext: Hashable {
         /// 아래 안쪽 여백
         var padding: CGFloat = 0
         /// 행의 저작 높이나 옆 칸 때문에 내용과 안쪽 여백 사이에 남은 빈자리
         var blank: CGFloat = 0
+        /// 캡션이 있는 안쪽 표를 앞 조각에 실은 칸의 나머지인가. 나머지도 같은 규칙으로 나눈다 (`keepsPiecesWhole`).
+        var followsCaptionedTable = false
     }
 
     public init(
@@ -120,12 +122,12 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
                 $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
             }
         )
-        return copy.withBorderContext(borderContext).withBottomSpace(bottomSpace)
+        return copy.withBorderContext(borderContext).withSplitContext(splitContext)
     }
 
-    func withBottomSpace(_ space: BottomSpace) -> HwpTableCellFrame {
+    func withSplitContext(_ space: SplitContext) -> HwpTableCellFrame {
         var copy = self
-        copy.bottomSpace = space
+        copy.splitContext = space
         return copy
     }
 
@@ -159,7 +161,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             textboxes: textboxes.map { $0.withRect($0.rect.offsetBy(dx: 0, dy: deltaY)) }
         )
         // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
-        .withBorderContext(borderContext).withBottomSpace(bottomSpace)
+        .withBorderContext(borderContext).withSplitContext(splitContext)
     }
 }
 
@@ -208,9 +210,9 @@ extension HwpTableLayout.PlacedCell {
 
     /// `cellRect`에 놓은 내용의 아래. 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 내용으로 세지 않는다 — 그런 표 때문에
     /// 가운데나 아래로 정렬하지 못한 칸에는 빈자리가 아래에 남는다.
-    func bottomSpace(
+    func splitContext(
         below contents: HwpTableLayout.LaidOutCellContents, in cellRect: CGRect, padding: CGFloat
-    ) -> HwpTableCellFrame.BottomSpace {
+    ) -> HwpTableCellFrame.SplitContext {
         let drawnBottom = contents.nestedTables.filter { !$0.isOverlay }.map(\.boxRect.maxY)
             .reduce(contents.paragraphContentBottom ?? cellRect.minY, max)
         let blank = min(
