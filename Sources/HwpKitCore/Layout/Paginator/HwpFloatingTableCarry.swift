@@ -51,12 +51,6 @@ struct HwpFloatingTableCarry {
     private var unplacedHeaderRows: Int
     /// 더 낼 수 있는 조각 수 — 표 하나의 조각 상한(`maximumTableSegments`)에서 센다.
     private var remainingFragments: Int
-    /// 지금 놓는 자리의 `Slot.laterRoom`
-    private var laterRoom: CGFloat?
-    /// 뒤 단에 들어가는 묶음도 넘기지 않고 가르는가 (`fragments(in:onFinalPage:budget:)`)
-    private var cutsGroups = false
-    /// 지금 놓는 조각을 내기 전에 남은 문서의 몫
-    private var budget = HwpTableContinuationBudget()
     /// 지금까지 낸 조각들이 그린 앞쪽 행 수 (가른 행도 그린 행이다)
     private var drawnRowCount = 0
     /// 조각을 하나라도 냈는가 — 그 뒤는 문서의 몫(`HwpTableContinuationBudget`)을 쓰는 이어지는 조각이다.
@@ -142,64 +136,22 @@ struct HwpFloatingTableCarry {
         /// 이 쪽의 각주에 겹쳐 쓰면 남는 높이 — 각주 때문에만 못 시작하는 묶음은 자르지 않고 각주 위에 겹쳐
         /// 놓는다. 겹쳐 놓는 조각에는 뒤 행도 각주가 없을 때처럼 담는다: 한글은 이월한 조각을 언제나 그렇게 놓는다 (12.30 실측).
         var roomOverNotes: CGFloat?
-        /// 문서의 마지막 쪽에서 이 표가 뒤에 쓸 단들의 가장 큰 높이 — 이을 단이 없으면 0이다. 마지막 쪽이 아니면 nil이다.
-        var laterRoom: CGFloat?
-    }
-
-    /// 이 표가 뒤에 쓸 자리들(`slots`)의 가장 큰 높이 (`Slot.laterRoom`) — 앞 내용이 있는 단에서는 바깥 여백을 버리지 않고, 빈
-    /// 단에서는 각주에 겹칠 수도 있다.
-    func largestRoom(in slots: some Sequence<Slot>) -> CGFloat {
-        slots.reduce(0) {
-            max($0, $1.isFresh ? $1.roomOverNotes ?? $1.room : $1.room - margins.vertical)
-        }
     }
 
     /// 조각 하나를 놓을 단과 그 안의 상단
     struct Place {
         let top: CGFloat
         let column: CGRect
-        var slot: Slot
+        let slot: Slot
     }
 
-    /// 한 쪽에 남은 자리들에 차례로 놓을 조각들. 문서의 마지막 쪽이면 뒤 단에 들어가는 묶음을 통째로 넘기는 것과 행 경계에서
-    /// 가르는 것을 모두 놓아 보고, 갈라야 더 멀리 갈 때만 가른다 (PR 리뷰) — 거기서 넘긴 행은 그려지지 않는다.
+    /// 한 쪽에 남은 자리들에 차례로 놓을 조각들
     mutating func fragments(
-        in places: [Place], onFinalPage: Bool, budget: inout HwpTableContinuationBudget
-    ) -> [AnyHwpBlock] {
-        guard onFinalPage else { return place(in: places, budget: &budget) }
-        var places = places
-        for index in places.indices {
-            places[index].slot.laterRoom = largestRoom(in: places.dropFirst(index + 1).map(\.slot))
-        }
-        var (intact, intactBudget) = (self, budget)
-        let blocks = intact.place(in: places, budget: &intactBudget)
-        if places.count > 1, !intact.rows.isEmpty {
-            var (cut, cutBudget) = (self, budget)
-            cut.cutsGroups = true
-            let blocks = cut.place(in: places, budget: &cutBudget)
-            if cut.drawn > intact.drawn {
-                (self, budget) = (cut, cutBudget)
-                return blocks
-            }
-        }
-        (self, budget) = (intact, intactBudget)
-        return blocks
-    }
-
-    private mutating func place(
         in places: [Place], budget: inout HwpTableContinuationBudget
     ) -> [AnyHwpBlock] {
         places.compactMap {
             nextFragment(top: $0.top, in: $0.column, slot: $0.slot, budget: &budget)
         }
-    }
-
-    /// 지금까지 그린 앞쪽 행 수와, 덜 그린 높이(pt)의 음수
-    private var drawn: (rows: Int, left: Int) {
-        guard let first = rows.first, let last = rows.last else { return (drawnRowCount, 0) }
-        return (
-            drawnRowCount, -Int((last.rowFrame.maxY - first.rowFrame.minY).rounded(.up))
-        )
     }
 
     /// 표 조각을 강제로라도 놓을 만큼 빈 단인가 — 각주가 절반 넘게 차지한 단에서는 안 들어가는 행을 자르지
@@ -216,8 +168,6 @@ struct HwpFloatingTableCarry {
         let before = rows
         guard !isFinished, !isStopped(by: budget) else { return nil }
         blockedRoom = 0
-        laterRoom = slot.laterRoom
-        self.budget = budget
         guard let taken = takeFill(slot, repeatsHeader: repeatedCellCount <= budget.headerCells)
         else {
             prepareToWait(for: slot, in: column)
@@ -333,9 +283,7 @@ struct HwpFloatingTableCarry {
         {
             return (piece, true)
         }
-        guard slot.isFresh else {
-            return lastPiece(in: slot, repeatsHeader: repeatsHeader).map { ($0, true) }
-        }
+        guard slot.isFresh else { return nil }
         // 여백만 버리면 놓이는 묶음은 자르지 않는다 — 다음 쪽에서 그래도 같으면 이 단에 놓는다 (PR 리뷰, 한글 12.30
         // 실측 2026-12-26). 이 단의 여백이 다한 것도 다음 쪽을 먼저 본다 (PR 리뷰).
         let dropsMargins = table.tableProperty.pageBreakMode != .none || isExhausted
@@ -405,29 +353,6 @@ struct HwpFloatingTableCarry {
             return bare
         }
         return Piece(fill: fill, repeatsHeader: true)
-    }
-
-    /// 문서의 마지막 쪽에서 뒤 단에도 못 놓는 묶음은 넘기면 그려지지 않으므로, 여기 들어가는 행까지 갈라 놓는다 — 자리 차지
-    /// 표가 마지막 쪽에서 하는 것(`HwpPaginator.finalPagePiece`·`finalPageFill`)과 같다. 빈 단은 `placement`가 여백을 버리는
-    /// 것부터 본다.
-    private mutating func lastPiece(in slot: Slot, repeatsHeader: Bool) -> Piece? {
-        guard let laterRoom = slot.laterRoom else { return nil }
-        let room = slot.room - margins.vertical
-        switch table.tableProperty.pageBreakMode {
-        case .none:
-            return nil
-        case .split:
-            guard cutsGroups || fill(room: laterRoom, forced: false) == nil else { return nil }
-            return HwpTableSplitter.fillWithoutGroups(rows: rows, remaining: room)
-                .map { Piece(fill: $0, repeatsHeader: false) }
-        default:
-            guard HwpTableSplitter.fits(HwpTableSplitter.minimumRowHeight(rows), in: room),
-                  cutsGroups || HwpTableSplitter.mergedGroupHeight(
-                      rows, headerRowCount: unplacedHeaderRows, limit: laterRoom
-                  ) == nil
-            else { return nil }
-            return forcedPiece(in: room, repeatsHeader: repeatsHeader)
-        }
     }
 
     /// 조각에 담은 글이 제 칸 안에 있는가 — 줄 간격까지 다 있거나(`whole`), 글자까지만 있거나(`text`), 칸 밖으로 나간다.
@@ -502,35 +427,15 @@ struct HwpFloatingTableCarry {
                 rows: rows, remaining: room, headerRowCount: unplacedHeaderRows
             ) ?? (forced ? HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: room) : nil)
         default:
-            // 남은 행은 다음 단에서 잇는다 — 이어진 병합 칸들의 가운데에서 끝내지 않는다. 더 낼 조각이 없으면 남긴 행은
-            // 그려지지 않으므로 담을 수 있는 데까지 담는다.
+            // 남은 행은 다음 단에서 잇는다 — 이어진 병합 칸들의 가운데에서 끝내지 않는다.
             let isWhole = HwpTableSplitter.mergedGroupHeight(
                 rows, headerRowCount: unplacedHeaderRows, limit: room
             ) != nil
             guard isWhole || forced else { return nil }
-            let fill = HwpTableSplitter.fillWholeRows(
+            return HwpTableSplitter.fillWholeRows(
                 rows: rows, remaining: room, headerRowCount: unplacedHeaderRows
-            ) { [laterRoom, cutsGroups] group in
-                cutsGroups
-                    || laterRoom.map { HwpTableSplitter.mergedGroupHeight(group, limit: $0) == nil } ?? false
-                    ? .cut : .moved
-            }
-            return stops(after: fill)
-                ? HwpTableSplitter.fillLastRows(rows: rows, remaining: room) : fill
+            ) { _ in .moved }
         }
-    }
-
-    /// `fill`을 내고 나면 남은 행을 더 못 내는가 — 이을 단이 없거나, 표의 조각 상한이나 문서의 몫이 다한다.
-    private func stops(after fill: HwpTableSplitter.SegmentFill) -> Bool {
-        guard !fill.finishes(rows) else { return false }
-        guard laterRoom ?? .greatestFiniteMagnitude > 0, remainingFragments > 1 else { return true }
-        var budget = budget
-        if hasStarted {
-            budget.chargeFloating(rows, headerCells: 0)
-        }
-        var rest = rows
-        fill.advance(&rest)
-        return !budget.continuesFloating(rest)
     }
 }
 

@@ -81,11 +81,12 @@ import XCTest
                 var largest = 0
                 while !rows.isEmpty, limits.allows(rows) {
                     let fill = HwpTableSplitter.fillSegment(rows: rows, remaining: 100)
-                    if limits.stops(rows, after: fill) {
-                        expect(limits.mayStop(within: 1)).to(beTrue(), description: "몫 \(budget)")
-                    }
+                    let mayStop = limits.mayStop(within: 1)
                     limits.charge(rows, repeatsHeader: false)
                     fill.advance(&rows)
+                    if !rows.isEmpty, !limits.allows(rows) {
+                        expect(mayStop).to(beTrue(), description: "몫 \(budget)")
+                    }
                     largest = max(largest, rows.continuedCellCount)
                 }
                 expect(largest).to(equal(1 + 160 / 16), description: "몫 \(budget)")

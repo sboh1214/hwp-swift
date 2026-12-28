@@ -6,9 +6,8 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 넘겨도 나아지지 않는 자리의 표 조각 — 문서의 마지막 쪽(`maximumPages`)과 조각 상한, 제 각주까지는 빈 쪽에도 안
-    /// 들어가는 병합 묶음 (PR 리뷰).
-    final class HwpTablePageEndFinalPageTests: XCTestCase {
+    /// 넘겨도 나아지지 않는 자리의 표 조각 — 제 각주까지는 빈 쪽에도 안 들어가는 병합 묶음과 쪽보다 큰 묶음 (PR 리뷰).
+    final class HwpTablePageEndGroupCutTests: XCTestCase {
         private typealias Support = TablePageBreakSupport
         typealias Wrap = CoreHwp.HwpCommonCtrlTextWrap
 
@@ -81,48 +80,6 @@ import XCTest
             }.max() ?? 0
         }
 
-        /// 마지막 쪽의 앞 단에 온 묶음이 제 각주까지는 어느 단에도 안 들어가면, 각주를 덮지도 행을 잃지도 않고 행 경계에서
-        /// 갈린다.
-        func testAGroupOnTheFinalPageKeepsRoomForItsNotes() async throws {
-            for columns in [2, 3] {
-                for height in [30, 34] {
-                    let pages = try await Self.pages(columns: columns, maximumPages: 2, [
-                        Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 8),
-                        Self.host(Array(repeating: (height, 1), count: 4), spans: [(0, 4)]),
-                    ])
-                    let label = "\(columns)단, \(height)pt"
-                    expect(Self.rows(pages).flatMap { $0 }).to(equal([0, 1, 2, 3]), description: label)
-                    expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5), description: label)
-                }
-            }
-        }
-
-        /// 마지막 쪽의 남은 단 어디에도 통째로 안 들어가는 묶음은 넘기지 않고 이 단부터 가른다 — 넘기면 이 단이 비고 끝 행들이
-        /// 사라진다.
-        func testAGroupThatFitsNoColumnOfTheFinalPageIsCutHere() async throws {
-            for wrap in [Wrap.topAndBottom, .inFrontOfText] {
-                for lead in 0 ... 1 {
-                    let pages = try await Self.pages(columns: 2, maximumPages: 1, [
-                        Support.noted(HwpSynthetic.textParagraph("앞"), lineCount: 4),
-                    ] + Support.lines("글", 2) + [Self.host(
-                        Array(repeating: (20, 0), count: lead) + Array(repeating: (30, 0), count: 5),
-                        spans: [(lead, 5)], wrap: wrap
-                    )])
-                    let rows = Self.rows(pages)
-                    let label = "\(wrap), 앞 \(lead)행: \(rows)"
-                    expect(rows.flatMap { $0 }).to(equal(Array(0 ..< lead + 5)), description: label)
-                    expect(rows.count).to(equal(2), description: label)
-                }
-                // 단보다 큰 묶음도 앞 단의 남은 자리부터 쓴다.
-                let pages = try await Self.pages(columns: 2, maximumPages: 1, Support.lines("글", 3) + [
-                    Self.host(Array(repeating: (30, 0), count: 14), spans: [(0, 14)], wrap: wrap, margin: 283),
-                ])
-                expect(Self.rows(pages)).to(
-                    equal([Array(0 ... 3), Array(4 ... 9)]), description: "\(wrap)"
-                )
-            }
-        }
-
         /// 이 단에 높이는 들어가는데 제 각주까지는 빈 쪽에도 안 들어가는 묶음은 넘겨도 갈리므로 이 단에서 가른다 — 병합 칸
         /// 하나로 묶였든, 엇갈려 이어진 칸들로 묶였든 같다.
         func testAGroupCutByItsNotesAnywayStartsHere() async throws {
@@ -134,20 +91,6 @@ import XCTest
                     expect(Self.rows(pages)).to(equal([[0, 1, 2, 3], [4]]), description: label)
                     expect(pages.count).to(equal(columns == 1 ? 2 : 1), description: label)
                     expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5), description: label)
-                }
-            }
-        }
-
-        /// '나눔' 표의 반복 제목 행들이 마지막 쪽 끝에 다 안 들어가도, 들어가는 행은 거기 그린다 — '셀 단위로 나눔'과 같다.
-        func testHeaderRowsThatDoNotAllFitTheFinalPageAreCutThere() async throws {
-            for wrap in [Wrap.topAndBottom, .inFrontOfText] {
-                for mode in [1, 2] as [UInt32] {
-                    let pages = try await Self.pages(maximumPages: 1, Support.lines("글", 8) + [Self.host(
-                        Array(repeating: (30, 0), count: 4), mode: mode, headerRowCount: 2, wrap: wrap,
-                        margin: 283
-                    )])
-                    expect(Self.rows(pages).flatMap { $0 }.first)
-                        .to(equal(0), description: "\(wrap), 나눔 \(mode)")
                 }
             }
         }
@@ -217,6 +160,47 @@ import XCTest
                         .to(equal([0, 1]), description: "\(wrap), 상한 \(String(describing: segments))")
                 }
             }
+        }
+
+        /// 앞 단의 행이 먼저 번호를 받는다 — 뒤 단에 놓일 행의 칸이 먼저 저장돼 있어도 그렇다.
+        func testNotesOfLaterColumnsAreNumberedPieceByPiece() async throws {
+            var host = try Self.host(Array(repeating: (30, 1), count: 8))
+            guard case var .table(table)? = host.ctrlHeaderArray?.first else { return fail("표가 없다") }
+            for (index, cell) in table.cellArray.enumerated() {
+                var paragraph = cell.paragraphArray[0]
+                paragraph.ctrlHeaderArray = [.footnote(HwpSynthetic.listControl(
+                    ctrlId: .footnote, paragraphs: [HwpSynthetic.noteParagraph(
+                        "\(index)행",
+                        autoNumber: HwpSynthetic.autoNumberControl(kind: 1, decorationTail: ")")
+                    )]
+                ))]
+                table.cellArray[index].paragraphArray = [paragraph]
+            }
+            table.cellArray.reverse()
+            host.ctrlHeaderArray = [.table(table)]
+            let pages = try await Self.pages(columns: 2, [host])
+            let page = try XCTUnwrap(pages.first)
+            let pieces = Self.rows([page]).map { $0.sorted() }
+            expect(pieces.count) == 2
+            expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5))
+            let notes = page.blocks.flatMap { block -> [String] in
+                guard case let .footnote(note)? = block.payload else { return [] }
+                return note.paragraphs.map(\.attributedString.string)
+            }
+            // 한 조각 안에서는 칸이 저장된 차례다.
+            let expected = pieces.flatMap { $0.reversed() }.enumerated().map { number, row in
+                "\(number + 1))\(row)행"
+            }
+            expect(notes).to(equal(expected), description: "\(pieces)")
+        }
+
+        /// 뒤 단에 올 행의 각주는 앞 단 조각의 아래 바깥 여백과 겹쳐도 된다 — 여백까지 비우면 그 행을 못 놓는다.
+        func testNotesOfALaterColumnMayReachIntoTheMarginBelowThePiece() async throws {
+            let pages = try await Self.pages(
+                columns: 2, [Self.host([(55, 0), (54, 10)], headerRowCount: 2, margin: 2650)]
+            )
+            expect(Self.rows(pages)).to(equal([[0], [1]]))
+            expect(Self.overlap(pages)).to(beLessThanOrEqualTo(0.5))
         }
     }
 #endif

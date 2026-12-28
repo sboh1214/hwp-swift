@@ -6,8 +6,8 @@ import Nimble
 import XCTest
 
 #if canImport(CoreText)
-    /// 마지막 쪽에서 그치는 표가 어느 행까지 제 각주와 함께 그릴지 찾는 비용 (PR 리뷰). 끝낼 수 없는 행이 이어지면 후보마다
-    /// 그 앞의 각주를 모두 다시 재지 않는다.
+    /// 각주까지는 안 들어가는 표를 어디서 끝낼지 찾는 비용 (PR 리뷰). 끝낼 수 없는 행이 이어져도 그 앞의 각주를 행마다 모두
+    /// 다시 재지 않는다.
     ///
     /// 기본 (CI): 스모크 + 폭주 방지 상한. `HWP_PERF=1`: 큰 크기 실측.
     final class TableNoteCutPerformanceTests: XCTestCase {
@@ -43,7 +43,6 @@ import XCTest
                 let paginator = FloatingTablePrecedesTextSupport.paginator(
                     pageHeight: UInt32(1700 * count + 14170), bodyParagraphs: [host]
                 )
-                await paginator.overrideMaximumPages(1)
                 let clock = ContinuousClock()
                 let start = clock.now
                 let page = try await paginator.page(at: 0)

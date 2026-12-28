@@ -108,8 +108,8 @@ struct HwpTableContinuationBudget {
 
 /// 자리 차지 표 하나가 앞으로 낼 수 있는 조각의 한도 — 표의 조각 상한과 문서의 몫.
 ///
-/// 실제 배치(`HwpPaginator.appendTableSegments`)와 이 쪽의 뒤 단을 내다보는 `reachOnThisPage`가 **같은 셈**을 쓴다.
-/// 내다보기가 한도를 하나라도 빠뜨리면 안 그릴 행의 각주를 싣거나, 이 쪽에서 끝날 표의 각주 자리를 비우지 않는다 (PR 리뷰).
+/// 한도는 병적인 문서가 메모리를 다 쓰지 않게 하는 안전판이다. 걸린 표는 거기서 그칠 뿐, 남은 행을 더 그리려고 배치를
+/// 바꾸지 않는다 — 이 쪽의 뒤 단을 내다보는 `HwpPaginator.endsOnThisPage`도 한도에 걸릴 수 있으면 끝난다고 보지 않는다.
 struct HwpTableSegmentLimits {
     /// 더 낼 수 있는 조각 수
     private(set) var segments: Int
@@ -167,15 +167,6 @@ struct HwpTableSegmentLimits {
         header: HwpTableSplitter.RepeatedHeader?, segment: [HwpTableRowFrame], of rows: HwpTableRows
     ) -> Bool {
         budget.keepsBorderPatterns(header: header, segment: segment, of: rows)
-    }
-
-    /// `rows`에서 `fill`을 내고 나면 남은 행을 더 못 내는가.
-    func stops(_ rows: HwpTableRows, after fill: HwpTableSplitter.SegmentFill) -> Bool {
-        var next = self
-        next.charge(rows, repeatsHeader: false)
-        var rest = rows
-        fill.advance(&rest)
-        return !rest.isEmpty && !next.allows(rest)
     }
 
     /// 조각을 `count`개 더 내는 사이에 한도에 걸릴 수 있는가 — 걸리지 않는 것이 확실할 때만 거짓이다.
