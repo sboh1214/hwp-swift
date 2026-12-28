@@ -218,6 +218,39 @@ import XCTest
             }
         }
 
+        /// 조각의 참조 번호는 그 조각의 서수만 꺼낸다. 조각마다 문단의 미주를 다 옮기면 조각과 미주가 많은 문서가 멈춘다.
+        func testFragmentNumbersHoldOnlyTheirOwnOrdinals() throws {
+            var host = try HwpSynthetic.textParagraph("가")
+            host.ctrlHeaderArray = try [table(Support.caption(.bottom), isNoted: false), textbox(.endnote)]
+                + (0 ..< 40).map { ordinal in
+                    try XCTUnwrap(HwpSynthetic.noteControl(
+                        ordinal.isMultiple(of: 2) ? .endnote : .footnote, paragraphs: note("노트 \(ordinal)")
+                    ))
+                }
+            var coordinator = HwpFootnoteCoordinator(
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            (coordinator.footnoteCounter, coordinator.endnoteCounter) = (1, 1)
+            let environment = HwpFootnoteCoordinator.Environment(
+                contentWidth: 400, footnoteShape: nil, sizeResolver: nil, continuesAtCacheBreaks: true
+            )
+            func numbers(_ ordinals: Range<Int>?) -> [Int: Int] {
+                coordinator.directNoteNumbers(
+                    from: host, ordinals: ordinals, collectsNested: false, environment: environment,
+                    childParagraphs: HwpPaginator.noteParagraphs(of:)
+                )
+            }
+            expect(numbers(nil)).to(beEmpty())
+            coordinator.holdEndnotes(
+                of: host, environment: environment, childParagraphs: HwpPaginator.noteParagraphs(of:)
+            )
+            // 글상자의 미주가 1번이다. 각주는 앞 조각이 걷은 뒤의 번호부터다.
+            expect(numbers(2 ..< 5)) == [2: 2, 3: 1, 4: 3]
+            expect(numbers(6 ..< 7)) == [6: 4]
+            expect(numbers(0 ..< 0)).to(beEmpty())
+            expect(numbers(nil).count) == 40
+        }
+
         /// 저장된 줄이 없는 문단이 캡션 표의 앞이나 뒤에서 나뉘어도 미주는 문단에 놓인 차례로 한 번씩 싣고, 본문의 참조도
         /// 같은 번호를 쓴다.
         func testEndnotesOfAFlowParagraphFollowTheText() async throws {

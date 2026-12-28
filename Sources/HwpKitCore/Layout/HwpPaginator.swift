@@ -931,7 +931,7 @@ private extension HwpPaginator {
         // 참조와 각주가 같은 번호를 쓴다 (PR 리뷰).
         appendTablesPrecedingText(from: paragraph)
         let widthCenti = Int((currentColumnFrame.width * 100).rounded())
-        let replacements = noteReferenceReplacements(for: paragraph, numbers: noteNumbers(in: paragraph))
+        let replacements = noteReferenceReplacements(for: paragraph, numbers: noteNumbers(in: paragraph, of: nil))
         let measured = try await measuredParagraph(
             paragraph,
             widthCenti: widthCenti,
@@ -2191,7 +2191,7 @@ private extension HwpPaginator {
                 in: slice.text,
                 paragraph: paragraph,
                 ordinals: ordinalRanges?[runIndex],
-                numbers: noteNumbers(in: paragraph, ordinals: ordinalRanges?[runIndex], collectsNested: isLastRun),
+                numbers: ordinalRanges.map { noteNumbers(in: paragraph, of: $0[runIndex], isLast: isLastRun) } ?? [:],
                 skipping: splitMarkers,
                 carrying: &carriedNoteNumbers
             )
@@ -2296,27 +2296,15 @@ private extension HwpPaginator {
         )
     }
 
-    /// 이 조각의 직접 각주와 미주에 매길 번호. 줄에 캡션 표가 없는 문단은 비운다.
+    /// 조각의 직접 각주와 미주에 매길 번호. `ordinals`가 nil이면 아직 놓지 않은 문단 전체다. 줄에 캡션 표가 없는
+    /// 문단은 비운다.
     private func noteNumbers(
-        in paragraph: CoreHwp.HwpParagraph, ordinals: Range<Int>?, collectsNested: Bool
+        in paragraph: CoreHwp.HwpParagraph, of ordinals: Range<Int>?, isLast: Bool = true
     ) -> [Int: Int] {
-        guard let ordinals, let endnotes = footnoteCoordinator.endnoteNumbers else { return [:] }
-        return footnoteCoordinator.directFootnoteNumbers(
-            from: paragraph, ordinals: ordinals, collectsNested: collectsNested, environment: noteEnvironment,
+        footnoteCoordinator.directNoteNumbers(
+            from: paragraph, ordinals: ordinals, collectsNested: isLast, environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:)
-        ).merging(endnotes) { $1 }
-    }
-
-    /// 아직 놓지 않은 문단의 직접 각주와 미주에 매길 번호. 쪽마다 번호를 새로 매기는 각주는 어느 쪽에서 나뉠지 몰라
-    /// 종전대로 직접 각주만 센다.
-    private func noteNumbers(in paragraph: CoreHwp.HwpParagraph) -> [Int: Int] {
-        guard let endnotes = footnoteCoordinator.endnoteNumbers,
-              currentSectionDef?.footNoteShape.numberingModeRawValue != 2
-        else { return footnoteCoordinator.endnoteNumbers ?? [:] }
-        return footnoteCoordinator.directFootnoteNumbers(
-            from: paragraph, ordinals: nil, collectsNested: true, environment: noteEnvironment,
-            childParagraphs: Self.noteParagraphs(of:)
-        ).merging(endnotes) { $1 }
+        )
     }
 
     /// run별 텍스트 조각 — 배치 **전에** 한 번에 자른다 (#95). 각주 귀속이 이

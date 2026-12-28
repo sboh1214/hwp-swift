@@ -598,19 +598,33 @@ extension HwpFootnoteCoordinator {
         skippedNote = nil
     }
 
-    /// 이 조각의 수집이 직접 각주(컨트롤 서수)에 매길 번호. 수집과 같은 걷기로 세므로 본문의 참조가 같은 번호를 쓴다 —
-    /// 직접 것만 세면 앞에 놓인 글상자 안의 각주만큼 어긋난다. `ordinals`가 nil이면 아직 놓지 않은 문단 전체다.
-    func directFootnoteNumbers(
+    /// 이 조각의 수집이 직접 각주와 미주(컨트롤 서수)에 매길 번호. 수집과 같은 걷기로 세므로 본문의 참조가 같은 번호를
+    /// 쓴다 — 직접 것만 세면 앞에 놓인 글상자 안의 각주만큼 어긋난다. `ordinals`가 nil이면 아직 놓지 않은 문단 전체다.
+    /// 쪽마다 번호를 새로 매기는 각주는 문단이 어느 쪽에서 나뉠지 몰라, 문단 전체를 셀 때는 넣지 않는다. 미주를 한꺼번에
+    /// 걷지 않는 문단은 비운다.
+    func directNoteNumbers(
         from paragraph: CoreHwp.HwpParagraph,
         ordinals: Range<Int>?,
         collectsNested: Bool,
         environment: Environment,
         childParagraphs: ChildParagraphs
     ) -> [Int: Int] {
-        directNoteNumbers(
+        guard let endnoteNumbers else { return [:] }
+        guard let ordinals else {
+            guard environment.footnoteShape?.numberingModeRawValue != 2 else { return endnoteNumbers }
+            return directNoteNumbers(
+                from: paragraph, skipping: .endnote, environment: environment, childParagraphs: childParagraphs
+            ).merging(endnoteNumbers) { $1 }
+        }
+        var numbers = directNoteNumbers(
             from: paragraph, skipping: .endnote, ordinals: ordinals, collectsNested: collectsNested,
             environment: environment, childParagraphs: childParagraphs
         )
+        // 조각마다 문단의 미주를 다 옮기면 조각과 미주가 많은 문서에서 조판이 멈춘다.
+        for ordinal in ordinals {
+            numbers[ordinal] = endnoteNumbers[ordinal] ?? numbers[ordinal]
+        }
+        return numbers
     }
 
     private func directNoteNumbers(
