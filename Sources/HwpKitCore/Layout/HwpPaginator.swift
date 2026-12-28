@@ -3737,7 +3737,7 @@ private extension HwpPaginator {
         }
     }
 
-    /// 표에서 그려지는 문단 — 배치된 셀과 캡션.
+    /// 표에서 그려지는 문단 — 배치된 셀과 캡션. 조판하지 못한 표의 캡션에 든 것은 흐름에도 놓이지 않는다.
     private func outlineTableParagraphs(
         of table: CoreHwp.HwpTable, context: HwpOutlineCollector.RenderContext,
         container: HwpNumberingScope.Container?
@@ -3753,8 +3753,10 @@ private extension HwpPaginator {
                 )
             }
         }
-        guard let caption = table.caption else { return cells }
-        let visible = visiblePart(of: caption, table: table, container: container)
+        guard let caption = table.caption, HwpTableLayout.grid(of: table) != nil else { return cells }
+        // 행이 잘린 표의 아래 캡션은 그려지지 않고, 옆 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
+        let visible = container?.visibleCaption
+            ?? .init(paragraphCount: caption.paragraphArray.count, hiddenControls: [])
         let firstChildIndex = HwpNumberingScope.captionChildOffset(of: table)
         return cells + caption.paragraphArray.enumerated().map { index, paragraph in
             HwpOutlineCollector.ChildParagraph(
@@ -3765,16 +3767,6 @@ private extension HwpPaginator {
                 context: context.tableCaption
             )
         }
-    }
-
-    /// 캡션에서 보이는 몫. 조판하지 못한 표의 캡션과 행이 잘린 표의 아래 캡션은 그려지지 않고, 옆
-    /// 캡션은 표나 첫 조각보다 긴 만큼 가려진다.
-    private func visiblePart(
-        of caption: CoreHwp.HwpCaption, table: CoreHwp.HwpTable, container: HwpNumberingScope.Container?
-    ) -> HwpSideCaptionLog.Visible {
-        guard HwpTableLayout.grid(of: table) != nil else { return .init(paragraphCount: 0, hiddenControls: []) }
-        return container?.visibleCaption
-            ?? .init(paragraphCount: caption.paragraphArray.count, hiddenControls: [])
     }
 
     /// 이 컨트롤의 **전 컴포넌트가** 그려지는가.
@@ -4339,16 +4331,18 @@ private extension HwpPaginator {
         let (wasInsideCaption, wasSkippingCells) = (isInsideCaption, skipsUndrawnCells)
         defer { (isInsideCaption, skipsUndrawnCells) = (wasInsideCaption, wasSkippingCells) }
         var undrawn: Set<Int> = []
+        var drawsCaption = true
         if case let .table(table) = ctrl {
             skipsUndrawnCells = isInCell && wasSkippingCells || footnoteCoordinator.holdsEndnotes
                 || HwpTableLayout.drawnCaption(of: table) != nil
-            if skipsUndrawnCells {
-                guard HwpTableLayout.grid(of: table) != nil else { return }
-                undrawn = HwpTableLayout.undrawnChildren(of: table)
-            }
+            // 조판하지 못한 표는 캡션도 그리지 않는다.
+            drawsCaption = HwpTableLayout.grid(of: table) != nil
+            guard drawsCaption || !skipsUndrawnCells else { return }
+            undrawn = skipsUndrawnCells ? HwpTableLayout.undrawnChildren(of: table) : []
         }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
             where nested.ctrlHeaderArray != nil && !undrawn.contains(childIndex)
+            && (drawsCaption || !containers.isCaption(childIndex))
         {
             isInsideCaption = wasInsideCaption || containers.isCaption(childIndex)
             appendControlBlocks(

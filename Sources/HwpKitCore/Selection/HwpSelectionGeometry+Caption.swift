@@ -133,7 +133,7 @@ extension HwpSelectionGeometry {
     func textRegions(pageIndex: Int, unitOrdinal: Int) -> [HwpDrawnTextLayout.LineTextRegions] {
         HwpDrawnTextLayout.lineTextRegions(
             of: drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal),
-            in: units(forPage: pageIndex)[unitOrdinal].attributedString
+            in: units(forPage: pageIndex)[unitOrdinal].attributedString, hugsGlyphs: true
         )
     }
 }

@@ -119,6 +119,29 @@ import XCTest
             }
         }
 
+        /// 조판하지 못한 표의 캡션에 든 표는 흐름에 놓지도, 그 책갈피를 목록에 올리지도 않는다. 캡션 표의 칸에 들었어도 그렇다.
+        func testContentsOfARejectedTablesCaptionAreNeitherDrawnNorListed() async throws {
+            for isRejected in [true, false] {
+                for depth in 0 ... 1 {
+                    let content = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                        caption: nil, cell: [Support.bookmarked("속")]
+                    )))
+                    var table = HwpSynthetic.placed(try Support.table(
+                        caption: Support.caption(.bottom, paragraphs: [holder(box(holder(content)), "캡션")])
+                    ))
+                    if isRejected { table.tableProperty.columnCount = 0 }
+                    let host = depth == 0 ? Support.host(table) : Support.host(HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(.bottom), cell: [holder(.table(table))])
+                    ))
+                    let name = "\(isRejected) \(depth)"
+                    let texts = try await Support.texts(on: Support.pages([host])).filter { $0 == "속" }
+                    expect(texts.count).to(equal(isRejected ? 0 : 1), description: name)
+                    let listed = try await Support.bookmarks([host])
+                    expect(listed).to(equal(isRejected ? [] : ["속"]), description: name)
+                }
+            }
+        }
+
         /// 쪽마다 번호를 새로 매겨도, 이월된 각주 때문에 빈 쪽을 넘긴 문단의 새 각주 번호는 남는다. 새 쪽 번호는
         /// 한 번만 적용한다.
         func testNewFootnoteNumberSurvivesAnEmptyPage() async throws {

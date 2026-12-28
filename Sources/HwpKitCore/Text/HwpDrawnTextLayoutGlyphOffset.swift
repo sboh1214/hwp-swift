@@ -27,8 +27,8 @@ public extension HwpDrawnLine {
 
 extension HwpDrawnLine {
     /// 밴드를 이미 걷어 둔 호출자용 (`HwpDrawnTextLayout.glyphOffsetBands(ofLines:in:)`).
-    func paintedRects(bands: [HwpDrawnTextLayout.GlyphOffsetBand]) -> [CGRect] {
-        let box = selectionRect
+    func paintedRects(bands: [HwpDrawnTextLayout.GlyphOffsetBand], box: CGRect? = nil) -> [CGRect] {
+        let box = box ?? selectionRect
         var rects = [box]
         for band in bands {
             let x = baselineOrigin.x + band.minX
@@ -56,9 +56,22 @@ extension HwpDrawnLine {
 }
 
 private extension HwpDrawnLine {
-    /// 줄 상자에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
-    var textBoxes: [CGRect] {
+    /// 줄 상자를 글자의 높이로 줄인 것. 개체가 글자보다 높으면 글자의 위는 비어 있다.
+    var glyphBox: CGRect {
+        var (above, below) = (CGFloat.zero, CGFloat.zero)
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] where !HwpInlineObjectReservation.reservesLineSpace(
+            CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+        ) {
+            var (ascent, descent) = (CGFloat.zero, CGFloat.zero)
+            _ = CTRunGetTypographicBounds(run, CFRange(), &ascent, &descent, nil)
+            (above, below) = (max(above, ascent), max(below, descent))
+        }
         let box = selectionRect
+        return CGRect(x: box.minX, y: baselineOrigin.y - above, width: box.width, height: above + below)
+    }
+
+    /// 줄 상자(`box`)에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
+    func textBoxes(in box: CGRect) -> [CGRect] {
         var boxes: [CGRect] = []
         var left = box.minX
         func append(upTo right: CGFloat) {
@@ -78,10 +91,13 @@ extension HwpDrawnTextLayout {
     /// 글자가 칠한 자리 — 줄 상자와 옮겨진 밴드(`HwpDrawnLine.paintedRects`)인데, 줄 상자에서는 글자처럼 놓인
     /// 개체의 자리를 뺀다. 거기 무엇이 칠해지는지는 개체가 안다. 개체의 바깥 여백에는 아무것도 없다. 밴드는
     /// 글자의 잉크라 개체의 자리와 겹쳐도 남는다.
+    ///
+    /// `hugsGlyphs`면 큰 개체 옆의 글자 위아래에 빈 자리도 뺀다. 캡션이 놓인 자리에서 보이는 글자를 고를 때만 쓴다 —
+    /// 그 밖에서도 빼면 캡션이 없는 문서에서 누른 답이 달라진다.
     static func textRegions(
-        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString, hugsGlyphs: Bool = false
     ) -> [CGRect] {
-        lineTextRegions(of: drawnLines, in: attributedString).flatMap(\.painted)
+        lineTextRegions(of: drawnLines, in: attributedString, hugsGlyphs: hugsGlyphs).flatMap(\.painted)
     }
 
     /// 줄 하나의 글자가 칠한 자리.
@@ -98,7 +114,7 @@ extension HwpDrawnTextLayout {
 
     /// `textRegions(of:in:)`를 줄마다 나눈 것.
     static func lineTextRegions(
-        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString, hugsGlyphs: Bool
     ) -> [LineTextRegions] {
         var holdsObjects = false
         attributedString.enumerateAttribute(
@@ -111,9 +127,10 @@ extension HwpDrawnTextLayout {
         }
         return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
             .map { line, bands in
-                LineTextRegions(
-                    boxes: holdsObjects ? line.textBoxes : [line.selectionRect],
-                    moved: Array(line.paintedRects(bands: bands).dropFirst())
+                let box = holdsObjects && hugsGlyphs ? line.glyphBox : line.selectionRect
+                return LineTextRegions(
+                    boxes: holdsObjects ? line.textBoxes(in: box) : [box],
+                    moved: Array(line.paintedRects(bands: bands, box: box).dropFirst())
                 )
             }
     }

@@ -23,13 +23,13 @@ import XCTest
         }
 
         /// 줄에 `width`만큼 자리를 비우는 개체의 글자.
-        private static func object(width: CGFloat) -> NSAttributedString {
+        private static func object(width: CGFloat, height: CGFloat = 10) -> NSAttributedString {
             var attributes: [NSAttributedString.Key: Any] = [
                 kCTFontAttributeName as NSAttributedString.Key: font,
-                HwpAttributedStringKey.inlineObjectHeight: NSNumber(value: 10),
+                HwpAttributedStringKey.inlineObjectHeight: NSNumber(value: Double(height)),
             ]
             HwpInlineObjectReservation.attachMarkerDelegate(
-                size: CGSize(width: width, height: 10), to: &attributes
+                size: CGSize(width: width, height: height), to: &attributes
             )
             return NSAttributedString(string: "\u{FFFC}", attributes: attributes)
         }
@@ -86,6 +86,28 @@ import XCTest
             expect(regions).to(contain(band))
             let inObject = CGPoint(x: objectX + 1, y: line.selectionRect.midY)
             expect(regions.contains { $0.contains(inObject) }) == false
+        }
+
+        /// 큰 개체 옆의 글자와 옮겨진 글자는 제 높이만큼만 칠한다. 묻지 않으면 종전대로 줄 상자다.
+        func testTextBesideATallObjectHugsItsGlyphs() throws {
+            let string = NSMutableAttributedString()
+            for part in [Self.text("ab"), Self.object(width: 20, height: 100), Self.text("c", offset: 5)] {
+                string.append(part)
+            }
+            let lines = HwpDrawnTextLayout.lines(attributedString: string, origin: Self.origin, lineWidth: 4000)
+            let line = try XCTUnwrap(lines.first)
+            let loose = HwpDrawnTextLayout.textRegions(of: lines, in: string)
+            let tight = HwpDrawnTextLayout.textRegions(of: lines, in: string, hugsGlyphs: true)
+            let ascent = CTFontGetAscent(Self.font)
+            let height = ascent + CTFontGetDescent(Self.font)
+            expect(loose.map(\.height)).to(allPass { $0 >= 100 })
+            expect(tight.map(\.minX)) == loose.map(\.minX)
+            expect(tight.map(\.width)) == loose.map(\.width)
+            for (region, offset) in zip(tight, [CGFloat(0), 0, 5]) {
+                expect(region.minY).to(beCloseTo(line.baselineOrigin.y - ascent - offset, within: 0.01))
+                expect(region.height).to(beCloseTo(height, within: 0.01))
+            }
+            expect(tight.count) == 3
         }
 
         /// 잇닿은 개체와 줄 끝의 개체 사이에 빈 조각을 만들지 않는다.

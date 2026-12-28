@@ -410,7 +410,8 @@ extension HwpHitTester {
         guard Self.textBounds(rect, of: attributed, overhang: overhang).contains(point) else { return false }
         if let (lines, origin) = laidOutLines(attributed, rect.width) {
             let point = CGPoint(x: point.x - rect.minX + origin.x, y: point.y - rect.minY + origin.y)
-            return HwpDrawnTextLayout.textRegions(of: lines, in: attributed).contains { $0.contains(point) }
+            return HwpDrawnTextLayout.textRegions(of: lines, in: attributed, hugsGlyphs: true)
+                .contains { $0.contains(point) }
         }
         return HwpDrawnTextLayout.textLineRegions(
             attributedString: attributed, origin: rect.origin, lineWidth: rect.width

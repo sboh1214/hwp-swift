@@ -131,6 +131,68 @@ import XCTest
             }
         }
 
+        /// 큰 개체 옆의 글자는 제 높이만큼만 칠한다. 줄 상자가 앞 줄 위로 솟아도 거기 보이는 안쪽 표의 빈 칸이 눌린다.
+        func testEmptyCellAboveTheTextBesideATallObjectIsPicked() async throws {
+            for height in [UInt32(1000), 20000] {
+                let inner = HwpSynthetic.placed(try Support.table(
+                    rows: 3, caption: Support.caption(.top, paragraphs: [HwpSynthetic.textParagraph("위")]),
+                    cell: [HwpSynthetic.textParagraph("")]
+                ))
+                // 첫 줄은 표, 둘째 줄은 글과 그림이다.
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "\n가나다 ")
+                host.paraText?.charArray.append(.init(type: .extended, value: 11))
+                host.ctrlHeaderArray = [
+                    .table(inner),
+                    .genShapeObject(HwpSynthetic.inlinePictureObject(width: 5000, height: height, binItemId: 1)),
+                ]
+                let outer = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 40000, rowHeights: [2000], cellParagraphs: [[[host]]]
+                ), treatAsChar: false)
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([Support.host(outer, suffix: "")])],
+                    index: HwpIndex(from: CoreHwp.HwpFile())
+                )
+                let block = try XCTUnwrap(laid.document.pages[0].blocks.first { $0.kind == .table })
+                guard case let .table(frame)? = block.payload else { return fail("no table") }
+                let nested = try XCTUnwrap(frame.rows[0].cells[0].nestedTables.first)
+                // "가나다"의 위, 안쪽 표의 셋째 행.
+                let point = CGPoint(
+                    x: block.frame.minX + nested.rect.minX + 10, y: block.frame.minY + nested.rect.maxY - 8
+                )
+                let caret = try XCTUnwrap(laid.locator.caret(at: point, pageIndex: 0))
+                expect(laid.locator.editPosition(for: caret.position)?.path.steps.count)
+                    .to(equal(2), description: "\(height)")
+            }
+        }
+
+        /// 본문도 그렇다. 큰 그림이 든 줄의 상자가 앞의 캡션 위로 솟아도 캡션의 글을 누르면 캐럿이 없고, 끌면 캡션의 글이다.
+        func testCaptionAboveTheTextBesideATallObjectIsPicked() async throws {
+            let table = try HwpSynthetic.placed(Support.table(
+                caption: Support.caption(.bottom, paragraphs: [HwpSynthetic.textParagraph("캡션의 글")])
+            ), treatAsChar: false)
+            var host = Support.host(table, suffix: "가나다라마바 ")
+            host.paraText?.charArray.append(.init(type: .extended, value: 11))
+            host.ctrlHeaderArray?.append(.genShapeObject(
+                HwpSynthetic.inlinePictureObject(width: 5000, height: 20000, binItemId: 1)
+            ))
+            let laid = try await EditorFixture.lay(
+                sections: [Support.section([host])], index: HwpIndex(from: CoreHwp.HwpFile())
+            )
+            let geometry = laid.locator.geometry
+            let units = geometry.units(forPage: 0)
+            let caption = try XCTUnwrap(units.first { $0.attributedString.string == "캡션의 글" }).rect
+            let ordinal = try XCTUnwrap(units.indices.first {
+                units[$0].attributedString.string.contains("가나다라")
+            })
+            let line = try XCTUnwrap(geometry.drawnLines(pageIndex: 0, unitOrdinal: ordinal).first)
+            let point = CGPoint(x: caption.minX + 8, y: caption.midY)
+            expect(line.selectionRect.contains(point)).to(beTrue(), description: "\(line.selectionRect) \(point)")
+            expect(laid.locator.caret(at: point, pageIndex: 0)).to(beNil())
+            let pressed = try XCTUnwrap(geometry.position(nearest: point, pageIndex: 0))
+            let pressedUnit = try XCTUnwrap(geometry.unitOrdinal(of: pressed))
+            expect(units[pressedUnit].attributedString.string) == "캡션의 글"
+        }
+
         /// 칸마다 든 표가 아래로 길게 겹쳐도, 누른 자리에서 앞에 놓인 것을 표마다 다시 훑지 않는다.
         func testManyOverlappingTablesAreScannedOnce() async throws {
             try XCTSkipUnless(HwpCaptionGlyphHitTests.measuresTime)
