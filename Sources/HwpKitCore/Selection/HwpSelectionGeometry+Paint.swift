@@ -222,7 +222,8 @@ extension HwpSelectionGeometry {
 /// 투명도가 있는 그림도 통째로 가리지 않는다 — 어느 화소가 비치는지 보려면 글을 끄는 동안 그림을 풀어야 한다 (PR 리뷰).
 struct HwpPaintCover {
     private var rect: CGRect?
-    private var paths: [CGPath] = []
+    /// 칠한 경로들 — 글을 끄는 동안 블록의 테두리마다 묻으므로 상자로 먼저 거른다.
+    private var paths: [(path: CGPath, bounds: CGRect)] = []
 
     init?(_ command: HwpPaintCommand, isSeeThrough: (_ binItemId: UInt32) -> Bool) {
         switch command {
@@ -231,13 +232,13 @@ struct HwpPaintCover {
             rect = filled
         case let .strokeRect(outline, color, width):
             guard color.alpha >= 1 else { return nil }
-            paths = [Self.stroked(CGPath(rect: outline, transform: nil), width: width)]
+            add(Self.stroked(CGPath(rect: outline, transform: nil), width: width))
         case let .drawPath(path, fill, stroke, strokeWidth):
             if let fill, fill.alpha >= 1 {
-                paths.append(path)
+                add(path)
             }
             if let stroke, stroke.alpha >= 1 {
-                paths.append(Self.stroked(path, width: strokeWidth))
+                add(Self.stroked(path, width: strokeWidth))
             }
             guard !paths.isEmpty else { return nil }
         case let .drawImage(_, drawn), let .drawPlaceholder(drawn, _):
@@ -250,6 +251,10 @@ struct HwpPaintCover {
         }
     }
 
+    private mutating func add(_ path: CGPath) {
+        paths.append((path, path.boundingBox))
+    }
+
     /// 선이 가리는 자리는 제 굵기만큼이다 — 누름을 받으려고 가는 선을 넓힌 자리(`HwpShapeGeometry.strokedPath`)로 재면 선
     /// 옆에 보이는 글이 가려진 것이 된다 (PR 리뷰). 굵기 0은 렌더러가 가장 가는 선으로 그리므로 넓힌 것을 쓴다.
     private static func stroked(_ path: CGPath, width: CGFloat) -> CGPath {
@@ -257,6 +262,7 @@ struct HwpPaintCover {
     }
 
     func contains(_ point: CGPoint) -> Bool {
-        rect?.contains(point) ?? false || paths.contains { $0.contains(point) }
+        rect?.contains(point) ?? false
+            || paths.contains { $0.bounds.contains(point) && $0.path.contains(point) }
     }
 }

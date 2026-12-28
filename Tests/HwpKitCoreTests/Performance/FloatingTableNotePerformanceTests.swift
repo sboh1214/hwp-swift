@@ -43,6 +43,49 @@ import XCTest
             expect(seconds) < (full ? 12.0 : 6.0)
         }
 
+        /// 앵커 쪽에서 시작하지 못하는 표마다 쪽의 끝 블록을 다시 재지 않는다 (PR 리뷰) — 이 쪽에 블록을 안 남기는
+        /// 표들이라, 큰 표 뒤에서 다시 재면 두 표의 크기를 곱한 만큼 든다.
+        func testTablesThatCannotStartDoNotRemeasureTheLastBlock() async throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 4000 : 1000
+            let columns = 2000
+            let cell = [try HwpSynthetic.textParagraph("")]
+            let wide = HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 20, rowHeights: [3000],
+                    cellParagraphs: [Array(repeating: cell, count: columns)]
+                ),
+                treatAsChar: false
+            )
+            let tables = try XCTUnwrap(try Support.host(
+                rowHeights: [3000], cells: [Support.lines("행", 1)], textWrap: .inFrontOfText,
+                verticalOffset: 70000
+            ).ctrlHeaderArray)
+            let noted = try Support.noted(HwpSynthetic.lineSegParagraph(
+                "각주 문단", segments: [(location: 1600, height: 1000)]
+            ))
+            var host = try HwpSynthetic.lineSegParagraph(
+                "앵커", segments: [(location: 3200, height: 1000)]
+            )
+            host.ctrlHeaderArray = [.table(wide)] + (0 ..< count).flatMap { _ in tables }
+            let paginator = FloatingTablePrecedesTextSupport.paginator(bodyParagraphs: [noted, host])
+            let clock = ContinuousClock()
+            let start = clock.now
+            let pageCount = await paginator.totalPages()
+            var pages: [HwpPage] = []
+            for index in 0 ..< pageCount {
+                let page = try await paginator.page(at: index)
+                try pages.append(XCTUnwrap(page))
+            }
+            let seconds = (clock.now - start) / .seconds(1)
+            print(
+                "HWP_PERF floating tables after a wide table: tables=\(count) "
+                    + "time=\(String(format: "%.3f", seconds))s"
+            )
+            expect(pages.map { Support.tables(on: $0).count }) == [1, count]
+            expect(seconds) < (full ? 8.0 : 4.0)
+        }
+
         /// 뒤 단에서 바로 끝나는 표가 많아도 뒤 쪽까지 기다리는 표들을 다시 훑지 않는다 (PR 리뷰) — 끝난 표마다 대기
         /// 목록 전체를 거르면 두 수의 곱이 든다.
         func testTablesEndingInALaterColumnDoNotRescanTheWaitingOnes() async throws {
