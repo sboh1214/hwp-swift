@@ -151,5 +151,55 @@ import XCTest
                 }
             }
         }
+
+        /// 각주의 자리 밖으로 나온 각주의 글자나 글상자가 캡션 위에 그려져 있으면, 누른 것은 그 밑의 칸이 아니라 각주다.
+        func testFootnoteDrawnOverACaptionDoesNotLetTheCaretIn() async throws {
+            for name in ["글자", "제자리", "글상자"] {
+                var note = try HwpSynthetic.textParagraph("각주의 글")
+                var shapes = CoreHwp.HwpParaCharShape()
+                (shapes.startingIndex, shapes.shapeId) = ([0], [name == "글자" ? 1 : 0])
+                note.paraCharShape = shapes
+                if name == "글상자" {
+                    var box = HwpSynthetic.floatingShapeObject(
+                        width: 10000, height: 2000, verticalOffset: -1500, textWrap: .inFrontOfText
+                    )
+                    box.shapeComponentArray[0].textBoxListArray = [CoreHwp.HwpListControlList(
+                        header: CoreHwp.HwpListHeader(), headerRawPayload: Data(), headerUnknownChildren: [],
+                        paragraphArray: [try HwpSynthetic.textParagraph("상자")]
+                    )]
+                    note = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+                    note.ctrlHeaderArray = [.genShapeObject(box)]
+                }
+                func placed(
+                    _ table: CoreHwp.HwpTable, wrap: CoreHwp.HwpCommonCtrlTextWrap
+                ) -> CoreHwp.HwpParagraph {
+                    Support.host(HwpSynthetic.placed(
+                        table, treatAsChar: false, verticalRelativeTo: .page, verticalOffset: 62000, textWrap: wrap
+                    ), suffix: "")
+                }
+                let grid = HwpSynthetic.table(
+                    cellWidth: 20000, rowHeights: [14000], cellParagraphs: [[[try HwpSynthetic.textParagraph("칸")]]]
+                )
+                let captioned = try Support.table(rows: 1, caption: Support.caption(
+                    .top, paragraphs: Array(repeating: HwpSynthetic.textParagraph(""), count: 9), gap: 0
+                ))
+                let laid = try await EditorFixture.lay(
+                    sections: [Support.section([
+                        Support.noted("본문", note: [note]), placed(grid, wrap: .behindText),
+                        placed(captioned, wrap: .inFrontOfText),
+                    ])],
+                    index: HwpCaptionGlyphHitTests.index(shapes: [0, -100].map {
+                        try HwpCaptionGlyphHitTests.shape(position: $0)
+                    })
+                )
+                let page = laid.document.pages[0]
+                let frame = try XCTUnwrap(page.blocks.first { $0.kind == .footnote }).frame
+                let point = CGPoint(x: frame.minX + 24, y: frame.minY - 4)
+                expect(try HwpCaptionGlyphHitTests.caption(on: page).rect.contains(point))
+                    .to(beTrue(), description: "\(name) \(point)")
+                let caret = laid.locator.caret(at: point, pageIndex: 0)
+                expect(caret == nil).to(equal(name != "제자리"), description: name)
+            }
+        }
     }
 #endif

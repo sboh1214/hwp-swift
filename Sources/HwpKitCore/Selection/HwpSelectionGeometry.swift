@@ -15,8 +15,8 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
-    /// 단위마다 글자를 칠한 범위 (`paintedExtents(forPage:)`).
-    var paintedExtentCache: [Int: [CGRect]] = [:]
+    /// 단위마다 글자가 닿을 수 있는 자리 (`textBounds(forPage:)`).
+    var textBoundsCache: [Int: [CGRect]] = [:]
 
     struct UnitKey: Hashable {
         let pageIndex: Int

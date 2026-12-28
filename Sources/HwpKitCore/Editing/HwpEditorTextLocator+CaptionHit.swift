@@ -30,35 +30,21 @@ extension HwpEditorTextLocator {
     func caretAroundCaption(at point: CGPoint, page: Int) -> HwpEditorCaret? {
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
-        // 저장된 줄보다 여러 줄로 나뉜 문단은 다음 문단까지 내려온다. 줄이 문단 자리 밖으로 나간 만큼이다.
-        let overhang: (Int) -> CGSize
         switch captionedContainer(at: point, page: page) {
         case .notEditable, .caption, .throughCaption:
             return nil
         case let .cell(cell):
-            var known: [Int: CGSize] = [:]
             // 되풀이한 제목 행의 문단은 원본과 자리가 같아, 그대로 찾으면 앞 단에 있는 원본에 캐럿이 선다.
             guard !cell.isRepeatedHeaderClone else { return nil }
-            candidates = cell.paragraphs.flatMap { paragraph in
-                let ordinals = paragraph.path.flatMap { ordinals[$0] } ?? []
-                for ordinal in ordinals {
-                    known[ordinal] = paragraph.linesOutsideRect
-                }
-                return ordinals
-            }
-            overhang = { [known] in known[$0] ?? .zero }
+            candidates = cell.paragraphs.flatMap { $0.path.flatMap { ordinals[$0] } ?? [] }
         case .body:
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
-            // 조판해야 아는 것이라 볼 차례가 된 단위만 잰다.
-            overhang = { [self] in linesOutsideRect(ofUnit: $0, page: page, at: point) }
         }
         // 글자 위치로 옮겨진 글자는 다른 문단이나 줄의 자리에 그려질 수 있다. 보이는 글자를 눌렀으면 그 글자의
         // 문단과 줄이다.
         for ordinal in candidates.reversed() {
-            guard let line = paintedLine(
-                at: point, pageIndex: page, unitOrdinal: ordinal, overhang: overhang(ordinal)
-            ) else { continue }
+            guard let line = paintedLine(at: point, pageIndex: page, unitOrdinal: ordinal) else { continue }
             return caret(
                 LineLocation(pageIndex: page, unitOrdinal: ordinal, lineIndex: line), atX: point.x
             )
@@ -71,15 +57,10 @@ extension HwpEditorTextLocator {
     ///
     /// 옮겨지지 않은 글자는 그 글자가 아니라 줄 상자로 고른다. 글꼴에 따라 글자의 위 끝이 줄 상자보다 높아 앞 줄의
     /// 아래와 겹친다.
-    private func paintedLine(
-        at point: CGPoint, pageIndex page: Int, unitOrdinal: Int, overhang: CGSize
-    ) -> Int? {
-        let unit = geometry.units(forPage: page)[unitOrdinal]
-        guard HwpHitTester.textBounds(
-            unit.rect, of: unit.attributedString, overhang: overhang
-        ).contains(point) else { return nil }
+    private func paintedLine(at point: CGPoint, pageIndex page: Int, unitOrdinal: Int) -> Int? {
+        guard geometry.textReaches(point, pageIndex: page, unitOrdinal: unitOrdinal) else { return nil }
         let lines = geometry.drawnLines(pageIndex: page, unitOrdinal: unitOrdinal)
-        let regions = HwpDrawnTextLayout.lineTextRegions(of: lines, in: unit.attributedString)
+        let regions = geometry.textRegions(pageIndex: page, unitOrdinal: unitOrdinal)
         guard let line = regions.lastIndex(where: { $0.painted.contains { $0.contains(point) } })
         else { return nil }
         guard !regions[line].moved.contains(where: { $0.contains(point) }) else { return line }
@@ -119,18 +100,15 @@ extension HwpEditorTextLocator {
                 if case let .textbox(textbox) = block.payload {
                     return finder.paintsText(textbox, origin: block.frame.origin) ? .notEditable : nil
                 }
-                if case .footnote = block.payload {
+                if case let .footnote(footnote) = block.payload {
+                    if finder.covers(footnote, origin: block.frame.origin) { return .notEditable }
                     guard let found = finder.container(in: block, isUnderCaption: true) else { return nil }
                     if case .caption(isPainted: false) = found { return nil }
                     return .notEditable
                 }
                 guard let text = HwpBlockContentWalker.plainText(of: block),
-                      finder.tester.textPaints(
-                          text, in: block.frame, at: point,
-                          overhang: pageIndex(page).textOrdinals[ObjectIdentifier(text)].map {
-                              linesOutsideRect(ofUnit: $0, page: page, at: point)
-                          } ?? .zero
-                      )
+                      let ordinal = pageIndex(page).textOrdinals[ObjectIdentifier(text)],
+                      geometry.paintsText(at: point, pageIndex: page, unitOrdinal: ordinal)
                 else { return nil }
                 return bodyUnits.contains { $0.blockIndex == index } ? .body : .notEditable
             }.first
@@ -463,6 +441,16 @@ private struct HwpEditorContainerFinder {
         textbox.paintsBackground && tester.paragraphsPaint(
             textbox.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         )
+    }
+
+    /// 각주가 점에 글자나 글상자를 칠했는가. 둘 다 각주의 자리 밖으로 나갈 수 있다. 각주에 든 표는
+    /// `container(of:origin:isUnderCaption:)`이 본다.
+    func covers(_ footnote: HwpFootnoteBlock, origin: CGPoint) -> Bool {
+        tester.paragraphsPaint(footnote.paragraphs, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+            || footnote.textboxes.contains { textbox in
+                let rect = textbox.rect.offsetBy(dx: origin.x, dy: origin.y)
+                return rect.contains(point) || paintsText(textbox.textbox, origin: rect.origin)
+            }
     }
 
     func paintsText(

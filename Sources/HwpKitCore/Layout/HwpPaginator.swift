@@ -1472,7 +1472,8 @@ private extension HwpPaginator {
         _ runs: [[CoreHwp.HwpParaLineSegInternal]], boundaries: [Int], keepNotesOf split: FlowSplitInput
     ) -> Bool {
         guard let tables = split.notedTables, let run = runs.last else { return true }
-        let height = HwpUnits.points(fromHwpUnit: Int32(clamping: Self.height(ofColumnRun: run)))
+        // 쪽 끝 적합처럼 줄 상자까지만 잰다 (#222). 마지막 줄 아래의 줄 간격은 각주 위로 넘쳐도 된다.
+        let height = Self.height(ofColumnRun: run) { Int($0.lineLocation) + Int(max(0, $0.lineHeight)) }
         if tables.begin(at: boundaries[runs.count - 1]),
            HwpPageEndFit.fits(height + cellNoteRoom(of: tables).here, in: effectiveContentHeight)
         {
@@ -1485,10 +1486,13 @@ private extension HwpPaginator {
         ) == nil
     }
 
-    /// 저장된 단 하나의 첫 줄 위부터 가장 아래 줄의 끝까지 (HWPUNIT).
-    private static func height(ofColumnRun run: [CoreHwp.HwpParaLineSegInternal]) -> Int {
+    /// 저장된 단 하나의 첫 줄 위부터 가장 아래 줄의 끝(`bottom`)까지.
+    private static func height(
+        ofColumnRun run: [CoreHwp.HwpParaLineSegInternal],
+        to bottom: (CoreHwp.HwpParaLineSegInternal) -> Int = HwpAbsoluteCachePlacer.lineBottom
+    ) -> CGFloat {
         let top = run.first.map { Int($0.lineLocation) } ?? 0
-        return run.reduce(top) { max($0, HwpAbsoluteCachePlacer.lineBottom(of: $1)) } - top
+        return HwpUnits.points(fromHwpUnit: Int32(clamping: run.reduce(top) { max($0, bottom($1)) } - top))
     }
 
     /// 흐름 문단을 줄 단위로 나누는 세 자리(다단 밴드·부분 채운 1단 쪽·빈 쪽보다 긴 문단)가
@@ -1860,9 +1864,7 @@ private extension HwpPaginator {
             contentHeightUsed = 0
             paragraphAnchorTop = currentColumnFrame.minY
             appendBlock(
-                height: max(1, HwpUnits.points(
-                    fromHwpUnit: Int32(clamping: Self.height(ofColumnRun: run))
-                )),
+                height: max(1, Self.height(ofColumnRun: run)),
                 attributedString: fragment.text,
                 hyperlinkURL: hyperlinkURL(in: paragraph),
                 paragraphId: paragraph.paraHeader.paraId,

@@ -29,7 +29,7 @@ extension HwpSelectionGeometry {
                 guard let ordinal = known[ObjectIdentifier(text)]?.first(where: { units[$0].rect.origin == origin }),
                       !isCovered || units[ordinal].rect.contains(point)
                 else { continue }
-                guard !paintsText(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) else {
+                guard isCovered || !paintsText(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) else {
                     return (ordinal, displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal))
                 }
                 let rank = isOnInlineObject(point, pageIndex: pageIndex, unitOrdinal: ordinal)
@@ -52,48 +52,65 @@ extension HwpSelectionGeometry {
     /// 제 자리 밖에 있는 점에 글자를 칠한 단위들. 글자 위치를 옮겼거나 단보다 넓은 글자가 그렇다. 캡션의 글자와
     /// 캡션 위에 그린 글자만 센다.
     private func raisedUnits(at point: CGPoint, over ordinals: [Int], pageIndex: Int) -> [Int] {
-        let extents = paintedExtents(forPage: pageIndex)
         let units = units(forPage: pageIndex)
-        let raised = extents.indices.filter { ordinal in
-            extents[ordinal].contains(point) && !units[ordinal].rect.contains(point)
+        func isRaised(_ ordinal: Int) -> Bool {
+            !units[ordinal].rect.contains(point)
+                && textReaches(point, pageIndex: pageIndex, unitOrdinal: ordinal)
                 && displacedLine(at: point, pageIndex: pageIndex, unitOrdinal: ordinal) != nil
         }
-        return (ordinals + raised).contains { units[$0].isInCaption } ? raised : []
+        // 캡션이 걸리지 않는 점에서는 다른 글을 재지 않는다.
+        guard ordinals.contains(where: { units[$0].isInCaption })
+            || units.indices.contains(where: { units[$0].isInCaption && isRaised($0) })
+        else { return [] }
+        return units.indices.filter(isRaised)
     }
 
-    /// 단위마다 글자를 칠한 범위. 캡션을 그리는 쪽에서만 재고, 끌어서 고르는 동안 거듭 불리므로 쪽마다 한 번만 잰다.
-    private func paintedExtents(forPage pageIndex: Int) -> [CGRect] {
-        if let cached = paintedExtentCache[pageIndex] {
+    /// 단위의 글자가 점에 닿을 수 있는가. 끌어서 고르는 동안 거듭 불리므로 칸의 글은 조판하지 않고 정한다.
+    func textReaches(_ point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> Bool {
+        let bounds = textBounds(forPage: pageIndex)[unitOrdinal]
+        if bounds.contains(point) {
+            return true
+        }
+        let unit = units(forPage: pageIndex)[unitOrdinal]
+        guard unit.linesOutsideRect == nil, bounds.minY <= point.y else { return false }
+        // 저장된 줄보다 여러 줄로 나뉜 본문은 아래로 나간다. 조판해야 알지만 블록마다 한 번만 잰다.
+        let outside = document.pages[pageIndex].blocks[unit.blockIndex].linesOutsideFrame
+        return CGRect(
+            x: bounds.minX - outside.width, y: bounds.minY,
+            width: bounds.width + outside.width * 2, height: bounds.height + outside.height
+        ).contains(point)
+    }
+
+    /// 단위마다 글자가 닿을 수 있는 자리. 본문의 줄이 제 자리 밖으로 나간 만큼은 들지 않는다.
+    private func textBounds(forPage pageIndex: Int) -> [CGRect] {
+        if let cached = textBoundsCache[pageIndex] {
             return cached
         }
-        var extents: [CGRect] = []
-        if document.pages[pageIndex].blocks.contains(where: \.drawsCaption) {
-            extents = units(forPage: pageIndex).indices.map { ordinal in
-                textRegions(pageIndex: pageIndex, unitOrdinal: ordinal)
-                    .flatMap(\.painted).reduce(.null) { $0.union($1) }
-            }
+        let bounds = units(forPage: pageIndex).map {
+            HwpHitTester.textBounds($0.rect, of: $0.attributedString, overhang: $0.linesOutsideRect ?? .zero)
         }
-        paintedExtentCache[pageIndex] = extents
-        return extents
+        textBoundsCache[pageIndex] = bounds
+        return bounds
     }
 
-    /// 글자 위치를 옮겼거나 단위의 자리 밖으로 나간 글자를 점에 칠한 줄. 글꼴에 따라 글자의 위 끝이 앞 문단의 아래와
-    /// 겹치므로, 옮기지 않은 글자는 첫 줄 상자의 위 끝부터 센다(`HwpEditorTextLocator`와 같다).
+    /// 글자 위치를 옮겼거나 단위의 자리 밖으로 나간 글자가 있는 점에서 맨 위에 보이는 글자의 줄. 줄은 차례로
+    /// 그리므로 마지막 것이다. 글꼴에 따라 글자의 위 끝이 앞 문단의 아래와 겹치므로, 옮기지 않은 글자는 첫 줄 상자의
+    /// 위 끝부터 센다(`HwpEditorTextLocator`와 같다).
     private func displacedLine(at point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> HwpDrawnLine? {
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
         let regions = textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
-        if let index = regions.lastIndex(where: { $0.moved.contains { $0.contains(point) } }) {
-            return lines[index]
-        }
-        guard let first = lines.first, point.y >= first.boxTop,
-              !units(forPage: pageIndex)[unitOrdinal].rect.contains(point)
+        guard let first = lines.first,
+              let top = regions.lastIndex(where: { $0.painted.contains { $0.contains(point) } }),
+              regions.contains(where: { $0.moved.contains { $0.contains(point) } })
+              || point.y >= first.boxTop && !units(forPage: pageIndex)[unitOrdinal].rect.contains(point)
         else { return nil }
-        return regions.lastIndex { $0.boxes.contains { $0.contains(point) } }.map { lines[$0] }
+        return lines[top]
     }
 
     /// 단위의 글자가 점에 있는가.
-    private func paintsText(at point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> Bool {
-        textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
+    func paintsText(at point: CGPoint, pageIndex: Int, unitOrdinal: Int) -> Bool {
+        textReaches(point, pageIndex: pageIndex, unitOrdinal: unitOrdinal)
+            && textRegions(pageIndex: pageIndex, unitOrdinal: unitOrdinal)
             .contains { $0.painted.contains { $0.contains(point) } }
     }
 
@@ -105,7 +122,7 @@ extension HwpSelectionGeometry {
         }
     }
 
-    private func textRegions(pageIndex: Int, unitOrdinal: Int) -> [HwpDrawnTextLayout.LineTextRegions] {
+    func textRegions(pageIndex: Int, unitOrdinal: Int) -> [HwpDrawnTextLayout.LineTextRegions] {
         HwpDrawnTextLayout.lineTextRegions(
             of: drawnLines(pageIndex: pageIndex, unitOrdinal: unitOrdinal),
             in: units(forPage: pageIndex)[unitOrdinal].attributedString

@@ -24,6 +24,9 @@ public struct HwpTextUnit {
     public let paragraphPath: HwpParagraphPath?
     /// 표의 캡션에 든 문단인가. `paragraphId`가 같아도 칸의 문단과 이어지지 않는다.
     var isInCaption = false
+    /// 줄이 `rect` 옆과 아래로 나가는 만큼 (`HwpLaidOutParagraph.linesOutsideRect`). 본문 문단은 줄을 조판해야 알므로
+    /// nil이고 블록이 안다 (`AnyHwpBlock.linesOutsideFrame`).
+    var linesOutsideRect: CGSize?
 
     public init(
         blockIndex: Int,
@@ -77,6 +80,7 @@ public enum HwpSelectableText {
                     paragraphPath: origin.path
                 )
                 unit.isInCaption = origin.isInCaption
+                unit.linesOutsideRect = origin.paragraph?.linesOutsideRect
                 units.append(unit)
                 unitIndex += 1
             }

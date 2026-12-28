@@ -17,6 +17,8 @@ extension HwpBlockContentWalker {
         let path: HwpParagraphPath?
         /// 표의 캡션에 든 문단인가.
         var isInCaption = false
+        /// 표 셀·글상자·각주 문단의 조판 결과. 본문 블록은 nil이다.
+        var paragraph: HwpLaidOutParagraph?
     }
 
     /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
@@ -94,7 +96,7 @@ extension HwpBlockContentWalker {
             visit(
                 paragraph.attributedString,
                 paragraph.rect.offsetBy(dx: offset.x, dy: offset.y),
-                ParagraphOrigin(paragraphId: paragraph.paragraphId, path: paragraph.path),
+                ParagraphOrigin(paragraphId: paragraph.paragraphId, path: paragraph.path, paragraph: paragraph),
                 index < paragraphs.count - 1 || !lastEndsList ? .followed : .end
             )
         }
