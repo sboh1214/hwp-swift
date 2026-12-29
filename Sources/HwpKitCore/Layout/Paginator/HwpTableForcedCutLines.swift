@@ -131,15 +131,15 @@ final class HwpTableForcedCutLines {
         guard !staysAbove else { return (count, loss) }
         let hanging = overhanging.filter { $0 < count && hangs(line: $0, below: cutY) }
         guard let first = hanging.first else { return (count, loss) }
-        let rise = (first ..< count).map { rise(ofLine: $0, over: cutY) }.max() ?? 0
+        let highestRise = (first ..< count).map { rise(ofLine: $0, over: cutY) }.max() ?? 0
         let hang = hanging.map { lines[$0].baseline - cutY }.max() ?? 0
-        let isHidden = hanging.contains { isHidden(line: $0, below: cutY) }
-        if rise <= 0.5 || !isHidden && rise < hang {
-            loss.crossing = max(loss.crossing, rise)
+        let hidesText = hanging.contains { isHidden(line: $0, below: cutY) }
+        if highestRise <= 0.5 || !hidesText && highestRise < hang {
+            loss.crossing = max(loss.crossing, highestRise)
             return (first, loss)
         }
-        loss.hanging = isHidden ? 1 : 0
-        loss.crossing = max(loss.crossing, isHidden ? 0 : hang)
+        loss.hanging = hidesText ? 1 : 0
+        loss.crossing = max(loss.crossing, hidesText ? 0 : hang)
         return (count, loss)
     }
 

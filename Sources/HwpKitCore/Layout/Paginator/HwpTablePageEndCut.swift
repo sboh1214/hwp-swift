@@ -33,7 +33,7 @@ struct HwpTableCellContentPlacement: Sendable, Hashable {
     /// 앞 조각에서 이어진 아래 조각인가 — 첫 줄부터 안 들어가 두고 온 것이 없는 조각도 그렇다.
     private(set) var isContinuation = false
     /// 감싼 링크를 개체에 고정했는가 (`HwpTableCellFrame.resolvedForCut`)
-    fileprivate var isResolved = false
+    fileprivate(set) var isResolved = false
 
     /// 내용 위에 놓인 위 여백
     var leadingMargin: CGFloat {
