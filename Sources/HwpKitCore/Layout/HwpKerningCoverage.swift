@@ -156,9 +156,9 @@ enum HwpKerningCoverage {
         if let gsub {
             var walk = Walk(set: set)
             guard parseLookups(
-                Reader(gsub), extensionType: 7, collect: [4, 5, 6, 8], skip: 1 ... 3, into: &walk
-            ),
-                closeOverSubstitutions(Reader(gsub), into: &walk)
+                      Reader(gsub), extensionType: 7, collect: [4, 5, 6, 8], skip: 1 ... 3, into: &walk
+                  ),
+                  closeOverSubstitutions(Reader(gsub), into: &walk)
             else { return nil }
             set = walk.set
         }
@@ -250,8 +250,7 @@ enum HwpKerningCoverage {
     static func parseKern(_ table: Reader, into walk: inout Walk) -> Bool {
         guard let version = table.u16(0) else { return false }
         let apple = version == 1
-        guard version == 0 || apple else { return false }
-        guard let tableCount = apple ? table.u32(4).map(Int.init) : table.u16(2).map(Int.init)
+        guard version == 0 || apple, let tableCount = apple ? table.u32(4).map(Int.init) : table.u16(2).map(Int.init)
         else { return false }
         var offset = apple ? 8 : 4
         for _ in 0 ..< tableCount {

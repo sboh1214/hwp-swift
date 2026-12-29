@@ -1,0 +1,112 @@
+import CoreGraphics
+@testable import CoreHwp
+import Foundation
+@testable import HwpKitCore
+import Nimble
+import XCTest
+
+#if canImport(CoreText)
+    /// 문서의 몫·조각 상한·쪽 상한에 걸려 중간에서 그치는 표.
+    final class HwpTableTruncationTests: XCTestCase {
+        private typealias Support = TablePageBreakSupport
+
+        /// 쪽보다 큰 그림은 조각마다 잘려 두 조각에 모두 실린다 — 그림도 문서의 몫에서 뗀다 (PR 리뷰). 칸만 세면 그림
+        /// 수천 개를 겹쳐 둔 칸 하나가 쪽마다 그 그림들을 모두 다시 만든다.
+        func testImagesSlicedAcrossFragmentsSpendTheCellBudget() async throws {
+            let imageCount = 20
+            for wrap in [CoreHwp.HwpCommonCtrlTextWrap.topAndBottom, .inFrontOfText] {
+                for (mode, spans) in [(UInt32(1), false), (2, false), (2, true)] {
+                    let anchor = try Self.paragraph(imageCount: imageCount, height: 150_000)
+                    let host = try Support.host(
+                        rowHeights: spans ? [20000, 130_000] : [150_000],
+                        cells: [[anchor]] + (spans ? [Support.lines("행", 1)] : []),
+                        pageBreakProperty: mode, textWrap: wrap
+                    ) { table in
+                        guard spans else { return }
+                        table.cellArray[0].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                            columnAddress: 0, rowAddress: 0, rowSpan: 2, width: 5000, height: 150_000
+                        )
+                        table.cellArray[1].header.cellProperty = CoreHwp.HwpTableCellProperty(
+                            columnAddress: 1, rowAddress: 1, width: 5000, height: 130_000
+                        )
+                        table.tableProperty.columnCount = 2
+                    }
+                    func imageCounts(budget: Int) async throws -> [Int] {
+                        let paginator = FloatingTablePrecedesTextSupport.paginator(
+                            pageHeight: 30000, bodyParagraphs: [host]
+                        )
+                        await paginator.overrideTableBudget(.init(continuedCells: budget))
+                        return try await Self.pages(of: paginator).map { page in
+                            Support.tables(on: page).flatMap(\.table.rows).flatMap(\.cells)
+                                .map(\.images.count).reduce(0, +)
+                        }
+                    }
+                    let label = "\(wrap), 나눔 \(mode), 병합 \(spans)"
+                    let whole = try await imageCounts(budget: 1000)
+                    expect(whole.filter { $0 == imageCount }.count)
+                        .to(beGreaterThan(4), description: label)
+                    let limited = try await imageCounts(budget: 1 + imageCount)
+                    expect(limited.reduce(0, +))
+                        .to(beLessThanOrEqualTo(3 * imageCount), description: label)
+                }
+            }
+        }
+
+        /// 뒤 단을 내다볼 때 한도에 안 걸린다고 하면(`mayStop`) 정말 안 걸려야 한다 — 잘려 이어지는 그림도 어림에 넣는다.
+        func testSlicedImagesCountTowardTheStopEstimate() async throws {
+            let imageCount = 5
+            let host = try Support.host(
+                rowHeights: [150_000], cells: [[Self.paragraph(imageCount: imageCount, height: 140_000)]]
+            )
+            let pages = try await Self.pages(of: FloatingTablePrecedesTextSupport.paginator(
+                pageHeight: 180_000, bodyParagraphs: [host]
+            ))
+            let table = try XCTUnwrap(pages.flatMap { Support.tables(on: $0) }.first?.table)
+            expect(table.rows.flatMap(\.cells).map(\.images.count)).to(equal([imageCount]))
+            for budget in 1 ... 3 * imageCount {
+                var limits = HwpTableSegmentLimits(
+                    segments: 100, budget: .init(continuedCells: budget), header: [], rows: table.rows
+                )
+                var rows = HwpTableRows(table.rows)
+                while !rows.isEmpty, limits.allows(rows) {
+                    let fill = HwpTableSplitter.forcedPageEndFill(rows: rows, remaining: 200)
+                    let mayStop = limits.mayStop(within: 1)
+                    limits.charge(rows, repeatsHeader: false)
+                    fill.advance(&rows)
+                    if !rows.isEmpty, !limits.allows(rows) {
+                        expect(mayStop).to(beTrue(), description: "몫 \(budget)")
+                    }
+                }
+                expect(rows.isEmpty).to(beFalse(), description: "몫 \(budget)")
+            }
+        }
+
+        // MARK: 도우미
+
+        /// 겹쳐 놓은 그림 `imageCount`개를 단 문단
+        private static func paragraph(
+            imageCount: Int, height: UInt32
+        ) throws -> CoreHwp.HwpParagraph {
+            var paragraph = try HwpSynthetic.textParagraph("그림")
+            paragraph.ctrlHeaderArray = (0 ..< imageCount).map { _ in
+                var picture = HwpSynthetic.inlinePictureObject(
+                    width: 3000, height: height, binItemId: 1
+                )
+                picture.commonCtrlProperty.propertyInfo.treatAsChar = false
+                picture.commonCtrlProperty.propertyInfo.verticalRelativeTo = .paragraph
+                picture.commonCtrlProperty.propertyInfo.textWrap = .inFrontOfText
+                picture.commonCtrlProperty.propertyInfo.restrictInPage = true
+                return .genShapeObject(picture)
+            }
+            return paragraph
+        }
+
+        private static func pages(of paginator: HwpPaginator) async throws -> [HwpPage] {
+            var pages: [HwpPage] = []
+            while pages.count < 50, let page = try await paginator.page(at: pages.count) {
+                pages.append(page)
+            }
+            return pages
+        }
+    }
+#endif

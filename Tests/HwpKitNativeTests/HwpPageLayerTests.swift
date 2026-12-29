@@ -197,7 +197,7 @@ final class HwpPageLayerTests: XCTestCase {
         let data = try XCTUnwrap(image.dataProvider?.data)
         let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
 
-        /// CGImage의 byte row 0 = 이미지 최상단
+        // CGImage의 byte row 0 = 이미지 최상단
         func alpha(atRow row: Int) -> UInt8 {
             bytes[row * image.bytesPerRow + 3]
         }

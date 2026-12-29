@@ -16,6 +16,15 @@ public extension HwpIndex {
         paraShape(id: UInt32(paragraph.paraHeader.paraShapeId)) ?? paraShape(id: 0)
     }
 
+    /// 문단의 좌우 여백 (pt) — 표 43의 저장값은 두 배다.
+    func margins(of paragraph: CoreHwp.HwpParagraph) -> (left: CGFloat, right: CGFloat) {
+        guard let paraShape = paraShape(for: paragraph) else { return (0, 0) }
+        return (
+            HwpUnits.points(fromHwpUnit: paraShape.marginLeft) / 2,
+            HwpUnits.points(fromHwpUnit: paraShape.marginRight) / 2
+        )
+    }
+
     /// 문단의 paraShape — 둘 다 없으면 기본값으로 조판한다.
     ///
     /// **`HwpParagraphLayout.layout`에 닿는 경로는 전부 이쪽이다** — 스타일 부착
@@ -133,6 +142,9 @@ struct HwpParagraphMeasurer {
             )
             cachedLineExtent = extent
             trailingGap = spacingAfter + extent.trailingLineSpacing
+        }
+        if frame.lines.isEmpty || cachedLineExtent != nil {
+            frame.trailingGap = trailingGap
         }
         return Result(
             attributed: attributed,

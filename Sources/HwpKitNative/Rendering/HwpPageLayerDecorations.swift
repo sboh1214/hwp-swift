@@ -22,14 +22,14 @@ extension HwpPageLayer {
         // 재드로 시간의 대부분이라, 장식 함수마다 다시 꺼내면 자간이 글자마다 run을 가르는 라틴
         // 글자열에서 재드로가 약 2.8배 느렸다 (#260 리뷰 실측: Helvetica 10pt −5% 밑줄 14문단 57.8 →
         // 149.7ms).
-        let attributes = runs.map(runAttributes)
+        let attributes = runs.map(HwpRunDecorationLines.attributes)
 
         // 음영·실선 장식은 줄마다 색별 **한 경로**로 칠한다 — run마다 따로 칠하면 소수 좌표에서
         // 맞닿은 사각형 사이에 안티에일리어싱 이음매가 남는다(같은 색 두 사각형이 경계 픽셀을
         // 반씩 덮으면 그 열이 25% 옅다). 자간(#260)이 글자마다 kern·tracking 값을 달리해 라틴 글자열이
         // 글자 하나씩 run으로 갈리면서 이음매가 글자마다 생기게 됐다.
-        // 줄 끝 글자의 장식은 그 글자의 자간 없는 전진량에서 끝난다 (`lineEndDecorationEdge`).
-        let lineEnd = lineEndDecorationEdge(
+        // 줄 끝 글자의 장식은 그 글자의 자간 없는 전진량에서 끝난다 (`HwpRunDecorationLines.lineEndEdge`).
+        let lineEnd = HwpRunDecorationLines.lineEndEdge(
             of: line, runs: runs, attributes: attributes, lineOrigin: origin
         )
         var shades = SolidFillBatch(lineEnd: lineEnd)
@@ -76,10 +76,10 @@ extension HwpPageLayer {
         let underlineReference = HwpDrawnTextLayout.underlineReference(
             of: line, endsParagraph: endsParagraph
         )
-        let strikethroughFonts = msWordStrikethroughFonts(of: runs, attributes: attributes)
+        let strikethroughFonts = HwpRunDecorationLines.msWordStrikethroughFonts(of: runs, attributes: attributes)
         // 점선·물결 같은 선 모양(#191)은 글자 모양 run(같은 `charShapeId`의 잇닿은 run)
         // 단위로 패턴을 편다 — 그 묶음의 첫 run만 span을 받고 나머지는 nil이다.
-        let shapeSpans = lineShapeSpans(
+        let shapeSpans = HwpRunDecorationLines.lineShapeSpans(
             of: runs, attributes: attributes, lineOrigin: origin, lineEnd: lineEnd
         )
         // 칠하는 차례는 run마다 그리던 종전 순서(글자 모양 선 → 강조점 → 삽입 밑줄 → 탭 채움)를
@@ -125,134 +125,27 @@ extension HwpPageLayer {
         let shapeSpan: CGRect?
     }
 
-    /// 이 run이 MS 워드 호환 문서의 것인지 — 조판이 한글 문서가 아닌 문서의 모든 run에
-    /// 싣는 `compatibleDocumentTarget`(표 55)이 `msWord`일 때만 참이다. 한글 2007 호환은
-    /// 또 다른 기하이고 (`isHwp2007Compatible`, #210), 훈민정음 호환·record 없음은 한글
-    /// 문서와 같은 기하다.
-    func isMsWordCompatible(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
-        guard let raw = attributes[HwpAttributedStringKey.compatibleDocumentTarget] as? NSNumber
-        else { return false }
-        return raw.uint32Value == HwpCompatibleDocumentTarget.msWord.rawValue
-    }
-
-    /// MS 워드 호환 문서에서 run마다 취소선의 기준이 되는 글꼴 — 한글 문서 줄이면 전부
-    /// nil. 한글은 취소선을 **글자 모양 run** 단위로 그 run의 첫 글리프 글꼴에 놓는다
-    /// (2026-09-15 실측: 한글 슬롯 함초롬·라틴 슬롯 Apple SD인 run "Ag밑줄Ag한글"의
-    /// 취소선이 전체가 Apple SD 자리 +0.2492em, 슬롯을 바꾼 run은 함초롬 자리 +0.2913em).
-    /// 조판은 글자 모양 하나를 스크립트 슬롯마다 쪼개고 CoreText는 대체 글꼴 경계에서
-    /// 또 쪼개므로, 같은 글자 모양 id(`HwpAttributedStringKey.charShapeId`)의 잇닿은 run을
-    /// 한 글자 모양 run으로 묶어 첫 run의 글꼴을 함께 쓴다 — 안 묶으면 한 run 안에서
-    /// 취소선이 글꼴마다 계단이 진다. 속성 사전 전체를 비교하지 않는 이유는 양쪽 정렬
-    /// 자간(`kCTKernAttributeName`)·문단 끝 상자(`msWordParagraphEndBox`)가 한 글자 모양
-    /// 안에서 달라지고, 글꼴만 다른 별개 글자 모양은 사전이 같아 보이기 때문이다
-    /// (#187 리뷰). id 없는 폴백 모양 run은 홀로 선다.
-    ///
-    /// 각주·미주 참조 번호는 같은 글자 모양이어도 **따로 선다** (#256, `noteReferenceRunIdentity`)
-    /// — 한글은 번호를 앞뒤 글자와 다른 글자 모양 run으로 그린다 (2026-10-06 실측: 한글 슬롯
-    /// 함초롬바탕·라틴 슬롯 Apple SD 40pt `가나L` + 각주 + `AB`에서 `가나L`의 취소선은 함초롬
-    /// 자리 +11.64pt, 번호 `15)`는 자기 글꼴 Apple SD 자리 +9.96pt, 번호 뒤 `AB`도 앞 묶음이 아니라
-    /// 자기 첫 글리프 Apple SD 자리 +9.96pt; `가나K` + 각주 + `다라`에서 번호 뒤 `다라`는 번호 글꼴이
-    /// 아니라 자기 첫 글리프 함초롬 자리 +11.64pt). 그래서 번호 run은 자기 글꼴로 새 묶음을 열고,
-    /// 번호 뒤 글자는 같은 글자 모양이어도 다시 새 묶음이다.
-    func msWordStrikethroughFonts(
-        of runs: [CTRun], attributes runAttributes: [[NSAttributedString.Key: Any]]? = nil
-    ) -> [CTFont?] {
-        var fonts: [CTFont?] = []
-        var groupShape: NSNumber?
-        var groupNote: NSNumber?
-        var groupFont: CTFont?
-        for attributes in runAttributes ?? runs.map(self.runAttributes) {
-            guard isMsWordCompatible(attributes) else {
-                fonts.append(nil)
-                groupShape = nil
-                continue
-            }
-            let font = runFont(attributes)
-            // 글자 모양 id(`charShapeId`)로 묶는다 — 속성 사전 전체를 비교하면 양쪽 정렬
-            // 자간·문단 끝 상자처럼 글자 모양 안에서 달라지는 키가 run을 가르고, 크기·
-            // 색이 같은 다른 글자 모양이 묶인다. id 없는 폴백 모양 run은 홀로 선다.
-            let shape = attributes[HwpAttributedStringKey.charShapeId] as? NSNumber
-            let note = Self.noteReferenceRunIdentity(attributes)
-            if let shape, let groupShape, shape == groupShape, note == groupNote {
-                fonts.append(groupFont ?? font)
-            } else {
-                groupShape = shape
-                groupNote = note
-                groupFont = font
-                fonts.append(font)
-            }
-        }
-        return fonts
-    }
-
-    /// 장식선의 기준 크기 — run 글꼴 크기가 아니라 **글자 모양의 기본 크기**
-    /// (`hwp.baseFontSize`, 슬롯 상대 크기·첨자 축소 전)다. 세 문서 갈래가 같다 — 한글
-    /// 문서와 한글 2007 호환 문서는 em 비율에, MS 워드 호환 문서는 글꼴 상자(em)에 이
-    /// 크기를 곱한다. 한글 12.30 실측: 한글 문서에서 기본 40pt·상대 크기 50%인 run의 밑줄이
-    /// −6.84pt·1.56pt, 취소선 +14.04pt (#226 — 20pt 자리라면 −3.40·0.80·+7.00이다), 한글
-    /// 2007 호환 문서는 −6.24pt·+13.92pt (#210). MS 워드 호환 문서(2026-09-16, PR 리뷰)는 한
-    /// 글자 모양 안에서 한글 슬롯 50%·라틴 100%로 갈라도 (함초롬 20pt `가나` + Helvetica
-    /// 40pt `Ag`) 밑줄이 함초롬 40pt 상자 자리·두께 그대로고 (−10.3pt·2.64pt, 슬롯 50% 상자로
-    /// 재면 −4.3pt), 취소선도 첫 글리프 글꼴 × 40pt (+11.64pt, 20pt 기준이면 +5.84)다. 밑줄은
-    /// 줄 단위라 대개 줄의 기준(`HwpDecorationLineGeometry.UnderlineReference`)을 쓰고, 이 값은
-    /// 취소선과 줄 기준이 비었을 때의 폴백이다. 표식 run은 허용 목록이 `baseFontSize`를 남겨
-    /// 같은 값을 갖고, 키가 없는 합성 문자열은 첨자 축소 전 크기(`preScriptFontSize` —
-    /// `spaceTargetSize`, 그것도 없으면 run 글꼴 크기)로 떨어진다.
-    func decorationBaseFontSize(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-        if let base = attributes[HwpAttributedStringKey.baseFontSize] as? NSNumber,
-           base.doubleValue > 0
-        {
-            return CGFloat(base.doubleValue)
-        }
-        return preScriptFontSize(attributes)
-    }
-
     /// 탭 전진 구간의 점선 리더 (legacy 목차 실물: 가운데점 '……' 연속)
     func drawTabLeaderIfNeeded(
         _ run: CTRun, attributes: [NSAttributedString.Key: Any], lineOrigin: CGPoint,
         in ctx: CGContext
     ) {
-        guard attributes[HwpAttributedStringKey.tabLeader] != nil else { return }
-        let bounds = runBounds(of: run, lineOrigin: lineOrigin)
-        guard bounds.width > 4 else { return }
-        // 각 탭이 겨냥한 stop(탭 끝 이후 첫 stop)의 채움을 위치로 판정한다 —
-        // 채움 없는 stop을 겨냥한 탭은 리더를 그리지 않는다 (#4). stop을 못
-        // 찾거나 목록이 없으면 기존 동작(그림)으로 폴백해 legacy 렌더를 보존한다.
-        if let stops = attributes[HwpAttributedStringKey.tabLeaderStops] as? [NSNumber],
-           stops.count >= 2
-        {
-            let tabEnd = bounds.maxX - lineOrigin.x
-            var index = 0
-            while index + 1 < stops.count {
-                if CGFloat(truncating: stops[index]) >= tabEnd - 2 {
-                    if stops[index + 1].intValue == 0 {
-                        return
-                    }
-                    break
-                }
-                index += 2
-            }
-        }
-        let size = runFont(attributes).map(CTFontGetSize) ?? 10
+        // 그리는지는 조판과 함께 묻는다 — 점선만 있는 줄도 보이는 줄이다.
+        guard let span = HwpTabLeader.span(of: run, attributes: attributes) else { return }
+        let minX = lineOrigin.x + span.start
+        let maxX = minX + span.width
         let color = attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
         setDecorationFillColor(color, in: ctx)
-        // 실물 리더 실측 (legacy 목차): 점 지름 ~0.08em, 중심 간격 ~0.3em,
-        // x-height 중간 높이
-        let dotY = lineOrigin.y + size * 0.16
-        let radius = max(0.4, size * 0.04)
-        let spacing = max(2.5, size * 0.3)
-        var x = bounds.minX + spacing / 2
-        while x < bounds.maxX - radius {
+        let dotY = lineOrigin.y + span.elevation
+        let (radius, spacing) = (span.radius, span.spacing)
+        var x = minX + spacing / 2
+        while x < maxX - radius {
             ctx.fillEllipse(in: CGRect(
                 x: x - radius, y: dotY - radius,
                 width: radius * 2, height: radius * 2
             ))
             x += spacing
         }
-    }
-
-    func runAttributes(_ run: CTRun) -> [NSAttributedString.Key: Any] {
-        CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
     }
 
     /// run 하나를 그림자/양각 설정과 함께 그린다
@@ -280,35 +173,18 @@ extension HwpPageLayer {
             // 글자 위치 (표 33): 줄 배치는 그대로, 글리프만 세로 이동
             origin.y += CGFloat(shift.doubleValue)
         }
-        if let reliefStyle = (attributes[HwpAttributedStringKey.reliefStyle] as? NSNumber)?
-            .intValue
-        {
-            drawReliefRun(run, style: reliefStyle, attributes: attributes, origin: origin, in: ctx)
+        if attributes[HwpAttributedStringKey.reliefStyle] is NSNumber {
+            drawReliefRun(run, attributes: attributes, origin: origin, in: ctx)
             return
         }
         if let shadowColor = attributes[HwpAttributedStringKey.shadowColor] {
-            let offsetX = (attributes[HwpAttributedStringKey.shadowOffsetX] as? NSNumber)
-                .map { CGFloat($0.doubleValue) } ?? 0
-            let offsetY = (attributes[HwpAttributedStringKey.shadowOffsetY] as? NSNumber)
-                .map { CGFloat($0.doubleValue) } ?? 0
             // swiftlint:disable:next force_cast
             let shadow = shadowColor as! CGColor
             // setShadow는 base space 기준이라 오프셋 방향이 뒤틀린다
             // (라운드 8 실측: 왼쪽으로 출력) — 사본을 직접 그린다.
-            // 연속 그림자는 본문~사본 사이를 스텝으로 채운 면 덩어리
-            // (실물: 획에 밀착된 연속 회색), 비연속은 분리 사본 하나.
             // run은 kCTForegroundColorFromContext — 컨텍스트 fill 색.
-            let continuous = attributes[HwpAttributedStringKey.shadowContinuous] != nil
-            let steps: [CGFloat] = continuous ? [0.25, 0.5, 0.75, 1.0] : [1.0]
             ctx.setFillColor(shadow)
-            for step in steps {
-                // 텍스트 공간은 y-up이므로 시각적 아래(+dy)는 -y
-                ctx.textPosition = CGPoint(
-                    x: origin.x + offsetX * step,
-                    y: origin.y - offsetY * step
-                )
-                CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
-            }
+            drawCopies(of: run, attributes: attributes, origin: origin, in: ctx)
             let face = attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
             // swiftlint:disable:next force_cast
             ctx.setFillColor(face.map { $0 as! CGColor } ?? CGColor(gray: 0, alpha: 1))
@@ -317,26 +193,28 @@ extension HwpPageLayer {
         CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
     }
 
+    /// 본체 뒤의 사본들 — 텍스트 공간은 y-up이므로 시각적 아래(+dy)는 -y다.
+    private func drawCopies(
+        of run: CTRun, attributes: [NSAttributedString.Key: Any], origin: CGPoint, in ctx: CGContext
+    ) {
+        for offset in HwpGlyphAdornments.copyOffsets(of: attributes) {
+            ctx.textPosition = CGPoint(x: origin.x + offset.dx, y: origin.y - offset.dy)
+            CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
+        }
+    }
+
     /// 양각 (1)/음각 (2): 밝은/어두운 오프셋 사본 뒤 원래 색 글리프.
     /// run은 kCTForegroundColorFromContext라 컨텍스트 fill 색으로 그려진다.
     func drawReliefRun(
         _ run: CTRun,
-        style: Int,
         attributes: [NSAttributedString.Key: Any],
         origin: CGPoint,
         in ctx: CGContext
     ) {
         // 실물 (CharShapeProperty 라운드 2 재실측): 본체는 원래 글자색
-        // (거의 검정)이고, 회색 고스트가 양각은 왼쪽 위 하이라이트,
-        // 음각은 오른쪽 아래에 붙는다.
-        let ghost = CGColor(gray: 0.62, alpha: 1)
-        let offset: CGFloat = 0.7
-        // 텍스트 공간은 y-up이므로 시각적 아래 = -y.
-        let ghostDX: CGFloat = style == 1 ? -offset : offset
-        let ghostDY: CGFloat = style == 1 ? offset : -offset
-        ctx.setFillColor(ghost)
-        ctx.textPosition = CGPoint(x: origin.x + ghostDX, y: origin.y + ghostDY)
-        CTRunDraw(run, ctx, CFRange(location: 0, length: 0))
+        // (거의 검정)이고, 회색 고스트가 한쪽에 붙는다 (`HwpGlyphAdornments.copyOffsets`).
+        ctx.setFillColor(CGColor(gray: 0.62, alpha: 1))
+        drawCopies(of: run, attributes: attributes, origin: origin, in: ctx)
         let face = attributes[HwpAttributedStringKey.reliefFaceColor]
         setDecorationFillColor(face, in: ctx)
         ctx.textPosition = origin
@@ -348,41 +226,12 @@ extension HwpPageLayer {
         _ run: CTRun, attributes: [NSAttributedString.Key: Any], lineOrigin: CGPoint,
         in ctx: CGContext
     ) {
-        guard attributes[HwpAttributedStringKey.emphasisMark] != nil else { return }
-        let glyphCount = CTRunGetGlyphCount(run)
-        guard glyphCount > 0 else { return }
-        var positions = [CGPoint](repeating: .zero, count: glyphCount)
-        var advances = [CGSize](repeating: .zero, count: glyphCount)
-        CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
-        CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
-        let textMatrix = CTRunGetTextMatrix(run)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        _ = CTRunGetTypographicBounds(
-            run, CFRange(location: 0, length: 0), &ascent, &descent, &leading
-        )
+        let dots = HwpGlyphAdornments.emphasisDots(of: run, attributes: attributes, lineOrigin: lineOrigin)
+        guard !dots.isEmpty else { return }
         let color = attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
         setDecorationFillColor(color, in: ctx)
-        let radius: CGFloat = max(0.6, ascent * 0.07)
-        for index in 0 ..< glyphCount {
-            let advance = advances[index].width
-            // 공백류 (잉크 없는 넓은 advance 단독 글리프)는 근사적으로 건너뛴다:
-            // CT 공백 글리프는 폭만 있고, 한글.app도 공백엔 강조점을 찍지 않는다.
-            guard advance > 0.1 else { continue }
-            let bounds = CTRunGetImageBounds(
-                run, nil, CFRange(location: index, length: 1)
-            )
-            guard !bounds.isNull, bounds.width > 0.1 else { continue }
-            // 위치는 매트릭스(장평) 적용 전 좌표다 (`runBounds`와 같은 이유).
-            let centerX = lineOrigin.x + positions[index].applying(textMatrix).x + advance / 2
-            // 실물: 점 중심이 글리프 잉크 상단에서 ~0.26em (라운드 11 실측
-            // — CT ascent 기준 배치는 0.2em 더 높았다)
-            let dotY = lineOrigin.y + bounds.maxY + (ascent + descent) * 0.13
-            ctx.fillEllipse(in: CGRect(
-                x: centerX - radius, y: dotY - radius,
-                width: radius * 2, height: radius * 2
-            ))
+        for dot in dots {
+            ctx.fillEllipse(in: dot)
         }
     }
 
@@ -399,18 +248,12 @@ extension HwpPageLayer {
     func drawTrackInsertUnderlineIfNeeded(
         _ decoration: RunDecoration, solidLines: inout SolidFillBatch, in ctx: CGContext
     ) {
-        let attributes = decoration.attributes
-        let reference = decoration.reference
-        guard let color = attributes[HwpAttributedStringKey.trackInsertUnderline]
-        else { return }
-        let line = underlineBelowLine(attributes, reference: reference)
-        // 변경 추적 표시선에는 선 모양이 없다 — 늘 실선.
+        guard let stroke = HwpRunDecorationLines.insertUnderline(
+            of: decoration.attributes, reference: decoration.reference
+        ) else { return }
         fillLine(
-            decoration.run, lineOrigin: decoration.lineOrigin, line: line, color: color,
-            shaped: ShapedLine(
-                shape: .line, placement: .underlineBelow,
-                scale: underlineShapeScale(attributes, reference: reference), span: nil
-            ),
+            decoration, stroke: stroke,
+            color: decoration.attributes[HwpAttributedStringKey.trackInsertUnderline],
             solidLines: &solidLines, in: ctx
         )
     }
@@ -460,27 +303,18 @@ extension HwpPageLayer {
         in ctx: CGContext
     ) {
         let attributes = decoration.attributes
-        let lineOrigin = decoration.lineOrigin
-        guard attributes[HwpAttributedStringKey.strikethroughStyle] != nil else { return }
-        let color = attributes[HwpAttributedStringKey.strikethroughColor]
-            ?? attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
-        let size = strikethroughRunFontSize(attributes)
         // 한글 문서에서는 글꼴 지표가 아니라 글자 크기에 비례해 그린다 (#136 실측) —
         // 폰트의 x-height 절반은 라틴 취소선 위치라 한글 글리프에서 낮게 보였다.
         // MS 워드 호환 문서(#187)에서는 run 자신의 글꼴 지표(줄 상자 베이스라인 높이 × 0.23, #257)다 —
         // 밑줄과 달리 줄 단위가 아니라 run 단위이고, 두께는 두 갈래 모두 글자 모양 기본
         // 크기의 장치 단위 획이다 (#176·#252 실측: 5~100pt에서 밑줄·취소선이 같은 폭). 변경 추적 삭제선도
         // 같은 경로다 (`track-changes` 실물의 +0.29em = 함초롬돋움의 호환 문서 값).
-        let line = strikethroughLine(attributes, msWordFont: msWordFont, fontSize: size)
+        guard let stroke = HwpRunDecorationLines.strikethrough(of: attributes, msWordFont: msWordFont)
+        else { return }
         fillLine(
-            decoration.run,
-            lineOrigin: CGPoint(x: lineOrigin.x, y: lineOrigin.y + scriptBaselineShift(attributes)),
-            line: line, color: color,
-            shaped: ShapedLine(
-                shape: lineShape(attributes[HwpAttributedStringKey.strikethroughShape]),
-                placement: .strikethrough, scale: strikethroughShapeScale(attributes),
-                span: decoration.shapeSpan
-            ),
+            decoration, stroke: stroke,
+            color: attributes[HwpAttributedStringKey.strikethroughColor]
+                ?? attributes[kCTForegroundColorAttributeName as NSAttributedString.Key],
             solidLines: &solidLines, in: ctx
         )
     }
@@ -509,7 +343,6 @@ extension HwpPageLayer {
     func drawUnderlineIfNeeded(
         _ decoration: RunDecoration, solidLines: inout SolidFillBatch, in ctx: CGContext
     ) {
-        guard decoration.attributes[HwpAttributedStringKey.underlineStyle] != nil else { return }
         fillUnderline(decoration, placement: .underlineBelow, solidLines: &solidLines, in: ctx)
     }
 
@@ -534,26 +367,7 @@ extension HwpPageLayer {
     func drawAboveUnderlineIfNeeded(
         _ decoration: RunDecoration, solidLines: inout SolidFillBatch, in ctx: CGContext
     ) {
-        guard decoration.attributes[HwpAttributedStringKey.underlineAboveStyle] != nil
-        else { return }
         fillUnderline(decoration, placement: .underlineAbove, solidLines: &solidLines, in: ctx)
-    }
-
-    /// 첨자 축소 전 글자 크기 (pt). 조판이 모든 run에 싣는 `spaceTargetSize`가
-    /// 그 값이고, 없으면 run 글꼴 크기로 떨어진다.
-    func preScriptFontSize(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-        if let size = attributes[HwpAttributedStringKey.spaceTargetSize] as? NSNumber {
-            return CGFloat(size.doubleValue)
-        }
-        return runFont(attributes).map(CTFontGetSize) ?? 10
-    }
-
-    /// 첨자로 옮겨진 베이스라인의 이동량 (pt, 양수 = 위, #179). 글자 위치 몫은 들어
-    /// 있지 않다 — 그 몫까지 합한 `glyphBaselineOffset`을 쓰면 글자 위치만 준 run의
-    /// 선까지 따라 움직여 한글과 갈린다.
-    private func scriptBaselineShift(_ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-        (attributes[HwpAttributedStringKey.scriptBaselineOffset] as? NSNumber)
-            .map { CGFloat($0.doubleValue) } ?? 0
     }
 
     /// 밑줄 한 줄 — 자리·두께는 `placement`(글자 아래·위)와 줄의 기준 `reference`에서 푼다
@@ -568,39 +382,34 @@ extension HwpPageLayer {
         in ctx: CGContext
     ) {
         let attributes = decoration.attributes
-        let reference = decoration.reference
-        let line = placement == .underlineAbove
-            ? underlineAboveLine(attributes, reference: reference)
-            : underlineBelowLine(attributes, reference: reference)
-        let color = attributes[HwpAttributedStringKey.underlineColor]
-            ?? attributes[kCTForegroundColorAttributeName as NSAttributedString.Key]
+        guard let stroke = HwpRunDecorationLines.underline(
+            placement, of: attributes, reference: decoration.reference
+        ) else { return }
         fillLine(
-            decoration.run, lineOrigin: decoration.lineOrigin, line: line, color: color,
-            shaped: ShapedLine(
-                shape: lineShape(attributes[HwpAttributedStringKey.underlineShape]),
-                placement: underlineShapePlacement(placement, reference: reference),
-                scale: underlineShapeScale(attributes, reference: reference),
-                span: decoration.shapeSpan
-            ),
+            decoration, stroke: stroke,
+            color: attributes[HwpAttributedStringKey.underlineColor]
+                ?? attributes[kCTForegroundColorAttributeName as NSAttributedString.Key],
             solidLines: &solidLines, in: ctx
         )
     }
 
-    /// 장식선 한 줄 — `line.center`는 `lineOrigin` 기준 세로 위치 (양수 = 위),
-    /// `line.thickness`는 두께 (pt). 실선은 run 폭의 사각형을 중심 기준으로 위아래 반씩
+    /// 장식선 한 줄 — 원점은 줄 원점에 첨자 이동(`stroke.baselineShift` — 취소선만)을 더한 자리이고, `line.center`는 그
+    /// 기준 세로 위치 (양수 = 위), `line.thickness`는 두께 (pt). 실선은 run 폭의 사각형을 중심 기준으로 위아래 반씩
     /// 나눠 채우고, 그 밖의 모양(#191)은 `fillShapedLine`이 글자 모양 run의 폭에 경로를 편다.
     func fillLine(
-        _ run: CTRun,
-        lineOrigin: CGPoint,
-        line: HwpDecorationLineGeometry.Line,
+        _ decoration: RunDecoration,
+        stroke: HwpRunDecorationLines.Stroke,
         color: Any?,
-        shaped: ShapedLine,
         solidLines: inout SolidFillBatch,
         in ctx: CGContext
     ) {
-        guard shaped.shape != .line else {
+        let line = stroke.line
+        let lineOrigin = CGPoint(
+            x: decoration.lineOrigin.x, y: decoration.lineOrigin.y + stroke.baselineShift
+        )
+        guard stroke.shape != .line else {
             // 실선은 줄의 색별 경로에 모아 한 번에 칠한다 (`SolidFillBatch` — 이음매 없음).
-            let bounds = runBounds(of: run, lineOrigin: lineOrigin)
+            let bounds = HwpRunDecorationLines.runBounds(of: decoration.run, lineOrigin: lineOrigin)
             solidLines.add(CGRect(
                 x: bounds.minX,
                 y: lineOrigin.y + line.center - line.thickness / 2,
@@ -610,7 +419,7 @@ extension HwpPageLayer {
             return
         }
         setDecorationFillColor(color, in: ctx)
-        fillShapedLine(line: line, lineOrigin: lineOrigin, shaped: shaped, in: ctx)
+        fillShapedLine(stroke, lineOrigin: lineOrigin, span: decoration.shapeSpan, in: ctx)
     }
 
     func setDecorationFillColor(_ color: Any?, in ctx: CGContext) {
@@ -619,38 +428,5 @@ extension HwpPageLayer {
         } else {
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
         }
-    }
-
-    /// run 속성의 CTFont (CF 타입 검사 포함)
-    func runFont(_ attributes: [NSAttributedString.Key: Any]) -> CTFont? {
-        guard let value = attributes[kCTFontAttributeName as NSAttributedString.Key],
-              CFGetTypeID(value as CFTypeRef) == CTFontGetTypeID()
-        else { return nil }
-        return (value as! CTFont) // swiftlint:disable:this force_cast
-    }
-
-    /// run의 타이포그래피 경계 (텍스트 공간, baseline 기준)
-    func runBounds(of run: CTRun, lineOrigin: CGPoint) -> CGRect {
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CGFloat(CTRunGetTypographicBounds(
-            run, CFRange(location: 0, length: 0), &ascent, &descent, &leading
-        ))
-        var position = CGPoint.zero
-        if CTRunGetGlyphCount(run) > 0 {
-            CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
-        }
-        // run 위치는 글꼴 매트릭스(장평) **적용 전** 좌표다 — 장평 50% run이 줄 24pt 자리에서
-        // 시작하면 48pt로 읽힌다(실측). 렌더러가 `CTRunGetTextMatrix`로 글리프를 그리는 것과 같은
-        // 매트릭스를 씌운다(`HwpDrawnTextLayoutHyperlinkRects`와 같은 사실). 줄 머리 run(0)과 장평
-        // 100% run은 종전과 같다 — 자간(#260)으로 장평 글자열이 글자마다 run으로 갈리며 드러났다.
-        position = position.applying(CTRunGetTextMatrix(run))
-        return CGRect(
-            x: lineOrigin.x + position.x,
-            y: lineOrigin.y - descent,
-            width: width,
-            height: ascent + descent
-        )
     }
 }

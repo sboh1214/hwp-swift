@@ -36,12 +36,9 @@ extension HwpBinaryData {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2,
               let streamName = parts.first,
-              let extensionPart = parts.last
+              let extensionPart = parts.last,
+              streamName.hasPrefix("BIN")
         else {
-            return (nil, nil)
-        }
-
-        guard streamName.hasPrefix("BIN") else {
             return (nil, nil)
         }
 

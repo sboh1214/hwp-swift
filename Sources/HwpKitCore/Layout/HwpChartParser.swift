@@ -12,8 +12,7 @@ enum HwpChartParser {
         let delegate = ChartXMLDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse() else { return nil }
-        guard !delegate.series.isEmpty else { return nil }
+        guard parser.parse(), !delegate.series.isEmpty else { return nil }
 
         // 자동 제목 (c:title 존재 + autoTitleDeleted=0 + 텍스트 없음)은
         // 한컴오피스 기본 제목 "차트 제목"으로 표시된다 (chart 픽스처 실측)

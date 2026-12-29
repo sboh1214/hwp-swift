@@ -74,10 +74,12 @@ import XCTest
         /// 표가 좁은 첫 단을 넘겨 넓은 둘째 단에서 끝나면 글줄은 **둘째 단 폭**으로 잰다 —
         /// 진입 단 폭으로 잰 줄을 그대로 쓰면 넓은 단에서 줄이 두 개로 남아 상자가 두 배가
         /// 된다 (PR 리뷰). 비등폭 단은 `Column` 픽스처와 같은 10339/20682·간격 1747이다
-        /// (134.16pt / 268.37pt).
+        /// (134.16pt / 268.37pt). 행 사이에서만 나뉘는 셀 단위 나눔 표다.
         func testParagraphLineIsMeasuredAtTheColumnWhereTheTableEnds() async throws {
             var host = Support.paragraphWithInlineControl(suffix: String(repeating: "가", count: 20))
-            host.ctrlHeaderArray = try Support.host(rowCount: 7).ctrlHeaderArray
+            host.ctrlHeaderArray = try Support.host(
+                rowCount: 7, pageBreakProperty: 1
+            ).ctrlHeaderArray
             let section = HwpSynthetic.section(
                 firstParagraphControls: [
                     .section(HwpSynthetic.sectionDef(pageHeight: 30000)),
@@ -296,7 +298,8 @@ import XCTest
 
         /// 여백 폴백은 빈 단 용량으로 판정한다 — 앞 문단의 각주 예약(74pt)이 남은 이 쪽의 용량으로
         /// 재면 다음 쪽에 정상적으로 들어갈 여백(30 + 30pt)까지 잃고, 이월한 쪽에서는 그 쪽의
-        /// 용량으로 남은 높이를 다시 재어 행(100pt)을 자르지 않는다.
+        /// 용량으로 남은 높이를 다시 재어 행(100pt)을 자르지 않는다. '나눔' 표는 첫 쪽에서 행을
+        /// 자르므로 (`HwpTablePageEndCutTests`) 셀 단위 나눔 표로 본다.
         func testMarginsSurviveAFootnoteReservationOnThePreviousPage() async throws {
             var noteHost = try Support.flow("각주 문단")
             noteHost.ctrlHeaderArray = [.footnote(HwpSynthetic.listControl(
@@ -309,7 +312,7 @@ import XCTest
             var host = Support.paragraphWithInlineControl(suffix: "table anchor")
             host.ctrlHeaderArray = [.table(HwpSynthetic.placed(
                 HwpSynthetic.table(
-                    cellWidth: 20000, rowHeights: [10000],
+                    cellWidth: 20000, rowHeights: [10000], property: 1,
                     cellParagraphs: [[[try HwpSynthetic.textParagraph("행")]]]
                 ),
                 treatAsChar: false, margins: [283, 283, 3000, 3000]

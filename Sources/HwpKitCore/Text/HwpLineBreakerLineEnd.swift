@@ -53,7 +53,14 @@ extension HwpLineBreaker {
                     nextStart = violating.location
                     break
                 }
-                if let single = frame(violating.location, violation.length),
+                // 표식과 개체를 합치는 줄은 매달린 공백을 다 조판하지 않는다 (`joinedObjectProbeLength`).
+                let joins = isJoinedObjectLine(
+                    CFRange(location: violating.location, length: violation.length),
+                    in: context.attributedString
+                )
+                if let single = frame(violating.location, joins ? joinedObjectProbeLength(
+                       from: violating.location, in: context.attributedString
+                   ) : violation.length),
                    let line = single.lines.first
                 {
                     lines.append(line)
@@ -129,18 +136,26 @@ extension HwpLineBreaker {
     }
 
     /// 커밋할 줄(`0 ..< keepCount`) 중 마지막 글자의 음수 자간을 빼면 가용 폭을 넘고, 더 짧게
-    /// 나눌 수 있는 첫 줄과 그 새 길이.
+    /// 나눌 수 있는 첫 줄과 그 새 길이. 구역·단 정의 표식만 담은 줄 뒤에 넘치는 개체가 오면 둘을 합친 길이다
+    /// (`joiningControlOnlyLines`).
     private static func firstLineEndOverflow(
         in lines: [CTLine], keepCount: Int, context: RefitContext
     ) -> (index: Int, length: Int)? {
         for index in 0 ..< min(keepCount, lines.count) {
             let line = lines[index]
             let range = CTLineGetStringRange(line)
+            // 넘치는 개체가 표식 줄과 갈렸고 그 뒤로 글이 이어진다 — 개체까지만 한 줄로 다시 잡는다.
+            if index + 1 < lines.count, let length = separatedObjectLength(
+                line, followedBy: lines[index + 1], in: context.attributedString
+            ) {
+                return (index, length)
+            }
             let excess = HwpLetterSpacing.lineEndExcess(
                 in: context.attributedString,
                 range: NSRange(location: range.location, length: range.length)
             )
-            guard excess < 0 else { continue }
+            guard excess < 0, !isJoinedObjectLine(range, in: context.attributedString)
+            else { continue }
             let head = lineHeadIndent(at: range.location, in: context.attributedString)
             let available = lineAvailableWidth(
                 at: range.location, containerWidth: context.lineWidth, in: context.attributedString
@@ -312,7 +327,7 @@ extension HwpLineBreaker {
 
     /// `location`에서 시작하는 줄의 가용 폭 — 줄 머리 들여쓰기(`lineHeadIndent`)에서 오른쪽
     /// 여백(`availableLineWidth`)까지.
-    private static func lineAvailableWidth(
+    static func lineAvailableWidth(
         at location: Int, containerWidth: CGFloat, in attributedString: NSAttributedString
     ) -> CGFloat {
         availableLineWidth(

@@ -181,8 +181,7 @@ final class HwpDocumentCoordinator {
         // 문서 대입·프로그래매틱 스크롤의 echo(applyingBinding 구간)는 무시하고
         // 실제 스크롤만 반영한다 — 첫 프로그레시브 스냅샷 이후의 페이지 요청이
         // echo로 덮어써져 유실되지 않게 한다 (P2). 동치 가드는 중복 write 방지.
-        guard !isApplyingBinding else { return }
-        guard let currentPage, currentPage.wrappedValue != page + 1 else { return }
+        guard !isApplyingBinding, let currentPage, currentPage.wrappedValue != page + 1 else { return }
         currentPage.wrappedValue = page + 1
     }
 
@@ -199,8 +198,7 @@ final class HwpDocumentCoordinator {
         // 바인딩 적용 구간의 동기 echo(범위 밖 값의 네이티브 클램프 재보고)는
         // update 중 상태 쓰기라 억제한다 — 클램프 정규화는
         // normalizeOutOfRangeZoomBinding이 업데이트 밖에서 수행한다 (R38 #3).
-        guard !isApplyingBinding else { return }
-        guard let zoomScale, hwpZoomNeedsWriteback(current: zoomScale.wrappedValue, native: scale)
+        guard !isApplyingBinding, let zoomScale, hwpZoomNeedsWriteback(current: zoomScale.wrappedValue, native: scale)
         else { return }
         zoomScale.wrappedValue = scale
     }

@@ -5,9 +5,9 @@ import Foundation
 /// 셀 안에 재귀 레이아웃된 중첩 표.
 public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 바깥 표-로컬 좌표계에서 중첩 표가 차지하는 영역
-    public let rect: CGRect
+    public private(set) var rect: CGRect
     /// 중첩 표 자체 레이아웃 (origin 0,0 좌표계)
-    public let table: HwpTableFrame
+    public private(set) var table: HwpTableFrame
     /// 원본 컨트롤 참조 (편집 대비)
     public let controlInstanceId: UInt32
     /// 글 뒤로 배치 (표 70 textWrap) — 표도 그림·도형과 같은 페인트 평면을 갖는다
@@ -27,9 +27,24 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
-    public let wrapperURL: String?
+    public private(set) var wrapperURL: String?
+    /// 칸 문단에 **겹쳐 그리는** 표(`HwpTableLayout.NestedOverlay`)의 자리 — 문단 아래에 쌓는 표면 nil이다.
+    /// 겹쳐 그리는 표만 칸 개체의 페인트 평면·정렬에 든다.
+    var overlay: Overlay?
+    /// 문단 아래에 쌓은 표가 딸린 문단 — 나누기 전 칸에서의 순번. 뒤 문단이 음수 문단 간격으로 표만큼 올라오면 자리로는
+    /// 가릴 수 없다 (PR 리뷰). 앵커를 두고 저만 온 표와 손으로 만든 표는 nil이고, 제 상단으로 가른다.
+    var stackedParagraph: Int?
+
+    struct Overlay: Sendable, Hashable {
+        /// 나누기 전 칸에서 앵커 문단의 순번. 앵커를 앞 조각에 두고 저만 온 표면 nil이다.
+        var paragraph: Int?
+        /// 앵커 문단의 글 상단에서 표까지 (pt) — 문단 위 간격이 있으면 표가 글보다 위일 수 있다
+        var offsetY: CGFloat
+        /// 아래 바깥 여백 (pt)
+        let bottomMargin: CGFloat
+    }
 
     public init(
         rect: CGRect,
@@ -53,50 +68,42 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         self.wrapperURL = wrapperURL
     }
 
-    /// rect만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
-    /// 손으로 재구성하면 감싼 링크 열쇠와 평면·정렬 키가 기본값으로 떨어진다 (R52).
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+    /// 문단에 겹쳐 그리는 표인가 — 거짓이면 문단 아래에 쌓인 표다.
+    var isOverlay: Bool {
+        overlay != nil
     }
 
+    /// 칸 내용으로서의 바닥 — 겹쳐 그리는 표는 아래 바깥 여백까지 칸을 차지한다 (한글 12.30 실측).
+    var contentBottom: CGFloat {
+        rect.maxY + (overlay?.bottomMargin ?? 0)
+    }
+
+    /// 이 표가 딸린 자리 — 겹쳐 그리는 표는 앵커 문단의 글 상단이고(오프셋 때문에 표 자신은 뒤 문단보다
+    /// 아래에 있을 수 있다), 쌓는 표는 제 상단이다.
+    var anchorTop: CGFloat {
+        rect.minY - (overlay?.offsetY ?? 0)
+    }
+
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
+        var copy = self
+        copy.wrapperURL = wrapperURL
+        return copy
+    }
+
+    /// rect만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
+    /// 손으로 재구성하면 감싼 링크 열쇠와 평면·정렬 키가 기본값으로 떨어진다 (R52).
     public func withRect(_ rect: CGRect) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        var copy = self
+        copy.rect = rect
+        return copy
     }
 
     /// 안쪽 레이아웃만 바꾼 사본 (반복 제목 클론 표식)
     public func withTable(_ table: HwpTableFrame) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        var copy = self
+        copy.table = table
+        return copy
     }
 }
 
@@ -134,7 +141,7 @@ public struct HwpCellImage: Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 
@@ -275,7 +282,7 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 
@@ -368,7 +375,7 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
     /// 서수만으로 유일하지 않다. 감싼 링크의 열쇠는 **(문단, 서수) 쌍**이다 (R51 #1).
     public let paragraphId: UInt32
     /// 분할이 마커 문단을 반대 조각으로 보낸 뒤에도 살아남는 **감싼 링크 URL**
-    /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
+    /// (R58). `HwpTableCellForcedCut`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
 

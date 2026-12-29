@@ -17,27 +17,32 @@ public struct HwpPaintListBuilder: Sendable {
 
     public func build(for page: HwpPage) -> HwpPaintList {
         var commands: [HwpPaintCommand] = []
-        // 같은 구분선을 공유하는 각주 블록들에서 한 번만 그린다.
-        // (미주 블록은 자기 위치의 구분선을 따로 가진다.)
-        var drawnSeparators: [CGRect] = []
-        for (_, block) in AnyHwpBlock.paintOrdered(page.blocks) {
-            if case let .footnote(footnote) = block.payload {
-                let separator = footnote.separatorLine
-                let drawSeparator = separator.width > 0 && !drawnSeparators.contains(separator)
-                commands.append(contentsOf: footnoteCommands(
-                    footnote,
-                    blockFrame: block.frame,
-                    drawSeparator: drawSeparator
-                ))
-                if drawSeparator {
-                    drawnSeparators.append(separator)
-                }
-            } else {
-                commands.append(contentsOf: paintCommands(for: block))
-            }
+        let ordered = AnyHwpBlock.paintOrdered(page.blocks)
+        let separators = Self.drawnSeparators(in: ordered)
+        for (index, block) in ordered {
+            commands.append(contentsOf: paintCommands(
+                for: block, drawsSeparator: separators[index] != nil
+            ))
             appendHyperlinkCommands(for: block, to: &commands)
         }
         return HwpPaintList(commands: commands)
+    }
+
+    /// 각주 구분선을 긋는 블록의 순번과 그 선 — 같은 구분선을 나눠 쓰는 각주 블록들에서는 먼저 그려지는 하나만 긋는다.
+    /// (미주 블록은 자기 위치의 구분선을 따로 가진다.) 겹친 글에서 고르기도 이것으로 선이 가린 자리를 안다 (PR 리뷰).
+    static func drawnSeparators(
+        in ordered: [(index: Int, block: AnyHwpBlock)]
+    ) -> [Int: CGRect] {
+        var drawn: [Int: CGRect] = [:]
+        var lines: [CGRect] = []
+        for (index, block) in ordered {
+            guard case let .footnote(footnote) = block.payload,
+                  footnote.separatorLine.width > 0, !lines.contains(footnote.separatorLine)
+            else { continue }
+            lines.append(footnote.separatorLine)
+            drawn[index] = footnote.separatorLine
+        }
+        return drawn
     }
 
     /// 하이퍼링크(%hlk)를 필드 스팬의 링크 rect(줄 클릭 띠, #233)로 스코프해 방출한다 — 링크
@@ -51,7 +56,7 @@ public struct HwpPaintListBuilder: Sendable {
         var emitted = false
         // 목록 끝(셀·글상자·각주 문단 배열의 마지막)은 마지막 줄의 클릭 띠가 줄 상자에서
         // 끝난다 (#233) — 히트(`spanAwareHyperlinkURL`)와 같은 판정이라 방출 ≡ 히트.
-        HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, _, listEnd in
+        HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, _, listEnd, _ in
             for region in HwpDrawnTextLayout.hyperlinkRegions(
                 attributedString: attributed, origin: rect.origin, lineWidth: rect.width,
                 listEnd: listEnd
@@ -127,8 +132,7 @@ public struct HwpPaintListBuilder: Sendable {
         var emitted = false
         func emit(_ paragraphs: [HwpLaidOutParagraph], offset: CGPoint) {
             for paragraph in paragraphs {
-                guard let url = paragraph.hyperlinkURL else { continue }
-                guard HwpDrawnTextLayout.hyperlinkRegions(
+                guard let url = paragraph.hyperlinkURL, HwpDrawnTextLayout.hyperlinkRegions(
                     attributedString: paragraph.attributedString,
                     origin: paragraph.rect.origin,
                     lineWidth: paragraph.rect.width
@@ -233,14 +237,18 @@ public struct HwpPaintListBuilder: Sendable {
         return emitted
     }
 
-    private func paintCommands(for block: AnyHwpBlock) -> [HwpPaintCommand] {
+    /// 블록 하나의 그리기 명령 — 링크는 뺀다. 겹친 글에서 고르기(`HwpSelectionGeometry.topmostText`)도 이것을 본다.
+    /// `drawsSeparator`는 이 각주 블록이 구분선을 긋는가다 (`drawnSeparators(in:)`).
+    func paintCommands(for block: AnyHwpBlock, drawsSeparator: Bool) -> [HwpPaintCommand] {
         switch block.payload {
         case let .table(tableFrame):
             tableCommands(tableFrame, origin: block.frame.origin)
         case let .textbox(textboxFrame):
             textboxCommands(textboxFrame, origin: block.frame.origin)
         case let .footnote(footnoteBlock):
-            footnoteCommands(footnoteBlock, blockFrame: block.frame, drawSeparator: true)
+            footnoteCommands(
+                footnoteBlock, blockFrame: block.frame, drawSeparator: drawsSeparator
+            )
         case let .shape(geometry):
             shapeCommands(geometry, origin: block.frame.origin)
         case let .image(imageInfo):

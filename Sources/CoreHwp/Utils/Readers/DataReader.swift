@@ -103,11 +103,11 @@ struct DataReader {
     private func byteLength(for type: Any.Type) throws -> Int {
         switch type {
         case is UInt8.Type, is Int8.Type:
-            return 1
+            1
         case is UInt16.Type, is Int16.Type:
-            return 2
+            2
         case is UInt32.Type, is Int32.Type:
-            return 4
+            4
         default:
             throw HwpError.unsupportedDataReadType(type: String(describing: type))
         }

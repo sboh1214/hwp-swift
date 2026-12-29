@@ -420,10 +420,9 @@ private func compressedStorageStreamData(
         throw HwpError.invalidOLEFile(reason: String(describing: error))
     }
 
-    guard let storage = ole.root.children.first(where: { $0.name == storageName.rawValue }) else {
-        throw HwpError.streamDoesNotExist(name: storageName)
-    }
-    guard let stream = storage.children.first(where: { $0.name == streamName }) else {
+    guard let storage = ole.root.children.first(where: { $0.name == storageName.rawValue }),
+          let stream = storage.children.first(where: { $0.name == streamName })
+    else {
         throw HwpError.streamDoesNotExist(name: storageName)
     }
 

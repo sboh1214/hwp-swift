@@ -47,8 +47,11 @@ enum HwpLineBreaker {
         remainingLineBudget: Int,
         lineWidth: CGFloat
     ) -> FrameChunk? {
-        let probeLength = min(fullLength - startLocation, remainingLineBudget)
-        guard probeLength > 0 else { return nil }
+        guard remainingLineBudget > 0, startLocation < fullLength else { return nil }
+        // 예산이 표식과 개체를 갈라 놓으면 합칠 개체를 못 본다 — 청크 첫 줄이면 합친 줄이 담을 데까지 본다.
+        let probeLength = min(fullLength - startLocation, max(
+            remainingLineBudget, joinedObjectProbeLength(from: startLocation, in: attributedString)
+        ))
 
         func frame(from start: Int, length: Int) -> (lines: [CTLine], origins: [CGPoint])? {
             let range = CFRange(location: start, length: length)
@@ -61,10 +64,14 @@ enum HwpLineBreaker {
                 rect: CGRect(x: 0, y: 0, width: lineWidth, height: height), transform: nil
             )
             let created = CTFramesetterCreateFrame(framesetter, range, path, nil)
-            guard let lines = CTFrameGetLines(created) as? [CTLine], !lines.isEmpty
+            guard let framed = CTFrameGetLines(created) as? [CTLine], !framed.isEmpty
             else { return nil }
-            var origins = [CGPoint](repeating: .zero, count: lines.count)
-            CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &origins)
+            var framedOrigins = [CGPoint](repeating: .zero, count: framed.count)
+            CTFrameGetLineOrigins(created, CFRange(location: 0, length: 0), &framedOrigins)
+            let (lines, origins) = joiningControlOnlyLines(
+                framed, origins: framedOrigins, typesetter: typesetter, in: attributedString,
+                containerWidth: lineWidth
+            )
             let aligned = overflowStartAligned(origins, lines: lines, in: attributedString)
             return (lines, lineEndSpacingAligned(
                 aligned, lines: lines, in: attributedString, containerWidth: lineWidth
@@ -97,7 +104,9 @@ enum HwpLineBreaker {
         // 마지막 커밋 줄 끝(잘린 경우 버린 줄 시작과 동일한 CTLine 경계).
         let cutBeforeEnd = length < fullLength - startLocation
         let proposedKeepCount = cutBeforeEnd && chunk.lines.count >= 2
-            ? chunk.lines.count - 1
+            ? unjoinedObjectLineIndex(
+                in: chunk.lines, endingAt: startLocation + length, of: attributedString
+            ) ?? chunk.lines.count - 1
             : chunk.lines.count
         let keepCount = min(proposedKeepCount, remainingLineBudget)
         guard keepCount > 0 else { return nil }

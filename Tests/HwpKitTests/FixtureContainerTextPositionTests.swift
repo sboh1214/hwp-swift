@@ -126,11 +126,11 @@ final class FixtureContainerTextPositionTests: XCTestCase {
 
     private static func pageNumber(in page: HwpPage) -> PageNumber? {
         guard let block = page.blocks.first(where: {
-            $0.role == .pageChrome && $0.kind == .text
-        }), let string = block.attributedString,
-        let line = HwpDrawnTextLayout.lines(
-            attributedString: string, origin: block.frame.origin, lineWidth: block.frame.width
-        ).first
+                  $0.role == .pageChrome && $0.kind == .text
+              }), let string = block.attributedString,
+              let line = HwpDrawnTextLayout.lines(
+                  attributedString: string, origin: block.frame.origin, lineWidth: block.frame.width
+              ).first
         else { return nil }
         var descent: CGFloat = 0
         _ = CTLineGetTypographicBounds(line.line, nil, &descent, nil)

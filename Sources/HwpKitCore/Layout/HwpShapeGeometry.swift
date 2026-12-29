@@ -90,8 +90,16 @@ public struct HwpShapeGeometry: @unchecked Sendable {
     /// 굵기 0은 hairline으로 그려지므로 판정에 최소 1pt를 준다.
     public var strokedPath: CGPath? {
         guard strokeColor != nil else { return nil }
-        return path.copy(
-            strokingWithWidth: max(strokeWidth, 1),
+        return Self.strokedPath(of: path, width: strokeWidth)
+    }
+
+    /// `path`를 `width` 굵기로 그은 선이 칠하는 자리 — 렌더러의 선 끝·이음새와 같다. `minimumWidth`보다 가는 선은 그만큼
+    /// 넓힌다: 누름은 1pt보다 가는 선도 받는다.
+    static func strokedPath(
+        of path: CGPath, width: CGFloat, minimumWidth: CGFloat = 1
+    ) -> CGPath {
+        path.copy(
+            strokingWithWidth: max(width, minimumWidth),
             lineCap: .butt,
             lineJoin: .miter,
             miterLimit: 10
@@ -167,6 +175,22 @@ public struct HwpShapeGeometry: @unchecked Sendable {
             path.closeSubpath()
         }
         return path
+    }
+}
+
+extension HwpShapeGeometry {
+    /// 경로에 저장된 점 수 (제어점까지)
+    var pathPointCount: Int {
+        var count = 0
+        path.applyWithBlock { element in
+            switch element.pointee.type {
+            case .moveToPoint, .addLineToPoint: count += 1
+            case .addQuadCurveToPoint: count += 2
+            case .addCurveToPoint: count += 3
+            default: break
+            }
+        }
+        return count
     }
 }
 

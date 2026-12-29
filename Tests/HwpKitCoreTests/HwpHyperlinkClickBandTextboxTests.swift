@@ -179,7 +179,7 @@ import XCTest
             )
             var cellEnds: [HwpDrawnTextLayout.ListEnd] = []
             HwpBlockContentWalker.walkListedTable(
-                table, origin: .zero, onParagraphText: { _, _, _, end in cellEnds.append(end) }
+                table, origin: .zero, onParagraphText: { _, _, _, end, _ in cellEnds.append(end) }
             )
             expect(cellEnds) == [.followed, .end]
 
@@ -192,7 +192,7 @@ import XCTest
                 )
                 var ends: [HwpDrawnTextLayout.ListEnd] = []
                 HwpBlockContentWalker.walkListedFootnote(
-                    footnote, origin: .zero, onParagraphText: { _, _, _, end in ends.append(end) }
+                    footnote, origin: .zero, onParagraphText: { _, _, _, end, _ in ends.append(end) }
                 )
                 return ends
             }

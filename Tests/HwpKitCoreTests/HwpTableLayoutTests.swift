@@ -246,7 +246,7 @@ import XCTest
         }
 
         /// 혼합 높이 라인(origin 델타 불균등)은 등분(height/개수)이 아니라 실제
-        /// origin.y 델타로 전진량을 낸다 — lineAlignedCut·slicedParagraph가 공유해
+        /// origin.y 델타로 전진량을 낸다 — lineAlignedCut과 문단 나누기가 공유해
         /// 절단선과 조각 경계가 일치한다 (R53 #2).
         func testLineAdvancesUsesActualOriginDeltasNotAverage() {
             let lines = [
@@ -269,7 +269,7 @@ import XCTest
         }
 
         /// 절단선 정렬은 첫 미적합 라인에서 멈춘다 — 안 맞는 중간 라인을 건너뛰고
-        /// 뒤의 짧은 라인을 누적하면 절단선이 조각 경계(slicedParagraph)와 어긋난다.
+        /// 뒤의 짧은 라인을 누적하면 절단선이 조각 경계와 어긋난다.
         /// 전진량 [10, 30, 5]·절단선 25는 라인0(10)까지만 정렬하고 라인1(30)에서
         /// 멈춰 10을 낸다 — 라인2(5)까지 세면 15가 되어 조각 경계와 어긋난다 (R54 #1).
         func testLineAlignedCutStopsAtFirstNonFittingLine() {

@@ -172,6 +172,55 @@ import XCTest
             expect(frames[1].minX).to(beCloseTo(columns[1].maxX - 100, within: 1e-6))
         }
 
+        /// 글 앞으로 표도 옮겨 간 단의 폭에서 다시 정렬한다 — 나뉜 조각도, 통째로 넘긴 나누지 않는 표도 같다 (한글
+        /// 12.30 실측 2026-12-26, 폭 260·80pt 단과 그 반대). 첫 단에서 잰 거리를 그대로 더하면 좁은 단을 벗어난다.
+        func testFloatingTablesAreAlignedInTheColumnTheyMoveTo() async throws {
+            let relatives: [CoreHwp.HwpCommonCtrlHorizontalRelativeTo] = [.column, .paragraph]
+            for (index, widths) in [[UInt16(10339), 20682], [20682, 10339]].enumerated() {
+                for relativeTo in relatives {
+                    // 정렬한 뒤 오프셋 3pt를 더한다. `slack`은 단 폭에서 표 폭을 뺀 것 가운데 왼쪽에 두는 몫.
+                    for (alignment, slack) in [
+                        (CoreHwp.HwpCommonCtrlRelativeAlignment.topOrLeft, CGFloat(0)),
+                        (.center, 0.5), (.bottomOrRight, 1),
+                    ] {
+                        let host = try Self.host(
+                            width: 10000, rows: 16, relativeTo: relativeTo, alignment: alignment,
+                            offset: 300, textWrap: .inFrontOfText
+                        )
+                        for (host, columnIndices) in [(host, [0, 1]), (Self.unsplit(host), [1])] {
+                            let (frames, columns) = try await Self.tableFrames(
+                                of: host, columnWidths: widths
+                            )
+                            let label = "\(index) \(relativeTo) \(alignment) \(columnIndices)"
+                            expect(frames.map(\.minX)).to(beCloseTo(columnIndices.map {
+                                columns[$0].minX + (columns[$0].width - 100) * slack + 3
+                            }, within: 1e-6), description: label)
+                        }
+                    }
+                }
+            }
+        }
+
+        /// 폭이 다른 두 단의 첫 쪽에 놓인 표 조각들과 그 단들.
+        private static func tableFrames(
+            of host: CoreHwp.HwpParagraph, columnWidths: [UInt16]
+        ) async throws -> (frames: [CGRect], columns: [CGRect]) {
+            let sectionDef = HwpSynthetic.sectionDef(pageHeight: 30000)
+            let column = HwpSynthetic.column(count: 2, widths: columnWidths, gaps: [1747, 0])
+            let paginator = HwpPaginator(
+                sections: [HwpSynthetic.section(
+                    firstParagraphControls: [.section(sectionDef), .column(column)],
+                    bodyParagraphs: [host]
+                )],
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+            )
+            let frames = try await Support.blocks(of: paginator)
+                .filter { $0.kind == .table }.map(\.frame)
+            return (frames, HwpPageGeometry.compute(
+                pageDef: sectionDef.pageDef, sectionDef: sectionDef, column: column
+            ).columnFrames)
+        }
+
         /// 쪽 경계에서 나누지 않는 표(표 76 bits 0-1 = 0)는 통째 경로(`appendWholeTable`)를 타지만
         /// 가로 자리는 같다 — 문단 기준 가운데 450pt 표 72.64, 오른쪽 300pt 표는 본문 오른쪽 끝.
         func testUnsplitTablesUseTheSamePlacement() async throws {
@@ -186,13 +235,14 @@ import XCTest
             expect(frames.map(\.width)) == [450, 300]
         }
 
-        /// 표 76 bits 0-1을 '나누지 않음'(0)으로 바꾼 문단 — `host`가 만든 표 컨트롤 하나를 고친다.
+        /// 표 76 bits 0-1을 '나누지 않음'(0)으로, 쪽 영역 안으로 제한하게 바꾼 문단 — `host`가 만든 표 컨트롤 하나를 고친다.
         static func unsplit(_ paragraph: CoreHwp.HwpParagraph) -> CoreHwp.HwpParagraph {
             var paragraph = paragraph
             guard case var .table(table) = paragraph.ctrlHeaderArray?.first else {
                 return paragraph
             }
             table.tableProperty.property &= ~UInt32(0b11)
+            table.commonCtrlProperty.propertyInfo.restrictInPage = true
             paragraph.ctrlHeaderArray = [.table(table)]
             return paragraph
         }

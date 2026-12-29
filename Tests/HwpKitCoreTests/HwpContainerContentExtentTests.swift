@@ -178,6 +178,67 @@ import XCTest
         }
     }
 
+    /// 글자보다 줄 간격이 좁은 문단 — 쪽 끝 표 테스트도 쓴다.
+    extension HwpContainerContentExtentTests {
+        /// 30pt 한 줄 + 10pt 한 줄(한 줄 끝으로 나눔) 문단 — `cached`면 한글이 저장하는 꼴의 줄
+        /// 캐시(상자 3000·1000, 줄 간격 −1400·600)를 함께 단다.
+        static func overlappingParagraph(cached: Bool) throws -> CoreHwp.HwpParagraph {
+            var paragraph = CoreHwp.HwpParagraph()
+            var text = CoreHwp.HwpParaText()
+            text.charArray = [
+                CoreHwp.HwpChar(type: .char, value: 0xAC00),
+                CoreHwp.HwpChar(type: .char, value: 10),
+                CoreHwp.HwpChar(type: .char, value: 0xB098),
+            ]
+            paragraph.paraText = text
+            var shapes = CoreHwp.HwpParaCharShape()
+            shapes.startingIndex = [0, 2]
+            shapes.shapeId = [0, 1]
+            paragraph.paraCharShape = shapes
+            paragraph.paraLineSeg.paraLineSegInternalArray = []
+            guard cached else { return paragraph }
+            var payload = Data()
+            for (location, height, spacing) in [
+                (Int32(0), Int32(3000), Int32(-1400)), (Int32(1600), Int32(1000), Int32(600)),
+            ] {
+                withUnsafeBytes(of: UInt32(0).littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: location.littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: height.littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: height.littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: (height * 85 / 100).littleEndian) {
+                    payload.append(contentsOf: $0)
+                }
+                withUnsafeBytes(of: spacing.littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: Int32(0).littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: Int32(19716).littleEndian) { payload.append(contentsOf: $0) }
+                withUnsafeBytes(of: UInt32(393_216).littleEndian) { payload.append(contentsOf: $0) }
+            }
+            paragraph.paraLineSeg = try CoreHwp.HwpParaLineSeg.load(payload)
+            return paragraph
+        }
+
+        /// 글자 모양 0 = 30pt·1 = 10pt, 문단 모양 = 고정 줄 간격 16pt (표 46 종류 1).
+        static func overlappingIndex() -> HwpIndex {
+            var paraShape = CoreHwp.HwpParaShape(
+                property1: 1, marginLeft: 0, lineSpacing: 3200, tabDefId: 0, lineSpacing2: 3200
+            )
+            paraShape.property3 = 1
+            func charShape(_ size: Int32) -> CoreHwp.HwpCharShape {
+                CoreHwp.HwpCharShape(
+                    faceId: [0, 0, 0, 0, 0, 0, 0], faceSpacing: [0, 0, 0, 0, 0, 0, 0],
+                    baseSize: size, faceColor: CoreHwp.HwpColor()
+                )
+            }
+            return HwpIndex(
+                charShapes: [0: charShape(3000), 1: charShape(1000)],
+                paraShapes: [0: paraShape],
+                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
+                binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
+                faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
+            )
+        }
+    }
+
     private extension HwpContainerContentExtentTests {
         struct LayoutFailure: Error {}
 
@@ -286,64 +347,6 @@ import XCTest
                 rowSize: [1, 0], borderFillId: 0,
                 validZoneInfoSize: nil, zonePropertyArray: nil,
                 rawPayload: Data(), rawTrailing: Data()
-            )
-        }
-
-        /// 30pt 한 줄 + 10pt 한 줄(한 줄 끝으로 나눔) 문단 — `cached`면 한글이 저장하는 꼴의 줄
-        /// 캐시(상자 3000·1000, 줄 간격 −1400·600)를 함께 단다.
-        static func overlappingParagraph(cached: Bool) throws -> CoreHwp.HwpParagraph {
-            var paragraph = CoreHwp.HwpParagraph()
-            var text = CoreHwp.HwpParaText()
-            text.charArray = [
-                CoreHwp.HwpChar(type: .char, value: 0xAC00),
-                CoreHwp.HwpChar(type: .char, value: 10),
-                CoreHwp.HwpChar(type: .char, value: 0xB098),
-            ]
-            paragraph.paraText = text
-            var shapes = CoreHwp.HwpParaCharShape()
-            shapes.startingIndex = [0, 2]
-            shapes.shapeId = [0, 1]
-            paragraph.paraCharShape = shapes
-            paragraph.paraLineSeg.paraLineSegInternalArray = []
-            guard cached else { return paragraph }
-            var payload = Data()
-            for (location, height, spacing) in [
-                (Int32(0), Int32(3000), Int32(-1400)), (Int32(1600), Int32(1000), Int32(600)),
-            ] {
-                withUnsafeBytes(of: UInt32(0).littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: location.littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: height.littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: height.littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: (height * 85 / 100).littleEndian) {
-                    payload.append(contentsOf: $0)
-                }
-                withUnsafeBytes(of: spacing.littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: Int32(0).littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: Int32(19716).littleEndian) { payload.append(contentsOf: $0) }
-                withUnsafeBytes(of: UInt32(393_216).littleEndian) { payload.append(contentsOf: $0) }
-            }
-            paragraph.paraLineSeg = try CoreHwp.HwpParaLineSeg.load(payload)
-            return paragraph
-        }
-
-        /// 글자 모양 0 = 30pt·1 = 10pt, 문단 모양 = 고정 줄 간격 16pt (표 46 종류 1).
-        static func overlappingIndex() -> HwpIndex {
-            var paraShape = CoreHwp.HwpParaShape(
-                property1: 1, marginLeft: 0, lineSpacing: 3200, tabDefId: 0, lineSpacing2: 3200
-            )
-            paraShape.property3 = 1
-            func charShape(_ size: Int32) -> CoreHwp.HwpCharShape {
-                CoreHwp.HwpCharShape(
-                    faceId: [0, 0, 0, 0, 0, 0, 0], faceSpacing: [0, 0, 0, 0, 0, 0, 0],
-                    baseSize: size, faceColor: CoreHwp.HwpColor()
-                )
-            }
-            return HwpIndex(
-                charShapes: [0: charShape(3000), 1: charShape(1000)],
-                paraShapes: [0: paraShape],
-                borderFills: [:], tabDefs: [:], styles: [:], bullets: [:], numberings: [:],
-                binData: [:], faceNamesKorean: [:], faceNamesEnglish: [:], faceNamesChinese: [:],
-                faceNamesJapanese: [:], faceNamesEtc: [:], faceNamesSymbol: [:], faceNamesUser: [:]
             )
         }
 

@@ -450,8 +450,7 @@ public final class HwpSearchController {
                 return
             }
             while true {
-                guard let outcome = self?.scanBatch(&progress, pages: range) else { return }
-                guard outcome == .needsYield else { return }
+                guard let outcome = self?.scanBatch(&progress, pages: range), outcome == .needsYield else { return }
                 await Task.yield()
             }
         }
@@ -614,8 +613,9 @@ public final class HwpSearchController {
     private func limitedHighlights(
         _ collected: [HwpSearchMatch], navigable: [HwpSearchMatch]
     ) -> [HwpSearchMatch] {
-        guard matchLimit > 0, navigable.count > matchLimit else { return collected }
-        guard let cut = collected.firstIndex(of: navigable[matchLimit]) else { return collected }
+        guard matchLimit > 0, navigable.count > matchLimit,
+              let cut = collected.firstIndex(of: navigable[matchLimit])
+        else { return collected }
         return Array(collected.prefix(cut))
     }
 

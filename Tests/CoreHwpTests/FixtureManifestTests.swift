@@ -67,8 +67,7 @@ final class FixtureManifestTests: XCTestCase {
             expect(readme).to(contain("재생성"))
             expect(readmeDocumentsVerificationTarget(readme)).to(
                 beTrue(),
-                description:
-                "\(fixture.manifest.id) README must mention manifest/error expectation updates"
+                description: "\(fixture.manifest.id) README must mention manifest/error expectation updates"
             )
         }
     }
@@ -249,8 +248,7 @@ final class FixtureManifestTests: XCTestCase {
 
             expect(expectations.controlTypeCounts).notTo(
                 beNil(),
-                description:
-                "\(fixture.manifest.id) declares controlCount but omits controlTypeCounts"
+                description: "\(fixture.manifest.id) declares controlCount but omits controlTypeCounts"
             )
 
             guard expectations.allControlTypeCounts == nil else {
@@ -260,8 +258,7 @@ final class FixtureManifestTests: XCTestCase {
             let hwp = try HwpFile(fromPath: fixture.documentURL.path)
             expect(FixtureDerivedValues.allControlCounts(from: hwp)).to(
                 equal(FixtureDerivedValues.controlCounts(from: hwp)),
-                description:
-                "\(fixture.manifest.id) has nested controls but omits allControlTypeCounts"
+                description: "\(fixture.manifest.id) has nested controls but omits allControlTypeCounts"
             )
         }
     }
@@ -278,8 +275,7 @@ final class FixtureManifestTests: XCTestCase {
             {
                 expect(sectionParagraphCounts.count).to(
                     equal(sectionCount),
-                    description:
-                    "\(fixture.manifest.id) sectionParagraphCounts must match sectionCount"
+                    description: "\(fixture.manifest.id) sectionParagraphCounts must match sectionCount"
                 )
             }
 
@@ -288,8 +284,7 @@ final class FixtureManifestTests: XCTestCase {
             {
                 expect(sectionParagraphCounts.reduce(0, +)).to(
                     equal(paragraphCount),
-                    description:
-                    "\(fixture.manifest.id) sectionParagraphCounts must sum to paragraphCount"
+                    description: "\(fixture.manifest.id) sectionParagraphCounts must sum to paragraphCount"
                 )
             }
 
@@ -298,8 +293,7 @@ final class FixtureManifestTests: XCTestCase {
             {
                 expect(allParagraphCount).to(
                     beGreaterThanOrEqualTo(paragraphCount),
-                    description:
-                    "\(fixture.manifest.id) allParagraphCount must include body paragraphs"
+                    description: "\(fixture.manifest.id) allParagraphCount must include body paragraphs"
                 )
             }
 
@@ -326,8 +320,7 @@ final class FixtureManifestTests: XCTestCase {
             )
             expect(expectations.paragraphCount ?? expectations.allParagraphCount).notTo(
                 beNil(),
-                description:
-                "\(fixture.manifest.id) must declare paragraphCount or allParagraphCount"
+                description: "\(fixture.manifest.id) must declare paragraphCount or allParagraphCount"
             )
             expect(expectations.paragraphCount ?? expectations.allParagraphCount ?? 0).to(
                 beGreaterThan(0),
@@ -357,18 +350,15 @@ final class FixtureManifestTests: XCTestCase {
             )
             expect(expectations.paragraphCount ?? expectations.allParagraphCount).to(
                 beNil(),
-                description:
-                "\(fixture.manifest.id) unsupported fixture must not declare paragraph coverage"
+                description: "\(fixture.manifest.id) unsupported fixture must not declare paragraph coverage"
             )
             expect(expectations.controlCount ?? expectations.allControlCount).to(
                 beNil(),
-                description:
-                "\(fixture.manifest.id) unsupported fixture must not declare control coverage"
+                description: "\(fixture.manifest.id) unsupported fixture must not declare control coverage"
             )
             expect(expectations.visibleTextContains).to(
                 beNil(),
-                description:
-                "\(fixture.manifest.id) unsupported fixture must not declare visible text"
+                description: "\(fixture.manifest.id) unsupported fixture must not declare visible text"
             )
         }
     }
@@ -398,8 +388,7 @@ final class FixtureManifestTests: XCTestCase {
             )
             expect(unexpectedFeatures.sorted()).to(
                 beEmpty(),
-                description:
-                "\(fixture.manifest.id) unsupported fixture must not claim readable features"
+                description: "\(fixture.manifest.id) unsupported fixture must not claim readable features"
             )
         }
     }
@@ -414,8 +403,7 @@ final class FixtureManifestTests: XCTestCase {
                 .intersection(unsupportedOnlyFeatureTags)
             expect(unsupportedOnlyFeatures.sorted()).to(
                 beEmpty(),
-                description:
-                "\(fixture.manifest.id) readable fixture must not claim unsupported-only features"
+                description: "\(fixture.manifest.id) readable fixture must not claim unsupported-only features"
             )
         }
     }

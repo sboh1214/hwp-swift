@@ -110,7 +110,7 @@ public struct HwpTableLayout {
             borderColor: outerBorderColor(table: table, index: index),
             borderWidth: 1
         )
-        return .success(frame)
+        return .success(frame.identified(as: numbering?.tableOccurrence))
     }
 }
 
@@ -173,9 +173,13 @@ extension HwpTableLayout {
         let controlIndex: Int
         let paragraphId: UInt32
         let frame: HwpTableFrame
+        /// 문단에 겹쳐 그리는 표의 자리 — nil이면 문단 줄 아래에 쌓는다.
+        let overlay: NestedOverlay?
     }
 
     struct PlacedCell {
+        /// `cellArray` 서수
+        let index: Int
         let row: Int
         let column: Int
         let rowSpan: Int
@@ -261,7 +265,7 @@ extension HwpTableLayout {
         return accepted
     }
 
-    /// 레이아웃이 실제로 그리는 셀 (탐색 목록 순회용).
+    /// 레이아웃이 실제로 그리는 셀과 그 첫 문단의 자식 서수 (탐색 목록 순회용).
     ///
     /// `rowLimit`은 세그먼트 상한(`maximumTableSegments`)에 걸려 **방출되지 않은
     /// 행**을 잘라 내는 몫이다 — 배치가 받아들였어도 페이지에 그려지지 않은 행이
@@ -269,14 +273,15 @@ extension HwpTableLayout {
     func renderedCells(
         of table: CoreHwp.HwpTable,
         rowLimit: Int? = nil
-    ) -> [CoreHwp.HwpTableCell] {
+    ) -> [(offset: Int, cell: CoreHwp.HwpTableCell)] {
         guard let grid = Self.grid(of: table) else { return [] }
+        let offsets = HwpNumberingScope.tableCellOffsets(of: table)
         return Self.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
             .filter { accepted in
                 guard let rowLimit else { return true }
                 return accepted.placement.row < rowLimit
             }
-            .map(\.cell)
+            .map { (offsets[$0.index], $0.cell) }
     }
 
     /// 셀 하나의 문단/중첩 표 콘텐츠를 레이아웃해 PlacedCell로 만든다.
@@ -318,6 +323,7 @@ extension HwpTableLayout {
         } ?? 0
 
         return PlacedCell(
+            index: cellIndex,
             row: placement.row,
             column: placement.column,
             rowSpan: placement.rowSpan,
@@ -359,7 +365,7 @@ extension HwpTableLayout {
         guard contents.contains(where: {
             HwpParagraphObjectCollector.hasFloatingObject(
                 in: $0.paragraph, collectsTextboxes: true
-            )
+            ) || $0.overlayBottom != nil
         }) else { return 0 }
         let collector = HwpParagraphObjectCollector(
             index: context.index,
@@ -372,18 +378,19 @@ extension HwpTableLayout {
         var bottom: CGFloat = 0
         for content in contents {
             let spacingBefore = halfSpacingBefore(of: content.paragraph, index: context.index)
-            let rect = CGRect(
-                x: 0,
-                y: cursorY + spacingBefore,
-                width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
-            )
+            let rect = HwpContainerContentExtent.lineBox(
+                of: content.frame, spacingBefore: spacingBefore,
+                at: CGPoint(x: 0, y: cursorY), width: innerWidth
+            ).rect
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame, paragraphRect: rect,
                 numbering: content.numbering
             )
             if let floatingBottom = collected.floatingBottom {
                 bottom = max(bottom, floatingBottom)
+            }
+            if let overlayBottom = content.overlayBottom {
+                bottom = max(bottom, cursorY + overlayBottom)
             }
             cursorY += content.totalHeight
         }
@@ -449,8 +456,7 @@ extension HwpTableLayout {
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
-            guard case let .table(nested) = ctrl else { return nil }
-            guard case let .success(frame) = layout(
+            guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
                 depth: context.depth + 1,
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
@@ -460,7 +466,8 @@ extension HwpTableLayout {
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
-                frame: frame
+                frame: frame,
+                overlay: NestedOverlay(nested.commonCtrlProperty)
             )
         }
     }

@@ -449,9 +449,9 @@
         @objc private func handleClick(_ gesture: NSClickGestureRecognizer) {
             guard gesture.state == .ended else { return }
             let contentPoint = gesture.location(in: documentContentView)
-            guard let hit = pageHit(at: contentPoint) else { return }
-
-            guard let document, document.pages.indices.contains(hit.pageIndex) else { return }
+            guard let hit = pageHit(at: contentPoint), let document,
+                  document.pages.indices.contains(hit.pageIndex)
+            else { return }
             let result = hitTester.hit(page: document.pages[hit.pageIndex], point: hit.point)
             dispatchHitResult(result)
         }

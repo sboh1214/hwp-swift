@@ -12,7 +12,7 @@ public enum HwpBlockContentWalker {
         block: AnyHwpBlock,
         visit: (NSAttributedString, CGRect, UInt32?) -> Void
     ) {
-        walkListedText(block: block) { attributed, rect, paragraphId, _ in
+        walkListedText(block: block) { attributed, rect, paragraphId, _, _ in
             visit(attributed, rect, paragraphId)
         }
     }
@@ -24,7 +24,7 @@ public enum HwpBlockContentWalker {
         offset: CGPoint,
         visit: (NSAttributedString, CGRect, UInt32?) -> Void
     ) {
-        walkListedParagraphs(paragraphs, offset: offset) { attributed, rect, paragraphId, _ in
+        walkListedParagraphs(paragraphs, offset: offset) { attributed, rect, paragraphId, _, _ in
             visit(attributed, rect, paragraphId)
         }
     }
@@ -51,7 +51,7 @@ public enum HwpBlockContentWalker {
             table,
             origin: origin,
             onCellStart: onCellStart,
-            onParagraphText: { attributed, rect, paragraphId, _ in
+            onParagraphText: { attributed, rect, paragraphId, _, _ in
                 onParagraphText(attributed, rect, paragraphId)
             },
             onCellImage: onCellImage,
@@ -81,7 +81,7 @@ public enum HwpBlockContentWalker {
         walkListedFootnote(
             footnote,
             origin: origin,
-            onParagraphText: { attributed, rect, paragraphId, _ in
+            onParagraphText: { attributed, rect, paragraphId, _, _ in
                 onParagraphText(attributed, rect, paragraphId)
             },
             onCellStart: onCellStart,
@@ -267,8 +267,12 @@ public enum HwpBlockContentWalker {
 
     /// 셀 개체를 zOrder 오름차순 (동순위는 원본 ctrlHeaderArray 순서 —
     /// 종류-버킷 순서가 아니다, R31 #3)으로 정렬한 방출 목록.
+    /// 칸 문단에 겹쳐 그리는 표도 든다 — 문단 아래에 쌓은 표는 정렬 없이 맨 뒤다 (`walkListedTable`).
     static func sortedCellObjects(_ cell: HwpTableCellFrame) -> [CellObject] {
-        sortedObjects(images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes)
+        sortedObjects(
+            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+            nestedTables: cell.nestedTables.filter(\.isOverlay)
+        )
     }
 
     /// 컨테이너 개체 정렬의 단일 지점 (표 셀·각주 공용, #94) — 종류 버킷을

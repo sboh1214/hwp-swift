@@ -90,7 +90,7 @@ extension HwpFootnoteLayout {
             let proportional = Double(cacheIndex) / Double(cacheLineCount) * Double(lines.count)
             return min(lines.count, Int(proportional.rounded()))
         }
-        /// 캐시 경계 i의 글자 위치 — CT 줄 `floor(i·m/N)` 안에서 소수 몫만큼.
+        // 캐시 경계 i의 글자 위치 — CT 줄 `floor(i·m/N)` 안에서 소수 몫만큼.
         func charOffset(_ cacheIndex: Int) -> Int {
             guard cacheIndex < cacheLineCount else { return attributed.length }
             let exact = Double(cacheIndex) * Double(lines.count) / Double(cacheLineCount)

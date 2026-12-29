@@ -10,27 +10,47 @@ import Foundation
 /// 문단 줄이 뒤따른다). 본문(payload 없는 블록)은 `.unknown`이다 — 문단 블록은 자기가 단의
 /// 끝인지 모른다. 공개 순회는 넷째 인자를 버리므로 방문 순서·rect는 같다.
 extension HwpBlockContentWalker {
-    /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
+    /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지 + 표 칸에서 몇 번째 문단인가 (`HwpLaidOutParagraph.cellOrdinal`)
     typealias ListedParagraphVisit = (
-        NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd
+        NSAttributedString, CGRect, UInt32?, HwpDrawnTextLayout.ListEnd, Int?
     ) -> Void
 
+    /// `onCell`은 뒤이어 방문할 문단이 든 **최상위 칸**을 알린다 — 칸 안 글상자·중첩 표의 문단 앞에서는 nil이다.
+    /// 표가 쪽 끝에서 갈리면 갈라지는 문단은 그 칸의 것뿐이다.
     static func walkListedText(
         block: AnyHwpBlock,
+        onCell: (HwpTableCellFrame?) -> Void = { _ in },
         visit: ListedParagraphVisit
     ) {
         switch block.payload {
         case let .table(table):
+            var cell: HwpTableCellFrame?
+            var nesting = 0
             // 셀 글상자 문단도 선택/복사 단위에 실어야 한다 — 렌더와 같은
             // 평면 순서 (글 뒤로 → 셀 텍스트 → 나머지)라 paint parity 유지 (R33 #1)
             walkListedTable(
                 table,
                 origin: block.frame.origin,
+                onCellStart: { started, _ in
+                    guard nesting == 0 else { return }
+                    cell = started
+                    onCell(started)
+                },
                 onParagraphText: visit,
                 onCellTextbox: { textbox, rect in
+                    onCell(nil)
                     walkListedParagraphs(
                         textbox.textbox.paragraphs, offset: rect.origin, visit: visit
                     )
+                    onCell(nesting == 0 ? cell : nil)
+                },
+                onNestedTable: { _, _ in
+                    nesting += 1
+                    onCell(nil)
+                },
+                onNestedTableEnd: { _, _ in
+                    nesting -= 1
+                    onCell(nesting == 0 ? cell : nil)
                 }
             )
         case let .textbox(textbox):
@@ -53,7 +73,7 @@ extension HwpBlockContentWalker {
         case nil:
             // 본문 텍스트 (분할된 표/글상자/각주 조각 포함) — 블록 자체가 단위
             guard let attributed = plainText(of: block) else { return }
-            visit(attributed, block.frame, block.source?.paragraphId, .unknown)
+            visit(attributed, block.frame, block.source?.paragraphId, .unknown, nil)
         }
     }
 
@@ -72,7 +92,8 @@ extension HwpBlockContentWalker {
                 paragraph.attributedString,
                 paragraph.rect.offsetBy(dx: offset.x, dy: offset.y),
                 paragraph.paragraphId,
-                index < paragraphs.count - 1 || !lastEndsList ? .followed : .end
+                index < paragraphs.count - 1 || !lastEndsList ? .followed : .end,
+                paragraph.cellOrdinal
             )
         }
     }
@@ -124,9 +145,7 @@ extension HwpBlockContentWalker {
                         onCellShape(shape, shape.rect.offsetBy(dx: origin.x, dy: origin.y))
                     case let .textbox(textbox):
                         onCellTextbox(textbox, textbox.rect.offsetBy(dx: origin.x, dy: origin.y))
-                    // 셀 개체 정렬(`sortedCellObjects`)은 중첩 표를 싣지 않는다 — 셀 중첩 표는
-                    // 아래 `cell.nestedTables` 순회가 문단 뒤에 걷는다. 갈래는 망라성 때문에
-                    // 두되 같은 산식을 쓴다.
+                    // 문단에 겹쳐 그리는 표만 온다 — 문단 아래에 쌓은 표는 아래에서 맨 뒤에 걷는다.
                     case let .nestedTable(nested):
                         walkNested(nested)
                     }
@@ -138,7 +157,7 @@ extension HwpBlockContentWalker {
                 for object in objects where !object.paintsBehindText {
                     emit(object)
                 }
-                for nested in cell.nestedTables {
+                for nested in cell.nestedTables where !nested.isOverlay {
                     walkNested(nested)
                 }
             }

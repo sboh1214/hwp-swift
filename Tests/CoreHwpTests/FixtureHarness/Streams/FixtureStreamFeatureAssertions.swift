@@ -15,12 +15,8 @@ func binaryDataStreamHasPayloadSamples(_ expectations: FixtureExpectations) -> B
           let payloadLengths = expectations.binaryDataPayloadLengths,
           let payloadPrefixes = expectations.binaryDataPayloadPrefixBytes,
           let payloadSuffixes = expectations.binaryDataPayloadSuffixBytes,
-          let totalByteCount = expectations.binaryDataTotalByteCount
-    else {
-        return false
-    }
-
-    guard count > 0,
+          let totalByteCount = expectations.binaryDataTotalByteCount,
+          count > 0,
           names.count == count,
           entryNames == names,
           streamIds.count == count,

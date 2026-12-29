@@ -12,65 +12,30 @@ extension HwpPageLayer {
         into shades: inout SolidFillBatch
     ) {
         guard let shade = attributes[HwpAttributedStringKey.shadeColor] else { return }
-        let bounds = shadeBounds(of: run, attributes: attributes, lineOrigin: lineOrigin)
-        shades.add(bounds, color: shade)
-    }
-
-    /// 음영 상자 — run의 진행 폭 × 1em. 실물 음영 상자는 정확히 1em이다 — run의 typographic
-    /// ascent가 아니라 글리프에 밀착한 em 박스다 (라운드 7 실측: 상하 각 1px 여유).
-    func shadeBounds(
-        of run: CTRun, attributes: [NSAttributedString.Key: Any], lineOrigin: CGPoint
-    ) -> CGRect {
-        let typographic = runBounds(of: run, lineOrigin: lineOrigin)
-        let size = runFont(attributes).map(CTFontGetSize) ?? typographic.height
-        return CGRect(
-            x: typographic.minX,
-            y: lineOrigin.y - size * 0.15,
-            width: typographic.width,
-            height: size
-        )
+        shades.add(HwpRunDecorationLines.shadeBounds(
+            of: run, attributes: attributes, lineOrigin: lineOrigin
+        ), color: shade)
     }
 
     /// 메모 앵커의 둥근 녹색 괄호 쌍 (한글.app 실물 — memo 픽스처 앵커 괄호). 괄호는 앵커 범위의
-    /// **양 끝**에만 선다 — 줄 안에서 잇닿은 앵커 run(글꼴·스크립트·자간이 갈라 놓은 조각)을 한
-    /// 범위로 묶는다. run마다 세우면 자간이 있는 라틴 글자열(#260: 글자마다 run)의 글자마다 괄호가
-    /// 섰다.
+    /// **양 끝**에만 선다 (`HwpRunDecorationLines.memoAnchors`).
     func drawMemoAnchorBrackets(
-        of runs: [CTRun], attributes runAttributes: [[NSAttributedString.Key: Any]],
-        lineOrigin: CGPoint, lineEnd: LineEndEdge?, in ctx: CGContext
+        of runs: [CTRun], attributes: [[NSAttributedString.Key: Any]],
+        lineOrigin: CGPoint, lineEnd: HwpLineEndEdge?, in ctx: CGContext
     ) {
-        var group: (bounds: CGRect, stroke: Any)?
-        for (run, attributes) in zip(runs, runAttributes) {
-            guard let stroke = attributes[HwpAttributedStringKey.memoAnchorStroke],
-                  attributes[HwpAttributedStringKey.shadeColor] != nil
-            else {
-                if let finished = group {
-                    drawMemoAnchorBracket(finished.bounds, stroke: finished.stroke, in: ctx)
-                    group = nil
-                }
-                continue
-            }
-            var bounds = shadeBounds(of: run, attributes: attributes, lineOrigin: lineOrigin)
-            lineEnd?.adjust(&bounds)
-            if let current = group, abs(bounds.minX - current.bounds.maxX) < 0.5 {
-                group = (current.bounds.union(bounds), current.stroke)
-            } else {
-                if let finished = group {
-                    drawMemoAnchorBracket(finished.bounds, stroke: finished.stroke, in: ctx)
-                }
-                group = (bounds, stroke)
-            }
-        }
-        if let finished = group {
-            drawMemoAnchorBracket(finished.bounds, stroke: finished.stroke, in: ctx)
+        for anchor in HwpRunDecorationLines.memoAnchors(
+            of: runs, attributes: attributes, lineOrigin: lineOrigin, lineEnd: lineEnd
+        ) {
+            drawMemoAnchorBracket(anchor.bounds, stroke: anchor.stroke, in: ctx)
         }
     }
 
     /// 범위 양 끝의 둥근 괄호 쌍 — 여는 쪽은 옅고 닫는 쪽이 진하다 (라운드 10 실측).
     private func drawMemoAnchorBracket(_ bounds: CGRect, stroke: Any, in ctx: CGContext) {
+        typealias Anchor = HwpRunDecorationLines.MemoAnchor
+        let radius = Anchor.bracketRadius
         func bracket(atX x: CGFloat, cornerX: CGFloat) -> CGPath {
             let path = CGMutablePath()
-            let radius: CGFloat = 1.2
             path.move(to: CGPoint(x: cornerX, y: bounds.minY))
             path.addArc(
                 tangent1End: CGPoint(x: x, y: bounds.minY),
@@ -89,11 +54,11 @@ extension HwpPageLayer {
         ctx.saveGState()
         ctx.setLineCap(.round)
         ctx.setStrokeColor(strokeColor)
-        ctx.addPath(bracket(atX: bounds.maxX, cornerX: bounds.maxX - 1.2))
-        ctx.setLineWidth(0.9)
+        ctx.addPath(bracket(atX: bounds.maxX, cornerX: bounds.maxX - radius))
+        ctx.setLineWidth(Anchor.closingWidth)
         ctx.strokePath()
-        ctx.addPath(bracket(atX: bounds.minX, cornerX: bounds.minX + 1.2))
-        ctx.setLineWidth(0.55)
+        ctx.addPath(bracket(atX: bounds.minX, cornerX: bounds.minX + radius))
+        ctx.setLineWidth(Anchor.openingWidth)
         ctx.strokePath()
         ctx.restoreGState()
     }
@@ -105,10 +70,10 @@ extension HwpPageLayer {
 /// 이음매가 없다. 색은 처음 나온 순서대로 칠한다.
 struct SolidFillBatch {
     private var groups: [(color: CGColor, path: CGMutablePath)] = []
-    /// 줄 끝 글자의 장식 끝 (`HwpPageLayer.lineEndDecorationEdge`).
-    let lineEnd: LineEndEdge?
+    /// 줄 끝 글자의 장식 끝 (`HwpRunDecorationLines.lineEndEdge`).
+    let lineEnd: HwpLineEndEdge?
 
-    init(lineEnd: LineEndEdge? = nil) {
+    init(lineEnd: HwpLineEndEdge? = nil) {
         self.lineEnd = lineEnd
     }
 

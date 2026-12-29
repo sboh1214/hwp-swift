@@ -7,7 +7,7 @@ extension HwpTextRunBuilder {
     /// 한 줄 끝 run이 유지하는 속성 — 줄 **높이**를 정하는 것(글꼴·비율 줄 간격의
     /// 기준 크기)과, 복사 문자열이 종전과 같도록 글자 색만 남긴다. 허용 목록인
     /// 이유는 빈 줄 앵커(`emptyLastLineAnchorAttributes`)와 같다: 장식은 글리프가
-    /// 아니라 run 폭에 그려지므로(`HwpPageLayerDecorations.runBounds`) 밑줄·취소선·
+    /// 아니라 run 폭에 그려지므로(`HwpRunDecorationLines.runBounds`) 밑줄·취소선·
     /// 음영을 물려받으면 진행 폭이 있는 폰트에서 줄 끝에 장식 토막이 남고, 장식
     /// 키가 늘어도 이 run이 새 장식을 받지 않아야 한다.
     static let lineBreakAttributes: [NSAttributedString.Key] = [

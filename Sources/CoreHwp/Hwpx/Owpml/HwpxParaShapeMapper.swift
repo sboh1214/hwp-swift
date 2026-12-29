@@ -173,7 +173,7 @@ enum HwpxParaShapeMapper {
         var fillInfo: [BYTE] = []
         if let brush = node.coreFirstChild(named: "fillBrush")?
             .coreFirstChild(named: "winBrush"),
-            let faceColor = brush.colorAttribute("faceColor")
+           let faceColor = brush.colorAttribute("faceColor")
         {
             // 표 28 단색 채우기: type(4B LE=1) + 배경색 COLORREF + 무늬색
             // COLORREF + 무늬 종류 Int32(-1 = 무늬 없음).

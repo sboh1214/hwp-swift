@@ -55,13 +55,18 @@ struct HwpOutlineCollector {
     /// 자식 문단 하나.
     struct ChildParagraph {
         let paragraph: CoreHwp.HwpParagraph
+        /// 컨트롤의 자식 문단 전체에서의 순번 (`HwpPaginator.childParagraphSequence(of:)`)
+        let index: Int
         /// 이 문단의 **텍스트가 그려지는가**. false면 직접 앵커는 내지 않고
         /// 자식 컨트롤만 따라 내려간다 — 흐름 개체의 둘째 이후 컴포넌트가 그렇다
         /// (텍스트는 안 그려지는데 그 안 중첩 표·글상자는 방출된다).
         let rendersText: Bool
     }
 
-    typealias ChildParagraphs = (CoreHwp.HwpCtrlId, RenderContext) -> [ChildParagraph]
+    /// 컨트롤과 문서에서의 그 자리로 자식 문단을 낸다.
+    typealias ChildParagraphs = (
+        CoreHwp.HwpCtrlId, HwpTableOccurrence, RenderContext
+    ) -> [ChildParagraph]
 
     /// 컨테이너 안 컨테이너 재귀 상한 — 렌더·진단 walk와 같은 값을 쓴다.
     /// **표는 이 한도를 타지 않는다** — `HwpTableLayout.maximumNestingDepth`가
@@ -140,6 +145,7 @@ struct HwpOutlineCollector {
     ///   - childParagraphs: 컨테이너 순회 주입.
     mutating func collect(
         from paragraph: CoreHwp.HwpParagraph,
+        at path: HwpParagraphPath,
         headingPage: Int,
         bookmarkPage: Int,
         maximumPage: Int,
@@ -151,6 +157,7 @@ struct HwpOutlineCollector {
         guard bookmarkPage <= maximumPage, let ctrls = paragraph.ctrlHeaderArray else { return }
         collectBookmarks(
             ctrls: ctrls,
+            host: path,
             page: bookmarkPage,
             depth: 0,
             tableDepth: 0,
@@ -266,6 +273,7 @@ private extension HwpOutlineCollector {
     /// 걸친 표에서도 셀은 한 번만 순회된다 — 중복 수집이 생기지 않는다).
     mutating func collectBookmarks(
         ctrls: [CoreHwp.HwpCtrlId],
+        host: HwpParagraphPath,
         page: Int,
         depth: Int,
         tableDepth: Int,
@@ -273,7 +281,7 @@ private extension HwpOutlineCollector {
         rendersText: Bool,
         childParagraphs: ChildParagraphs
     ) {
-        for ctrl in ctrls {
+        for (controlIndex, ctrl) in ctrls.enumerated() {
             // 텍스트가 안 그려지는 문단의 앵커는 누를 자리가 없다 — 그래도 자식
             // 컨트롤 순회는 이어 간다 (그쪽은 따로 방출될 수 있다).
             if rendersText, case let .bookmark(control) = ctrl {
@@ -300,7 +308,8 @@ private extension HwpOutlineCollector {
             // 표 셀·각주 안 개체는 `HwpParagraphObjectCollector`가 전 컴포넌트를
             // 그린다 — 그 문맥을 자식에게 알려야 순회 범위가 렌더와 같아진다.
             let nestedContext = Self.childContext(of: ctrl, in: context)
-            for child in childParagraphs(ctrl, context) {
+            let place = HwpTableOccurrence(hostPath: host, controlIndex: controlIndex)
+            for child in childParagraphs(ctrl, place, context) {
                 guard let nestedCtrls = child.paragraph.ctrlHeaderArray else { continue }
                 // 표는 **컨테이너 카운터를 올리지 않는다**. 셀 안 개체는 흐름
                 // 방출(`appendNestedControlBlocks`)이 아니라 `HwpTableLayout`이
@@ -310,6 +319,7 @@ private extension HwpOutlineCollector {
                 // 목록은 비었다).
                 collectBookmarks(
                     ctrls: nestedCtrls,
+                    host: host.appending(controlIndex: controlIndex, childIndex: child.index),
                     page: page,
                     depth: isTable ? depth : depth + 1,
                     tableDepth: isTable ? tableDepth + 1 : tableDepth,

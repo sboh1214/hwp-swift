@@ -103,10 +103,9 @@ extension HwpDecorationLineGeometryTests {
     private func strikethroughGeometry(
         _ attributes: [NSAttributedString.Key: Any], msWordFont: CTFont?
     ) -> HwpDecorationLineGeometry.Line {
-        let layer = HwpPageLayer()
-        return layer.strikethroughLine(
+        HwpRunDecorationLines.strikethroughLine(
             attributes, msWordFont: msWordFont,
-            fontSize: layer.strikethroughRunFontSize(attributes)
+            fontSize: HwpRunDecorationLines.strikethroughRunFontSize(attributes)
         )
     }
 
@@ -128,7 +127,7 @@ extension HwpDecorationLineGeometryTests {
                 .to(beCloseTo(bodyLine.center, within: 0.000_1), description: label)
             expect(numberLine.thickness)
                 .to(beCloseTo(bodyLine.thickness, within: 0.000_1), description: label)
-            expect(HwpPageLayer().strikethroughRunFontSize(number))
+            expect(HwpRunDecorationLines.strikethroughRunFontSize(number))
                 .to(beCloseTo(size, within: 0.000_1), description: label)
         }
         // 한글 문서 20pt: 0.35 × 20 = 7.0pt (한글 6.96 — 장치 0.12pt 양자화)
@@ -229,18 +228,18 @@ extension HwpDecorationLineGeometryTests {
                 color: cyan, target: target, note: 3, fontName: "Helvetica", shape: .longDash
             )
             let nextNumber = noteRun(color: cyan, target: target, note: 4, shape: .longDash)
-            expect(HwpPageLayer.sameLineShapeGroup(body, body)).to(beTrue(), description: label)
-            expect(HwpPageLayer.sameLineShapeGroup(body, number)).to(beFalse(), description: label)
-            expect(HwpPageLayer.sameLineShapeGroup(number, body)).to(beFalse(), description: label)
-            expect(HwpPageLayer.sameLineShapeGroup(number, numberSlot))
+            expect(HwpRunDecorationLines.sameLineShapeGroup(body, body)).to(beTrue(), description: label)
+            expect(HwpRunDecorationLines.sameLineShapeGroup(body, number)).to(beFalse(), description: label)
+            expect(HwpRunDecorationLines.sameLineShapeGroup(number, body)).to(beFalse(), description: label)
+            expect(HwpRunDecorationLines.sameLineShapeGroup(number, numberSlot))
                 .to(beTrue(), description: label)
-            expect(HwpPageLayer.sameLineShapeGroup(number, nextNumber))
+            expect(HwpRunDecorationLines.sameLineShapeGroup(number, nextNumber))
                 .to(beFalse(), description: label)
             // 음성 대조군 — 순번만 있고 번호 키가 없는 컨트롤 치환 run(쪽 번호 등)은 앞뒤 글자와
             // 같은 묶음이다. 신원을 순번만으로 정하면 그런 run에서도 무늬가 다시 시작한다.
             let marker = noteRun(color: cyan, target: target, marker: 5, shape: .longDash)
-            expect(HwpPageLayer.sameLineShapeGroup(body, marker)).to(beTrue(), description: label)
-            expect(HwpPageLayer.sameLineShapeGroup(marker, body)).to(beTrue(), description: label)
+            expect(HwpRunDecorationLines.sameLineShapeGroup(body, marker)).to(beTrue(), description: label)
+            expect(HwpRunDecorationLines.sameLineShapeGroup(marker, body)).to(beTrue(), description: label)
         }
     }
 
@@ -262,7 +261,7 @@ extension HwpDecorationLineGeometryTests {
         let line = CTLineCreateWithAttributedString(text)
         let runs = try XCTUnwrap(CTLineGetGlyphRuns(line) as? [CTRun])
         expect(runs.count) == 3
-        let spans = HwpPageLayer().lineShapeSpans(of: runs, lineOrigin: .zero)
+        let spans = HwpRunDecorationLines.lineShapeSpans(of: runs, lineOrigin: .zero)
         expect(spans.map { $0 != nil }) == [true, true, true]
     }
 
@@ -304,7 +303,7 @@ extension HwpDecorationLineGeometryTests {
             let line = CTLineCreateWithAttributedString(text)
             let runs = try XCTUnwrap(CTLineGetGlyphRuns(line) as? [CTRun])
             expect(runs.count) == parts.count
-            return HwpPageLayer().msWordStrikethroughFonts(of: runs).map { font in
+            return HwpRunDecorationLines.msWordStrikethroughFonts(of: runs).map { font in
                 font.map { CTFontCopyPostScriptName($0) as String } ?? "-"
             }
         }

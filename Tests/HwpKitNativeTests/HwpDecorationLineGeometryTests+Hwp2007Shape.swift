@@ -112,24 +112,23 @@ extension HwpDecorationLineGeometryTests {
     /// 문서는 밑줄이 줄 글자 상자의 높이, 취소선이 run 기본 크기다 (#244 —
     /// `+MsWordShape`가 따로 잰다).
     func testHwp2007ShapeScaleIsFixedWhateverTheSizes() {
-        let layer = HwpPageLayer()
         for size in [CGFloat(5), 10, 40, 100] {
             let run = hwp2007ShapeRun(size: size, shape: .longDotLine)
             for lineSize in [size, 60] {
                 let reference = HwpDecorationLineGeometry.UnderlineReference(
                     lineBoxHeight: lineSize, textFontSize: lineSize
                 )
-                expect(layer.underlineShapeScale(run, reference: reference))
+                expect(HwpRunDecorationLines.underlineShapeScale(run, reference: reference))
                     == .hwp200XCharacterLine
             }
-            expect(layer.strikethroughShapeScale(run)) == .hwp200XCharacterLine
+            expect(HwpRunDecorationLines.strikethroughShapeScale(run)) == .hwp200XCharacterLine
             let native = hwp2007ShapeRun(size: size, shape: .longDotLine, target: nil)
             let reference = HwpDecorationLineGeometry.UnderlineReference(
                 lineBoxHeight: 60, textFontSize: 60
             )
-            expect(layer.underlineShapeScale(native, reference: reference))
+            expect(HwpRunDecorationLines.underlineShapeScale(native, reference: reference))
                 == .characterLine(fontSize: 60)
-            expect(layer.strikethroughShapeScale(native)) == .characterLine(fontSize: size)
+            expect(HwpRunDecorationLines.strikethroughShapeScale(native)) == .characterLine(fontSize: size)
         }
         var msWord = hwp2007ShapeRun(
             size: 20, shape: .longDotLine,
@@ -138,12 +137,12 @@ extension HwpDecorationLineGeometryTests {
         msWord[HwpAttributedStringKey.spaceTargetSize] = NSNumber(value: 16)
         // MS 워드 호환 문서는 고정 축척이 아니다 — 취소선은 기본 크기(20, 슬롯 상대 크기를 반영한
         // 16이 아니다), 밑줄은 줄 글자 상자의 높이(cell × 1.3 = 1.3 — 줄 글자 크기 60도 아니다)
-        expect(layer.strikethroughShapeScale(msWord)) == .characterLine(fontSize: 20)
+        expect(HwpRunDecorationLines.strikethroughShapeScale(msWord)) == .characterLine(fontSize: 20)
         let msWordLine = HwpDecorationLineGeometry.UnderlineReference(
             lineBoxHeight: 60, textFontSize: 60,
             msWordLineBox: HwpMsWordLineBox(lineHeight: 1.3, baseline: 1.0, cellHeight: 1.0)
         )
-        expect(layer.underlineShapeScale(msWord, reference: msWordLine))
+        expect(HwpRunDecorationLines.underlineShapeScale(msWord, reference: msWordLine))
             == .characterLine(fontSize: 1.3)
     }
 

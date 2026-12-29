@@ -189,10 +189,12 @@ extension HwpFootnoteCoordinator {
     /// numbering: 이 문단의 번호 열쇠 (#158) — 예약이 수집과 같은 라벨로 재야 한다.
     /// 예측 순회 상태 — 번호 미리보기와, **이 쪽에 실리는** 각주 수 (`fragmentShares`가
     /// 분할 지점에서 멈춘 뒤의 각주는 실리지 않으므로 세지 않는다, #165 리뷰).
+    /// `room`은 각주를 더 잴 자리다 — 넘으면 멈춘다.
     struct PreflightState {
         var preview: Int
         var landed = 0
         var stopped: Bool
+        var room: CGFloat = .greatestFiniteMagnitude
     }
 
     /// 흐름 분할 비최종 조각 예약의 증분 커서 (#207 PR 리뷰 2) — 후보 줄마다 서수 범위가 늘 때
@@ -289,19 +291,74 @@ extension HwpFootnoteCoordinator {
     /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
     /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
     /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
+    ///
+    /// `onFreshPage`면 각주가 아직 없는 쪽에 실을 때의 높이다 (PR 리뷰) — 쪽의 첫 각주에는 구분선의 몫이 붙고, 이 쪽의
+    /// 각주가 갈려 더 못 싣는 것은 다음 쪽과 상관없다. 번호도 그 쪽의 것이다: 라벨의 폭이 다르면 줄 수가 갈린다.
+    ///
+    /// `rows`는 함께 실을 행들의 묶음을 실리는 차례로 늘어놓은 것이다 — 번호는 묶음마다 칸이 저장된 차례로 매긴다.
+    ///
+    /// `earlierRows`는 `rows`보다 먼저 실려 번호를 가져갈 행들이다 — 높이는 세지 않는다.
+    ///
+    /// `room`을 넘으면 그 뒤의 각주는 재지 않는다 — 넘었다는 것만 맞는 높이다.
     mutating func anticipatedTableCellFootnoteHeight(
         cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
+        rows: [ClosedRange<Int>],
         environment: Environment,
         childParagraphs: ChildParagraphs,
-        numbering: HwpNumberingScope.TableCells? = nil
+        numbering: HwpNumberingScope.TableCells? = nil,
+        onFreshPage: Bool = false, earlierRows: ClosedRange<Int>? = nil,
+        room: CGFloat = .greatestFiniteMagnitude
     ) -> CGFloat {
-        var state = PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit)
+        let shape = environment.footnoteShape
+        var state = PreflightState(
+            preview: onFreshPage ? numberOnFreshPage(shape) : footnoteCounter,
+            stopped: !onFreshPage && reservationStopsAtSplit, room: room
+        )
+        guard !state.stopped else { return 0 }
+        if let earlierRows, !(onFreshPage && Self.restartsOnEachPage(shape)) {
+            state.preview += Self.tableCellFootnoteCount(
+                cellsByRow: cellsByRow, rows: earlierRows, childParagraphs: childParagraphs
+            )
+        }
+        let body = tableCellFootnoteBodyHeight(
+            cellsByRow: cellsByRow, rows: rows, state: &state, environment: environment,
+            childParagraphs: childParagraphs, numbering: numbering
+        )
+        return Self.preflightTotal(
+            body: body, landed: state.landed,
+            metrics: footnoteReservationMetrics(environment: environment),
+            firstOnPage: onFreshPage || pendingFootnotes.isEmpty
+        )
+    }
+
+    /// `row`행의 셀 각주가 저장된 분할 지점에서 갈리는가 — 그 뒤에 실릴 각주는 다음 쪽으로 간다.
+    mutating func tableCellFootnotesSplit(
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], row: Int,
+        environment: Environment, childParagraphs: ChildParagraphs
+    ) -> Bool {
+        guard environment.continuesAtCacheBreaks else { return false }
+        var state = PreflightState(preview: footnoteCounter, stopped: false)
+        _ = tableCellFootnoteBodyHeight(
+            cellsByRow: cellsByRow, rows: [row ... row], state: &state, environment: environment,
+            childParagraphs: childParagraphs, numbering: nil
+        )
+        return state.stopped
+    }
+
+    private mutating func tableCellFootnoteBodyHeight(
+        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]], rows: [ClosedRange<Int>],
+        state: inout PreflightState, environment: Environment, childParagraphs: ChildParagraphs,
+        numbering: HwpNumberingScope.TableCells?
+    ) -> CGFloat {
         var body: CGFloat = 0
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
+        for (cellIndex, cell) in rows.flatMap({ Self.cellsInRows(cellsByRow, rows: $0) }) {
             for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
+                guard !state.stopped else { return body }
+                // 깊이와 중첩 표는 수집(`collectTableCellFootnotes`)과 같다 — 빠뜨린 각주는 표를 덮는다.
                 body += anticipatedFootnoteBodyHeight(
                     for: paragraph,
+                    depth: 1,
+                    includeTableCells: true,
                     state: &state,
                     environment: environment,
                     childParagraphs: childParagraphs,
@@ -311,16 +368,13 @@ extension HwpFootnoteCoordinator {
                 )
             }
         }
-        return Self.preflightTotal(
-            body: body, landed: state.landed,
-            metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: pendingFootnotes.isEmpty
-        )
+        return body
     }
 
     private mutating func anticipatedFootnoteBodyHeight(
         for paragraph: CoreHwp.HwpParagraph,
         depth: Int = 0,
+        includeTableCells: Bool = false,
         state: inout PreflightState,
         environment: Environment,
         childParagraphs: ChildParagraphs,
@@ -377,8 +431,8 @@ extension HwpFootnoteCoordinator {
                 continue
             }
             guard depth < 3 else { continue }
-            // 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
-            if case .table = ctrl {
+            // 본문 문단이 품은 표의 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
+            if !includeTableCells, case .table = ctrl {
                 continue
             }
             // 각주 컨트롤의 자식은 그 조각이, 나머지 컨테이너(글상자·도형·미주)의 자식은
@@ -403,6 +457,7 @@ extension HwpFootnoteCoordinator {
                 total += anticipatedFootnoteBodyHeight(
                     for: nested,
                     depth: depth + 1,
+                    includeTableCells: includeTableCells,
                     state: &state,
                     environment: environment,
                     childParagraphs: childParagraphs,
@@ -450,35 +505,13 @@ extension HwpFootnoteCoordinator {
                 noteCarriesObjects: noteCarriesObjects,
                 lineLimit: share.lineLimit
             )
-        }
-        return total
-    }
-
-    /// 컨테이너 안의 각주 수 — 비최종 조각 예약의 번호 미리보기용. 수집(`collectFootnotes(depth:)`)과
-    /// 같은 순회다 (PR 리뷰 2): 깊이 `depth`의 컨테이너는 그 자식 문단(깊이 `depth + 1`)의 직접
-    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀 제외)로 내려가되 자식 문단의 깊이가
-    /// 3을 넘는 곳까지는 가지 않는다 — 각주 안 각주도 번호를 소비한다.
-    private static func nestedFootnoteCount(
-        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, depth: Int = 0
-    ) -> Int {
-        guard depth < 3 else { return 0 }
-        var count = 0
-        for (nested, _) in childParagraphs(ctrl) {
-            for child in nested.ctrlHeaderArray ?? [] {
-                if case let .footnote(list) = child,
-                   !list.listArray.flatMap(\.paragraphArray).isEmpty
-                {
-                    count += 1
-                }
-                if case .table = child {
-                    continue
-                }
-                count += nestedFootnoteCount(
-                    in: child, childParagraphs: childParagraphs, depth: depth + 1
-                )
+            guard total <= state.room else {
+                state.stopped = true
+                return total
             }
         }
-        return count
+        state.room -= total
+        return total
     }
 
     /// numbering: 이 각주 문단의 번호 열쇠 (#158) — 배치(`HwpFootnoteLayout.measure`)가

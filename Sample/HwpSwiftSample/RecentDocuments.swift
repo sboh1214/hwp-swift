@@ -76,8 +76,9 @@ enum RecentDocumentsStore {
     static func record(url: URL) -> [RecentDocument]? {
         let standardized = url.standardizedFileURL
         let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.path
-        guard !standardized.path.hasPrefix(temporary) else { return nil }
-        guard let bookmark = try? standardized.bookmarkData(options: creationOptions) else {
+        guard !standardized.path.hasPrefix(temporary),
+              let bookmark = try? standardized.bookmarkData(options: creationOptions)
+        else {
             return nil
         }
         let entry = RecentDocument(

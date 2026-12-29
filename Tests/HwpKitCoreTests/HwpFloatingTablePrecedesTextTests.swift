@@ -96,13 +96,16 @@ import XCTest
         }
 
         /// 아래 바깥 여백은 조각의 적합 판정에 든다 (한글 실측: 여백 6pt에서 마지막 행이
-        /// 남은 5.05pt에 들어가지 않아 다음 단으로 갔다).
+        /// 남은 5.05pt에 들어가지 않아 다음 단으로 갔다). 행 사이에서만 나뉘는 셀 단위 나눔 표로
+        /// 본다 — '나눔' 표는 여섯째 행을 쪽 끝에서 자른다 (`HwpTablePageEndCutTests`).
         func testBottomOuterMarginCountsTowardTheSegmentFit() async throws {
             // 본문 200.8pt: 템플릿 문단 16 + 위 여백 2.83 → 181.97 남음. 아래 여백 6pt를
             // 빼면 175.97이라 6행(180)은 안 들어가고 5행(150)까지다. 여백을 안 빼면 6행이
             // 들어간다.
             let paginator = Support.paginator(pageHeight: 30000, bodyParagraphs: [
-                try Support.host(rowCount: 6, margins: [283, 283, 283, 600]),
+                try Support.host(
+                    rowCount: 6, margins: [283, 283, 283, 600], pageBreakProperty: 1
+                ),
                 try Support.flow("뒤 문단"),
             ])
             let first = try await Support.blocks(of: paginator)

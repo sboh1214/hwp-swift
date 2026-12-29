@@ -75,17 +75,16 @@ extension HwpDecorationLineGeometryTests {
     /// 높이 0.35 × 40의 89/140배(8.90pt, #258)다. 수정 전 MS 워드 갈래는 0.64배
     /// (6.493pt)라 40pt에서 0.57pt 낮았다.
     func testMsWordScriptStrikethroughHeightIsTheScaledPlainHeight() {
-        let layer = HwpPageLayer()
         let size = Self.msWordScriptSize
         let cyan = CGColor(red: 0, green: 1, blue: 1, alpha: 1)
-        let plain = layer.strikethroughLine(
+        let plain = HwpRunDecorationLines.strikethroughLine(
             msWordScriptRun(size: size, color: cyan), msWordFont: menlo(size), fontSize: size
         )
         expect(plain.center).to(beCloseTo(msWordPlainStrikeHeight, within: 0.000_1))
         expect(plain.center).to(beCloseTo(10.146, within: 0.001))
 
         let scriptSize = size * Self.glyphScriptScale
-        let scripted = layer.strikethroughLine(
+        let scripted = HwpRunDecorationLines.strikethroughLine(
             msWordScriptRun(size: size, shift: 0.44 * size, color: cyan),
             msWordFont: menlo(scriptSize), fontSize: scriptSize
         )
@@ -97,7 +96,7 @@ extension HwpDecorationLineGeometryTests {
 
         // 한글 문서·한글 2007 호환 문서 — 첨자 배율은 글리프 축소 비율이 아니라 89/140 (#258)
         for target in [nil, HwpCompatibleDocumentTarget.hwp200X] {
-            let native = layer.strikethroughLine(
+            let native = HwpRunDecorationLines.strikethroughLine(
                 msWordScriptRun(size: size, shift: 0.44 * size, color: cyan, target: target),
                 msWordFont: nil, fontSize: scriptSize
             )
@@ -114,14 +113,13 @@ extension HwpDecorationLineGeometryTests {
     /// ⌊89 × 기본 크기(HWPUNIT) ÷ 400⌋에 긋는다 — 버림 몫 0.01pt 안이다. 두께는 축소 전 기본 크기의 획
     /// (한글 문서)·고정 0.36pt(한글 2007 호환 문서)라 첨자와 무관하다.
     func testNativeScriptStrikethroughIsTheScaledPlainHeight() {
-        let layer = HwpPageLayer()
         let cyan = CGColor(red: 0, green: 1, blue: 1, alpha: 1)
         for target in [nil, HwpCompatibleDocumentTarget.hwp200X] {
             for size in [CGFloat(50), 80, 100, 160, 250] {
                 for shift in [0.44 * size, -0.12 * size] {
                     let label = "\(String(describing: target)) \(size)pt 첨자 몫 \(shift)"
                     let glyphSize = size * Self.glyphScriptScale
-                    let line = layer.strikethroughLine(
+                    let line = HwpRunDecorationLines.strikethroughLine(
                         msWordScriptRun(size: size, shift: shift, color: cyan, target: target),
                         msWordFont: nil, fontSize: glyphSize
                     )
@@ -148,11 +146,10 @@ extension HwpDecorationLineGeometryTests {
     /// 렌더러가 그 축소를 무르므로(`strikethroughRunFontSize`) 보통 높이에 그린다. 한글도 번호의
     /// 취소선을 본문 자리에 그린다 (#256, 2026-10-06 실측: 함초롬바탕 20pt 본문·번호 모두 +5.88pt).
     func testMsWordScriptStrikethroughNeedsARealScriptReduction() {
-        let layer = HwpPageLayer()
         let size = Self.msWordScriptSize
         let cyan = CGColor(red: 0, green: 1, blue: 1, alpha: 1)
         let nearlyPlain = size * (1 - 1e-9)
-        let plain = layer.strikethroughLine(
+        let plain = HwpRunDecorationLines.strikethroughLine(
             msWordScriptRun(size: size, color: cyan), msWordFont: menlo(nearlyPlain),
             fontSize: nearlyPlain
         )
@@ -163,9 +160,9 @@ extension HwpDecorationLineGeometryTests {
         noteRun[kCTFontAttributeName as NSAttributedString.Key] = menlo(noteSize)
         noteRun[HwpAttributedStringKey.glyphBaselineOffset] = NSNumber(value: Double(0.21 * size))
         noteRun[HwpAttributedStringKey.noteReferenceScale] = NSNumber(value: 0.75)
-        let note = layer.strikethroughLine(
+        let note = HwpRunDecorationLines.strikethroughLine(
             noteRun, msWordFont: menlo(noteSize),
-            fontSize: layer.strikethroughRunFontSize(noteRun)
+            fontSize: HwpRunDecorationLines.strikethroughRunFontSize(noteRun)
         )
         expect(note.center).to(beCloseTo(msWordPlainStrikeHeight, within: 0.000_1))
     }
@@ -215,7 +212,6 @@ extension HwpDecorationLineGeometryTests {
     /// Zapfino 17.28·Palatino 13.08·Times New Roman 8.64pt. 종전 장식 상자 `ascent` × 0.273은 Zapfino
     /// 14.13·Palatino 12.81pt였다 (`descent`가 클수록 낮다). 글꼴이 없는 기기는 그 글꼴을 건너뛴다.
     func testMsWordStrikethroughReadsTheBaselineHeightOfTheRunFont() throws {
-        let layer = HwpPageLayer()
         let size: CGFloat = 40
         let cyan = CGColor(red: 0, green: 1, blue: 1, alpha: 1)
         struct SystemFont {
@@ -234,7 +230,7 @@ extension HwpDecorationLineGeometryTests {
             let font = CTFontCreateWithName(sample.name as CFString, size, nil)
             guard (CTFontCopyPostScriptName(font) as String) == sample.postScript else { continue }
             measured += 1
-            let line = layer.strikethroughLine(
+            let line = HwpRunDecorationLines.strikethroughLine(
                 msWordScriptRun(size: size, color: cyan), msWordFont: font, fontSize: size
             )
             let box = HwpMsWordLineBox.metrics(of: font)

@@ -15,6 +15,7 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
+    var paintedPages: [PaintedPage] = []
 
     struct UnitKey: Hashable {
         let pageIndex: Int
@@ -62,14 +63,14 @@ public final class HwpSelectionGeometry {
     // MARK: - 점 → 위치
 
     /// 페이지 로컬 점에서 가장 가까운 텍스트 위치 (PDF식 관대한 스냅):
-    /// 단위 rect 포함 → 줄 y 클램프 → 글리프 x 질의. 포함 단위가 없으면
+    /// 단위 rect 포함(겹치면 그 자리에 보이는 것) → 줄 y 클램프(옮기거나 덧그린 것은 그 줄) → 글리프 x 질의. 포함 단위가 없으면
     /// y가 겹치는 단위 중 수평 최근접 (다단), 그것도 없으면 y 최근접 단위.
     /// 페이지에 텍스트가 없으면 nil.
     public func position(nearest point: CGPoint, pageIndex: Int) -> HwpTextPosition? {
         let units = units(forPage: pageIndex)
         guard !units.isEmpty else { return nil }
 
-        let ordinal = nearestUnitOrdinal(to: point, in: units)
+        let (ordinal, paintedLine) = nearestText(to: point, in: units, pageIndex: pageIndex)
         let unit = units[ordinal]
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: ordinal)
         guard !lines.isEmpty else {
@@ -81,12 +82,12 @@ public final class HwpSelectionGeometry {
             )
         }
 
-        // 줄: y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = lines.min { lhs, rhs in
+        // 줄: 이 자리를 칠한 줄, 모르면 y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
+        let line = paintedLine.map { lines[$0.index] } ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!
-        let offset = characterOffset(in: line, atX: point.x)
+        let offset = characterOffset(in: line, atX: point.x - (paintedLine?.shift ?? 0))
         return HwpTextPosition(
             pageIndex: pageIndex,
             blockIndex: unit.blockIndex,
@@ -95,9 +96,11 @@ public final class HwpSelectionGeometry {
         )
     }
 
-    private func nearestUnitOrdinal(to point: CGPoint, in units: [HwpTextUnit]) -> Int {
+    private func nearestText(
+        to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
+    ) -> (ordinal: Int, line: PaintedLine?) {
         // 1) 점을 포함하는 단위
-        if let contained = units.lastIndex(where: { $0.rect.contains(point) }) {
+        if let contained = topmostText(at: point, in: units, pageIndex: pageIndex) {
             return contained
         }
         // 2) y 구간이 겹치는 단위 중 수평 최근접 (다단 대응)
@@ -109,13 +112,13 @@ public final class HwpSelectionGeometry {
             distance(point.x, toRange: units[$0].rect.minX ... units[$0].rect.maxX)
                 < distance(point.x, toRange: units[$1].rect.minX ... units[$1].rect.maxX)
         }) {
-            return nearest
+            return (nearest, nil)
         }
         // 3) y 최근접 단위 (본문 위 = 첫 단위, 아래 = 마지막 단위로 자연 수렴)
-        return units.indices.min(by: {
+        return (units.indices.min(by: {
             distance(point.y, toRange: units[$0].rect.minY ... units[$0].rect.maxY)
                 < distance(point.y, toRange: units[$1].rect.minY ... units[$1].rect.maxY)
-        })!
+        })!, nil)
     }
 
     private func distance(_ value: CGFloat, toRange range: ClosedRange<CGFloat>) -> CGFloat {
@@ -266,8 +269,22 @@ public final class HwpSelectionGeometry {
         let paragraphId: UInt32?
         /// 본문 문단의 위치 열쇠 — 있으면 이것만이 "같은 문단"의 근거다 (#145)
         let paragraphKey: HwpParagraphKey?
+        /// 표 칸 문단이면 그 칸과 실린 블록
+        let cell: Cell?
         /// 이 조각이 '이어짐' 표식을 달아 다음 조각이 같은 문단의 연속인지
         let continuesNext: Bool
+
+        struct Cell {
+            let key: HwpTextUnit.CellKey
+            let pageIndex: Int
+            let blockIndex: Int
+
+            /// 같은 칸, 같은 문단의 다음 조각인가 — 칸은 쪽·단마다 다른 표 블록으로 갈린다.
+            func continues(_ previous: Cell) -> Bool {
+                key == previous.key
+                    && (pageIndex, blockIndex) != (previous.pageIndex, previous.blockIndex)
+            }
+        }
     }
 
     /// 선택 범위의 기여 조각 수집 — 평문(`plainText`)·속성(`attributedText`) 두
@@ -334,6 +351,9 @@ public final class HwpSelectionGeometry {
                     unitText: unit.attributedString,
                     paragraphId: unit.paragraphId,
                     paragraphKey: unit.paragraphKey,
+                    cell: unit.cellKey.map {
+                        .init(key: $0, pageIndex: pageIndex, blockIndex: unit.blockIndex)
+                    },
                     continuesNext: upper == unit.attributedString.length
                         && Self.isContinuedFragment(unit.attributedString)
                 ))
@@ -345,18 +365,25 @@ public final class HwpSelectionGeometry {
     /// 앞 조각과 개행 없이 이어지는가 (#9, #145): 본문 조각은 **위치 열쇠**
     /// 동일성으로 판정한다 — 열/쪽에 걸친 조각·다단 재분배 블록이 모두 같은
     /// 열쇠를 물려받는다. 열쇠가 없는 조각(표 셀·글상자·각주 문단)은 '이어짐'
-    /// 표식이 있을 때만 잇되, 분할 표 행에선 다른 셀의 top 조각이 연달아 오므로
-    /// paraId가 있고 서로 다르면 표식이 있어도 잇지 않는다 (#7).
+    /// 표식이 있을 때만 잇되, paraId가 있고 서로 다르면 표식이 있어도 잇지 않는다 (#7).
+    /// 분할 표 행에선 다른 셀의 조각이 연달아 오고 그 paraId는 같을 때가 많으므로
+    /// (0·0x80000000), 표 칸의 조각은 다른 블록의 **같은 칸, 같은 순번의 문단**에만 잇는다.
     ///
     /// 종전의 "같은 paraId면 같은 문단" 갈래는 뺐다 — 한글.app 저장본은 paraId가
     /// 문단마다 고유하지 않아(noori HWP·HWPX 65문단 중 고유 값 0·0x80000000 둘)
     /// 서로 다른 본문 문단·같은 셀의 문단들이 개행 없이 붙었다. 그 값은 반복
     /// 머리행 클론 dedup의 출처 식별에만 남는다.
     static func joinsWithPrevious(_ previous: Fragment, _ piece: Fragment) -> Bool {
-        if let previousKey = previous.paragraphKey, let key = piece.paragraphKey {
-            return previousKey == key
+        // 한쪽만 열쇠가 있으면 본문과 컨테이너의 문단이다 (갈린 본문 문단 뒤의 각주 등).
+        guard previous.paragraphKey == nil, piece.paragraphKey == nil else {
+            return previous.paragraphKey == piece.paragraphKey
         }
-        return previous.continuesNext
+        let isSameContainer = switch (previous.cell, piece.cell) {
+        case let (previousCell?, cell?): cell.continues(previousCell)
+        case (nil, nil): true
+        default: false
+        }
+        return previous.continuesNext && isSameContainer
             && (previous.paragraphId == nil || piece.paragraphId == nil
                 || previous.paragraphId == piece.paragraphId)
     }

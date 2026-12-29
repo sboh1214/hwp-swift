@@ -80,7 +80,7 @@ final class HwpRepeatedHeaderCloneTests: XCTestCase {
         guard let frame = HwpTableSplitter.segmentFrame(
             rows: [bodyRow()],
             original: table(rows: [headerRow(), bodyRow()]),
-            repeatedHeaderRows: [headerRow()]
+            header: .init([headerRow()])
         ) else {
             preconditionFailure("segmentFrame이 nil을 냈다 — 픽스처가 잘못됐다")
         }
@@ -91,8 +91,7 @@ final class HwpRepeatedHeaderCloneTests: XCTestCase {
     private static func firstSegment() -> HwpTableFrame {
         guard let frame = HwpTableSplitter.segmentFrame(
             rows: [headerRow()],
-            original: table(rows: [headerRow(), bodyRow()]),
-            repeatedHeaderRows: []
+            original: table(rows: [headerRow(), bodyRow()])
         ) else {
             preconditionFailure("segmentFrame이 nil을 냈다 — 픽스처가 잘못됐다")
         }

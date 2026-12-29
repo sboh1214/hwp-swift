@@ -76,6 +76,11 @@ extension HwpHitTester {
         paintedRects(for: block, includingText: false).reduce(block.frame) { $0.union($1) }
     }
 
+    /// 블록 frame ∪ 글자와 테두리의 바깥 절반까지 — 이 블록이 무엇이든 칠할 수 있는 자리의 상위집합이다.
+    static func paintedBounds(of block: AnyHwpBlock) -> CGRect {
+        paintedRects(for: block, includingText: true).reduce(block.frame) { $0.union($1) }
+    }
+
     /// 페인트가 닿는 rect 모음 — `includingText`가 false면 문단 텍스트 (표 셀·각주·
     /// 글상자 안 문단)를 빼고 셀·그림·도형·글상자·중첩 표만 모은다.
     private static func paintedRects(for block: AnyHwpBlock, includingText: Bool) -> [CGRect] {
@@ -417,7 +422,12 @@ extension HwpHitTester {
     /// 각각 캐시보다 짧아 합이 줄 높이를 넘는 문단과, 글자처럼 취급 개체가 정한 줄 상자가
     /// 앵커 위로 0.15 × 개체 높이만큼 나가는 줄 (그 자리엔 잉크가 없다). 둘 다 이 PR 이전의
     /// 격차다 (#200 리뷰 검증). 옮겨진 run의 잉크 오버행은 가로 여유가 글꼴 줄 높이로 덮는다.
-    static func textBounds(_ rect: CGRect, of attributed: NSAttributedString) -> CGRect {
+    ///
+    /// `includingOverhang`은 옮겨지지 않은 글자의 잉크 오버행까지 덮는다 — 줄 상자가 아니라 칠해진 글자로 고르는 글
+    /// 선택(`HwpSelectionGeometry.topmostText`)의 후보다.
+    static func textBounds(
+        _ rect: CGRect, of attributed: NSAttributedString, includingOverhang: Bool = false
+    ) -> CGRect {
         let horizontal = rect.width * (HwpRenderTuning.Text.slightOverflowWidthRatio - 1)
         // 세로 여유는 **폰트 메트릭**에서 온다 (R65). 폭에 비례시키면 넘침의 크기와
         // 아무 관계가 없어, 좁은 셀(폭 40pt → 2.4pt)에서 보이는 글자가 자격 밖으로
@@ -440,10 +450,11 @@ extension HwpHitTester {
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        let overhang = glyphOffset > 0 ? lineHeight : 0
-        return rect.insetBy(
-            dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
-        )
+        let overhang = includingOverhang || glyphOffset > 0 ? lineHeight : 0
+        // 글을 고를 때는 둘을 더한다 — 진행 폭이 rect를 허용치까지 넘은 줄에서도 끝 글자의 오버행은 거기서 다시 나간다
+        // (PR 리뷰). 누름 판정은 종전대로 큰 쪽이다.
+        let margin = includingOverhang ? horizontal + overhang : max(horizontal, overhang)
+        return rect.insetBy(dx: -margin, dy: -max(horizontal, lineHeight + glyphOffset))
     }
 
     /// 이 문단이 쓸 수 있는 가장 큰 CT 줄 높이 — 조판 없이 폰트 메트릭만 본다.

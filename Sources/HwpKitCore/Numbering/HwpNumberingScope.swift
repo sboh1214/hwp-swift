@@ -52,6 +52,11 @@ struct HwpNumberingScope {
             paragraph(childIndex: childIndex).number
         }
 
+        /// 이 컨트롤이 표일 때 그 표의 자리.
+        var tableOccurrence: HwpTableOccurrence {
+            HwpTableOccurrence(hostPath: hostPath, controlIndex: controlIndex)
+        }
+
         /// 표 하나의 셀 문단 열쇠.
         func tableCells(of table: CoreHwp.HwpTable) -> TableCells {
             TableCells(container: self, table: table)

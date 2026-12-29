@@ -220,7 +220,7 @@ extension HwpTextRunBuilder {
             shapeId: shapeId,
             paragraph: paragraph,
             replacement: controlIndex.flatMap { controlReplacements[$0] },
-            inlineValue: hwpChar.type == .inline ? hwpChar.value : nil,
+            control: hwpChar,
             to: output
         )
     }
@@ -264,9 +264,7 @@ extension HwpTextRunBuilder {
         to output: NSMutableAttributedString,
         paraShape: CoreHwp.HwpParaShape
     ) {
-        guard let tabDef = index.tabDef(id: UInt32(paraShape.tabDefId)),
-              tabDef.tabInfoArray.contains(where: { $0.fillType != 0 })
-        else { return }
+        guard let tabDef = index.leaderTabDef(for: paraShape) else { return }
         // stop을 위치(pt)·채움으로 인코딩해 draw가 각 탭이 겨냥한 stop의 채움을
         // 위치로 판정하게 한다 (#4). 위치는 CTTextTab(index.textTabs)와 같은
         // 산식(HWPUNIT→pt, /2)이라 draw의 탭 run bounds와 정렬된다.
@@ -409,13 +407,13 @@ extension HwpTextRunBuilder {
         shapeId: UInt32,
         paragraph: CoreHwp.HwpParagraph,
         replacement: HwpControlMarkerReplacement? = nil,
-        inlineValue: CoreHwp.WCHAR? = nil,
+        control: CoreHwp.HwpChar? = nil,
         to output: NSMutableAttributedString
     ) {
         let resolved = resolvedShape(id: shapeId, paragraph: paragraph)
 
         // 탭 (inline 코드 9)은 실제 탭으로 방출한다 (CT 탭 스톱 조판).
-        if inlineValue == 9 {
+        if control?.type == .inline, control?.value == 9 {
             output.append(NSAttributedString(
                 string: "\t",
                 attributes: attributes(for: resolved, script: .english)
@@ -469,6 +467,9 @@ extension HwpTextRunBuilder {
         // 개체가 아닌 마커 (필드 시작/끝·메모 앵커 등)도 폭 0 delegate를 달아
         // U+FFFC tofu 글리프가 보이지 않게 한다 (한글.app: 무형 문자) — 빌더 마커 표식과 함께.
         HwpInlineObjectReservation.attachMarkerDelegate(size: size, to: &markerAttributes)
+        if control?.type == .extended, control?.value == 2 {
+            markerAttributes[HwpAttributedStringKey.definitionMarker] = NSNumber(value: true)
+        }
         output.append(NSAttributedString(string: "\u{FFFC}", attributes: markerAttributes))
     }
 

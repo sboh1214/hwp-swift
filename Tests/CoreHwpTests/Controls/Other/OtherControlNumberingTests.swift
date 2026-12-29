@@ -254,7 +254,7 @@ private func extractedNumberingControl(
     switch (expectedCtrlId, ctrlId) {
     case let (.autoNumber, .some(.autoNumber(control))),
          let (.newNumber, .some(.newNumber(control))):
-        return control
+        control
     default:
         fail("Expected \(expectedCtrlId) control, got \(String(describing: ctrlId))")
         throw HwpError.invalidCtrlId(ctrlId: expectedCtrlId.rawValue)

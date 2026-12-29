@@ -424,11 +424,11 @@ private func extractedField(
 ) throws -> HwpFieldControl {
     switch paragraph.ctrlHeaderArray?.first {
     case let .memo(control) where ctrlId == .memo:
-        return control
+        control
     case let .revision(control) where ctrlId.isRevision:
-        return control
+        control
     case let .field(control) where ctrlId != .memo && !ctrlId.isRevision:
-        return control
+        control
     default:
         fail("Expected field-like control for \(label)")
         throw HwpError.invalidCtrlId(ctrlId: ctrlId.rawValue)

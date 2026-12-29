@@ -9,37 +9,51 @@ import Foundation
 enum HwpTableSplitter {
     // MARK: 세그먼트 채우기 (플랜 산출)
 
-    /// 표 76 bit 2 (제목 줄 자동 반복): 첫 행부터 연속으로 모든 셀이
-    /// 제목 셀 (표 79 bit 2)인 행 수.
-    static func repeatingHeaderRowCount(of table: CoreHwp.HwpTable) -> Int {
-        guard table.tableProperty.repeatsHeaderRow else { return 0 }
-        var rowIsHeader: [Int: Bool] = [:]
-        for cell in table.cellArray {
-            guard let property = cell.header.cellProperty else { continue }
-            let row = Int(property.rowAddress)
-            rowIsHeader[row] = (rowIsHeader[row] ?? true) && cell.header.isHeader
+    /// 조각 하나의 플랜 — 담을 행과 커서가 나아갈 만큼.
+    struct SegmentFill {
+        var segment: [HwpTableRowFrame]
+        /// 다 담아 소비한 행 수 (잘린 행은 세지 않는다)
+        var consumed: Int
+        /// 소비한 행 뒤가 원래와 다르면 그 남은 행들 — 첫 행은 잘린 행이나 병합 칸의 아래 조각이고, 병합 칸의 아래
+        /// 조각을 담느라 뒤 행의 높이도 바뀔 수 있다.
+        var rest: HwpTableRows?
+
+        var replacement: HwpTableRowFrame? {
+            rest?.first
         }
-        var count = 0
-        while rowIsHeader[count] == true {
-            count += 1
+
+        /// `rows`를 이 조각으로 다 내는가.
+        func finishes(_ rows: HwpTableRows) -> Bool {
+            consumed >= rows.count
         }
-        return count
+
+        /// 소비한 행을 넘긴다.
+        func advance(_ rows: inout HwpTableRows) {
+            rows = rest ?? rows.dropFirst(consumed)
+        }
     }
 
     /// remaining 높이에 들어가는 만큼 row를 세그먼트로 담는다.
-    /// 첫 row가 remaining보다 크면 잘라서 위 조각만 담고 아래 조각을 `replacement`로
-    /// 돌려준다 (호출자가 커서 위치에 제자리 치환).
+    /// 첫 row가 remaining보다 크면 잘라서 위 조각만 담고 아래 조각을 `rest`의 첫
+    /// 행으로 돌려준다.
     ///
-    /// `rows`를 ArraySlice로 받고 소비 개수(`consumed`)만 돌려줘 배열 앞을
-    /// 반복 시프트하지 않는다 — 다페이지 표에서 removeFirst의 O(n²) 제거 (#5).
+    /// 소비 개수(`consumed`)만 돌려줘 배열 앞을 반복 시프트하지 않는다 — 다페이지 표에서
+    /// removeFirst의 O(n²) 제거 (#5).
     /// `consumed`는 완전 소비한 행 수 (잘린 행은 미포함).
+    ///
+    /// 끝나는 자리가 엇갈려 이어진 병합 칸들(`mergedGroupHeight`)의 가운데면 `keepsGroup`에 묶음부터의 행들을
+    /// 물어, 참이면 묶음 앞에서 끝낸다 — 다음 조각이 묶음을 통째로 담는다.
     static func fillSegment(
-        rows: ArraySlice<HwpTableRowFrame>,
-        remaining: CGFloat
-    ) -> (segment: [HwpTableRowFrame], consumed: Int, replacement: HwpTableRowFrame?) {
+        rows: HwpTableRows,
+        remaining: CGFloat,
+        keepsGroup: (HwpTableRows) -> Bool = { _ in false }
+    ) -> SegmentFill {
         var segmentRows: [HwpTableRowFrame] = []
         var segmentHeight: CGFloat = 0
         var consumed = 0
+        // 담은 행들의 병합 칸 바닥과, 그 칸들이 뒤 행에 걸치지 않는 마지막 자리까지의 행 수
+        var spanBottom = -CGFloat.greatestFiniteMagnitude
+        var wholeCount = 0
         for row in rows {
             // 세그먼트 높이는 row 사이 cellSpacing까지 포함해
             // (첫 row 상단 ~ 이 row 하단) 실제 블록 높이로 판정한다.
@@ -51,7 +65,7 @@ enum HwpTableSplitter {
                 cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
             }
             let prospectiveHeight = rowExtent - segmentStartY
-            if segmentHeight > 0, prospectiveHeight > remaining {
+            if segmentHeight > 0, !fits(prospectiveHeight, in: remaining) {
                 break
             }
             // 물리 행 높이로 슬라이스 여부를 판정한다 — rowExtent(rowspan 셀 몫
@@ -59,74 +73,81 @@ enum HwpTableSplitter {
             // 행 아래로 내려가 height 0 continuation 행이 생겨 비진행·콘텐츠
             // 손실이 난다 (round13 #1). rowspan 셀이 페이지를 넘는 경우는 caller
             // (appendTableSegments)가 스팬 그룹을 통째로 다음 페이지에 유지한다 (#3).
-            if segmentHeight == 0, row.rowFrame.height > remaining {
+            if segmentHeight == 0, !fits(row.rowFrame.height, in: remaining) {
                 // 빈 페이지보다 큰 물리 행: 남은 높이에서 잘라 나머지를 이월한다.
                 let fragments = sliced(
                     row: row,
                     at: row.rowFrame.minY + max(1, remaining)
                 )
                 segmentRows.append(fragments.top)
-                return (segmentRows, consumed, fragments.bottom)
+                return SegmentFill(
+                    segment: segmentRows, consumed: consumed,
+                    rest: rows.dropFirst(consumed).replacingFirst(
+                        with: fragments.bottom, carriedCount: fragments.carriedCount
+                    )
+                )
             }
             segmentRows.append(row)
             segmentHeight = prospectiveHeight
             consumed += 1
-            if segmentHeight >= remaining {
+            spanBottom = max(spanBottom, rowExtent)
+            if spanBottom <= row.rowFrame.maxY + 0.5 {
+                wholeCount = consumed
+            }
+            // 꼭 찼으면 다음 행에서 멈춘다 — 이 높이가 병합 칸의 것이면 그 칸이 덮는 행이 아직 남았다.
+            if !fits(segmentHeight, in: remaining) {
                 break
             }
         }
-        return (segmentRows, consumed, nil)
-    }
-
-    static func minimumRowHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        rows.first?.rowFrame.height ?? 1
-    }
-
-    /// 시작 행에 걸린 rowspan 셀까지 포함한 첫 행의 실제 높이 (물리 행 높이와
-    /// 병합 셀 하단 중 큰 값 − 행 상단). 이 스팬이 남은 공간을 넘는데 새 페이지엔
-    /// 들어가면 caller가 스팬 그룹을 통째로 다음 페이지에 유지해, 병합 셀 하단이
-    /// 세그먼트 밖에 그려지거나 이월에서 사라지는 것을 막는다 (#3).
-    static func firstRowSpanningHeight(_ rows: ArraySlice<HwpTableRowFrame>) -> CGFloat {
-        guard let row = rows.first else { return 1 }
-        let extent = row.cells.reduce(row.rowFrame.maxY) { partial, cell in
-            cell.rowSpan > 1 ? max(partial, cell.cellFrame.maxY) : partial
+        if consumed < rows.count, wholeCount > 0, wholeCount < consumed,
+           keepsGroup(rows.dropFirst(wholeCount))
+        {
+            return SegmentFill(
+                segment: Array(segmentRows.prefix(wholeCount)), consumed: wholeCount
+            )
         }
-        return max(1, extent - row.rowFrame.minY)
+        return SegmentFill(segment: segmentRows, consumed: consumed)
     }
 
     // MARK: 세그먼트 표 프레임
 
+    /// 이어지는 조각마다 맨 위에 얹는 제목 행들의 사본 (표 76 bit 2 제목 줄 반복). 조각마다 똑같으므로 표마다 한 번
+    /// 만들어 함께 쓴다 — 조각마다 만들면 제목 칸의 글과 중첩 표까지 쪽 수만큼 복제된다 (PR 리뷰).
+    struct RepeatedHeader {
+        fileprivate let rows: [HwpTableRowFrame]
+        /// 제목 셀이 비-제목 행까지 rowspan하면 그 바닥까지다 — 행 높이만 세면 본문 행이 클론 제목과
+        /// 겹친다 (#29).
+        fileprivate let height: CGFloat
+        /// 칸 안의 표까지, 테두리 무늬의 경로에 드는 점 수
+        let borderPoints: Int
+
+        init(_ header: [HwpTableRowFrame]) {
+            let top = header.first?.rowFrame.minY ?? 0
+            // 표식을 달아 복사 소스 텍스트에서 페이지마다 중복되지 않게 한다 (원본은 첫 세그먼트 — #21).
+            rows = header.map {
+                HwpTableSplitter.markedAsRepeatedHeaderClone(
+                    HwpTableSplitter.shifted(row: $0, deltaY: -top)
+                )
+            }
+            height = HwpTableSplitter.repeatedHeaderHeight(rows)
+            borderPoints = rows.reduce(0) { $0 + $1.borderPatternPointCount }
+        }
+    }
+
     /// 세그먼트 row들을 표-로컬 원점으로 올려 붙인 표 프레임을 만든다.
-    /// repeatedHeaderRows가 있으면 (표 76 bit 2 제목 줄 반복) 세그먼트 위에
-    /// 제목 행 사본을 얹은 뒤 본문 행을 그 아래로 이어 붙인다. rows가 비면 nil.
+    /// `header`가 있으면 그 사본을 얹은 뒤 본문 행을 그 아래로 `headerGap`만큼 띄워 이어 붙인다. `keepsBorderPatterns`가
+    /// 거짓이면 점선·물결 테두리를 실선으로 긋는다 (`HwpTableContinuationBudget`). rows가 비면 nil.
     static func segmentFrame(
         rows: [HwpTableRowFrame],
         original: HwpTableFrame,
-        repeatedHeaderRows: [HwpTableRowFrame]
+        header: RepeatedHeader? = nil,
+        headerGap: CGFloat = 0,
+        keepsBorderPatterns: Bool = true
     ) -> HwpTableFrame? {
         guard let firstRow = rows.first else { return nil }
-        var shiftedRows: [HwpTableRowFrame] = []
-        var headerHeight: CGFloat = 0
-        if let headerFirst = repeatedHeaderRows.first {
-            let headerShift = headerFirst.rowFrame.minY
-            // 클론된 제목 행에 표식을 달아 복사 소스 텍스트에서 페이지마다
-            // 중복되지 않게 한다 (원본은 첫 세그먼트 — #21).
-            let shiftedHeader = repeatedHeaderRows.map {
-                markedAsRepeatedHeaderClone(shifted(row: $0, deltaY: -headerShift))
-            }
-            // 제목 셀이 비-제목 행까지 rowspan하면 rowFrame.maxY만으로는
-            // 높이가 과소평가돼 본문 행이 클론 제목과 겹친다 — 병합 셀의
-            // 실제 maxY를 반영한다 (#29).
-            headerHeight = shiftedHeader.reduce(CGFloat(0)) { partial, row in
-                let rowExtent = row.cells.reduce(row.rowFrame.maxY) { extent, cell in
-                    cell.rowSpan > 1 ? max(extent, cell.cellFrame.maxY) : extent
-                }
-                return max(partial, rowExtent)
-            }
-            shiftedRows.append(contentsOf: shiftedHeader)
-        }
+        let headerHeight = header.map { $0.height + headerGap } ?? 0
         let yShift = firstRow.rowFrame.minY - headerHeight
-        shiftedRows.append(contentsOf: rows.map { shifted(row: $0, deltaY: -yShift) })
+        let shiftedRows = (header?.rows ?? []) + rows.map { shifted(row: $0, deltaY: -yShift) }
         let segmentHeight = shiftedRows.reduce(CGFloat(0)) { max($0, $1.rowFrame.maxY) }
         return HwpTableFrame(
             outerFrame: CGRect(
@@ -135,10 +156,10 @@ enum HwpTableSplitter {
                 width: original.outerFrame.width,
                 height: segmentHeight
             ),
-            rows: shiftedRows,
+            rows: keepsBorderPatterns ? shiftedRows : shiftedRows.map { $0.withoutBorderPatterns() },
             borderColor: original.borderColor,
             borderWidth: original.borderWidth
-        )
+        ).identified(as: original.occurrence)
     }
 
     /// 반복 제목 행 클론의 셀 문단에 표식을 달아, 선택·렌더에는 남기되 복사
@@ -179,13 +200,13 @@ enum HwpTableSplitter {
             rows: nested.table.rows.map(markedAsRepeatedHeaderClone),
             borderColor: nested.table.borderColor,
             borderWidth: nested.table.borderWidth
-        ))
+        ).identified(as: nested.table.occurrence))
     }
 
     private static func markedCloneParagraph(
         _ paragraph: HwpLaidOutParagraph
     ) -> HwpLaidOutParagraph {
-        HwpLaidOutParagraph(
+        var clone = HwpLaidOutParagraph(
             attributedString: markRepeatedHeader(paragraph.attributedString),
             frame: paragraph.frame,
             rect: paragraph.rect,
@@ -193,6 +214,8 @@ enum HwpTableSplitter {
             hyperlinkURL: paragraph.hyperlinkURL,
             heightIsMeasured: paragraph.heightIsMeasured
         )
+        clone.cellOrdinal = paragraph.cellOrdinal
+        return clone
     }
 
     /// 셀 글상자 안 문단에 클론 표식을 단다. 글상자 안 그림·도형은 텍스트가
@@ -229,7 +252,7 @@ enum HwpTableSplitter {
     // MARK: row/셀/문단 절단
 
     /// rect를 y = cutY에서 위/아래로 나눈다 (표-로컬 좌표).
-    private static func splitRect(
+    static func splitRect(
         _ rect: CGRect,
         at cutY: CGFloat
     ) -> (top: CGRect, bottom: CGRect) {
@@ -252,171 +275,41 @@ enum HwpTableSplitter {
     private static func sliced(
         row: HwpTableRowFrame,
         at cutY: CGFloat
-    ) -> (top: HwpTableRowFrame, bottom: HwpTableRowFrame) {
-        let alignedCut = lineAlignedCut(for: row, proposed: cutY)
+    ) -> (top: HwpTableRowFrame, bottom: HwpTableRowFrame, carriedCount: Int) {
+        var cells = row.cells.map(HwpTableCellForcedCut.init)
+        // 칸 여백만 담은 조각은 내지 않는다 — 첫 줄이 안 들어가면 그 자리에서 자른다.
+        let contentTop = cells.map(\.contentTop).min() ?? row.rowFrame.minY
+        let alignedCut = lineAlignedCut(
+            for: cells, contentTop: max(row.rowFrame.minY, contentTop), proposed: cutY
+        )
         let rowFrames = splitRect(row.rowFrame, at: alignedCut)
-        let cellFragments = row.cells.map { splitCell($0, at: alignedCut) }
+        let pieces = cells.indices.map { cells[$0].divided(at: alignedCut) }
         return (
-            HwpTableRowFrame(rowFrame: rowFrames.top, cells: cellFragments.map(\.0)),
-            HwpTableRowFrame(rowFrame: rowFrames.bottom, cells: cellFragments.map(\.1))
-        )
-    }
-
-    private static func splitCell(
-        _ cell: HwpTableCellFrame,
-        at cutY: CGFloat
-    ) -> (HwpTableCellFrame, HwpTableCellFrame) {
-        // 조각을 나누기 **전에** 감싼 링크를 개체에 고정한다 — 나눈 뒤에는
-        // 마커 문단이 반대 조각에 있어 (문단, 서수) 조회가 실패한다 (R58)
-        let cell = cell.resolvingWrapperURLs()
-        let frames = splitRect(cell.cellFrame, at: cutY)
-        var topParagraphs: [HwpLaidOutParagraph] = []
-        var bottomParagraphs: [HwpLaidOutParagraph] = []
-        for paragraph in cell.paragraphs {
-            if paragraph.rect.maxY <= cutY + 0.5 {
-                topParagraphs.append(paragraph)
-            } else if paragraph.rect.minY >= cutY - 0.5 {
-                bottomParagraphs.append(paragraph)
-            } else {
-                let fragments = slicedParagraph(paragraph, at: cutY)
-                if let top = fragments.top {
-                    topParagraphs.append(top)
-                }
-                if let bottom = fragments.bottom {
-                    bottomParagraphs.append(bottom)
-                }
-            }
-        }
-        let topNested = cell.nestedTables.filter { $0.rect.minY < cutY }
-        let bottomNested = cell.nestedTables.filter { $0.rect.minY >= cutY }
-        let objects = partitionedObjects(
-            of: cell, at: cutY, topFrame: frames.top, bottomFrame: frames.bottom
-        )
-        func fragment(
-            _ frame: CGRect,
-            _ paragraphs: [HwpLaidOutParagraph],
-            _ nested: [HwpNestedTableFrame],
-            _ objects: HwpParagraphObjectCollector.Objects
-        ) -> HwpTableCellFrame {
-            HwpTableCellFrame(
-                cellFrame: frame,
-                row: cell.row,
-                column: cell.column,
-                rowSpan: cell.rowSpan,
-                columnSpan: cell.columnSpan,
-                paragraphs: paragraphs,
-                borders: cell.borders,
-                fillColor: cell.fillColor,
-                nestedTables: nested,
-                images: objects.images,
-                shapes: objects.shapes,
-                textboxes: objects.textboxes
-            )
-        }
-        return (
-            fragment(frames.top, topParagraphs, topNested, objects.top),
-            fragment(frames.bottom, bottomParagraphs, bottomNested, objects.bottom)
-        )
-    }
-
-    /// 셀 개체를 조각에 배정한다. 그림은 절단면에 걸치면 양쪽 조각에 각자의
-    /// 가시 영역 클립으로 배정한다 — rect 축소는 비트맵 스케일 왜곡이라
-    /// 저작 기하를 유지하고 클립으로 자른다 (R32 #2, 한글: 절단면 클립).
-    /// 도형/글상자는 잘라 그릴 수 없어 중심(midY)으로 한 조각에 배정한다
-    /// (손실 방지, #13). 걸치지 않는 개체는 원본 그대로 (렌더 불변).
-    private static func partitionedObjects(
-        of cell: HwpTableCellFrame,
-        at cutY: CGFloat,
-        topFrame: CGRect,
-        bottomFrame: CGRect
-    ) -> (top: HwpParagraphObjectCollector.Objects, bottom: HwpParagraphObjectCollector.Objects) {
-        (
-            HwpParagraphObjectCollector.Objects(
-                images: cell.images.compactMap { clippedImage($0, band: topFrame) },
-                shapes: cell.shapes.filter { $0.rect.midY < cutY },
-                textboxes: cell.textboxes.filter { $0.rect.midY < cutY }
-            ),
-            HwpParagraphObjectCollector.Objects(
-                images: cell.images.compactMap { clippedImage($0, band: bottomFrame) },
-                shapes: cell.shapes.filter { $0.rect.midY >= cutY },
-                textboxes: cell.textboxes.filter { $0.rect.midY >= cutY }
-            )
+            HwpTableRowFrame(rowFrame: rowFrames.top, cells: pieces.map(\.top)),
+            HwpTableRowFrame(rowFrame: rowFrames.bottom, cells: pieces.map(\.bottom)),
+            pieces.reduce(0) { $0 + $1.continuedCount }
         )
     }
 
     /// 그림의 조각 y-대역 가시 부분 — 완전히 안이면 그대로, 걸치면 저작
     /// rect를 유지한 채 대역 교차분을 클립으로 (기존 클립과는 교집합),
     /// 대역과 안 겹치면 (0.5pt 미만) nil.
-    private static func clippedImage(
+    static func clippedImage(
         _ image: HwpCellImage,
         band: CGRect
     ) -> HwpCellImage? {
-        let visible = image.clipRect.map { $0.intersection(band) }
-            ?? CGRect(
-                x: image.rect.minX,
-                y: max(image.rect.minY, band.minY),
-                width: image.rect.width,
-                height: min(image.rect.maxY, band.maxY) - max(image.rect.minY, band.minY)
-            )
-        guard visible.height > 0.5 else { return nil }
+        // 높이를 재기 전에 겹치는지부터 본다 — `CGRect.height`는 음수 높이를 양수로 돌려주어, 대역에서 떨어진 그림이
+        // 두 조각에 모두 남는다.
+        let shown = image.clipRect ?? image.rect
+        let top = max(shown.minY, band.minY)
+        let height = min(shown.maxY, band.maxY) - top
+        guard height > 0.5 else { return nil }
+        let visible = image.clipRect?.intersection(band)
+            ?? CGRect(x: shown.minX, y: top, width: shown.width, height: height)
         if visible.minY <= image.rect.minY + 0.5, visible.maxY >= image.rect.maxY - 0.5 {
             return image
         }
         return image.withClip(visible)
-    }
-
-    /// 조각 경계에 걸친 셀 문단을 라인 단위로 위/아래 조각으로 나눠
-    /// 텍스트가 다음 페이지로 실제로 이월되게 한다.
-    /// 라인 정보가 없으면 통째로 위 조각에 남긴다.
-    private static func slicedParagraph(
-        _ paragraph: HwpLaidOutParagraph,
-        at cutY: CGFloat
-    ) -> (top: HwpLaidOutParagraph?, bottom: HwpLaidOutParagraph?) {
-        let lines = paragraph.frame.lines
-        let rect = paragraph.rect
-        guard lines.count > 1, rect.height > 0 else { return (paragraph, nil) }
-        // 라인별 실제 전진량(origin.y 델타)으로 cut 위 라인을 센다 — 등분
-        // (rect.height/개수)은 혼합 높이 라인에서 cut을 넘는 라인을 "맞음"으로
-        // 오분류한다 (#5). lineAlignedCut과 같은 lineAdvances를 써 절단선과 조각
-        // 경계가 일치한다 (R53 #2). origin.y는 재분할된 fragment에서 0-기반이
-        // 아니라(paragraphFragment가 origin을 rebase하지 않음) 마지막 라인이
-        // 잔여를 흡수한다.
-        let advances = lineAdvances(of: paragraph)
-        let cutLocal = cutY - rect.minY
-        var topCount = 0
-        var accumulated: CGFloat = 0
-        while topCount < lines.count, accumulated + advances[topCount] <= cutLocal {
-            accumulated += advances[topCount]
-            topCount += 1
-        }
-        if topCount == 0 {
-            return (nil, paragraph)
-        }
-        if topCount == lines.count {
-            return (paragraph, nil)
-        }
-
-        let topHeight = accumulated
-        // 위 조각의 높이는 측정 줄 전진량 합이고, 아래 조각은 잔여를 흡수한 마지막 줄을
-        // 담으므로 문단 높이의 출처(`heightIsMeasured`)를 물려받는다 (#166).
-        let top = paragraphFragment(
-            of: paragraph,
-            lines: lines[..<topCount],
-            rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: topHeight),
-            heightIsMeasured: true
-        )
-        let bottom = paragraphFragment(
-            of: paragraph,
-            lines: lines[topCount...],
-            rect: CGRect(
-                x: rect.minX,
-                y: rect.minY + topHeight,
-                width: rect.width,
-                height: rect.height - topHeight
-            ),
-            heightIsMeasured: paragraph.heightIsMeasured
-        )
-        return (top, bottom)
     }
 
     /// 문단이 다음 단/쪽으로 이어지는 조각에 마커를 단다 — 렌더러의 양쪽 정렬이 조각
@@ -475,137 +368,5 @@ enum HwpTableSplitter {
             range: NSRange(location: 0, length: attributed.length)
         )
         return mutable
-    }
-
-    /// 지정한 라인들만 담은 하위 문단을 만든다. 라인 range는 하위 문자열 기준으로
-    /// 재기준화해 (다중 페이지 row에서) 이후 분할에서도 라인 정보를 쓸 수 있게 한다.
-    /// `heightIsMeasured`는 `rect.height`가 측정 줄 전진량에서 왔는지 — 그럴 때만 측정
-    /// 줄 조각 표식을 달고(#166), 하위 문단에도 그 출처를 실어 다시 나뉠 때 같은 판정을 한다.
-    private static func paragraphFragment(
-        of paragraph: HwpLaidOutParagraph,
-        lines: ArraySlice<HwpLineFrame>,
-        rect: CGRect,
-        heightIsMeasured: Bool
-    ) -> HwpLaidOutParagraph {
-        let range = lines.dropFirst().reduce(lines[lines.startIndex].attributedRange) {
-            NSUnionRange($0, $1.attributedRange)
-        }
-        let rebased = lines.map { line in
-            HwpLineFrame(
-                origin: line.origin,
-                width: line.width,
-                baseline: line.baseline,
-                attributedRange: NSRange(
-                    location: max(0, line.attributedRange.location - range.location),
-                    length: line.attributedRange.length
-                ),
-                inlineAnchors: line.inlineAnchors,
-                boxHeight: line.boxHeight,
-                objectBaselineRatio: line.objectBaselineRatio
-            )
-        }
-        // 문단 첫머리가 아닌 조각은 이어지는 조각 — 첫 줄 들여쓰기를 둘째 줄에 맞춘다.
-        // 조각 높이가 측정한 줄 전진량(`lineAdvances`)이면 렌더러가 그 줄 수 그대로
-        // 그려야 한다 — 측정 줄 조각 표식 (#166). 저장본 줄 캐시 높이의 잔여를 담은
-        // 조각은 캐시 줄 수가 오라클이라 종전대로 둔다. 셀 폭은 쪽이 바뀌어도 같다.
-        let sub = HwpParagraphLayout.measuredLineFragment(
-            HwpParagraphLayout.continuationFragment(of: paragraph.attributedString, range: range),
-            heightIsMeasured: heightIsMeasured,
-            measuredLineCount: lines.count,
-            measuredWidth: rect.width,
-            columnWidth: rect.width
-        )
-        let continued = range.location + range.length < paragraph.attributedString.length
-        return HwpLaidOutParagraph(
-            attributedString: continued ? markedAsContinuedFragment(sub) : sub,
-            frame: HwpParagraphFrame(totalHeight: rect.height, lines: rebased),
-            rect: rect,
-            paragraphId: paragraph.paragraphId,
-            hyperlinkURL: paragraph.hyperlinkURL,
-            heightIsMeasured: heightIsMeasured
-        )
-    }
-}
-
-// MARK: - 절단선 라인 정렬 (row 분할과 slicedParagraph가 공유하는 경계 산식)
-
-extension HwpTableSplitter {
-    /// 미수렴 시 정렬을 포기하는 pass 상한 — 정상 문서는 셀 수 안팎에서 수렴하고,
-    /// 엇갈린 라인 그리드로 pass당 0.5pt씩만 내려가는 조작 문서는 O(절단 높이)
-    /// pass × 문단 스캔으로 로드를 지연시킨다 (R56 #1).
-    private static let maxAlignmentPasses = 32
-
-    /// 절단선을 경계에 걸친 (분할 가능한) 문단들의 라인 경계 이하로 내린다.
-    /// 진행을 보장할 수 없으면 (첫 라인도 안 들어가는 경우) 원래 값을 유지한다.
-    static func lineAlignedCut(
-        for row: HwpTableRowFrame,
-        proposed cutY: CGFloat
-    ) -> CGFloat {
-        var aligned = cutY
-        var changed = true
-        // 전진량은 pass 불변이라 1회만 계산한다 — pass마다 재구축하면 상한 안에서도
-        // 라인 수 × pass 곱으로 비용이 커진다 (R56 #1). 분할 후보(다중 라인)만 담는다.
-        let cellCandidates = row.cells.map { cell in
-            cell.paragraphs.compactMap { paragraph -> (rect: CGRect, advances: [CGFloat])? in
-                guard paragraph.frame.lines.count > 1, paragraph.rect.height > 0 else {
-                    return nil
-                }
-                return (paragraph.rect, lineAdvances(of: paragraph))
-            }
-        }
-        var passes = 0
-        // 고정점까지 반복한다 — 도중 값은 앞서 처리한 셀의 라인 경계가 아닐 수
-        // 있다 (R55 #3). pass 상한 초과는 미정렬(cutY)로 폴백해 도중 값 반환과
-        // 조작 문서의 준-무한 반복을 모두 막는다 (R56 #1).
-        while changed {
-            guard passes < Self.maxAlignmentPasses else { return cutY }
-            passes += 1
-            changed = false
-            for candidates in cellCandidates {
-                for (rect, advances) in candidates {
-                    guard rect.minY < aligned - 0.5, rect.maxY > aligned + 0.5 else { continue }
-                    // slicedParagraph와 같은 실제 전진량으로, 첫 미적합 라인에서
-                    // 멈춰 절단선 이하 마지막 라인 경계를 찾는다 (R53 #2, R54 #1).
-                    let cutLocal = aligned - rect.minY
-                    var accumulated: CGFloat = 0
-                    var boundaryLocal: CGFloat = 0
-                    for advance in advances {
-                        guard accumulated + advance <= cutLocal else { break }
-                        accumulated += advance
-                        boundaryLocal = accumulated
-                    }
-                    let boundary = rect.minY + boundaryLocal
-                    if boundary < aligned - 0.5 {
-                        aligned = boundary
-                        changed = true
-                    }
-                }
-            }
-        }
-        // 첫 라인조차 안 들어가면 정렬을 포기하고 원래 절단선으로 진행을 보장한다.
-        return aligned > row.rowFrame.minY + 1 ? aligned : cutY
-    }
-
-    /// 문단의 라인별 실제 전진량(origin.y 델타). 마지막 라인은 잔여(간격 포함)를
-    /// 흡수한다. origin이 비단조(캐시 열화)면 등분으로 폴백한다. 절단선 정렬
-    /// (lineAlignedCut)과 조각 슬라이스(slicedParagraph)가 공유해 절단선과 실제
-    /// 조각 경계가 정의상 일치한다 (R53 #2).
-    static func lineAdvances(of paragraph: HwpLaidOutParagraph) -> [CGFloat] {
-        let lines = paragraph.frame.lines
-        let rect = paragraph.rect
-        guard lines.count > 1, rect.height > 0 else {
-            return lines.isEmpty ? [] : [max(1, rect.height)]
-        }
-        let strictlyIncreasing = zip(lines, lines.dropFirst())
-            .allSatisfy { $0.origin.y < $1.origin.y }
-        let average = rect.height / CGFloat(lines.count)
-        let base = lines[0].origin.y
-        return lines.indices.map { index in
-            guard strictlyIncreasing else { return max(1, average) }
-            if index + 1 < lines.count {
-                return max(1, lines[index + 1].origin.y - lines[index].origin.y)
-            }
-            return max(1, rect.height - (lines[index].origin.y - base))
-        }
     }
 }
