@@ -62,25 +62,8 @@ struct HwpInlineNotedTables {
     static func hasCaptionedTable(in paragraph: CoreHwp.HwpParagraph) -> Bool {
         (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
             guard case let .table(table) = ctrl else { return false }
-            return table.commonCtrlProperty.propertyInfo.treatAsChar && drawsCaption(table)
+            return table.commonCtrlProperty.propertyInfo.treatAsChar && HwpTableLayout.drawsCaption(table)
         }
-    }
-
-    /// 표나, 그 칸에 그려지는 표가 캡션을 그리는가. `depth`는 표를 담은 표의 수다.
-    private static func drawsCaption(_ table: CoreHwp.HwpTable, depth: Int = 0) -> Bool {
-        if HwpTableLayout.drawnCaption(of: table) != nil { return true }
-        guard depth < HwpTableLayout.maximumNestingDepth else { return false }
-        let holding = table.cellArray.indices.filter { index in
-            table.cellArray[index].paragraphArray.contains { paragraph in
-                (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
-                    if case let .table(nested) = ctrl { drawsCaption(nested, depth: depth + 1) } else { false }
-                }
-            }
-        }
-        // 캡션이 없는 문서에서는 어느 칸이 그려지는지 세지 않는다.
-        guard !holding.isEmpty, let grid = HwpTableLayout.grid(of: table) else { return false }
-        let drawn = HwpTableLayout.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
-        return !Set(holding).isDisjoint(with: drawn.map(\.index))
     }
 
     /// 다음 줄부터 `count`줄 가운데 마지막 조각까지 기다리는 개체가 있는 줄들.

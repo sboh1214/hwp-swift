@@ -23,8 +23,8 @@ extension HwpHitTester {
         }
     }
 
-    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리, 본문과 각주의 글이
-    /// 없는 자리다. 글은 조판해야 알므로 아래에 캡션이 놓였을 때만 본다.
+    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리, 본문과 각주와 수식의
+    /// 글이 없는 자리다. 글은 조판해야 알므로 아래에 캡션이 놓였을 때만 본다.
     func isUnpainted(
         _ block: AnyHwpBlock, layers: LayerHit, at point: CGPoint, isOverCaption: Bool
     ) -> Bool {
@@ -47,7 +47,9 @@ extension HwpHitTester {
     func hasCaption(
         below block: AnyHwpBlock, among lower: ArraySlice<(index: Int, block: AnyHwpBlock)>, at point: CGPoint
     ) -> Bool {
-        guard block.kind == .text || block.kind == .footnote, block.frame.contains(point) else { return false }
+        guard block.kind == .footnote || HwpBlockContentWalker.plainText(of: block) != nil,
+              block.frame.contains(point)
+        else { return false }
         return lower.contains { $0.block.drawsCaption && hitEligibleFrame(for: $0.block).contains(point) }
     }
 

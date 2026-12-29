@@ -233,9 +233,11 @@ import XCTest
     }
 
     extension HwpCaptionLinkCoverTests {
-        /// 글 뒤에 놓인 캡션의 링크는 그 위에 있는 본문이나 각주의 글이 없는 자리에서도 열리고, 글자 위에서는 열리지 않는다.
+        /// 글 뒤에 놓인 캡션의 링크는 그 위에 있는 본문이나 각주나 수식의 글이 없는 자리에서도 열리고, 글자 위에서는 열리지
+        /// 않는다.
         func testLinkSeenBesideAShortLineOpens() async throws {
-            for isNote in [false, true] {
+            for name in ["본문", "각주", "수식"] {
+                let isNote = name == "각주"
                 let captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
                     .top, paragraphs: [try Support.linked("", link: String(repeating: "링크", count: 12))]
                 )), treatAsChar: false, verticalRelativeTo: .page, verticalOffset: isNote ? 66000 : 20000,
@@ -244,7 +246,7 @@ import XCTest
                 let pages = try await Support.pages(
                     [Support.host(captioned, suffix: "")] + (isNote ? [Support.noted("본문", note: short)] : short)
                 )
-                let page = try XCTUnwrap(pages.first)
+                var page = try XCTUnwrap(pages.first)
                 let link = try XCTUnwrap(Support.linkRects(on: page).first)
                 let index = try XCTUnwrap(page.blocks.firstIndex {
                     $0.kind == (isNote ? .footnote : .text) && $0.frame.minY <= link.midY && $0.frame.maxY > link.midY
@@ -258,15 +260,22 @@ import XCTest
                     attributedString: text, origin: frame.origin, lineWidth: frame.width
                 ).first).intersection(link)
                 expect(glyph.width).to(beGreaterThan(5))
-                let own = isNote ? HwpHitResult.footnote(blockIndex: index, number: 1)
+                var own = isNote ? HwpHitResult.footnote(blockIndex: index, number: 1)
                     : .text(blockIndex: index, characterIndex: nil)
+                if name == "수식" {
+                    // 수식은 글만 있는 글상자 블록이다.
+                    var blocks = page.blocks
+                    blocks[index] = AnyHwpBlock(frame: frame, kind: .textbox, attributedString: text)
+                    page = HwpPage(size: page.size, margins: page.margins, blocks: blocks, pageNumber: 1)
+                    own = .shape(blockIndex: index)
+                }
                 expect(HwpHitTester().hit(page: page, point: CGPoint(x: glyph.midX, y: glyph.midY))) == own
                 for (offset, opens) in [(CGFloat(100), true), (link.width + 20, false)] {
                     let hit = HwpHitTester().hit(page: page, point: CGPoint(x: link.minX + offset, y: glyph.midY))
                     if case .hyperlink? = hit {
-                        expect(opens).to(beTrue(), description: "\(isNote) \(offset)")
+                        expect(opens).to(beTrue(), description: "\(name) \(offset)")
                     } else {
-                        expect(opens).to(beFalse(), description: "\(isNote) \(offset)")
+                        expect(opens).to(beFalse(), description: "\(name) \(offset)")
                         expect(hit) == own
                     }
                 }

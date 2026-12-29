@@ -4649,17 +4649,16 @@ private extension HwpPaginator {
         return heights
     }
 
-    /// 폭을 적지 않은 캡션 표가 **이 단의** 줄에서 비울 상자 (`HwpTableLayout.lacksReservedWidth`).
+    /// 폭을 적지 않은 캡션 표가 **이 단의** 줄에서 비울 상자 (`HwpTableLayout.reservesDrawnWidth`).
     private func inlineTableLineBoxes(for paragraph: CoreHwp.HwpParagraph) -> [Int: CGSize] {
         let scope = currentParagraphScope
         var boxes: [Int: CGSize] = [:]
         for (ordinal, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() where !Task.isCancelled {
             guard case let .table(table) = ctrl,
-                  HwpTableLayout.lacksReservedWidth(table, sizeResolver: objectSizeResolver),
+                  HwpTableLayout.reservesDrawnWidth(of: table, sizeResolver: objectSizeResolver),
                   case let .success(frame) = layoutTable(
                       table, numbering: scope.container(controlIndex: ordinal)
-                  ),
-                  frame.holdsCaption
+                  )
             else { continue }
             boxes[ordinal] = HwpTableLayout.drawnLineBox(
                 of: table, frame: frame, tableHeight: frame.flowBlockHeight

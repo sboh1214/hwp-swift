@@ -62,7 +62,7 @@ extension HwpTableLayout {
     /// 표를 그 자리에 그리는 컨테이너(각주·미주: `HwpParagraphObjectCollector.table`)가 문단을
     /// 재기 전에 부른다. 수집기와 같은 입력(문단 폭·크기 해석기·셀 번호 경로)·같은
     /// 높이(외곽 높이 + 위·아래 캡션 자리)라 줄 예약과 그림이 갈리지 않는다. 조판이 실패한 표는 싣지 않는다.
-    /// 폭을 적지 않은 캡션 표는 줄에서 비울 상자도 함께 돌려준다 (`lacksReservedWidth`).
+    /// 폭을 적지 않은 캡션 표는 줄에서 비울 상자도 함께 돌려준다 (`reservesDrawnWidth`).
     func inlineTableSizes(
         in paragraph: CoreHwp.HwpParagraph,
         availableWidth: CGFloat,
@@ -85,7 +85,7 @@ extension HwpTableLayout {
                   )
             else { continue }
             heights[ordinal] = frame.boxSize(tableHeight: frame.outerFrame.height).height
-            if frame.holdsCaption, Self.lacksReservedWidth(table, sizeResolver: sizeResolver) {
+            if Self.reservesDrawnWidth(of: table, sizeResolver: sizeResolver) {
                 lineBoxes[ordinal] = Self.drawnLineBox(
                     of: table, frame: frame, tableHeight: frame.outerFrame.height
                 )
@@ -96,14 +96,32 @@ extension HwpTableLayout {
 }
 
 extension HwpTableLayout {
-    /// 폭을 적지 않아(`reservedWidth`가 nil) 그려 봐야 폭을 아는 글자처럼 취급 표인가. 그런 표나 그 칸에 든 표에
-    /// 캡션이 있으면(`HwpTableFrame.holdsCaption`) 줄이 자리를 비운다 — 비우지 않으면 캡션이 뒤 글을 덮는다. 캡션이
-    /// 없으면 종전대로 비우지 않는다.
-    static func lacksReservedWidth(
-        _ table: CoreHwp.HwpTable, sizeResolver: HwpObjectSizeResolver?
+    /// 폭을 적지 않아(`reservedWidth`가 nil) 그려 봐야 폭을 아는, 캡션이 있는 글자처럼 취급 표인가. 캡션은 칸에 든
+    /// 표의 것이어도 된다. 줄이 자리를 비우지 않으면 캡션이 뒤 글을 덮는다. 캡션이 없는 표는 종전대로 자리를 비우지
+    /// 않는다.
+    static func reservesDrawnWidth(
+        of table: CoreHwp.HwpTable, sizeResolver: HwpObjectSizeResolver?
     ) -> Bool {
         table.commonCtrlProperty.propertyInfo.treatAsChar
+            && drawsCaption(table)
             && reservedWidth(of: table, sizeResolver: sizeResolver) == nil
+    }
+
+    /// 표나, 그 칸에 그려지는 표가 캡션을 그리는가. `depth`는 표를 담은 표의 수다.
+    static func drawsCaption(_ table: CoreHwp.HwpTable, depth: Int = 0) -> Bool {
+        if HwpTableLayout.drawnCaption(of: table) != nil { return true }
+        guard depth < HwpTableLayout.maximumNestingDepth else { return false }
+        let holding = table.cellArray.indices.filter { index in
+            table.cellArray[index].paragraphArray.contains { paragraph in
+                (paragraph.ctrlHeaderArray ?? []).contains { ctrl in
+                    if case let .table(nested) = ctrl { drawsCaption(nested, depth: depth + 1) } else { false }
+                }
+            }
+        }
+        // 캡션이 없는 문서에서는 어느 칸이 그려지는지 세지 않는다.
+        guard !holding.isEmpty, let grid = HwpTableLayout.grid(of: table) else { return false }
+        let drawn = HwpTableLayout.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
+        return !Set(holding).isDisjoint(with: drawn.map(\.index))
     }
 
     /// 그런 표가 줄에서 비울 상자 (`HwpTextRunBuilder.inlineTableLineBoxes`). 옆 캡션의 폭은 예약이 더한다.
@@ -263,7 +281,7 @@ extension HwpParagraphLayout {
     ) -> CGFloat? {
         let holdsCaption = paragraph.ctrlHeaderArray?.contains { ctrl in
             guard case let .table(table) = ctrl else { return false }
-            return HwpTableLayout.drawnCaption(of: table) != nil
+            return HwpTableLayout.drawsCaption(table)
         }
         guard holdsCaption == true, let first = lines.first, captionedLinesOutgrow(
             paragraph, inlineTableHeights: tableHeights(), lines: lines,
@@ -272,7 +290,7 @@ extension HwpParagraphLayout {
         return lines.map { $0.origin.y + $0.boxHeight - first.origin.y }.max()
     }
 
-    /// 캡션이 있는 표를 줄에 놓은 문단인가. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과
+    /// 캡션이 있는 표(칸에 든 표의 것도 센다)를 줄에 놓은 문단인가. 줄이 옆 캡션의 폭까지 비우므로 글꼴이 조금만 달라도 표나 그 뒤의 글과
     /// 개체가 다음 줄이나 단으로 넘어가고, 저장된 높이로는 뒤 문단을 덮는다. 그래서 그런 문단은 저장된 줄을
     /// 넘치는지(`linesOutgrow`) 본다. 캡션이 있는 표가 없는 문단은 종전대로 보지 않는다.
     static func placesCaptionedTable(
@@ -286,7 +304,7 @@ extension HwpParagraphLayout {
                 guard tableHeights[$0.controlIndex] != nil, ctrls.indices.contains($0.controlIndex),
                       case let .table(table) = ctrls[$0.controlIndex]
                 else { return false }
-                return HwpTableLayout.drawnCaption(of: table) != nil
+                return HwpTableLayout.drawsCaption(table)
             }
         }
     }

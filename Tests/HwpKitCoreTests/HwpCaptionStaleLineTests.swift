@@ -395,4 +395,49 @@ import XCTest
             }
         }
     }
+
+    extension HwpCaptionStaleLineTests {
+        /// 캡션이 칸에 든 표의 것뿐이어도, 폭을 적지 않은 표가 줄에 자리를 비워 뒤 글이 저장된 줄보다 여러 줄이 되면 저장된
+        /// 높이를 버린다. 캡션이 없는 표는 종전대로 저장된 높이를 쓴다.
+        func testLinesBesideATableAroundACaptionedTableOutgrowTheSavedLine() async throws {
+            for (isCaptioned, isNote) in [(true, false), (true, true), (false, false)] {
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 8000, rowHeights: [2000], cellParagraphs: [[[
+                        Support.host(try table(isCaptioned ? Support.caption(.bottom) : nil), suffix: ""),
+                    ]]]
+                ))
+                table.commonCtrlProperty.width = 0
+                table.cellArray[0].header.cellProperty?.width = 0
+                var paragraph = try host(table, lead: 5, tail: 20)
+                paragraph.paraLineSeg = try HwpSynthetic.columnCacheParagraph("", segments: [
+                    Segment(textIndex: 0, location: 0, height: 5000, width: 42520, spacing: 600),
+                ]).paraLineSeg
+                let body = try [paragraph, HwpSynthetic.textParagraph("뒤")]
+                let page = try await firstPage(isNote ? [Support.noted("본문", note: body)] : body)
+                let name = "\(isCaptioned) \(isNote)"
+                let texts: [(text: NSAttributedString, rect: CGRect)] = page.blocks.flatMap { block in
+                    if case let .footnote(note) = block.payload {
+                        return note.paragraphs.map { paragraph in
+                            let rect = paragraph.rect.offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                            return (paragraph.attributedString, rect)
+                        }
+                    }
+                    return HwpBlockContentWalker.plainText(of: block).map { [($0, block.frame)] } ?? []
+                }
+                let own = try XCTUnwrap(texts.first { $0.text.string.contains("가") }, name)
+                let next = try XCTUnwrap(texts.first { $0.text.string.hasSuffix("뒤") }, name)
+                let lines = HwpDrawnTextLayout.lines(
+                    attributedString: own.text, origin: own.rect.origin, lineWidth: own.rect.width
+                )
+                let bottom = try XCTUnwrap(lines.last).selectionRect.maxY
+                expect(lines.count > 1).to(equal(isCaptioned), description: name)
+                expect(next.rect.minY).to(beGreaterThanOrEqualTo(bottom - 1), description: name)
+            }
+        }
+
+        private func firstPage(_ paragraphs: [CoreHwp.HwpParagraph]) async throws -> HwpPage {
+            let pages = try await Support.pages(paragraphs)
+            return try XCTUnwrap(pages.first)
+        }
+    }
 #endif
