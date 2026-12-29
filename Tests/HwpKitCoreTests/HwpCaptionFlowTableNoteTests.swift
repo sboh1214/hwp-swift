@@ -195,4 +195,48 @@ import XCTest
             }
         }
     }
+
+    extension HwpCaptionFlowTableNoteTests {
+        /// 문단을 통째로 다음 쪽에 넘기면 새 번호를 다시 적용하므로, 쪽마다 새로 매기는 번호의 자릿수가 달라도 놓이는 자리는
+        /// 같다. 각주는 `7)`이면 한 줄이고 `60000)`이면 두 줄이다.
+        func testNewFootnoteNumberDecidesTheRoomOnTheNextPage() async throws {
+            var layouts = Set<[[CGRect]]>()
+            // 더 높은 표는 통째로 안 들어가 문단을 조각으로 나눈다. 뒤 조각의 번호는 쪽의 첫 번호다.
+            for (columns, tail, leading, highest) in [
+                (1, 0, 1, UInt32(16000)), (1, 0, 5, 16000), (1, 60, 1, 14000), (1, 60, 2, 14000),
+                (2, 0, 1, 16000), (2, 0, 14, 16000), (2, 60, 1, 11500), (2, 60, 14, 11000),
+            ] {
+                for height in stride(from: UInt32(6000), through: highest, by: 500) {
+                    var table = HwpSynthetic.table(
+                        cellWidth: 15000, rowHeights: [height],
+                        cellParagraphs: [[[try Support.noted("칸", note: note(String(repeating: "각", count: 49)))]]]
+                    )
+                    table.caption = Support.caption(.bottom)
+                    var host = Support.host(HwpSynthetic.placed(table), suffix: String(repeating: "뒤", count: tail))
+                    host.paraText?.charArray.insert(.init(type: .extended, value: 21), at: 0)
+                    host.ctrlHeaderArray?.insert(HwpSynthetic.newNumberControl(kind: 1, number: 7), at: 0)
+                    let above = try (0 ..< leading).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                    let name = "\(columns) \(tail) \(leading) \(height)"
+                    var seen: [[[CGRect]]] = []
+                    for start in [UInt16(60000), 7] {
+                        let pages = try await Support.pages(in: [HwpSynthetic.section(
+                            firstParagraphControls: [
+                                .section(HwpSynthetic.sectionDef(
+                                    pageHeight: 30000, footnoteNumberingMode: 2, footnoteStartingNumber: start
+                                )),
+                                .column(HwpSynthetic.column(count: columns, spacing: 1000)),
+                            ],
+                            bodyParagraphs: above + [host]
+                        )])
+                        seen.append(pages.map { $0.blocks.map(\.frame) })
+                        let texts = pages.flatMap(notes)
+                        expect(texts.map { $0.prefix(3) }).to(equal(["7) "]), description: name)
+                    }
+                    layouts.insert(seen[1])
+                    expect(seen[0]).to(equal(seen[1]), description: name)
+                }
+            }
+            expect(layouts.count) > 20
+        }
+    }
 #endif

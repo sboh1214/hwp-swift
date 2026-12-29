@@ -125,10 +125,12 @@ extension HwpFootnoteCoordinator {
     /// 문단의 각주와, 그 줄에 글자처럼 놓은 표들(`tables`)의 셀 각주가 함께 예약할 높이. 셀 각주는 문단을 다 놓고
     /// 표를 그릴 때 걷는다. `ordinals`는 문단의 각주 가운데 지금 쪽에서 걷을 것과, 앞 줄을 이 쪽에 남기고 나머지를
     /// 새 쪽에 놓을 때 거기서 걷을 것이다. nil이면 문단의 각주를 한꺼번에 걷는다.
+    /// `freshNumber`는 새 쪽에서 첫 각주에 매길 번호고, nil이면 그 쪽의 첫 번호다.
     mutating func anticipatedFootnoteRoom(
         for paragraph: CoreHwp.HwpParagraph,
         inlineTables tables: [(ordinal: Int, table: CoreHwp.HwpTable)],
         ordinals: (here: Range<Int>, fresh: Range<Int>)?,
+        freshNumber: Int? = nil,
         environment: Environment,
         childParagraphs: @escaping ChildParagraphs,
         numbering: HwpNumberingScope?
@@ -168,7 +170,7 @@ extension HwpFootnoteCoordinator {
                 collectsNested: false
             )
         }
-        let freshNumber = numberOnFreshPage(after: kept.preview, environment: environment)
+        let freshNumber = freshNumber ?? numberOnFreshPage(after: kept.preview, environment: environment)
         return TableNoteRoom(
             here: total(
                 ordinals?.here, PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit),

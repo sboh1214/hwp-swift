@@ -1408,7 +1408,7 @@ private extension HwpPaginator {
             return fragment.endsBeforeNotedTables ? fragment.lineCount : nil
         }
         guard canLeaveColumn(isEmpty: contentHeightUsed <= 0) else { return nil }
-        let room = cellNoteRoom(of: tables)
+        let room = cellNoteRoom(of: tables, movesWhole: true)
         return !HwpPageEndFit.fits(contentHeightUsed + fitHeight, in: effectiveContentHeight - room.here)
             && HwpPageEndFit.fits(fitHeight, in: freshColumnHeight - room.fresh) ? 0 : nil
     }
@@ -1483,8 +1483,10 @@ private extension HwpPaginator {
     private static let firstTrialLength = 512
 
     /// 문단의 아직 안 걷은 각주와 표들의 셀 각주가 함께 예약할 높이. `tail`이 있으면 새 쪽에는 그 줄부터만 놓는다.
+    /// `movesWhole`이면 새 쪽에 문단을 통째로 놓는다.
     private func cellNoteRoom(
-        of tables: HwpInlineNotedTables, from tail: (line: Int, remainder: HwpFragmentRemainder)? = nil
+        of tables: HwpInlineNotedTables, from tail: (line: Int, remainder: HwpFragmentRemainder)? = nil,
+        movesWhole: Bool = false
     ) -> HwpFootnoteCoordinator.TableNoteRoom {
         var ordinals: (here: Range<Int>, fresh: Range<Int>)?
         if let notes = tables.fragmentFootnotes {
@@ -1496,9 +1498,22 @@ private extension HwpPaginator {
             ordinals = (start ..< end, min(kept ?? start, end) ..< end)
         }
         return footnoteCoordinator.anticipatedFootnoteRoom(
-            for: tables.paragraph, inlineTables: tables.tables, ordinals: ordinals, environment: noteEnvironment,
+            for: tables.paragraph, inlineTables: tables.tables, ordinals: ordinals,
+            freshNumber: movesWhole ? reappliedFootnoteNumber(in: tables.paragraph) : nil, environment: noteEnvironment,
             childParagraphs: Self.noteParagraphs(of:), numbering: currentParagraphScope
         )
+    }
+
+    /// 쪽마다 각주 번호를 새로 매기는 문서에서, 문단을 통째로 새 쪽으로 넘기면 거기서 다시 적용할 새 번호. 글줄 앞에
+    /// 놓은 표가 그 번호를 이미 썼으면 다시 적용하지 않는다.
+    private func reappliedFootnoteNumber(in paragraph: CoreHwp.HwpParagraph) -> Int? {
+        guard currentSectionDef?.footNoteShape.numberingModeRawValue == 2, !isRetryingParagraphWithPlacedTables
+        else { return nil }
+        return (paragraph.ctrlHeaderArray ?? []).compactMap { ctrl in
+            guard case let .newNumber(other) = ctrl, let info = other.newNumberInfo, info.kind == .footnote
+            else { return nil }
+            return max(1, Int(info.number))
+        }.last
     }
 
     /// 너비가 다른 단에서 다시 잴 문단의 조판 문자열과 조각 문맥.
@@ -1538,13 +1553,17 @@ private extension HwpPaginator {
         else { return nil }
         let room = cellNoteRoom(of: tables)
         guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
+        // 통째로 넘기는 문단은 새 번호를 다시 적용하므로 각주의 높이가 다를 수 있다.
+        let wholeNotes = reappliedFootnoteNumber(in: tables.paragraph) == nil
+            ? room.fresh : cellNoteRoom(of: tables, movesWhole: true).fresh
         // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다. 그 각주만으로 단이 차면
         // 어느 줄도 재지 않는다.
         let sharesNotes = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
-        guard !sharesNotes || room.fresh < freshColumnHeight else { return nil }
+        guard !sharesNotes || min(room.fresh, wholeNotes) < freshColumnHeight else { return nil }
         func fits(from line: Int, isLater: Bool = false) -> Bool {
             if sharesNotes {
-                return fitsFreshPage(from: line, notes: room.fresh, isLater: isLater)
+                let isWhole = line == remainder.lineIndex && remainder.isAtParagraphStart
+                return fitsFreshPage(from: line, notes: isWhole ? wholeNotes : room.fresh, isLater: isLater)
             }
             return fitsFreshPage(from: line, notes: 0, isLater: isLater) && fitsFreshPage(
                 from: line, notes: cellNoteRoom(of: tables, from: (line, remainder)).fresh, isLater: isLater
@@ -2896,6 +2915,10 @@ private extension HwpPaginator {
                     &remainder, isAtParagraphStart: isAtParagraphStart,
                     attributedString: attributedString, placement: placement
                 ) else { return }
+                // 문단이 아직 번호를 쓰지 않았는데 쪽을 넘기면 각주 번호가 되돌아간다.
+                if isAtParagraphStart, let paragraph = notedTables?.paragraph {
+                    footnoteCounter = reappliedFootnoteNumber(in: paragraph) ?? footnoteCounter
+                }
                 columnHoldsOnlyThisParagraph = true
                 continue
             }
