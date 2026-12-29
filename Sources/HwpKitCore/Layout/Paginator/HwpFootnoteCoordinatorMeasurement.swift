@@ -195,6 +195,8 @@ extension HwpFootnoteCoordinator {
         var stopped: Bool
         /// 안쪽 표의 각주도 재는가 (`anticipatedTableCellFootnoteRoom`).
         var walksTables = false
+        /// 번호만 세고 높이는 재지 않는가. 높이를 재면 저장된 쪽 나눔에서 갈리는 각주에서 멈춰 뒤의 번호를 못 센다.
+        var countsOnly = false
         /// 앞 조각이 번호만 매기고 미룰 컨테이너 안 각주의 첫 번호 (컨트롤 서수별). 마지막 조각까지 이어 재는
         /// 예약(`anticipatedFootnoteRoom`)만 적는다. nil이면 적지 않는다.
         var deferredNumbers: [Int: Int]?
@@ -328,7 +330,7 @@ extension HwpFootnoteCoordinator {
                 if !paragraphs.isEmpty {
                     let number = state.preview
                     state.preview += 1
-                    total += anticipatedNoteHeight(
+                    total += state.countsOnly ? 0 : anticipatedNoteHeight(
                         paragraphs: paragraphs, number: number, state: &state,
                         environment: environment
                     ) { container?.paragraph(childIndex: $0) }

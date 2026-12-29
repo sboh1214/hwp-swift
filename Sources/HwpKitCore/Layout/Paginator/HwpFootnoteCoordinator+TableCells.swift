@@ -162,7 +162,7 @@ extension HwpFootnoteCoordinator {
             )
         }
         // 이 쪽에 남는 줄의 각주가 번호를 먼저 쓴다.
-        var kept = PreflightState(preview: footnoteCounter, stopped: false, deferredNumbers: [:])
+        var kept = PreflightState(preview: footnoteCounter, stopped: false, countsOnly: true, deferredNumbers: [:])
         if let ordinals, ordinals.here.lowerBound < ordinals.fresh.lowerBound {
             _ = anticipatedFootnoteBodyHeight(
                 for: paragraph, state: &kept, environment: environment, childParagraphs: childParagraphs,
