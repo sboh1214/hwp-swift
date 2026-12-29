@@ -202,10 +202,12 @@ import XCTest
                 return HwpSynthetic.placed(table)
             }
             // 앞이나 뒤의 넓은 단에서 첫 줄에 표 둘과 열두 글자가, 다음 줄부터 세 글자씩 놓인다. 표 앞에 여섯 글자가 있으면
-            // 좁은 단에서는 첫 표가 둘째 줄에 놓인다.
+            // 좁은 단에서는 첫 표가 둘째 줄에 놓인다. 아홉 글자면 둘째 표부터만 넓은 단에 놓아도 들어가지만, 첫 표를 떼어
+            // 놓느니 통째로 넘긴다.
             for (widths, minX, prefix, lengths) in [
                 ([UInt16(13000), 27000], CGFloat(230.23), "", 120 ... 135), ([27000, 13000], 85.04, "", 134 ... 136),
                 ([13000, 27000], 230.23, "나나나나나나", 114 ... 129),
+                ([13000, 27000], 230.23, "나나나나나나나나나", 117 ... 123),
             ] {
                 for length in lengths {
                     var host = try Support.host(noted(), noted(), suffix: String(repeating: "가", count: length))
@@ -224,6 +226,35 @@ import XCTest
                         .to(beTrue(), description: name)
                 }
             }
+        }
+
+        /// 너비가 다른 단에서는 줄이 다시 나뉘어, 첫 표부터 놓는 것이 둘째 표부터 놓는 것보다 낮을 수 있다. 넓은 단에
+        /// 첫 표부터 놓으면 높은 도형 둘이 한 줄에, 둘째 표부터 놓으면 두 줄에 놓인다.
+        func testTablesMoveTogetherWhereOnlyTheLongerTailFits() async throws {
+            func noted(_ width: UInt32) throws -> CoreHwp.HwpCtrlId {
+                var table = HwpSynthetic.table(cellWidth: width, rowHeights: [2000], cellParagraphs: [[[
+                    try Support.noted("칸", note: note("칸 각주")),
+                ]]])
+                table.caption = Support.caption(.bottom)
+                return .table(HwpSynthetic.placed(table))
+            }
+            func shape(_ width: UInt32, _ height: UInt32) -> CoreHwp.HwpCtrlId {
+                .genShapeObject(HwpSynthetic.inlineShapeObject(width: width, height: height))
+            }
+            let controls = try [
+                noted(14200), noted(7900), shape(6300, 1000), shape(9400, 40000), shape(9400, 40000),
+            ]
+            var host = Support.host(HwpSynthetic.placed(try Support.table(caption: nil)), suffix: "")
+            host.paraText?.charArray = Array(repeating: .init(type: .char, value: 0xAC00), count: 540)
+                + Array(repeating: .init(type: .extended, value: 11), count: controls.count)
+            host.ctrlHeaderArray = controls
+            let pages = try await pages(host, widths: [13000, 21000], index: index())
+            let page = try XCTUnwrap(pages.last)
+            let text = try XCTUnwrap(page.blocks.last { $0.kind == .text }).frame
+            let placed = Support.placed(on: page).map(\.frame)
+            expect(placed.count) == 4
+            expect(placed.allSatisfy { $0.minX >= text.minX && $0.minY >= text.minY && $0.maxY <= text.maxY }) == true
+            expect(text.maxY) < (try XCTUnwrap(page.blocks.first { $0.kind == .footnote }).frame.minY)
         }
 
         /// 외톨이줄 보호를 지키면 각주와 함께 들어가는 단이 없는 문단은 보호를 버리고 표의 앞에서 가른다. 넘겨 봐야

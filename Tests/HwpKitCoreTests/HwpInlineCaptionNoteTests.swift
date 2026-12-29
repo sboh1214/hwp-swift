@@ -195,6 +195,24 @@ import XCTest
             }
         }
 
+        /// 캡션이 칸에 든 표의 것이어도 그 표를 담은 표의 각주를 잰다. 그려지지 않는 캡션은 없는 캡션과 같다.
+        func testNotesOfATableHoldingACaptionedTableAreMeasured() async throws {
+            let count = Int(content.height / 16)
+            for isDrawn in [true, false] {
+                var moved = 0
+                for leading in (count - 14) ... (count - 6) {
+                    var nested = try table(Support.caption(.bottom), noteCount: 0)
+                    if !isDrawn { nested.tableProperty.columnCount = 0 }
+                    var outer = try table(nil, noteCount: 4)
+                    outer.cellArray[0].paragraphArray.append(Support.host(HwpSynthetic.placed(nested), suffix: ""))
+                    let pages = try await Support.pages(lines(leading) + [host([outer])])
+                    moved += isDrawn ? try expectClear(pages, "\(leading)")
+                        : pages.lastIndex { !Support.placed(on: $0).isEmpty } ?? 0
+                }
+                expect(moved > 0).to(equal(isDrawn), description: "\(isDrawn) \(moved)")
+            }
+        }
+
         /// 문단이 없는 캡션은 없는 캡션과 같다.
         func testEmptyCaptionDoesNotMoveTheTable() async throws {
             let count = Int(content.height / 16)

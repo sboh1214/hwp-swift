@@ -1521,40 +1521,44 @@ private extension HwpPaginator {
                 remeasuring: source, isLater: isLater
             )
         }
+        // 너비가 다른 단에서는 줄이 다시 나뉘어, 앞에서 가른 것이 뒤에서 가른 것보다 낮을 수도 있다.
+        let remeasures = source != nil && remainder.heightIsMeasured && remainder.canRemeasure
+            && columnFrames.contains { $0.width != remainder.measuredWidth }
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다. 다만 문단을
         // 통째로 놓을 때만 첫 줄에 내어쓰기가 들어, 너비가 다른 단에서는 뒤의 줄부터 놓는 것보다 짧을 수 있다.
         let lines = tables.lines(in: remainder, taking: count)
         guard let last = lines.last else { return nil }
         let mayMoveWhole = remainder.isAtParagraphStart && fitsFreshPage(from: remainder.lineIndex, notes: 0)
-        guard mayMoveWhole || fitsFreshPage(from: last, notes: 0) else { return nil }
+        guard mayMoveWhole || remeasures || fitsFreshPage(from: last, notes: 0) else { return nil }
         let room = cellNoteRoom(of: tables)
         guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
-        // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다. 각주가 모두 표에
-        // 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
+        // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
         let sharesNotes = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
-        func freshNotes(from line: Int) -> CGFloat {
-            sharesNotes ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh
+        func fits(from line: Int, isLater: Bool = false) -> Bool {
+            fitsFreshPage(from: line, notes: 0, isLater: isLater) && fitsFreshPage(
+                from: line,
+                notes: sharesNotes ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh,
+                isLater: isLater
+            )
         }
-        let movesWhole = mayMoveWhole
-            && fitsFreshPage(from: remainder.lineIndex, notes: freshNotes(from: remainder.lineIndex))
-        var (low, high) = (0, movesWhole && lines[0] == remainder.lineIndex ? 0 : lines.count)
-        while low < high {
-            let middle = (low + high) / 2
-            let line = lines[middle]
-            if fitsFreshPage(from: line, notes: 0), fitsFreshPage(from: line, notes: freshNotes(from: line)) {
-                high = middle
-            } else {
-                low = middle + 1
-            }
-        }
-        guard low < lines.count || movesWhole else { return nil }
-        let before = low < lines.count ? lines[low] - remainder.lineIndex : 0
+        let movesWhole = mayMoveWhole && fits(from: remainder.lineIndex)
+        let split = movesWhole && lines[0] == remainder.lineIndex ? 0
+            : remeasures ? lines.firstIndex { fits(from: $0) } ?? lines.count
+            // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다.
+            : lines.partitioningIndex { fits(from: $0) }
+        guard split < lines.count || movesWhole else { return nil }
+        // 첫 개체의 줄에서 못 가르면, 뒤의 줄에서 갈라 앞 개체를 떼어 놓느니 문단을 통째로 넘긴다.
+        let leavesWhole = movesWhole && split > 0 && (
+            canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination
+                && fits(from: remainder.lineIndex, isLater: true)
+        )
+        let before = split < lines.count && !leavesWhole ? lines[split] - remainder.lineIndex : 0
         let kept = remainder.lines(upTo: before, policy: policy, columnIsEmpty: columnIsEmpty)
         // 쪽 나눔 보호 때문에 줄을 덜 남기면 표의 줄이 아니라 그 앞에서부터 넘어간다.
         let next = remainder.lineIndex + kept.count
-        let nextFits = kept.count >= before || fitsFreshPage(from: next, notes: freshNotes(from: next))
-        if nextFits, kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination
-            && fitsFreshPage(from: next, notes: freshNotes(from: next), isLater: true)
+        if kept.count >= before || fits(from: next),
+           kept.count > 0 || canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination
+           && fits(from: next, isLater: true)
         {
             return kept
         }
@@ -3323,7 +3327,11 @@ private extension HwpPaginator {
             ))
         }
         collectMemoParseFailures(
-            in: paragraph, pages: UnsupportedPageContext(page: page, flowPage: cachedPages.count + 1),
+            in: paragraph, page: page,
+            drawn: UnsupportedPageContext(
+                page: cachedPages.count + 1, flowPage: cachedPages.count + 1,
+                placedPages: controlsPlacedBeforeParagraphEnd
+            ),
             numbering: currentParagraphScope
         )
     }
@@ -3334,34 +3342,39 @@ private extension HwpPaginator {
     /// placeholder 메모의 빈 텍스트를 `collectMemos`가 건너뛰므로 이 보고가
     /// 유일한 흔적이다 (#65). 재귀는 파스 시점 `maxNestingDepth`로 유한하다. 표의 캡션에 든 것은 `walkUnsupported`처럼
     /// 캡션이 놓인 쪽으로 알린다.
+    ///
+    /// `page`는 문단을 놓기 시작한 쪽이다. 캡션 밖의 메모는 종전대로 칸에 든 것까지 그 쪽으로 알린다. `drawn`은
+    /// `walkUnsupported`와 같은 쪽 문맥이다.
     private func collectMemoParseFailures(
-        in paragraph: CoreHwp.HwpParagraph, pages: UnsupportedPageContext, depth: Int = 0,
+        in paragraph: CoreHwp.HwpParagraph, page: Int, drawn: UnsupportedPageContext, depth: Int = 0,
         numbering: HwpNumberingScope?
     ) {
+        // 메모 문단의 컨트롤은 서수가 따로다.
+        var memo = drawn
+        memo.placedPages = [:]
         for memoParagraph in (paragraph.memoParagraphGroups ?? []).flatMap({ $0 }) {
             if let failure = memoParagraph.parseFailure {
                 collectedUnsupported.append(HwpUnsupportedElement(
                     kind: .placeholder,
-                    page: pages.page,
+                    page: drawn.isInCaption ? drawn.page : page,
                     hint: "손상 메모 문단 복구 (파싱 실패: \(failure))"
                 ))
             }
-            collectMemoParseFailures(in: memoParagraph, pages: pages, depth: depth, numbering: nil)
+            collectMemoParseFailures(in: memoParagraph, page: page, drawn: memo, depth: depth, numbering: nil)
         }
         for (controlIndex, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
             let container = numbering?.container(controlIndex: controlIndex)
             let containers = ChildContainers(of: ctrl)
-            // 캡션 밖에서는 종전대로 문단의 쪽이다.
-            let page = pages.isInCaption ? pages.page(
+            let drawnPage = drawn.page(
                 of: ctrl, ordinal: controlIndex, flowReaches: depth <= Self.maximumContainerDepth
-            ) : pages.page
+            )
             for (childIndex, child) in Self.childParagraphs(of: ctrl).enumerated() {
                 let isCaption = containers.isCaption(childIndex)
                 collectMemoParseFailures(
-                    in: child.0,
-                    pages: pages.inside(
+                    in: child.0, page: page,
+                    drawn: drawn.inside(
                         ctrl, as: containers[childIndex],
-                        page: isCaption ? container?.captionPage ?? page : page, isCaption: isCaption
+                        page: isCaption ? container?.captionPage ?? drawnPage : drawnPage, isCaption: isCaption
                     ),
                     depth: depth + 1, numbering: container?.paragraph(childIndex: childIndex)
                 )

@@ -78,6 +78,38 @@ import XCTest
             }
         }
 
+        /// 칸에 든 표의 캡션에 있는 메모 문단은 바깥 표가 놓인 쪽으로 알린다. 칸에 있는 것은 종전대로 문단을 놓기
+        /// 시작한 쪽이다.
+        func testRecoveredMemoInANestedCaptionIsReportedOnThePageOfTheOuterTable() async throws {
+            var damaged = try HwpSynthetic.textParagraph("손상")
+            damaged.memoParagraphGroups = [[CoreHwp.HwpParagraph.parseFailurePlaceholder(
+                record: HwpRecord(tagId: 66, level: 1, payload: Data()), error: .invalidRecordTree(reason: "손상")
+            )]]
+            let caption = try HwpSynthetic.textParagraph("캡션")
+            for isInCaption in [true, false] {
+                let nested = HwpSynthetic.placed(try Support.table(
+                    caption: Support.caption(.bottom, paragraphs: isInCaption ? [damaged] : [caption]),
+                    cell: isInCaption ? nil : [damaged]
+                ))
+                var table = HwpSynthetic.placed(try Support.table(
+                    property: 0, caption: nil, cell: [Support.host(nested, suffix: "")]
+                ), treatAsChar: false)
+                // 앞 글 아래에는 안 들어가 다음 쪽에 놓인다.
+                table.cellArray[0].header.cellProperty?.height = 65000
+                let leading = try (0 ..< 20).map { try HwpSynthetic.textParagraph("앞 \($0)") }
+                let paginator = HwpPaginator(
+                    sections: [Support.section(leading + [Support.host(table)])],
+                    index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                )
+                let first = try await paginator.page(at: 0)
+                expect(Support.placed(on: try XCTUnwrap(first)).isEmpty) == true
+                let pageCount = await paginator.totalPages()
+                expect(pageCount) == 2
+                let reported = await paginator.unsupportedElements()
+                expect(reported.map(\.page)).to(equal([isInCaption ? 2 : 1]), description: "\(isInCaption)")
+            }
+        }
+
         /// 캡션에 든 글상자는 흐름이 따로 놓으므로 그 안의 메모 문단은 글상자가 놓인 쪽으로 알린다.
         func testRecoveredMemoInAnObjectOfACaptionIsReportedWhereTheObjectIs() async throws {
             var damaged = try HwpSynthetic.textParagraph("안쪽")
