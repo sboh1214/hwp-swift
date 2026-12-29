@@ -142,7 +142,8 @@ extension HwpFootnoteCoordinator {
             )
             state.walksTables = true
             let childParagraphs = Self.drawn(childParagraphs)
-            for (ordinal, table) in tables {
+            // 저장된 쪽 나눔에서 갈린 각주 뒤의 것은 이 쪽에 놓지 않으므로 표를 훑지 않는다.
+            for (ordinal, table) in tables where !state.stopped {
                 let numbering = numbering?.container(controlIndex: ordinal).tableCells(of: table)
                 let isCaptioned = HwpTableLayout.drawnCaption(of: table) != nil
                 for cell in Self.cellsInRows(

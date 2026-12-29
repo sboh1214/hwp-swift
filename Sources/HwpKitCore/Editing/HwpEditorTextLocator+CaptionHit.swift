@@ -265,8 +265,11 @@ private struct HwpEditorContainerFinder {
                 ? (block.frame.contains(point) ? .notEditable : nil)
                 : caption(textbox, frame: block.frame)
         case let .footnote(footnote):
-            block.frame.contains(point) ? .notEditable
-                : container(of: footnote.nestedTables, origin: block.frame.origin, isUnderCaption: isUnderCaption)
+            switch container(of: footnote.nestedTables, origin: block.frame.origin, isUnderCaption: isUnderCaption) {
+            // 앞에 놓인 빈 칸으로 비치는 캡션은 각주의 자리 안에서도 캡션이다.
+            case .caption(isPainted: true)?: .caption(isPainted: true)
+            case let found: block.frame.contains(point) ? .notEditable : found
+            }
         case .shape, .image, .chart, nil:
             nil
         }

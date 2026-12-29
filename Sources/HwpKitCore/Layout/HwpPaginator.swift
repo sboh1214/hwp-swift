@@ -1524,29 +1524,39 @@ private extension HwpPaginator {
         // 너비가 다른 단에서는 줄이 다시 나뉘어, 앞에서 가른 것이 뒤에서 가른 것보다 낮을 수도 있다.
         let remeasures = source != nil && remainder.heightIsMeasured && remainder.canRemeasure
             && columnFrames.contains { $0.width != remainder.measuredWidth }
+        var lines = tables.lines(in: remainder, taking: count)
+        guard !lines.isEmpty || remeasures && remainder.isAtParagraphStart else { return nil }
         // 뒤의 줄부터도 안 들어가면 앞의 줄은 재지 않는다 — 단마다 각주를 다시 재면 긴 문단이 느리다. 다만 문단을
         // 통째로 놓을 때만 첫 줄에 내어쓰기가 들어, 너비가 다른 단에서는 뒤의 줄부터 놓는 것보다 짧을 수 있다.
-        let lines = tables.lines(in: remainder, taking: count)
-        guard let last = lines.last else { return nil }
         let mayMoveWhole = remainder.isAtParagraphStart && fitsFreshPage(from: remainder.lineIndex, notes: 0)
-        guard mayMoveWhole || remeasures || fitsFreshPage(from: last, notes: 0) else { return nil }
+        // 이 단에는 표 앞의 글만 실려도, 첫 표의 줄부터는 어느 단에도 안 들어가면 통째로 넘긴다.
+        let holdsOnlyText = lines.isEmpty
+        if holdsOnlyText, mayMoveWhole {
+            lines = Array(tables.lines(in: remainder, taking: remainder.lines.count).prefix(1))
+        }
+        guard let last = lines.last, mayMoveWhole || remeasures || fitsFreshPage(from: last, notes: 0)
+        else { return nil }
         let room = cellNoteRoom(of: tables)
         guard !HwpPageEndFit.fits(remainder.remainingFitHeight + room.here, in: available) else { return nil }
-        // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다.
+        // 각주가 모두 표에 있거나 조각마다 걷지 않는 문단은 어느 줄에서 갈라도 각주가 같다. 그 각주만으로 단이 차면
+        // 어느 줄도 재지 않는다.
         let sharesNotes = tables.holdsEveryFootnote || tables.fragmentFootnotes == nil
+        guard !sharesNotes || room.fresh < freshColumnHeight else { return nil }
         func fits(from line: Int, isLater: Bool = false) -> Bool {
-            fitsFreshPage(from: line, notes: 0, isLater: isLater) && fitsFreshPage(
-                from: line,
-                notes: sharesNotes ? room.fresh : cellNoteRoom(of: tables, from: (line, remainder)).fresh,
-                isLater: isLater
+            if sharesNotes {
+                return fitsFreshPage(from: line, notes: room.fresh, isLater: isLater)
+            }
+            return fitsFreshPage(from: line, notes: 0, isLater: isLater) && fitsFreshPage(
+                from: line, notes: cellNoteRoom(of: tables, from: (line, remainder)).fresh, isLater: isLater
             )
         }
         let movesWhole = mayMoveWhole && fits(from: remainder.lineIndex)
+        // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 준다. 다만 저장된 쪽 나눔에서 갈리는 각주를 새 쪽에 놓으면
+        // 그 뒤의 각주는 또 다음 쪽으로 가므로, 그 각주를 이 단에 남기는 줄이 자리를 더 쓸 수도 있다.
+        let isOrdered = !remeasures && (sharesNotes || !noteEnvironment.continuesAtCacheBreaks)
         let split = movesWhole && lines[0] == remainder.lineIndex ? 0
-            : remeasures ? lines.firstIndex { fits(from: $0) } ?? lines.count
-            // 뒤의 줄에서 가를수록 새 쪽에 놓을 글도 각주도 줄므로, 들어가는 첫 줄을 둘로 나눠 찾는다.
-            : lines.partitioningIndex { fits(from: $0) }
-        guard split < lines.count || movesWhole else { return nil }
+            : Self.firstFitting(lines, isOrdered: isOrdered) { fits(from: $0) }
+        guard split < lines.count ? !holdsOnlyText : movesWhole else { return nil }
         // 첫 개체의 줄에서 못 가르면, 뒤의 줄에서 갈라 앞 개체를 떼어 놓느니 문단을 통째로 넘긴다.
         let leavesWhole = movesWhole && split > 0 && (
             canLeaveColumn(isEmpty: columnIsEmpty) || !didFinishPagination
@@ -1564,6 +1574,14 @@ private extension HwpPaginator {
         }
         // 보호를 지키면 새 쪽에서도 표의 줄까지 실어야 하므로 보호를 버린다.
         return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
+    }
+
+    /// `lines`에서 `fits`인 첫 줄의 차례. 없으면 줄의 수다. 뒤의 줄일수록 잘 들어가면(`isOrdered`) 둘로 나눠 찾고,
+    /// 아니면 차례로 본다. 줄마다 단 하나의 글을 다시 재므로 차례로 보는 줄 수에는 상한이 있고, 나머지는 둘로 나눠 찾는다.
+    private static func firstFitting(_ lines: [Int], isOrdered: Bool, fits: (Int) -> Bool) -> Int {
+        let head = lines.prefix(isOrdered ? 0 : HwpFragmentRemainder.maximumRemeasures)
+        return head.firstIndex(where: fits)
+            ?? head.count + Array(lines.dropFirst(head.count)).partitioningIndex(where: fits)
     }
 
     /// 저장된 단 배분이 마지막 조각까지 기다리는 개체를 마지막 단에, 셀 각주와 함께 두는가. 다시 나눠도 그렇게 놓을
