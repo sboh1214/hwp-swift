@@ -52,8 +52,8 @@ extension Hwp5ParagraphCodec {
         var level: Int
     }
 
-    /// `HwpTable.cellArray`와 같은 번호로 셀을 찾는다. 로더는 TABLE 앞의 LIST_HEADER(캡션)도
-    /// `cellArray`에 넣으므로 번호는 함께 세되, 셀이 아니므로 고치게 두지 않는다.
+    /// `HwpTable.cellArray`와 같은 번호로 셀을 찾는다. TABLE 앞의 LIST_HEADER는 캡션이라 세지
+    /// 않는다.
     private func locateCell(
         in records: Hwp5ParagraphRecords, control: Int, cell: Int
     ) throws -> CellLocation {
@@ -71,20 +71,21 @@ extension Hwp5ParagraphCodec {
         }
 
         let children = HwpRecordScanner.children(of: header, in: records.frames)
-        let table = children.firstIndex { records.tag(of: $0) == HwpSectionTag.table.rawValue }
-        let lists = children.indices.filter {
-            records.tag(of: children[$0]) == HwpSectionTag.listHeader.rawValue
-        }
-        guard let table else {
+        guard let table = children.firstIndex(where: {
+            records.tag(of: $0) == HwpSectionTag.table.rawValue
+        }) else {
             throw HwpEditError.unsupportedContent("table control has no TABLE record")
+        }
+        let lists = children.indices[(table + 1)...].filter {
+            records.tag(of: children[$0]) == HwpSectionTag.listHeader.rawValue
         }
         guard lists.indices.contains(cell) else {
             throw HwpEditError.invalidPosition("cell \(cell) of \(lists.count)")
         }
         let list = lists[cell]
         let payload = records.payload(of: children[list].lowerBound)
-        guard list > table, payload.count >= Self.minimumCellHeaderSize else {
-            throw HwpEditError.unsupportedContent("cell \(cell) is a caption, not a table cell")
+        guard payload.count >= Self.minimumCellHeaderSize else {
+            throw HwpEditError.unsupportedContent("cell \(cell) header has no cell properties")
         }
         guard children[list].count == 1 else {
             throw HwpEditError.unsupportedContent("cell \(cell) header has child records")

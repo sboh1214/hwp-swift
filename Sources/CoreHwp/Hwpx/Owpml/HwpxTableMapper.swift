@@ -108,15 +108,32 @@ enum HwpxTableMapper {
             tableProperty.columnCount, UInt16(coveredColumns)
         )
 
+        return HwpTable(
+            commonCtrlProperty: HwpxObjectCommonMapper.map(node, ctrlId: .table),
+            tableProperty: tableProperty,
+            rawPayload: Data(),
+            rawTrailing: Data(),
+            cellArray: cells,
+            unknownChildren: unknownRecords(of: node, rows: rows, context: context),
+            caption: try node.paragraphFirstChild(named: "caption").map {
+                try HwpxCaptionMapper.map($0, context: context)
+            }
+        )
+    }
+
+    /// 표와 행, 단일 래퍼에서 읽지 않은 자식.
+    private static func unknownRecords(
+        of node: HwpxXMLNode, rows: [HwpxXMLNode], context: HwpxMappingContext
+    ) -> [HwpUnknownRecord] {
         let depthLimit = context.unknownDepthLimit
         var tableUnknowns = node.unconsumedChildRecords(
-            consumed: ["sz", "pos", "outMargin", "inMargin", "tr"],
+            consumed: ["sz", "pos", "outMargin", "inMargin", "caption", "tr"],
             in: HwpxNamespace.paragraph,
             maxDepth: depthLimit
         )
-        // tr은 목록이라 전부 소비되지만 래퍼 4종은 단일 조회다.
+        // tr은 목록이라 전부 소비되지만 래퍼 4종과 캡션은 단일 조회다.
         tableUnknowns += node.duplicateSingletonRecords(
-            of: ["sz", "pos", "outMargin", "inMargin"],
+            of: ["sz", "pos", "outMargin", "inMargin", "caption"],
             in: HwpxNamespace.paragraph,
             maxDepth: depthLimit
         )
@@ -132,32 +149,15 @@ enum HwpxTableMapper {
                 )
             }
         }
-
-        return HwpTable(
-            commonCtrlProperty: HwpxObjectCommonMapper.map(node, ctrlId: .table),
-            tableProperty: tableProperty,
-            rawPayload: Data(),
-            rawTrailing: Data(),
-            cellArray: cells,
-            unknownChildren: tableUnknowns
-        )
+        return tableUnknowns
     }
 
     static func mapCell(
         _ node: HwpxXMLNode,
         context: HwpxMappingContext
     ) throws -> HwpTableCell {
-        let cellContext = try context.descending()
         let subList = node.paragraphFirstChild(named: "subList")
-        let paragraphNodes = subList?.paragraphChildren(named: "p") ?? []
-        var paragraphs: [HwpParagraph] = []
-        for (index, paragraphNode) in paragraphNodes.enumerated() {
-            paragraphs.append(try HwpxParagraphMapper.map(
-                paragraphNode,
-                context: cellContext,
-                isLastInList: index == paragraphNodes.count - 1
-            ))
-        }
+        let paragraphs = try Self.paragraphs(of: subList, context: context)
 
         let address = node.paragraphFirstChild(named: "cellAddr")
         let span = node.paragraphFirstChild(named: "cellSpan")
@@ -178,14 +178,7 @@ enum HwpxTableMapper {
             )
         )
 
-        // 셀 텍스트 세로 정렬 — 렌더는 typed verticalAlignment를 읽는다.
-        var listProperty = HwpListHeaderProperty()
-        listProperty.verticalAlignment = Self.verticalAlignments[
-            subList?.attribute("vertAlign") ?? "TOP"
-        ] ?? .top
-        listProperty.verticalAlignmentRawValue = listProperty.verticalAlignment?.rawValue ?? 0
-        listProperty.rawValue = listProperty.synthesizedRawValue
-
+        let listProperty = Self.listProperty(of: subList)
         let isHeader = node.boolAttribute("header")
         let widthRef = Self.cellPropertyBits(of: node, isHeader: isHeader)
         let depthLimit = context.unknownDepthLimit
@@ -228,6 +221,34 @@ enum HwpxTableMapper {
             unknownChildren: cellUnknowns
         )
         return HwpTableCell(header: header, paragraphArray: paragraphs)
+    }
+}
+
+// MARK: - 셀과 캡션이 함께 쓰는 문단 리스트
+
+extension HwpxTableMapper {
+    /// `hp:subList`의 문단들. 한 겹 내려가므로 중첩 한도를 하나 쓴다.
+    static func paragraphs(
+        of subList: HwpxXMLNode?, context: HwpxMappingContext
+    ) throws -> [HwpParagraph] {
+        let context = try context.descending()
+        let nodes = subList?.paragraphChildren(named: "p") ?? []
+        return try nodes.enumerated().map { index, node in
+            try HwpxParagraphMapper.map(
+                node, context: context, isLastInList: index == nodes.count - 1
+            )
+        }
+    }
+
+    /// 문단 리스트의 세로 정렬 — 렌더는 typed verticalAlignment를 읽는다.
+    static func listProperty(of subList: HwpxXMLNode?) -> HwpListHeaderProperty {
+        var property = HwpListHeaderProperty()
+        property.verticalAlignment = verticalAlignments[
+            subList?.attribute("vertAlign") ?? "TOP"
+        ] ?? .top
+        property.verticalAlignmentRawValue = property.verticalAlignment?.rawValue ?? 0
+        property.rawValue = property.synthesizedRawValue
+        return property
     }
 }
 

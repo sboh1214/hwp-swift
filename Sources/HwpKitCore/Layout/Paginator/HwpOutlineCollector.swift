@@ -32,9 +32,11 @@ struct HwpOutlineCollector {
         let containerDraws: Bool
         /// 그 수집기가 건너뛴 것을 **흐름 경로가 받는가**. 각주는 아니다 —
         /// `.footnote` 케이스가 `appendNestedControlBlocks`를 부르지 않는다.
-        let hasFlowFallback: Bool
+        var hasFlowFallback: Bool
+        /// 이 자리의 각주가 쪽에 실리는가. 표 캡션 속 각주만 아니다.
+        var drawsNotes = true
 
-        /// 둘 다 아니면 이 아래로는 아무것도 그려지지 않는다.
+        /// 앞의 둘이 다 아니면 이 아래로는 아무것도 그려지지 않는다.
         var drawsAnything: Bool {
             containerDraws || hasFlowFallback
         }
@@ -50,20 +52,58 @@ struct HwpOutlineCollector {
         /// 문단) — `HwpTextboxLayout`이 안쪽 컨테이너를 수집하지 않아 아무것도
         /// 그려지지 않는다.
         static let undrawn = RenderContext(containerDraws: false, hasFlowFallback: false)
+
+        /// 이 자리에 놓인 표의 캡션 — 글상자와 표는 흐름이 그리고(`HwpTableLayout.captionFrame`은
+        /// 글과 그림·도형만 그린다), 각주는 쪽에 싣지 않는다.
+        var tableCaption: RenderContext {
+            RenderContext(
+                containerDraws: false, hasFlowFallback: hasFlowFallback, drawsNotes: false
+            )
+        }
+    }
+
+    /// 순회가 내려온 깊이. 조판의 세 카운터를 따라 센다.
+    struct Depth {
+        /// `HwpTableLayout`이 한 번에 조판하는 표 안의 표.
+        var table = 0
+        /// 흐름 (`appendNestedControlBlocks`) — 표와 컨테이너를 가리지 않는다.
+        var flow = 0
+        /// 각주 수집 (`HwpFootnoteCoordinator.collectFootnotes`) — 흐름에 놓인 표마다 처음부터 센다.
+        var note = 0
+
+        /// 각주와 미주는 어느 칸에 달려도 따로 조판되어, 그 안의 표는 깊이를 처음부터 센다.
+        func descending(into ctrl: CoreHwp.HwpCtrlId) -> Depth {
+            switch ctrl {
+            case .table:
+                Depth(table: table + 1, flow: flow + 1, note: note + 1)
+            case .footnote, .endnote:
+                Depth(table: 0, flow: flow + 1, note: note + 1)
+            default:
+                Depth(table: table, flow: flow + 1, note: note + 1)
+            }
+        }
     }
 
     /// 자식 문단 하나.
     struct ChildParagraph {
         let paragraph: CoreHwp.HwpParagraph
+        /// 문서에서 이 문단의 자리.
+        let scope: HwpNumberingScope?
         /// 이 문단의 **텍스트가 그려지는가**. false면 직접 앵커는 내지 않고
         /// 자식 컨트롤만 따라 내려간다 — 흐름 개체의 둘째 이후 컴포넌트가 그렇다
         /// (텍스트는 안 그려지는데 그 안 중첩 표·글상자는 방출된다).
         let rendersText: Bool
+        /// 가려진 줄에 놓인 컨트롤 서수 (표보다 긴 옆 캡션).
+        var hiddenControls: Set<Int> = []
+        /// 부모 컨트롤의 종류만으로 정해지지 않는 문맥 (표 캡션). 없으면 `childContext(of:in:)`다.
+        var context: RenderContext?
     }
 
-    typealias ChildParagraphs = (CoreHwp.HwpCtrlId, RenderContext) -> [ChildParagraph]
+    typealias ChildParagraphs = (
+        CoreHwp.HwpCtrlId, RenderContext, HwpNumberingScope.Container?
+    ) -> [ChildParagraph]
 
-    /// 컨테이너 안 컨테이너 재귀 상한 — 렌더·진단 walk와 같은 값을 쓴다.
+    /// 흐름(`appendNestedControlBlocks`)이 내려가는 깊이의 상한 — 렌더·진단 walk와 같은 값을 쓴다.
     /// **표는 이 한도를 타지 않는다** — `HwpTableLayout.maximumNestingDepth`가
     /// 따로 있고 렌더·진단이 그것을 쓰므로 수집기도 같이 가른다
     /// (`collectBookmarks`).
@@ -151,12 +191,14 @@ struct HwpOutlineCollector {
     ///     쪽으로 걸치는 제목이 버려진다: 배치 도중 `cacheCurrentPage`가 이미
     ///     상한을 채워 `bookmarkPage`는 밀려나지만 `headingPage`는 그대로
     ///     유효하다 (그 쪽은 캐시됐다).
+    ///   - scope: 문서에서 `paragraph`의 자리. 순회가 컨테이너마다 이어 붙여 넘긴다.
     ///   - childParagraphs: 컨테이너 순회 주입.
     mutating func collect(
         from paragraph: CoreHwp.HwpParagraph,
         headingPage: Int,
         bookmarkPage: Int,
         maximumPage: Int,
+        scope: HwpNumberingScope? = nil,
         childParagraphs: ChildParagraphs
     ) {
         if headingPage <= maximumPage {
@@ -166,9 +208,9 @@ struct HwpOutlineCollector {
         collectBookmarks(
             ctrls: ctrls,
             page: bookmarkPage,
-            depth: 0,
-            tableDepth: 0,
+            depth: Depth(),
             context: .flow,
+            scope: scope,
             rendersText: true,
             childParagraphs: childParagraphs
         )
@@ -281,16 +323,17 @@ private extension HwpOutlineCollector {
     mutating func collectBookmarks(
         ctrls: [CoreHwp.HwpCtrlId],
         page: Int,
-        depth: Int,
-        tableDepth: Int,
+        depth: Depth,
         context: RenderContext,
+        scope: HwpNumberingScope?,
         rendersText: Bool,
+        hiddenControls: Set<Int> = [],
         childParagraphs: ChildParagraphs
     ) {
-        for ctrl in ctrls {
+        for (index, ctrl) in ctrls.enumerated() {
             // 텍스트가 안 그려지는 문단의 앵커는 누를 자리가 없다 — 그래도 자식
             // 컨트롤 순회는 이어 간다 (그쪽은 따로 방출될 수 있다).
-            if rendersText, case let .bookmark(control) = ctrl {
+            if rendersText, !hiddenControls.contains(index), case let .bookmark(control) = ctrl {
                 appendBookmark(control, page: page)
             }
             guard !Self.isPageChrome(ctrl) else { continue }
@@ -300,35 +343,37 @@ private extension HwpOutlineCollector {
             // 자기 카운터로 조판한 depth 3 표의 셀 앵커가 **조용히** 빠진다
             // (렌더에서 빠진 것이 없으니 진단도 안 뜬다).
             let isTable = Self.isTable(ctrl)
+            var depth = depth
             if isTable {
-                guard tableDepth <= HwpTableLayout.maximumNestingDepth else { continue }
-            } else {
-                // 경계는 "이 컨트롤이 렌더되는가"다. depth d 컨트롤은 d ≤ 상한일 때
-                // 레이아웃되고 (`appendNestedControlBlocks`가 `depth < 상한`에서
-                // 자식 방출을 멈추므로 상한 depth 컨트롤까지는 도달한다) 그
-                // **자기 문단**은 `HwpTextboxLayout`이 그린다. `<`로 두면 그려진
-                // 최심 글상자의 문단을 방문하지 않아 그 안 앵커가 조용히 빠진다
-                // (실측: 4겹 글상자의 가장 안쪽 텍스트는 렌더되는데 목록은 비었다).
-                guard depth <= Self.maximumContainerDepth else { continue }
+                // 컨테이너가 그리지 않는 자리(캡션·글상자)의 표는 흐름에 새로 놓여 조판이 깊이를 처음부터
+                // 센다 (`appendTableBlocks`).
+                if !context.containerDraws {
+                    (depth.table, depth.note) = (0, 0)
+                }
+                guard depth.table <= HwpTableLayout.maximumNestingDepth else { continue }
+            } else if Self.isNote(ctrl), depth.note > HwpFootnoteCoordinator.maximumDepth {
+                // 거두지 않은 각주는 쪽에 실리지 않는다.
+                continue
             }
             // 표 셀·각주 안 개체는 `HwpParagraphObjectCollector`가 전 컴포넌트를
             // 그린다 — 그 문맥을 자식에게 알려야 순회 범위가 렌더와 같아진다.
             let nestedContext = Self.childContext(of: ctrl, in: context)
-            for child in childParagraphs(ctrl, context) {
+            // 흐름은 컨테이너와 표를 가리지 않고 한 카운터로 내려간다 (`appendNestedControlBlocks`). 상한
+            // 깊이의 글상자까지는 그 **자기 문단**이 그려지고, 그 안에 든 것부터 그려지지 않는다. 칸과 각주에
+            // 든 개체는 흐름이 아니라 그 컨테이너가 그리므로 이 한도를 타지 않는다.
+            let flowReachesChildren = depth.flow < Self.maximumContainerDepth
+            for child in childParagraphs(ctrl, context, scope?.container(controlIndex: index)) {
                 guard let nestedCtrls = child.paragraph.ctrlHeaderArray else { continue }
-                // 표는 **컨테이너 카운터를 올리지 않는다**. 셀 안 개체는 흐름
-                // 방출(`appendNestedControlBlocks`)이 아니라 `HwpTableLayout`이
-                // 셀 콘텐츠로 그리므로 그 한도의 적용 대상이 아니다 — 함께
-                // 올리면 표 3겹 안 글상자가 `depth == 3`에 걸려, 그려진 글상자의
-                // 책갈피가 조용히 빠진다 (실측: 셀 페이로드에 textbox가 있는데
-                // 목록은 비었다).
+                var context = child.context ?? nestedContext
+                context.hasFlowFallback = context.hasFlowFallback && flowReachesChildren
                 collectBookmarks(
                     ctrls: nestedCtrls,
                     page: page,
-                    depth: isTable ? depth : depth + 1,
-                    tableDepth: isTable ? tableDepth + 1 : tableDepth,
-                    context: nestedContext,
+                    depth: depth.descending(into: ctrl),
+                    context: context,
+                    scope: child.scope,
                     rendersText: child.rendersText,
+                    hiddenControls: child.hiddenControls,
                     childParagraphs: childParagraphs
                 )
             }
@@ -362,13 +407,30 @@ private extension HwpOutlineCollector {
             return .note
         }
         // 아무것도 안 그려지는 자리의 자손은 계속 안 그려진다.
-        guard current.drawsAnything else { return .undrawn }
+        guard current.drawsAnything else {
+            var undrawn = RenderContext.undrawn
+            undrawn.drawsNotes = current.drawsNotes
+            return undrawn
+        }
         // 각주 안 표는 실제로 그려지지만(`collectsTables: true`, #94) 그 셀에도
         // **흐름 폴백은 없다** — 폴백 축을 그대로 물려준다.
         if case .table = ctrl {
-            return RenderContext(containerDraws: true, hasFlowFallback: current.hasFlowFallback)
+            return RenderContext(
+                containerDraws: true, hasFlowFallback: current.hasFlowFallback,
+                drawsNotes: current.drawsNotes
+            )
         }
-        return RenderContext(containerDraws: false, hasFlowFallback: current.hasFlowFallback)
+        return RenderContext(
+            containerDraws: false, hasFlowFallback: current.hasFlowFallback,
+            drawsNotes: current.drawsNotes
+        )
+    }
+
+    static func isNote(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {
+        switch ctrl {
+        case .footnote, .endnote: true
+        default: false
+        }
     }
 
     static func isTable(_ ctrl: CoreHwp.HwpCtrlId) -> Bool {

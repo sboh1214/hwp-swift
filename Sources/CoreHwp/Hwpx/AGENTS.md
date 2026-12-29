@@ -437,6 +437,29 @@ property 비트 실측 표본·양 모드 보존·부재 시 무변경),
 `HwpxFixtureRenderTests.testHwpxFootnoteBlocksMatchHwpPairs`(HWP 쌍 텍스트·좌표
 등식 + `1) CoreHwp footnote fixture`·`1) CoreHwp endnote fixture` 직접 핀).
 
+## 표 캡션 (`hp:caption`)
+
+`HwpxCaptionMapper`가 `hp:tbl`의 `hp:caption`을 `HwpTable.caption`으로 옮긴다. 속성은 HWP5 캡션
+속성(표 72)과 하나씩 맞는다: `side` → 방향, `fullSz` → 폭에 바깥 여백 포함, `width`, `gap`,
+`lastWidth` → 텍스트의 최대 길이. 문단은 `hp:subList` 안의 `hp:p`이고, 여기서도 자동 번호는
+`hp:autoNum`(`numType="TABLE"`)이다. 적히지 않은 속성의 기본값(왼쪽·폭 0·간격 850)은 스키마가
+아니라 그렇게 만든 파일을 한글 엔진이 그린 모습에서 얻었다. 그림·도형·수식의 `hp:caption`은 아직
+미해석이다.
+
+`hp:subList`에서는 셀과 달리 세로 정렬 말고도 글 방향과 줄 나눔을 `.hwp`와 같은 값으로 옮긴다. 글 방향은 두 포맷의
+칸을 한글 12.30이 똑같이 그리는 짝에서 얻었다(`VERTICAL` 1, `VERTICALALL` 2). 줄 나눔의 `SQUEEZE`와 `KEEP`은
+한글이 칸과 캡션에서 같게(한 줄로) 그려 그림으로는 가릴 수 없으므로, 공개 문서의 뜻을 따라 1과 2로 둔다. 렌더는 셀에서처럼
+이 두 값을 읽지 않아, 세로쓰기나 한 줄로 줄인 캡션도 가로로 여러 줄에 걸쳐 그린다.
+
+캡션의 "표 1"은 앞선 개체를 센 값이라, 해석하지 않는 도형(`hp:rect`·`hp:container` 등)도 세어야 뒤
+번호가 맞다. `HwpxObjectNumberingMapper`가 강등되는 도형에서 번호에 미치는 몫(도형 자신, 그 안의 개체와
+새 번호)만 뽑아 `HwpCtrlHeader.numberingSteps`에 둔다. 묶음은 한 번 세고 그 안의 도형은 세지 않지만,
+글상자 속 표는 센다(한글 12.30 실측). `.hwp`의 묶음도 같은 순서로 센다(`HwpShapeComponent.visitGroupedObjects`) — 한쪽을 고치면
+다른 쪽도 고친다. 본문 매퍼가 읽는 자리(첫 `hp:subList` → `hp:p` → `hp:run` → 개체나
+`hp:ctrl`)만 내려간다 — 낯선 요소에 싸였거나 `hp:run` 밖에 놓인 표와 새 번호는 본문도 읽지 않는다.
+글 목록과 묶음을 한 겹으로 세어 `maxNestingDepth`보다 깊은 것은 진단 트리처럼 자른다(던지지 않는다). 해석하는 개체(그림·OLE·수식 등)의 캡션에 든 표나 새 번호는 아직 세지
+않는다 — 그 캡션을 모델에 옮길 때 함께 센다.
+
 ## 쪽 번호 위치 (`hp:pageNum` → `pgnp`, #135)
 
 `HwpxPageNumberMapper`가 `.pageNumberPosition(HwpPageNumberPosition)`으로

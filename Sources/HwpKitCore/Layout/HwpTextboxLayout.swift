@@ -14,6 +14,11 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
     public let images: [HwpCellImage]
     /// 글상자 안 도형 (블록-로컬 rect, R29 #1)
     public let shapes: [HwpCellShape]
+    /// 채우기(`fillColor`)가 없을 때 흰 바탕을 칠하는가. 글상자는 칠하고, 표 캡션은 글과 개체만
+    /// 그려 밑에 놓인 것이 비친다.
+    var hasBackground = true
+    /// 옆 캡션이 붙은 표의 아래 끝 (이 글상자의 좌표). 그 아래로 나간 것은 그리지만 배치가 자리를 비우지 않는다.
+    var tableBottom: CGFloat?
 
     public init(
         outerFrame: CGRect,
@@ -37,7 +42,7 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
     /// 손으로 재구성하면 테두리·채움·개체 필드를 떨어뜨린다 (R52와 같은 이유로
     /// 관례가 아니라 타입으로 막는다).
     public func withParagraphs(_ paragraphs: [HwpLaidOutParagraph]) -> HwpTextboxFrame {
-        HwpTextboxFrame(
+        var copy = HwpTextboxFrame(
             outerFrame: outerFrame,
             paragraphs: paragraphs,
             borderColor: borderColor,
@@ -46,6 +51,23 @@ public struct HwpTextboxFrame: @unchecked Sendable, Hashable {
             images: images,
             shapes: shapes
         )
+        copy.hasBackground = hasBackground
+        copy.tableBottom = tableBottom
+        return copy
+    }
+
+    /// 글과 개체 밑을 불투명하게 칠하는가 — 페인터와 가림·claim 판정이 함께 쓴다.
+    var paintsBackground: Bool {
+        fillColor != nil || hasBackground
+    }
+
+    /// 이 글상자나 그 안의 개체가 칠하는 `rect`에서 배치가 비우는 만큼. `top`은 같은 좌표에서 글상자의 위 끝이다.
+    func reservedPart(of rect: CGRect, top: CGFloat) -> CGRect {
+        guard let tableBottom, rect.maxY > top + tableBottom else { return rect }
+        guard rect.minY < top + tableBottom else { return .null }
+        var reserved = rect
+        reserved.size.height = top + tableBottom - rect.minY
+        return reserved
     }
 
     /// 하위 호환: 문단 지오메트리만 필요할 때
@@ -234,6 +256,7 @@ public struct HwpTextboxLayout {
         )
         var contents = LaidOutTextboxContents()
         var contentY = insets.top
+        var nextSourceOrder = 0
         // 글상자 문단의 번호 경로 서수 — 리스트를 지나며 이어 센다 (#158).
         var childIndex = firstChildIndex
         for list in component.textBoxListArray {
@@ -262,11 +285,12 @@ public struct HwpTextboxLayout {
                 ))
                 let collected = collector.objects(
                     in: paragraph, frame: measured.frame, paragraphRect: rect,
-                    firstSourceOrder: contents.images.count + contents.shapes.count,
+                    firstSourceOrder: nextSourceOrder,
                     numbering: scope
                 )
                 contents.images.append(contentsOf: collected.images)
                 contents.shapes.append(contentsOf: collected.shapes)
+                nextSourceOrder = collected.nextSourceOrder
                 contentY += measured.frame.totalHeight
                 contents.paragraphContentBottom = contentY - measured.trailingGap
             }

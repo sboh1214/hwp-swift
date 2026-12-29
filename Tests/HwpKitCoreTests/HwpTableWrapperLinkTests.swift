@@ -86,6 +86,58 @@ import XCTest
             ))) == .hyperlink(url: "https://example.com/split", blockIndex: 0)
         }
 
+        /// 조판할 때 링크를 찾아 둔 개체는 옮기거나 잘라도 다시 찾지 않는다. 문단 번호가 겹치는 다른 문단의
+        /// 링크가 열리지 않는다.
+        func testResolvedObjectsAreNotLookedUpAgain() {
+            let marker = NSAttributedString(string: "\u{FFFC}", attributes: [
+                HwpAttributedStringKey.controlIndex: 0,
+                HwpAttributedStringKey.hyperlink: "https://example.com/other",
+            ])
+            let rect = CGRect(x: 0, y: 0, width: 50, height: 30)
+            let black = HwpRGBColor(red: 0, green: 0, blue: 0)
+            for isResolved in [true, false] {
+                var table = HwpNestedTableFrame(
+                    rect: rect, table: HwpTableFrame(outerFrame: rect, rows: [], borderColor: black, borderWidth: 0),
+                    controlInstanceId: 1, controlIndex: 0, paragraphId: 1
+                )
+                var image = HwpCellImage(
+                    rect: rect, binItemId: 1, style: nil, controlInstanceId: 2, controlIndex: 0, paragraphId: 1
+                )
+                var shape = HwpCellShape(
+                    rect: rect, geometry: HwpShapeGeometry(
+                        path: CGPath(rect: rect, transform: nil), fillColor: nil, strokeColor: nil, strokeWidth: 0
+                    ), controlInstanceId: 3, controlIndex: 0, paragraphId: 1
+                )
+                var textbox = HwpCellTextbox(
+                    rect: rect, textbox: HwpTextboxFrame(
+                        outerFrame: rect, paragraphs: [], borderColor: nil, borderWidth: 0, fillColor: nil
+                    ), controlInstanceId: 4, controlIndex: 0, paragraphId: 1
+                )
+                textbox.isLinkResolved = isResolved
+                table.isLinkResolved = isResolved
+                image.isLinkResolved = isResolved
+                shape.isLinkResolved = isResolved
+                let cell = HwpTableCellFrame(
+                    cellFrame: rect, row: 0, column: 0, rowSpan: 1, columnSpan: 1,
+                    paragraphs: [HwpLaidOutParagraph(
+                        attributedString: marker, frame: HwpParagraphFrame(totalHeight: 20, lines: []),
+                        rect: rect, paragraphId: 1
+                    )],
+                    borders: .uniform(width: 0, color: black), fillColor: nil,
+                    nestedTables: [table.withTable(table.table).withRect(rect)],
+                    images: [image.withRect(rect).withClip(rect).offsetBy(deltaX: 1, deltaY: 1)],
+                    shapes: [shape.withRect(rect)],
+                    textboxes: [textbox.withRect(rect).withTextbox(textbox.textbox)]
+                ).resolvingWrapperURLs()
+                let links = cell.nestedTables.map(\.wrapperURL) + cell.images.map(\.wrapperURL)
+                    + cell.shapes.map(\.wrapperURL) + cell.textboxes.map(\.wrapperURL)
+                expect(links) == Array(repeating: isResolved ? nil : "https://example.com/other", count: 4)
+                let indices = cell.nestedTables.map(\.controlIndex) + cell.images.map(\.controlIndex)
+                    + cell.shapes.map(\.controlIndex) + cell.textboxes.map(\.controlIndex)
+                expect(indices) == [0, 0, 0, 0]
+            }
+        }
+
         /// 셀 안 중첩 표도 감싼 링크 열쇠 **(문단 `paraId`, `ctrlHeaderArray` 서수)**
         /// 를 싣는다 (R52). 서수는 표 아닌 컨트롤까지 센 **원본 배열 위치**여야
         /// U+FFFC run의 `controlIndex`와 이어진다 — 결과 배열 위치로 매기면 앞에

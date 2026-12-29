@@ -39,8 +39,10 @@ public struct HwpIndex: Sendable {
         faceNamesSymbol: [UInt32: CoreHwp.HwpFaceName],
         faceNamesUser: [UInt32: CoreHwp.HwpFaceName],
         isCompatibilityDocument: Bool = false,
-        compatibleDocumentTarget: CoreHwp.HwpCompatibleDocumentTarget? = nil
+        compatibleDocumentTarget: CoreHwp.HwpCompatibleDocumentTarget? = nil,
+        objectStartNumbers: HwpObjectStartNumbers = HwpObjectStartNumbers()
     ) {
+        self.objectStartNumbers = objectStartNumbers
         self.isCompatibilityDocument = isCompatibilityDocument
         self.compatibleDocumentTarget = compatibleDocumentTarget
         self.charShapes = charShapes
@@ -77,8 +79,12 @@ public struct HwpIndex: Sendable {
     /// 특정한다 — 훈민정음(`hunmin`)은 장식선·빈칸에서 한글 문서와 같이 다룬다.
     public let compatibleDocumentTarget: CoreHwp.HwpCompatibleDocumentTarget?
 
+    /// 그림·표·수식 번호가 시작하는 값.
+    let objectStartNumbers: HwpObjectStartNumbers
+
     public init(from file: CoreHwp.HwpFile) {
         let idMappings = file.docInfo.idMappings
+        objectStartNumbers = HwpObjectStartNumbers(file.docInfo.documentProperties.startingIndex)
         isCompatibilityDocument =
             (file.docInfo.compatibleDocument?.targetDocument ?? 0) != 0
         compatibleDocumentTarget = file.docInfo.compatibleDocument?.target

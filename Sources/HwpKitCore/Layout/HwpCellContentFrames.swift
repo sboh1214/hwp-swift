@@ -14,6 +14,13 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R47 #1). 이 값이 없으면 walker가 표를 무조건 마지막에 그려 글 뒤로 표가
     /// 텍스트 앞에 나온다.
     public let paintsBehindText: Bool
+    /// 셀 안에서 그림·도형과 한 차례(zOrder → 원본 순서)로 그리는가. 셀의 표는 보통 겹치지 않게 쌓여 모든
+    /// 개체 뒤에 그리지만, 줄에 놓인 표와 자리를 쓰지 않고 다른 내용과 겹치는 표가 있는 셀의 표는 차례를 지킨다.
+    var sharesObjectOrder = false
+    /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓여 칸의 높이에 안 든 표인가.
+    var isOverlay = false
+    /// 글자처럼 취급하는 표인가. 쪽에 들어가는지 볼 때 그런 표는 제 칸 아래로 나간 줄을 세지 않는다.
+    var isTreatedAsChar = false
     /// 같은 평면 안 정렬 키 (zOrder → 원본 ctrlHeaderArray 순서)
     public let zOrder: Int32
     public let sourceOrder: Int
@@ -30,6 +37,9 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -53,13 +63,14 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         self.wrapperURL = wrapperURL
     }
 
-    /// rect만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
+    /// 일부만 바꾼 사본 — 세로 정렬·분할 이동 시 나머지 필드 누락을 막는다.
     /// 손으로 재구성하면 감싼 링크 열쇠와 평면·정렬 키가 기본값으로 떨어진다 (R52).
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
+    private func copy(
+        rect: CGRect? = nil, table: HwpTableFrame? = nil, wrapperURL: String?
+    ) -> HwpNestedTableFrame {
+        var copy = HwpNestedTableFrame(
+            rect: rect ?? self.rect,
+            table: table ?? self.table,
             controlInstanceId: controlInstanceId,
             paintsBehindText: paintsBehindText,
             zOrder: zOrder,
@@ -68,35 +79,26 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.sharesObjectOrder = sharesObjectOrder
+        copy.isOverlay = isOverlay
+        copy.isTreatedAsChar = isTreatedAsChar
+        copy.isLinkResolved = isLinkResolved
+        return copy
     }
 
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpNestedTableFrame {
+        copy(wrapperURL: wrapperURL)
+    }
+
+    /// rect만 바꾼 사본
     public func withRect(_ rect: CGRect) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 
     /// 안쪽 레이아웃만 바꾼 사본 (반복 제목 클론 표식)
     public func withTable(_ table: HwpTableFrame) -> HwpNestedTableFrame {
-        HwpNestedTableFrame(
-            rect: rect,
-            table: table,
-            controlInstanceId: controlInstanceId,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(table: table, wrapperURL: wrapperURL)
     }
 }
 
@@ -137,6 +139,9 @@ public struct HwpCellImage: Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -186,9 +191,8 @@ public struct HwpCellImage: Sendable, Hashable {
         return visibleRect.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2)
     }
 
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellImage {
-        HwpCellImage(
+    private func copy(rect: CGRect, clipRect: CGRect?, wrapperURL: String?) -> HwpCellImage {
+        var copy = HwpCellImage(
             rect: rect,
             binItemId: binItemId,
             style: style,
@@ -203,44 +207,23 @@ public struct HwpCellImage: Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
+    }
+
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellImage {
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// rect만 바꾼 사본 — 분할/정렬 이동 시 나머지 필드 누락을 막는다.
     public func withRect(_ rect: CGRect) -> HwpCellImage {
-        HwpCellImage(
-            rect: rect,
-            binItemId: binItemId,
-            style: style,
-            borderColor: borderColor,
-            borderWidth: borderWidth,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            clipRect: clipRect,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// 가시 영역만 바꾼 사본 (분할 조각 배정)
     public func withClip(_ clipRect: CGRect?) -> HwpCellImage {
-        HwpCellImage(
-            rect: rect,
-            binItemId: binItemId,
-            style: style,
-            borderColor: borderColor,
-            borderWidth: borderWidth,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            clipRect: clipRect,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, clipRect: clipRect, wrapperURL: wrapperURL)
     }
 
     /// rect·clipRect를 함께 이동한 사본 — 분할 세그먼트 rebase에서 클립이
@@ -278,6 +261,9 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 — 그렇다면 `wrapperURL`이 답이다. 저장된 문단 번호는 흔히 겹쳐서,
+    /// 다시 찾으면 다른 문단의 링크가 열린다.
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -315,9 +301,8 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
         geometry.paintedRect(in: rect)
     }
 
-    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
-    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellShape {
-        HwpCellShape(
+    private func copy(rect: CGRect, wrapperURL: String?) -> HwpCellShape {
+        var copy = HwpCellShape(
             rect: rect,
             geometry: geometry,
             paintsBehindText: paintsBehindText,
@@ -328,20 +313,17 @@ public struct HwpCellShape: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
+    }
+
+    /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
+    public func withWrapperURL(_ wrapperURL: String?) -> HwpCellShape {
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 
     public func withRect(_ rect: CGRect) -> HwpCellShape {
-        HwpCellShape(
-            rect: rect,
-            geometry: geometry,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, wrapperURL: wrapperURL)
     }
 }
 
@@ -371,6 +353,8 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
     /// (R58). `HwpTableSplitter.splitCell`이 조각을 만들기 **전에** 해석해 실어
     /// 보낸다 — 조각의 문단에는 U+FFFC run이 없어 (문단, 서수) 조회가 실패한다.
     public let wrapperURL: String?
+    /// 감싼 링크를 이미 찾아보았는가 (`HwpNestedTableFrame.isLinkResolved`).
+    var isLinkResolved = false
 
     public init(
         rect: CGRect,
@@ -403,37 +387,21 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
 
     /// 감싼 링크 URL만 바꾼 사본 — 분할 전 해석값을 개체에 고정한다 (R58)
     public func withWrapperURL(_ wrapperURL: String?) -> HwpCellTextbox {
-        HwpCellTextbox(
-            rect: rect,
-            textbox: textbox,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
     }
 
     /// 글상자 레이아웃만 바꾼 사본 (`HwpNestedTableFrame.withTable`과 같은 규칙) —
     /// 반복 머리행 클론 표식을 안쪽 문단까지 내리는 경로가 쓴다 (#75 리뷰 8차).
     public func withTextbox(_ textbox: HwpTextboxFrame) -> HwpCellTextbox {
-        HwpCellTextbox(
-            rect: rect,
-            textbox: textbox,
-            paintsBehindText: paintsBehindText,
-            zOrder: zOrder,
-            sourceOrder: sourceOrder,
-            controlInstanceId: controlInstanceId,
-            controlIndex: controlIndex,
-            paragraphId: paragraphId,
-            wrapperURL: wrapperURL
-        )
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
     }
 
     public func withRect(_ rect: CGRect) -> HwpCellTextbox {
-        HwpCellTextbox(
+        copy(rect: rect, textbox: textbox, wrapperURL: wrapperURL)
+    }
+
+    private func copy(rect: CGRect, textbox: HwpTextboxFrame, wrapperURL: String?) -> HwpCellTextbox {
+        var copy = HwpCellTextbox(
             rect: rect,
             textbox: textbox,
             paintsBehindText: paintsBehindText,
@@ -444,5 +412,7 @@ public struct HwpCellTextbox: @unchecked Sendable, Hashable {
             paragraphId: paragraphId,
             wrapperURL: wrapperURL
         )
+        copy.isLinkResolved = isLinkResolved
+        return copy
     }
 }

@@ -474,7 +474,12 @@ extension HwpParagraph {
         return String(decoding: units, as: UTF16.self)
     }
 
-    /// 표는 행을 줄 바꿈, 칸을 탭으로 잇는다. 그 밖의 개체는 평문이 없다.
+    private static func plainTexts(of paragraphs: [HwpParagraph]) -> [String] {
+        paragraphs.map { $0.plainText(in: 0 ..< $0.editLength) }
+    }
+
+    /// 표는 행을 줄 바꿈, 칸을 탭으로 잇고 캡션을 놓이는 쪽에 한 줄로 붙인다. 그 밖의 개체는
+    /// 평문이 없다.
     private func objectText(at control: Int?) -> String {
         guard let control, let controls = ctrlHeaderArray, controls.indices.contains(control),
               case let .table(table) = controls[control]
@@ -489,9 +494,19 @@ extension HwpParagraph {
                 text += row == previousRow ? "\t" : "\n"
             }
             previousRow = row ?? 0
-            text += cell.paragraphArray.map { $0.plainText(in: 0 ..< $0.editLength) }
-                .joined(separator: " ")
+            text += Self.plainTexts(of: cell.paragraphArray).joined(separator: " ")
         }
-        return text
+        guard let caption = table.caption else {
+            return text
+        }
+        // 자동 번호는 캡션에서도 글자가 아니다 — 본문의 자동 번호처럼 빠진다.
+        // 캡션 안의 표도 캡션을 가질 수 있으므로 문단은 한 번만 읽는다.
+        let texts = Self.plainTexts(of: caption.paragraphArray)
+        let line = texts.allSatisfy(\.isEmpty) ? "" : texts.joined(separator: " ")
+        let parts = switch caption.header.captionProperty.direction {
+        case .left, .top: [line, text]
+        case .right, .bottom: [text, line]
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

@@ -26,6 +26,18 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
     /// 그리는 차례(#246). 셀 혼자로는 알 수 없어 표가 셀 배치에서 셈해 싣는다 (`HwpTableFrame.init`,
     /// `HwpBorderChaining`). 기본은 맥락 없는 칸 혼자의 테두리.
     var borderContext: HwpBorderContext = .none
+    /// 행을 나눌 때 조각의 내용만으로는 알 수 없는 것.
+    var splitContext = SplitContext()
+
+    /// 칸을 배치할 때 내용 아래에 둔 높이로는 남은 띠가 안쪽 여백뿐인지 가린다 (`HwpTableSplitter.leavesOnlyPadding`).
+    struct SplitContext: Hashable {
+        /// 아래 안쪽 여백
+        var padding: CGFloat = 0
+        /// 행의 저작 높이나 옆 칸 때문에 내용과 안쪽 여백 사이에 남은 빈자리
+        var blank: CGFloat = 0
+        /// 캡션이 있는 안쪽 표를 앞 조각에 실은 칸의 나머지인가. 나머지도 같은 규칙으로 나눈다 (`keepsPiecesWhole`).
+        var followsCaptionedTable = false
+    }
 
     public init(
         cellFrame: CGRect,
@@ -98,19 +110,25 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             borders: borders,
             fillColor: fillColor,
             nestedTables: nestedTables.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             images: images.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             shapes: shapes.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             },
             textboxes: textboxes.map {
-                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.controlIndex))
+                $0.withWrapperURL($0.wrapperURL ?? resolved($0.paragraphId, $0.linkIndex))
             }
         )
-        return copy.withBorderContext(borderContext)
+        return copy.withBorderContext(borderContext).withSplitContext(splitContext)
+    }
+
+    func withSplitContext(_ space: SplitContext) -> HwpTableCellFrame {
+        var copy = self
+        copy.splitContext = space
+        return copy
     }
 
     /// 셀과 모든 콘텐츠 지오메트리를 deltaY만큼 이동한 사본 (분할 세그먼트 이동).
@@ -143,7 +161,7 @@ public struct HwpTableCellFrame: @unchecked Sendable, Hashable {
             textboxes: textboxes.map { $0.withRect($0.rect.offsetBy(dx: 0, dy: deltaY)) }
         )
         // 테두리 맥락은 칸 모서리 기준이라 옮겨도 그대로다
-        .withBorderContext(borderContext)
+        .withBorderContext(borderContext).withSplitContext(splitContext)
     }
 }
 
@@ -163,6 +181,10 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
     public let rows: [HwpTableRowFrame]
     public let borderColor: HwpRGBColor
     public let borderWidth: CGFloat
+    /// 표 바깥에 놓이는 캡션. 본문의 표는 옆에 놓인 다른 블록으로 그리므로 표 블록에는 없고
+    /// (`withoutCaption`), 셀과 각주 안의 표는 그대로 지녀 표를 따라다닌다
+    /// (`HwpNestedTableFrame.caption`).
+    var caption: HwpTableCaptionFrame?
 
     /// 셀 테두리의 맥락(단선 이음·모서리·그리는 차례)은 이 표의 셀 배치로 셈한다 (#238·#246) —
     /// `rows`의 칸이 싣고 온 맥락은 버리고 새로 셈한다 (쪽 조각·옮겨 온 칸도 이 표 기준이 된다).
@@ -176,6 +198,27 @@ public struct HwpTableFrame: @unchecked Sendable, Hashable {
         self.rows = HwpBorderChaining.chained(rows)
         self.borderColor = borderColor
         self.borderWidth = borderWidth
+    }
+}
+
+extension HwpTableLayout.PlacedCell {
+    /// 내용과 위아래 안쪽 여백이 쓰는 높이. 저작된 칸 높이는 이보다 클 수 있다.
+    var usedHeight: CGFloat {
+        let content = authoredHeight > 0 ? cachedCellHeight ?? contentHeight : contentHeight
+        return max(content, floatingObjectHeight)
+    }
+
+    /// `cellRect`에 놓은 내용의 아래. 글 앞·뒤로 놓여 칸의 자리를 쓰지 않는 표는 내용으로 세지 않는다 — 그런 표 때문에
+    /// 가운데나 아래로 정렬하지 못한 칸에는 빈자리가 아래에 남는다.
+    func splitContext(
+        below contents: HwpTableLayout.LaidOutCellContents, in cellRect: CGRect, padding: CGFloat
+    ) -> HwpTableCellFrame.SplitContext {
+        let drawnBottom = contents.nestedTables.filter { !$0.isOverlay }.map(\.boxRect.maxY)
+            .reduce(contents.paragraphContentBottom ?? cellRect.minY, max)
+        let blank = min(
+            cellRect.maxY - padding - drawnBottom, cellRect.height - usedHeight - contents.alignmentOffset
+        )
+        return .init(padding: padding, blank: max(0, blank))
     }
 }
 
@@ -296,12 +339,13 @@ public extension HwpTableCellFrame {
             || images.contains { $0.wrapperURL != nil }
             || shapes.contains { $0.wrapperURL != nil }
             || textboxes.contains { $0.wrapperURL != nil || $0.textbox.hasHyperlink }
-            || nestedTables.contains { $0.wrapperURL != nil || $0.table.hasHyperlink }
+            || nestedTables.contains(where: \.hasHyperlink)
     }
 }
 
 public extension HwpTableFrame {
-    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61)
+    /// 표가 하이퍼링크를 품는지 (셀 재귀, R61). 캡션은 표를 담은 쪽이 그리므로 보지 않는다
+    /// (`HwpNestedTableFrame.hasHyperlink`).
     var hasHyperlink: Bool {
         rows.contains { $0.cells.contains { $0.hasHyperlink } }
     }

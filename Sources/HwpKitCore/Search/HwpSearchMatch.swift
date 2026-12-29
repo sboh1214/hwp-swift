@@ -24,7 +24,7 @@ public struct HwpSearchSnippet: Sendable, Hashable {
 /// (pageIndex, blockIndex, unitIndex)가 같다. 단·쪽 분할로 갈라진 문단이나
 /// 표 셀 경계를 가로지르는 질의는 잡히지 않는다 (v1 한계).
 /// **`Comparable` 은 채택하지 않는다.** 자연스러운 순서는 `start` 하나뿐인데
-/// 동등성은 네 축(선택·paraId·클론 표식·스니펫)을 보므로, `<` 를 start 로만
+/// 동등성은 다섯 축(선택·paraId·클론 표식·스니펫·문단 열쇠)을 보므로, `<` 를 start 로만
 /// 정의하면 "둘 다 작지 않은데 같지도 않은" 쌍이 생겨 `Comparable` 이 요구하는
 /// **전순서**가 깨진다 (#75 리뷰 12차). 나머지 축까지 tie-break 하면 스니펫
 /// 문자열에 의미 없는 순서를 새기고, `==` 에 필드가 늘 때마다 `<` 도 함께
@@ -33,24 +33,42 @@ public struct HwpSearchSnippet: Sendable, Hashable {
 /// (`sorted { $0.start < $1.start }`).
 public struct HwpSearchMatch: Sendable, Hashable, Identifiable {
     public let selection: HwpTextSelection
-    /// 출처 문단 식별자 — 반복 표 머리행 dedup의 판정 키.
+    /// 출처 문단 식별자.
     public let paragraphId: UInt32?
     /// 쪽에 걸친 표의 반복 머리행 클론에서 나온 매치인가.
     public let isRepeatedTableHeaderClone: Bool
     /// `snippetPadding > 0`으로 스캔했을 때만 채워진다. 기본이 nil인 이유:
     /// 매치당 `String` 하나는 스캔(문자열 순회) 비용을 압도한다.
     public let snippet: HwpSearchSnippet?
+    /// 반복 표 머리행 dedup이 문단을 가리는 열쇠. 캡션의 문단은 번호가 같은 칸이나 다른 캡션과 갈린다.
+    public let paragraphKey: HwpTextParagraphKey?
 
+    /// 문단의 열쇠를 `paragraphId`만으로 정한다.
     public init(
         selection: HwpTextSelection,
         paragraphId: UInt32? = nil,
         isRepeatedTableHeaderClone: Bool = false,
         snippet: HwpSearchSnippet? = nil
     ) {
+        self.init(
+            selection: selection, paragraphId: paragraphId,
+            isRepeatedTableHeaderClone: isRepeatedTableHeaderClone, snippet: snippet, paragraphKey: nil
+        )
+    }
+
+    /// 스캔이 낸 매치를 고쳐 다시 만들 때는 그 매치의 `paragraphKey`를 넘긴다. nil이면 `paragraphId`만으로 정한다.
+    public init(
+        selection: HwpTextSelection,
+        paragraphId: UInt32?,
+        isRepeatedTableHeaderClone: Bool,
+        snippet: HwpSearchSnippet?,
+        paragraphKey: HwpTextParagraphKey?
+    ) {
         self.selection = selection
         self.paragraphId = paragraphId
         self.isRepeatedTableHeaderClone = isRepeatedTableHeaderClone
         self.snippet = snippet
+        self.paragraphKey = paragraphKey ?? paragraphId.map(HwpTextParagraphKey.init(paragraphId:))
     }
 
     public var id: HwpTextPosition {

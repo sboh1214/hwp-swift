@@ -15,6 +15,12 @@ extension HwpBlockContentWalker {
     struct ParagraphOrigin {
         let paragraphId: UInt32?
         let path: HwpParagraphPath?
+        /// 표의 캡션에 든 문단인가.
+        var isInCaption = false
+        /// 겹침 순서대로 그리는 안쪽 표에 든 문단인가 (`HwpNestedTableFrame.sharesObjectOrder`).
+        var sharesObjectOrder = false
+        /// 표 셀·글상자·각주 문단의 조판 결과. 본문 블록은 nil이다.
+        var paragraph: HwpLaidOutParagraph?
     }
 
     /// `walkText` 방문 + 그 문단 뒤에 무엇이 오는지
@@ -22,10 +28,42 @@ extension HwpBlockContentWalker {
         NSAttributedString, CGRect, ParagraphOrigin, HwpDrawnTextLayout.ListEnd
     ) -> Void
 
+    /// 셀 안의 표를 걷는 차례.
+    enum NestedTableOrder {
+        /// 그리는 차례 — 겹칠 수 있는 표는 다른 개체와 함께 겹침 순서를 따른다.
+        case paint
+        /// 읽는 차례 — 글과 다른 개체 뒤에 문서 순서로 걷는다.
+        case reading
+    }
+
     static func walkListedText(
         block: AnyHwpBlock,
+        nestedTables order: NestedTableOrder = .paint,
         visit: ListedParagraphVisit
     ) {
+        var orderedTables = 0
+        func visitText(
+            _ text: NSAttributedString, _ rect: CGRect, _ origin: ParagraphOrigin,
+            _ listEnd: HwpDrawnTextLayout.ListEnd
+        ) {
+            var origin = origin
+            origin.sharesObjectOrder = orderedTables > 0
+            visit(text, rect, origin, listEnd)
+        }
+        func enter(_ nested: HwpNestedTableFrame, _: CGRect) {
+            orderedTables += nested.sharesObjectOrder ? 1 : 0
+        }
+        func leave(_ nested: HwpNestedTableFrame, _: CGRect) {
+            orderedTables -= nested.sharesObjectOrder ? 1 : 0
+        }
+        func visitTextbox(_ textbox: HwpTextboxFrame, _ rect: CGRect) {
+            walkListedParagraphs(textbox.paragraphs, offset: rect.origin) { attributed, rect, origin, listEnd in
+                var origin = origin
+                // 바탕을 칠하지 않는 글상자는 캡션뿐이다.
+                origin.isInCaption = !textbox.paintsBackground
+                visitText(attributed, rect, origin, listEnd)
+            }
+        }
         switch block.payload {
         case let .table(table):
             // 셀 글상자 문단도 선택/복사 단위에 실어야 한다 — 렌더와 같은
@@ -33,27 +71,25 @@ extension HwpBlockContentWalker {
             walkListedTable(
                 table,
                 origin: block.frame.origin,
-                onParagraphText: visit,
-                onCellTextbox: { textbox, rect in
-                    walkListedParagraphs(
-                        textbox.textbox.paragraphs, offset: rect.origin, visit: visit
-                    )
-                }
+                nestedTables: order,
+                onParagraphText: visitText,
+                onCellTextbox: { visitTextbox($0.textbox, $1) },
+                onNestedTable: enter,
+                onNestedTableEnd: leave
             )
         case let .textbox(textbox):
-            walkListedParagraphs(textbox.paragraphs, offset: block.frame.origin, visit: visit)
+            visitTextbox(textbox, block.frame)
         case let .footnote(footnote):
             // 각주 안 개체·표의 텍스트도 선택/복사 단위에 실어야 한다 —
             // 렌더와 같은 평면 순서라 paint parity 유지 (#94, 표 셀과 같은 규약)
             walkListedFootnote(
                 footnote,
                 origin: block.frame.origin,
-                onParagraphText: visit,
-                onCellTextbox: { textbox, rect in
-                    walkListedParagraphs(
-                        textbox.textbox.paragraphs, offset: rect.origin, visit: visit
-                    )
-                }
+                nestedTables: order,
+                onParagraphText: visitText,
+                onCellTextbox: { visitTextbox($0.textbox, $1) },
+                onNestedTable: enter,
+                onNestedTableEnd: leave
             )
         case .shape, .image, .chart:
             return
@@ -81,7 +117,7 @@ extension HwpBlockContentWalker {
             visit(
                 paragraph.attributedString,
                 paragraph.rect.offsetBy(dx: offset.x, dy: offset.y),
-                ParagraphOrigin(paragraphId: paragraph.paragraphId, path: paragraph.path),
+                ParagraphOrigin(paragraphId: paragraph.paragraphId, path: paragraph.path, paragraph: paragraph),
                 index < paragraphs.count - 1 || !lastEndsList ? .followed : .end
             )
         }
@@ -90,6 +126,7 @@ extension HwpBlockContentWalker {
     static func walkListedTable(
         _ table: HwpTableFrame,
         origin: CGPoint,
+        nestedTables order: NestedTableOrder = .paint,
         onCellStart: (HwpTableCellFrame, CGRect) -> Void = { _, _ in },
         onParagraphText: ListedParagraphVisit,
         onCellImage: (HwpCellImage, CGRect) -> Void = { _, _ in },
@@ -98,17 +135,11 @@ extension HwpBlockContentWalker {
         onNestedTable: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in },
         onNestedTableEnd: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in }
     ) {
-        /// 중첩 표는 셀 안 위치를 origin으로 재귀 순회한다 —
-        /// origin 합성 산식은 여기 한 곳에만 둔다.
         func walkNested(_ nested: HwpNestedTableFrame) {
-            let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
-            onNestedTable(nested, rect)
-            walkListedTable(
-                nested.table,
-                origin: CGPoint(
-                    x: origin.x + nested.rect.minX,
-                    y: origin.y + nested.rect.minY
-                ),
+            walkListedNestedTable(
+                nested,
+                origin: origin,
+                nestedTables: order,
                 onCellStart: onCellStart,
                 onParagraphText: onParagraphText,
                 onCellImage: onCellImage,
@@ -117,7 +148,6 @@ extension HwpBlockContentWalker {
                 onNestedTable: onNestedTable,
                 onNestedTableEnd: onNestedTableEnd
             )
-            onNestedTableEnd(nested, rect)
         }
         for row in table.rows {
             for cell in row.cells {
@@ -125,7 +155,12 @@ extension HwpBlockContentWalker {
                 // 셀 안 개체는 셀 콘텐츠로 순회한다 (표-로컬 rect + 블록 origin).
                 // 글 뒤로 개체는 텍스트보다 먼저, 나머지는 뒤에 — 각 평면 안은
                 // zOrder 정렬 (같으면 수집 순서 유지, R30 #2).
-                let objects = sortedCellObjects(cell)
+                let objects = switch order {
+                case .paint: sortedCellObjects(cell)
+                case .reading: sortedObjects(
+                        images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes
+                    )
+                }
                 func emit(_ object: CellObject) {
                     switch object {
                     case let .image(image):
@@ -134,9 +169,8 @@ extension HwpBlockContentWalker {
                         onCellShape(shape, shape.rect.offsetBy(dx: origin.x, dy: origin.y))
                     case let .textbox(textbox):
                         onCellTextbox(textbox, textbox.rect.offsetBy(dx: origin.x, dy: origin.y))
-                    // 셀 개체 정렬(`sortedCellObjects`)은 중첩 표를 싣지 않는다 — 셀 중첩 표는
-                    // 아래 `cell.nestedTables` 순회가 문단 뒤에 걷는다. 갈래는 망라성 때문에
-                    // 두되 같은 산식을 쓴다.
+                    // 셀 개체 정렬(`sortedCellObjects`)은 다른 내용과 겹칠 수 있는 중첩 표만 싣는다 —
+                    // 나머지는 아래 `cell.nestedTables` 순회가 개체 뒤에 걷는다.
                     case let .nestedTable(nested):
                         walkNested(nested)
                     }
@@ -148,16 +182,54 @@ extension HwpBlockContentWalker {
                 for object in objects where !object.paintsBehindText {
                     emit(object)
                 }
-                for nested in cell.nestedTables {
+                for nested in cell.nestedTables where order == .reading || !ordersWithObjects(nested) {
                     walkNested(nested)
                 }
             }
         }
     }
 
+    /// 컨테이너(표 셀·각주) 안의 표 하나를 컨테이너 안 위치를 origin으로 재귀 순회한다 —
+    /// origin 합성 산식은 여기 한 곳에만 둔다. 캡션은 표 바깥의 글상자 이벤트로 낸다.
+    private static func walkListedNestedTable(
+        _ nested: HwpNestedTableFrame,
+        origin: CGPoint,
+        nestedTables order: NestedTableOrder,
+        onCellStart: (HwpTableCellFrame, CGRect) -> Void = { _, _ in },
+        onParagraphText: ListedParagraphVisit = { _, _, _, _ in },
+        onCellImage: (HwpCellImage, CGRect) -> Void = { _, _ in },
+        onCellShape: (HwpCellShape, CGRect) -> Void = { _, _ in },
+        onCellTextbox: (HwpCellTextbox, CGRect) -> Void = { _, _ in },
+        onNestedTable: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in },
+        onNestedTableEnd: (HwpNestedTableFrame, CGRect) -> Void = { _, _ in }
+    ) {
+        for layer in nestedTableLayers(nested) {
+            let rect = layer.rect.offsetBy(dx: origin.x, dy: origin.y)
+            if case let .textbox(caption) = layer {
+                onCellTextbox(caption, rect)
+                continue
+            }
+            onNestedTable(nested, rect)
+            walkListedTable(
+                nested.table,
+                origin: rect.origin,
+                nestedTables: order,
+                onCellStart: onCellStart,
+                onParagraphText: onParagraphText,
+                onCellImage: onCellImage,
+                onCellShape: onCellShape,
+                onCellTextbox: onCellTextbox,
+                onNestedTable: onNestedTable,
+                onNestedTableEnd: onNestedTableEnd
+            )
+            onNestedTableEnd(nested, rect)
+        }
+    }
+
     static func walkListedFootnote(
         _ footnote: HwpFootnoteBlock,
         origin: CGPoint,
+        nestedTables order: NestedTableOrder = .paint,
         onParagraphText: ListedParagraphVisit,
         onCellStart: (HwpTableCellFrame, CGRect) -> Void = { _, _ in },
         onCellImage: (HwpCellImage, CGRect) -> Void = { _, _ in },
@@ -183,16 +255,10 @@ extension HwpBlockContentWalker {
             case let .textbox(textbox):
                 onCellTextbox(textbox, textbox.rect.offsetBy(dx: origin.x, dy: origin.y))
             case let .nestedTable(nested):
-                // 각주 안 표는 블록-로컬 위치를 origin으로 재귀 순회한다
-                // (셀 경로와 같은 origin 합성 산식).
-                let rect = nested.rect.offsetBy(dx: origin.x, dy: origin.y)
-                onNestedTable(nested, rect)
-                walkListedTable(
-                    nested.table,
-                    origin: CGPoint(
-                        x: origin.x + nested.rect.minX,
-                        y: origin.y + nested.rect.minY
-                    ),
+                walkListedNestedTable(
+                    nested,
+                    origin: origin,
+                    nestedTables: order,
                     onCellStart: onCellStart,
                     onParagraphText: onParagraphText,
                     onCellImage: onCellImage,
@@ -201,7 +267,6 @@ extension HwpBlockContentWalker {
                     onNestedTable: onNestedTable,
                     onNestedTableEnd: onNestedTableEnd
                 )
-                onNestedTableEnd(nested, rect)
             }
         }
         for object in objects where object.paintsBehindText {

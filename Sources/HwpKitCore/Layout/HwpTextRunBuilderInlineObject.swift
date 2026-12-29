@@ -43,7 +43,8 @@ extension HwpTextRunBuilder {
             // 표의 폭은 레이아웃이 그릴 바깥 폭이다 — 칸 폭 합, 상대 기준이면 기준 폭 100%
             // (#254, `HwpTableLayout.resolvedWidths`). 상대 기준은 다른 단으로 다시 풀 때도 100%로
             // 풀리게 저장값을 고쳐 싣는다.
-            width = HwpTableLayout.reservedWidth(of: table, sizeResolver: sizeResolver) ?? 0
+            width = HwpTableLayout.reservedWidth(of: table, sizeResolver: sizeResolver)
+                ?? inlineTableLineBoxes[controlIndex]?.width ?? 0
             if let basis = commonProperty.propertyInfo.widthRelativeTo, basis != .absolute {
                 widthRaw = HwpTableLayout.fullBasisWidthRaw
             }
@@ -51,7 +52,14 @@ extension HwpTextRunBuilder {
                 height = laidOut
             }
         }
-        let margins = HwpObjectAnchorGeometry.OuterMargins(commonProperty)
+        var margins = HwpObjectAnchorGeometry.OuterMargins(commonProperty)
+        if case let .table(table) = ctrls[controlIndex] {
+            // 옆 캡션이 쓰는 폭은 단 폭을 따르지 않으므로 바깥 여백처럼 더한다. 위·아래 캡션은
+            // `inlineTableHeights`의 높이에 들어 있다.
+            let captionRooms = HwpTableLayout.sideCaptionRooms(of: table)
+            margins.left += captionRooms.left
+            margins.right += captionRooms.right
+        }
         // 저작 폭이 0이라 개체 요소 detail로 폴백하면 그 폭은 절대값(HWPUNIT)이므로
         // 단 폭에 딸리지 않는다 — 예약 폭 열쇠도 그때는 싣지 않는다.
         var widthKeyAttributes = HwpInlineObjectReservation.widthKeyAttributes(
@@ -67,15 +75,17 @@ extension HwpTextRunBuilder {
                 height = HwpUnits.points(fromHwpUnitU: detail.currentHeight)
             }
         }
-        guard width > 0, height > 0 else { return nil }
+        let lineHeight = inlineTableLineBoxes[controlIndex]?.height
+            ?? (height > 0 ? height + margins.vertical : 0)
+        guard width > 0, lineHeight > 0 else { return nil }
         return InlineObjectReservation(
-            size: CGSize(width: width + margins.horizontal, height: height + margins.vertical),
+            size: CGSize(width: width + margins.horizontal, height: lineHeight),
             widthKeyAttributes: widthKeyAttributes
         )
     }
 
     /// 줄 공간을 예약할 수 있는 컨트롤의 공통 속성과 개체 요소 — 개체가 아니면 nil.
-    private static func inlineObjectParts(
+    static func inlineObjectParts(
         of ctrl: CoreHwp.HwpCtrlId
     ) -> (CoreHwp.HwpCommonCtrlProperty?, [CoreHwp.HwpShapeComponent])? {
         switch ctrl {

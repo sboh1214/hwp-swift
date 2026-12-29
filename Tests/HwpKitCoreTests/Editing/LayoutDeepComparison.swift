@@ -42,6 +42,8 @@ enum LayoutDeepComparison {
             guard let otherText = other as? NSAttributedString else { return "\(path): type" }
             return textDifference(text, otherText, path: path)
         }
+        // 누를 때 재어 담는 값이라 조판 결과가 아니다. 글과 프레임은 따로 견준다.
+        guard !(value is HwpTextOverflow) else { return nil }
         let mirror = Mirror(reflecting: value)
         let otherMirror = Mirror(reflecting: other)
         guard mirror.subjectType == otherMirror.subjectType else { return "\(path): type" }

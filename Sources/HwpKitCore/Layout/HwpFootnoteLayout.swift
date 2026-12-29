@@ -37,7 +37,8 @@ public struct HwpFootnoteLayout {
         public let sizeResolver: HwpObjectSizeResolver?
         /// 이 문단의 문단 번호·개요 번호 열쇠 (#158) — 수집기가 컨트롤 서수와 리스트
         /// 서수로 풀어 싣는다. 예약(`HwpFootnoteCoordinator`)과 배치(`measureNote`)가
-        /// 같은 열쇠로 같은 라벨을 붙여야 높이가 갈리지 않는다. 공개 init은 nil이다.
+        /// 같은 열쇠로 같은 라벨을 붙여야 높이가 갈리지 않는다. 공개 init은 nil이다. 쪽을 넘어
+        /// 남으므로 조판기의 기록은 떼고 싣는다 (`HwpNumberingScope.withoutSideCaptions`).
         let numbering: HwpNumberingScope?
         /// 앞 쪽들에 이미 실린 이 문단의 캐시 줄 수 (#165) — 0이면 문단 처음부터다.
         /// 이어지는 조각은 그 뒤 줄만 재고 그리며 번호 라벨을 반복하지 않는다
@@ -120,7 +121,7 @@ public struct HwpFootnoteLayout {
             self.paragraph = paragraph
             self.number = number
             self.sizeResolver = sizeResolver
-            self.numbering = numbering
+            self.numbering = numbering?.withoutSideCaptions
             self.placedLineCount = placedLineCount
             self.placedLength = placedLength
             self.noteId = noteId

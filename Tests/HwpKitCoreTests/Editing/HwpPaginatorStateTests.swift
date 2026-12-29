@@ -54,6 +54,8 @@ import XCTest
             "paragraphMargins": { $0.paragraphMargins.right += 1 },
             "trailingSpacesBelowLineBox": { $0.trailingSpacesBelowLineBox[900] = 1 },
             "tablesPlacedBeforeText": { $0.tablesPlacedBeforeText = [0: 1] },
+            "leavesEmptyPage": { $0.leavesEmptyPage.toggle() },
+            "sideCaptions": { $0.sideCaptions = HwpPaginatorStateTests.sideCaptions(inParagraph: 1) },
             "chromeRegisteredBeforeText": { $0.chromeRegisteredBeforeText.insert(4) },
             "chromeScannedBefore": { $0.chromeScannedBefore += 1 },
             "nextLogicalPageNumber": { $0.nextLogicalPageNumber += 1 },
@@ -159,6 +161,8 @@ import XCTest
             for change in changes.values {
                 try change(&changed.state)
             }
+            // 이어 조판할 문단의 캡션만 실린다.
+            changed.state.sideCaptions = Self.sideCaptions(inParagraph: changed.cursor.paragraph)
             // 세션이 정리할 상태를 가리는 표식이지 조판 상태가 아니다.
             changed.isEditPoint = false
             changed.outlineCount = 12
@@ -173,6 +177,15 @@ import XCTest
         }
 
         // MARK: 재료
+
+        private static func sideCaptions(
+            inParagraph index: Int
+        ) -> HwpSideCaptionLog.Entries {
+            let table = HwpCaptionNumbers.Owner(
+                host: HwpParagraphPath(sectionIndex: 0, paragraphIndex: index), controlIndex: 0
+            )
+            return [table: .init(visible: .init(paragraphCount: 1, hiddenControls: []))]
+        }
 
         private func document() throws -> EditedDocument {
             EditedDocument(sections: [HwpSynthetic.section(

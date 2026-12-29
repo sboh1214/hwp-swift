@@ -71,9 +71,14 @@ extension HwpHitTester {
     /// 팁·테두리 절반)도 같은 이유로 든다 (#165 리뷰). 텍스트를 빼는 이유는 자격 영역의
     /// `textBounds`가 폰트 메트릭 여유를 더한 **상위집합**이라 모든 블록을 몇 pt씩 부풀리기
     /// 때문 — 텍스트는 블록 프레임이 담는다. 겹침 가드(`FixtureFootnoteOverlapTests`)도
-    /// 같은 자를 쓴다.
+    /// 같은 자를 쓴다. 옆 캡션이 표 아래로 나간 자리는 세지 않는다 — 한글은 거기를 자르고 비우지 않는다.
     static func paintedObjectBounds(of block: AnyHwpBlock) -> CGRect {
-        paintedRects(for: block, includingText: false).reduce(block.frame) { $0.union($1) }
+        let frame = if case let .textbox(textbox) = block.payload {
+            textbox.reservedPart(of: block.frame, top: block.frame.minY)
+        } else {
+            block.frame
+        }
+        return paintedRects(for: block, includingText: false).reduce(frame) { $0.union($1) }
     }
 
     /// 페인트가 닿는 rect 모음 — `includingText`가 false면 문단 텍스트 (표 셀·각주·
@@ -116,6 +121,9 @@ extension HwpHitTester {
                 dx: rect.minX - shape.rect.minX, dy: rect.minY - shape.rect.minY
             ))
         }
+        func add(_ rect: CGRect, of textbox: HwpTextboxFrame, top: CGFloat) {
+            rects.append(includingText ? rect : textbox.reservedPart(of: rect, top: top))
+        }
         func addTextboxChildren(_ textbox: HwpTextboxFrame, offset: CGPoint) {
             HwpBlockContentWalker.walkParagraphs(
                 textbox.paragraphs, offset: offset, visit: addText
@@ -125,13 +133,13 @@ extension HwpHitTester {
             for child in textbox.images.map(\.paintedRect)
                 + textbox.shapes.map(\.paintedRect)
             {
-                rects.append(child.offsetBy(dx: offset.x, dy: offset.y))
+                add(child.offsetBy(dx: offset.x, dy: offset.y), of: textbox, top: offset.y)
             }
         }
         func addTextbox(_ textbox: HwpCellTextbox, _ rect: CGRect) {
-            rects.append(strokeBounds(
+            add(strokeBounds(
                 rect, borderWidth: textbox.textbox.effectiveBorderWidth
-            ))
+            ), of: textbox.textbox, top: rect.minY)
             addTextboxChildren(textbox.textbox, offset: rect.origin)
         }
         switch block.payload {
@@ -160,7 +168,10 @@ extension HwpHitTester {
         case let .textbox(textbox):
             // 최상위 글상자의 **자기** 테두리도 든다 (#165 리뷰): `textboxCommands`가 프레임 경로
             // 중앙에 긋으므로 (`effectiveBorderWidth`) 절반이 밖이다 — 셀 글상자와 같은 규칙.
-            rects.append(strokeBounds(block.frame, borderWidth: textbox.effectiveBorderWidth))
+            add(
+                strokeBounds(block.frame, borderWidth: textbox.effectiveBorderWidth),
+                of: textbox, top: origin.y
+            )
             addTextboxChildren(textbox, offset: origin)
         case let .shape(geometry):
             // 최상위 도형 블록도 셀 도형과 같다 (#165 리뷰): `shapeCommands`가 경로를 프레임
@@ -208,29 +219,33 @@ extension HwpHitTester {
                     .paints(Self.payloadPoint(point, page: rect, payload: shape.rect)))
             },
             onCellTextbox: { textbox, rect in
-                // 글상자는 `textboxCommands`가 늘 칠한다 (fillColor 없어도 .hwpWhite)
-                note(rect.contains(point))
-                HwpBlockContentWalker.walkParagraphs(
-                    textbox.textbox.paragraphs, offset: rect.origin
-                ) { attributed, inner, _ in note(paintsText(attributed, in: inner)) }
+                // 글상자는 `textboxCommands`가 늘 칠한다 (fillColor 없어도 .hwpWhite) — 바탕이
+                // 없는 표 캡션은 아래의 글자와 개체만 칠이다
+                note(textbox.textbox.paintsBackground && rect.contains(point))
                 // 글상자를 넘어 그려지는 자식 (R46 #1) 도 같은 규칙으로 본다
-                let local = CGPoint(x: point.x - rect.minX, y: point.y - rect.minY)
-                for image in textbox.textbox.images {
-                    note(HwpBlockContentWalker.ContentLayer.image(image).paints(local))
-                }
-                for shape in textbox.textbox.shapes {
-                    note(HwpBlockContentWalker.ContentLayer.shape(shape).paints(local))
-                }
+                note(paintsContent(of: textbox.textbox, at: CGPoint(
+                    x: point.x - rect.minX, y: point.y - rect.minY
+                )))
             }
         )
         return painted
     }
 
-    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준.
-    func paragraphsPaint(
-        _ paragraphs: [HwpLaidOutParagraph], at point: CGPoint
-    ) -> Bool {
-        paragraphs.contains { textPaints($0.attributedString, in: $0.rect, at: point) }
+    /// 글상자의 글자나 개체가 이 지점(글상자 좌표)을 칠했는가. 바탕은 보지 않는다.
+    func paintsContent(of textbox: HwpTextboxFrame, at point: CGPoint) -> Bool {
+        textbox.images.contains { HwpBlockContentWalker.ContentLayer.image($0).paints(point) }
+            || textbox.shapes.contains { HwpBlockContentWalker.ContentLayer.shape($0).paints(point) }
+            || paragraphsPaint(textbox.paragraphs, at: point)
+    }
+
+    /// 문단들이 이 지점에 글자를 칠했는지 — 그려진 줄 상자 기준. 문단 자리 밖으로 멀리 나간 줄도 본다 — 좁은
+    /// 칸의 넓은 글자와 저장된 줄보다 여러 줄로 나뉜 글이 그렇다.
+    func paragraphsPaint(_ paragraphs: [HwpLaidOutParagraph], at point: CGPoint) -> Bool {
+        paragraphs.contains {
+            textPaints(
+                $0.attributedString, in: $0.rect, at: point, overhang: $0.linesOutsideRect
+            )
+        }
     }
 
     /// 링크 없는 텍스트 블록이 이 지점에 글자를 그렸을 **가능성**이 있는가 — framesetting 없이
@@ -387,10 +402,17 @@ extension HwpHitTester {
     /// 이 게이트가 없으면 탭 한 번이 셀·문단 수만큼 framesetting을 돌린다 — `tableHit`은
     /// 셀 프레임으로 미리 거르지 않으므로 (R44 #2) 큰 표에서 동기 탭 핸들러가 멈춘다
     /// (R55 실측: 600셀 표 탭당 29.16ms).
+    ///
+    /// `overhang`은 줄이 `rect` 옆과 아래로 더 나간 만큼이다.
     func textPaints(
-        _ attributed: NSAttributedString, in rect: CGRect, at point: CGPoint
+        _ attributed: NSAttributedString, in rect: CGRect, at point: CGPoint, overhang: CGSize = .zero
     ) -> Bool {
-        guard Self.textBounds(rect, of: attributed).contains(point) else { return false }
+        guard Self.textBounds(rect, of: attributed, overhang: overhang).contains(point) else { return false }
+        if let (lines, origin) = laidOutLines(attributed, rect.width) {
+            let point = CGPoint(x: point.x - rect.minX + origin.x, y: point.y - rect.minY + origin.y)
+            return HwpDrawnTextLayout.textRegions(of: lines, in: attributed, hugsGlyphs: true)
+                .contains { $0.contains(point) }
+        }
         return HwpDrawnTextLayout.textLineRegions(
             attributedString: attributed, origin: rect.origin, lineWidth: rect.width
         ).contains { $0.contains(point) }
@@ -417,7 +439,11 @@ extension HwpHitTester {
     /// 각각 캐시보다 짧아 합이 줄 높이를 넘는 문단과, 글자처럼 취급 개체가 정한 줄 상자가
     /// 앵커 위로 0.15 × 개체 높이만큼 나가는 줄 (그 자리엔 잉크가 없다). 둘 다 이 PR 이전의
     /// 격차다 (#200 리뷰 검증). 옮겨진 run의 잉크 오버행은 가로 여유가 글꼴 줄 높이로 덮는다.
-    static func textBounds(_ rect: CGRect, of attributed: NSAttributedString) -> CGRect {
+    ///
+    /// `overhang`은 줄이 rect 옆과 아래로 나가는 것을 재어 둔 만큼이다 (`HwpLaidOutParagraph.linesOutsideRect`).
+    static func textBounds(
+        _ rect: CGRect, of attributed: NSAttributedString, overhang: CGSize = .zero
+    ) -> CGRect {
         let horizontal = rect.width * (HwpRenderTuning.Text.slightOverflowWidthRatio - 1)
         // 세로 여유는 **폰트 메트릭**에서 온다 (R65). 폭에 비례시키면 넘침의 크기와
         // 아무 관계가 없어, 좁은 셀(폭 40pt → 2.4pt)에서 보이는 글자가 자격 밖으로
@@ -440,10 +466,21 @@ extension HwpHitTester {
         // 그 몫은 글꼴 줄 높이 안이다 (#200 리뷰 검증: Times 10pt `fff` 자연 폭 프레임에서
         // 잉크 110.645 vs 자격 110.207 — 방출된 링크 rect가 블록 단계에서 기각됐다). 옮겨진
         // run이 없으면 줄 상자(진행 폭)가 claim이라 종전 여유 그대로다.
-        let overhang = glyphOffset > 0 ? lineHeight : 0
-        return rect.insetBy(
-            dx: -max(horizontal, overhang), dy: -max(horizontal, lineHeight + glyphOffset)
+        let glyphOverhang = glyphOffset > 0 ? lineHeight : 0
+        // 캡션의 줄은 여럿이 문단 자리 아래로, 좁은 캡션의 글자는 옆으로 나간다.
+        func recorded(_ key: NSAttributedString.Key) -> CGFloat {
+            guard attributed.length > 0,
+                  let value = attributed.attribute(key, at: 0, effectiveRange: nil) as? NSNumber
+            else { return 0 }
+            return CGFloat(value.doubleValue)
+        }
+        var bounds = rect.insetBy(
+            dx: -max(horizontal, glyphOverhang)
+                - max(overhang.width, recorded(HwpAttributedStringKey.linesBesideRect)),
+            dy: -max(horizontal, lineHeight + glyphOffset)
         )
+        bounds.size.height += max(overhang.height, recorded(HwpAttributedStringKey.linesBelowRect))
+        return bounds
     }
 
     /// 이 문단이 쓸 수 있는 가장 큰 CT 줄 높이 — 조판 없이 폰트 메트릭만 본다.

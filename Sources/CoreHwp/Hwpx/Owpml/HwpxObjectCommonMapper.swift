@@ -84,9 +84,7 @@ enum HwpxObjectCommonMapper {
         info.textFlowSide = textFlowSides[node.attribute("textFlow") ?? "BOTH_SIDES"]
             ?? .bothSides
         info.textFlowSideRawValue = info.textFlowSide?.rawValue ?? 0
-        info.numberingCategory = numberingCategories[
-            node.attribute("numberingType") ?? "NONE"
-        ] ?? HwpCommonCtrlNumberingCategory.none
+        info.numberingCategory = numberingCategory(of: node)
         info.numberingCategoryRawValue = info.numberingCategory?.rawValue ?? 0
 
         // typed 필드만 채우면 raw 두 자리가 0으로 남아 "종이 기준·어울림"
@@ -106,6 +104,12 @@ enum HwpxObjectCommonMapper {
             property.instanceId = node.uint32Attribute("id", default: 0)
         }
         return property
+    }
+}
+
+extension HwpxObjectCommonMapper {
+    static func numberingCategory(of node: HwpxXMLNode) -> HwpCommonCtrlNumberingCategory {
+        numberingCategories[node.attribute("numberingType") ?? "NONE"] ?? .none
     }
 }
 

@@ -27,8 +27,8 @@ public extension HwpDrawnLine {
 
 extension HwpDrawnLine {
     /// 밴드를 이미 걷어 둔 호출자용 (`HwpDrawnTextLayout.glyphOffsetBands(ofLines:in:)`).
-    func paintedRects(bands: [HwpDrawnTextLayout.GlyphOffsetBand]) -> [CGRect] {
-        let box = selectionRect
+    func paintedRects(bands: [HwpDrawnTextLayout.GlyphOffsetBand], box: CGRect? = nil) -> [CGRect] {
+        let box = box ?? selectionRect
         var rects = [box]
         for band in bands {
             let x = baselineOrigin.x + band.minX
@@ -42,7 +42,99 @@ extension HwpDrawnLine {
     }
 }
 
+extension HwpDrawnLine {
+    /// 글자처럼 놓인 개체들의 가로 자리(바깥 여백까지). 왼쪽부터 차례로 놓인다.
+    var inlineObjectSpans: [ClosedRange<CGFloat>] {
+        // 문자열 자리로 재면 오른쪽에서 왼쪽으로 쓰는 글 안의 개체가 제 폭만큼 어긋난다.
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { run in
+            HwpInlineObjectReservation.reservesLineSpace(
+                CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+            )
+        }.compactMap(HwpDrawnTextLayout.runExtent).sorted { $0.minX < $1.minX }
+            .map { baselineOrigin.x + $0.minX ... baselineOrigin.x + max($0.minX, $0.maxX) }
+    }
+}
+
+private extension HwpDrawnLine {
+    /// 줄 상자를 글자의 높이로 줄인 것. 개체가 글자보다 높으면 글자의 위는 비어 있다.
+    var glyphBox: CGRect {
+        var (above, below) = (CGFloat.zero, CGFloat.zero)
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] where !HwpInlineObjectReservation.reservesLineSpace(
+            CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+        ) {
+            var (ascent, descent) = (CGFloat.zero, CGFloat.zero)
+            _ = CTRunGetTypographicBounds(run, CFRange(), &ascent, &descent, nil)
+            (above, below) = (max(above, ascent), max(below, descent))
+        }
+        let box = selectionRect
+        return CGRect(x: box.minX, y: baselineOrigin.y - above, width: box.width, height: above + below)
+    }
+
+    /// 줄 상자(`box`)에서 글자처럼 놓인 개체의 자리(바깥 여백까지)를 뺀 조각. 왼쪽부터 차례로 놓인다.
+    func textBoxes(in box: CGRect) -> [CGRect] {
+        var boxes: [CGRect] = []
+        var left = box.minX
+        func append(upTo right: CGFloat) {
+            guard right > left else { return }
+            boxes.append(CGRect(x: left, y: box.minY, width: right - left, height: box.height))
+        }
+        for object in inlineObjectSpans {
+            append(upTo: min(box.maxX, object.lowerBound))
+            left = max(left, object.upperBound)
+        }
+        append(upTo: box.maxX)
+        return boxes
+    }
+}
+
 extension HwpDrawnTextLayout {
+    /// 글자가 칠한 자리 — 줄 상자와 옮겨진 밴드(`HwpDrawnLine.paintedRects`)인데, 줄 상자에서는 글자처럼 놓인
+    /// 개체의 자리를 뺀다. 거기 무엇이 칠해지는지는 개체가 안다. 개체의 바깥 여백에는 아무것도 없다. 밴드는
+    /// 글자의 잉크라 개체의 자리와 겹쳐도 남는다.
+    ///
+    /// `hugsGlyphs`면 큰 개체 옆의 글자 위아래에 빈 자리도 뺀다. 캡션이 놓인 자리에서 보이는 글자를 고를 때만 쓴다 —
+    /// 그 밖에서도 빼면 캡션이 없는 문서에서 누른 답이 달라진다.
+    static func textRegions(
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString, hugsGlyphs: Bool = false
+    ) -> [CGRect] {
+        lineTextRegions(of: drawnLines, in: attributedString, hugsGlyphs: hugsGlyphs).flatMap(\.painted)
+    }
+
+    /// 줄 하나의 글자가 칠한 자리.
+    struct LineTextRegions {
+        /// 줄 상자.
+        var boxes: [CGRect]
+        /// 글자 위치로 옮겨진 글자의 밴드.
+        var moved: [CGRect]
+
+        var painted: [CGRect] {
+            boxes + moved
+        }
+    }
+
+    /// `textRegions(of:in:)`를 줄마다 나눈 것.
+    static func lineTextRegions(
+        of drawnLines: [HwpDrawnLine], in attributedString: NSAttributedString, hugsGlyphs: Bool
+    ) -> [LineTextRegions] {
+        var holdsObjects = false
+        attributedString.enumerateAttribute(
+            HwpAttributedStringKey.inlineObjectHeight,
+            in: NSRange(location: 0, length: attributedString.length),
+            options: .longestEffectiveRangeNotRequired
+        ) { value, _, stop in
+            holdsObjects = value != nil
+            stop.pointee = ObjCBool(holdsObjects)
+        }
+        return zip(drawnLines, glyphOffsetBands(ofLines: drawnLines, in: attributedString))
+            .map { line, bands in
+                let box = holdsObjects && hugsGlyphs ? line.glyphBox : line.selectionRect
+                return LineTextRegions(
+                    boxes: holdsObjects ? line.textBoxes(in: box) : [box],
+                    moved: Array(line.paintedRects(bands: bands, box: box).dropFirst())
+                )
+            }
+    }
+
     /// 옮겨진 run 하나의 잉크 가로 범위(줄 원점 기준)와 그 오프셋.
     struct GlyphOffsetBand {
         let minX: CGFloat

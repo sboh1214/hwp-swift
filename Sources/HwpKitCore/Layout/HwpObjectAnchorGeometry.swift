@@ -83,7 +83,7 @@ enum HwpObjectAnchorGeometry {
     /// 위 7·아래 3pt를 주면 줄 캐시 `vertsize`가 40pt, 표 상단이 줄 상단 + 7pt, 표 왼쪽이
     /// 앞 글자 끝 + 10pt, 뒤 글자가 여백 없는 줄보다 15pt 오른쪽 — 글상자도 같다. noori 1쪽
     /// 제목 표 `vertsize` 12858 = 표 높이 12578 + 위·아래 140). 음수 여백은 0으로 본다.
-    struct OuterMargins: Equatable {
+    struct OuterMargins: Hashable {
         var left: CGFloat = 0
         var right: CGFloat = 0
         var top: CGFloat = 0

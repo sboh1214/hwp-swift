@@ -273,18 +273,17 @@ public enum HwpDrawnTextLayout {
     /// 오른쪽까지 품어, 그것으로 claim하면 아무것도 안 그린 자리에서 아래 블록의 보이는
     /// 링크를 막는다. 반대로 줄 상자만 쓰면 **그려진** 글자가 claim 밖으로 나가 그 위의
     /// 탭이 뒤 층으로 내려간다(한글은 선택 상자를 안 옮기지만 칠은 옮긴다 —
-    /// `selectionRect`의 실측 주석).
+    /// `selectionRect`의 실측 주석). 글자처럼 놓인 개체의 자리는 뺀다 (`textRegions(of:in:)`).
     public static func textLineRegions(
         attributedString: NSAttributedString,
         origin: CGPoint,
         lineWidth: CGFloat
     ) -> [CGRect] {
         guard attributedString.length > 0 else { return [] }
-        let drawnLines = lines(
-            attributedString: attributedString, origin: origin, lineWidth: lineWidth
+        return textRegions(
+            of: lines(attributedString: attributedString, origin: origin, lineWidth: lineWidth),
+            in: attributedString
         )
-        let bandsByLine = glyphOffsetBands(ofLines: drawnLines, in: attributedString)
-        return zip(drawnLines, bandsByLine).flatMap { $0.paintedRects(bands: $1) }
     }
 
     /// slight-overflow 한 줄의 CTLine과 타이포그래피 메트릭.

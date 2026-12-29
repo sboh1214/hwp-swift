@@ -108,7 +108,7 @@ enum HwpxControlMapper {
             // 강등 상태로는 차트가 통째로 빠진다 (#134).
             return HwpxOleMapper.anchor(node, context: context)
         default:
-            return classifyAnchorObject(node, maxDepth: context.unknownDepthLimit)
+            return classifyAnchorObject(node, context: context)
         }
     }
 
@@ -116,13 +116,17 @@ enum HwpxControlMapper {
     /// 실어 `parseDiagnostics()`가 `notImplementedControl`로 종류까지
     /// 보고한다.
     private static func classifyAnchorObject(
-        _ node: HwpxXMLNode, maxDepth: Int
+        _ node: HwpxXMLNode, context: HwpxMappingContext
     ) -> HwpxRunChildAction {
+        let maxDepth = context.unknownDepthLimit
         if let fourCC = objectFourCCs[node.localName] {
             return .anchor(
                 code: 11,
                 fourCC: fourCC,
-                ctrl: degradedControl(fourCC: fourCC, element: node, maxDepth: maxDepth)
+                ctrl: degradedControl(
+                    fourCC: fourCC, element: node, maxDepth: maxDepth,
+                    numberingSteps: HwpxObjectNumberingMapper.steps(in: node, context: context)
+                )
             )
         }
         if let (code, fourCC) = sectionAttachments[node.localName] {
@@ -139,13 +143,16 @@ enum HwpxControlMapper {
     /// 함께 실어 진단이 OWPML 이름까지 보존한다 (`.notImplemented`의
     /// unknownChildren은 diagnostics walker가 걷는다).
     static func degradedControl(
-        fourCC: UInt32, element: HwpxXMLNode, maxDepth: Int
+        fourCC: UInt32, element: HwpxXMLNode, maxDepth: Int,
+        numberingSteps: [HwpObjectNumberingStep] = []
     ) -> HwpCtrlId {
-        .notImplemented(HwpCtrlHeader(
+        var header = HwpCtrlHeader(
             ctrlId: fourCC,
             rawPayload: Data(element.localName.utf8),
             unknownChildren: [element.syntheticUnknownRecord(maxDepth: maxDepth)]
-        ))
+        )
+        header.numberingSteps = numberingSteps
+        return .notImplemented(header)
     }
 
     /// 코드 11(개체 앵커)로 자리하는 미구현 요소들의 4CC (tbl·pic·ole은 위에서

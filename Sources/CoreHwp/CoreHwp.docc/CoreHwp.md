@@ -93,6 +93,7 @@ for section in hwp.displaySectionArray {
 - ``HwpSectionDef``
 - ``HwpPageDef``
 - ``HwpTable``
+- ``HwpCaption``
 - ``HwpShapeControl``
 - ``HwpListControl``
 - ``HwpFieldControl``

@@ -108,16 +108,21 @@ struct HwpParagraphObjectCollector {
     ) -> Objects {
         var collected = Objects()
         var state = CollectState(cursorX: paragraphRect.minX, sourceOrder: firstSourceOrder)
-        for (controlIndex, ctrl) in (paragraph.ctrlHeaderArray ?? []).enumerated() {
+        let controls = paragraph.ctrlHeaderArray ?? []
+        let anchors = controls.isEmpty ? [:] : lineAnchors(in: frame, paragraphRect: paragraphRect)
+        for (controlIndex, ctrl) in controls.enumerated() {
             let placement = Placement(
-                anchor: lineAnchor(
-                    for: controlIndex, frame: frame, paragraphRect: paragraphRect
-                ),
+                anchor: anchors[controlIndex],
                 paragraphRect: paragraphRect,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
                 numbering: numbering?.container(controlIndex: controlIndex)
             )
+            if !collectsTables, case .table = ctrl {
+                collected.tableSourceOrders[controlIndex] = state.sourceOrder
+                state.sourceOrder += 1
+                continue
+            }
             if collectsTables, case let .table(nested) = ctrl {
                 let marker = collected.marker
                 if let table = table(nested, placement: placement, state: &state) {
@@ -135,6 +140,9 @@ struct HwpParagraphObjectCollector {
             guard let (commonProperty, components) = Self.handledControl(ctrl),
                   Self.collectible(components, collectsTextboxes: collectsTextboxes)
             else { continue }
+            if placement.anchor != nil, commonProperty?.propertyInfo.treatAsChar ?? true {
+                collected.inlineControls.insert(controlIndex)
+            }
             let marker = collected.marker
             // 글상자 문단의 번호 경로 서수는 앞선 요소들의 글상자 문단 수를 더한 값
             // (`HwpNumberingScope.textboxChildOffset`과 같은 접두 합) — 요소마다 앞선
@@ -159,6 +167,7 @@ struct HwpParagraphObjectCollector {
                 commonProperty, placement: placement, since: marker, into: &collected
             )
         }
+        collected.nextSourceOrder = state.sourceOrder
         return collected
     }
 
@@ -169,7 +178,7 @@ struct HwpParagraphObjectCollector {
     /// 높이는 **내용**이 정하므로 예약보다 크게 조판될 수 있고, 그때 줄은 그 초과분을
     /// 안 담는다 — `reservesSpace`(예약 > 0)만 보면 "줄이 담았다"로 접어 개체가 다음
     /// 각주·행 위로 흘러나간다. #91이 저작 셀 높이에서 겪은 것과 같은 함정이다. 각주·미주
-    /// 안 표는 줄이 그려지는 높이를 예약하므로(#214, `HwpTableLayout.inlineTableHeights`)
+    /// 안 표는 줄이 그려지는 높이를 예약하므로(#214, `HwpTableLayout.inlineTableSizes`)
     /// 예약 상자로는 걸리지 않지만, 문단 높이가 표보다 짧은 줄 캐시에서 왔으면 문단 rect를
     /// 넘친 만큼 걸린다(`textBottom`). 글상자와 높이를 넘기지 않는 경로의 안전망이기도 하다.
     ///
@@ -219,7 +228,7 @@ struct HwpParagraphObjectCollector {
             sizeResolver: sizeResolver,
             numbering: placement.numbering
         ) else { return nil }
-        let size = frame.outerFrame.size
+        let size = frame.boxSize(tableHeight: frame.outerFrame.height)
         // 바깥 상자 정렬은 흐름을 차지하는 표의 규칙이다 — 페이지 경로와 같은 술어.
         let margins = Self.alignsByOuterBox(commonProperty)
             ? HwpObjectAnchorGeometry.OuterMargins(commonProperty) : .zero
@@ -229,13 +238,11 @@ struct HwpParagraphObjectCollector {
             placement: placement, cursorX: state.cursorX
         )
         tableOrigin.x += margins.left
-        let rect = CGRect(origin: tableOrigin, size: size)
         if commonProperty.propertyInfo.treatAsChar, placement.anchor == nil {
             state.cursorX += size.width
         }
-        defer { state.sourceOrder += 1 }
-        return HwpNestedTableFrame(
-            rect: rect,
+        let table = HwpNestedTableFrame(
+            boxOrigin: tableOrigin,
             table: frame,
             controlInstanceId: commonProperty.instanceId,
             paintsBehindText: info.textWrap == .behindText,
@@ -244,6 +251,8 @@ struct HwpParagraphObjectCollector {
             controlIndex: placement.controlIndex,
             paragraphId: placement.paragraphId
         )
+        state.sourceOrder += 1
+        return table
     }
 
     /// 줄이 컨트롤 마커에 내준 자리 — 위치와 **예약 치수**.
@@ -393,19 +402,19 @@ struct HwpParagraphObjectCollector {
         )
     }
 
-    /// controlIndex 마커의 줄 앵커 (문단 rect 기준 좌표 + 줄이 예약한 치수) —
-    /// 좌표 산식은 HwpPaginator.inlineAnchorMap과 같다 (`HwpObjectAnchorGeometry`).
+    /// controlIndex 마커마다의 줄 앵커 (문단 rect 기준 좌표 + 줄이 예약한 치수) —
+    /// 좌표 산식은 HwpPaginator.inlineAnchorMap과 같다 (`HwpObjectAnchorGeometry`). 같은 마커가 여럿이면 첫
+    /// 자리다. 컨트롤마다 줄을 다시 훑지 않게 문단마다 한 번 만든다.
     ///
     /// 예약 치수를 **버리지 않는다**: 크기 0인 앵커와 실제로 자리를 잡은 앵커는
     /// 컨테이너 높이 하한에서 갈린다 (`escapesLineBox`, R53).
-    private func lineAnchor(
-        for controlIndex: Int,
-        frame: HwpParagraphFrame,
-        paragraphRect: CGRect
-    ) -> LineAnchor? {
+    private func lineAnchors(
+        in frame: HwpParagraphFrame, paragraphRect: CGRect
+    ) -> [Int: LineAnchor] {
+        var anchors: [Int: LineAnchor] = [:]
         for line in frame.lines {
-            for anchor in line.inlineAnchors where anchor.controlIndex == controlIndex {
-                return LineAnchor(
+            for anchor in line.inlineAnchors where anchors[anchor.controlIndex] == nil {
+                anchors[anchor.controlIndex] = LineAnchor(
                     origin: HwpObjectAnchorGeometry.inlineAnchorOrigin(
                         paragraphOrigin: paragraphRect.origin, line: line, anchor: anchor
                     ),
@@ -413,7 +422,7 @@ struct HwpParagraphObjectCollector {
                 )
             }
         }
-        return nil
+        return anchors
     }
 }
 

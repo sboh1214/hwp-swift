@@ -99,7 +99,7 @@ public struct HwpTableLayout {
         let totalHeight = rowHeights.reduce(CGFloat(0), +)
             + metrics.spacing * CGFloat(rowCount + 1)
 
-        let frame = HwpTableFrame(
+        var frame = HwpTableFrame(
             outerFrame: CGRect(x: 0, y: 0, width: outerWidth, height: totalHeight),
             rows: rows(
                 placed: placed,
@@ -109,6 +109,10 @@ public struct HwpTableLayout {
             ),
             borderColor: outerBorderColor(table: table, index: index),
             borderWidth: 1
+        )
+        frame.caption = captionFrame(
+            of: table, tableSize: frame.outerFrame.size,
+            index: index, sizeResolver: sizeResolver, numbering: numbering
         )
         return .success(frame)
     }
@@ -163,16 +167,6 @@ extension HwpTableLayout {
     struct GridPosition: Hashable {
         let row: Int
         let column: Int
-    }
-
-    /// 셀 문단에 붙은 중첩 표 하나 — 감싼 `%hlk` 열쇠 (문단 `paraId`,
-    /// `ctrlHeaderArray` 서수)까지 나른다. 열쇠가 빠지면 히트가 그 링크를
-    /// 이 표의 것으로 알아보지 못해 가림으로 죽는다 (R52).
-    struct PlacedNestedTable {
-        let instanceId: UInt32
-        let controlIndex: Int
-        let paragraphId: UInt32
-        let frame: HwpTableFrame
     }
 
     struct PlacedCell {
@@ -261,6 +255,17 @@ extension HwpTableLayout {
         return accepted
     }
 
+    /// 그리지 않는 칸에 든 문단의 자식 서수.
+    static func undrawnChildren(of table: CoreHwp.HwpTable) -> Set<Int> {
+        guard let grid = grid(of: table) else { return [] }
+        let drawn = Set(acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns).map(\.index))
+        guard drawn.count < table.cellArray.count else { return [] }
+        let offsets = HwpNumberingScope.tableCellOffsets(of: table)
+        return Set(table.cellArray.indices.lazy.filter { !drawn.contains($0) }.flatMap { index in
+            offsets[index] ..< offsets[index] + table.cellArray[index].paragraphArray.count
+        })
+    }
+
     /// 레이아웃이 실제로 그리는 셀 (탐색 목록 순회용).
     ///
     /// `rowLimit`은 세그먼트 상한(`maximumTableSegments`)에 걸려 **방출되지 않은
@@ -269,14 +274,13 @@ extension HwpTableLayout {
     func renderedCells(
         of table: CoreHwp.HwpTable,
         rowLimit: Int? = nil
-    ) -> [CoreHwp.HwpTableCell] {
+    ) -> [AcceptedCell] {
         guard let grid = Self.grid(of: table) else { return [] }
         return Self.acceptedCells(of: table, rowCount: grid.rows, columnCount: grid.columns)
             .filter { accepted in
                 guard let rowLimit else { return true }
                 return accepted.placement.row < rowLimit
             }
-            .map(\.cell)
     }
 
     /// 셀 하나의 문단/중첩 표 콘텐츠를 레이아웃해 PlacedCell로 만든다.
@@ -310,9 +314,9 @@ extension HwpTableLayout {
             measurer: measurer,
             context: context
         )
+        let stack = CellContentStack(contents, from: 0)
         // 내용은 마지막 줄 상자 아래에서 끝난다 — 줄 간격 여분·아래 간격은 행에 들지 않는다 (#193).
-        let contentHeight = contents.reduce(CGFloat(0)) { $0 + $1.totalHeight }
-            - (contents.last?.trailingGapIfLast ?? 0) + margins.top + margins.bottom
+        let contentHeight = stack.bottom + margins.top + margins.bottom
         let authoredHeight = cell.header.cellProperty.map {
             HwpUnits.points(fromHwpUnitU: $0.height)
         } ?? 0
@@ -326,12 +330,13 @@ extension HwpTableLayout {
             authoredHeight: authoredHeight,
             floatingObjectHeight: floatingObjectHeight(
                 contents: contents,
+                stack: stack,
                 innerWidth: innerWidth,
                 margins: margins,
                 context: context
             ),
             cachedCellHeight: Self.cachedLineBoxHeight(of: contents).map {
-                $0 + margins.top + margins.bottom
+                max($0, stack.captionedBottom ?? 0) + margins.top + margins.bottom
             },
             cell: cell,
             contents: contents
@@ -352,6 +357,7 @@ extension HwpTableLayout {
     /// 몰라도 상대 하단이 같다. 산식을 복제하면 측정과 배치가 갈린다.
     private func floatingObjectHeight(
         contents: [PlacedCellContent],
+        stack: CellContentStack,
         innerWidth: CGFloat,
         margins: CellMargins,
         context: LayoutContext
@@ -368,15 +374,13 @@ extension HwpTableLayout {
             collectsTextboxes: true,
             attributeCache: attributeCache
         )
-        var cursorY: CGFloat = 0
         var bottom: CGFloat = 0
-        for content in contents {
-            let spacingBefore = halfSpacingBefore(of: content.paragraph, index: context.index)
+        for (content, entry) in zip(contents, stack.entries) {
             let rect = CGRect(
                 x: 0,
-                y: cursorY + spacingBefore,
+                y: entry.top + content.spacingBefore,
                 width: innerWidth,
-                height: content.frame.totalHeight - spacingBefore
+                height: content.frame.totalHeight - content.spacingBefore
             )
             let collected = collector.objects(
                 in: content.paragraph, frame: content.frame, paragraphRect: rect,
@@ -385,7 +389,6 @@ extension HwpTableLayout {
             if let floatingBottom = collected.floatingBottom {
                 bottom = max(bottom, floatingBottom)
             }
-            cursorY += content.totalHeight
         }
         guard bottom > 0 else { return 0 }
         return margins.top + bottom + margins.bottom
@@ -404,35 +407,69 @@ extension HwpTableLayout {
         measurer: HwpParagraphMeasurer,
         context: LayoutContext
     ) -> [PlacedCellContent] {
+        let numberings = cell.paragraphArray.indices.map {
+            context.numbering?.paragraph(cellIndex: cellIndex, paragraphIndex: $0)
+        }
+        var tables = zip(cell.paragraphArray, numberings).map {
+            nestedTableFrames(in: $0, innerWidth: innerWidth, context: context, numbering: $1)
+        }
+        // 캡션이 있는 표가 없는 칸은 종전대로 줄에 놓인 표도 문단 아래에 쌓는다.
+        if !tables.joined().contains(where: \.holdsCaption) {
+            for paragraph in tables.indices {
+                for index in tables[paragraph].indices {
+                    tables[paragraph][index].leaveLine()
+                }
+            }
+        }
         var contents: [PlacedCellContent] = []
         for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
-            let numbering = context.numbering?.paragraph(
-                cellIndex: cellIndex, paragraphIndex: paragraphIndex
-            )
+            let numbering = numberings[paragraphIndex]
+            var nestedTables = tables[paragraphIndex]
             // 문단 위 간격 절반: CT는 프레임 첫 문단에 paragraphSpacingBefore를
             // 적용하지 않으므로 (셀은 문단별 개별 조판) 항상 직접 더한다.
             // 렌더 배치에서 같은 값만큼 문단 상단을 내린다 (noori 부제 실물)
-            let measured = measurer.measure(
-                paragraph,
-                width: innerWidth,
-                options: .init(
-                    preferCachedHeight: true, addHalfSpacingBefore: true,
-                    number: numbering?.number
+            func measure(prefersSavedLines: Bool) -> HwpParagraphMeasurer.Result {
+                measurer.measure(
+                    paragraph,
+                    width: innerWidth,
+                    options: .init(
+                        preferCachedHeight: prefersSavedLines, addHalfSpacingBefore: true,
+                        number: numbering?.number,
+                        inlineTableLineBoxes: PlacedCellContent.lineBoxes(holding: nestedTables)
+                    )
                 )
-            )
-            contents.append(PlacedCellContent(
-                paragraph: paragraph,
-                frame: measured.frame,
-                numbering: numbering,
-                cachedLineExtent: measured.cachedLineExtent,
-                trailingGap: measured.trailingGap,
-                nestedTables: nestedTableFrames(
-                    in: paragraph,
-                    innerWidth: innerWidth,
-                    context: context,
-                    numbering: numbering
+            }
+            func measuredContent(prefersSavedLines: Bool) -> PlacedCellContent {
+                PlacedCellContent(
+                    paragraph: paragraph,
+                    measured: measure(prefersSavedLines: prefersSavedLines),
+                    numbering: numbering,
+                    spacingBefore: halfSpacingBefore(of: paragraph, index: context.index),
+                    nestedTables: nestedTables,
+                    lineWidth: innerWidth
                 )
-            ))
+            }
+            func content(prefersSavedLines: Bool) -> PlacedCellContent {
+                let placed = measuredContent(prefersSavedLines: prefersSavedLines)
+                // 제 글자가 없는 표(깨진 문서)는 줄에 자리가 없다.
+                let unanchored = placed.unanchoredTables
+                guard !unanchored.isEmpty else { return placed }
+                for index in nestedTables.indices
+                    where unanchored.contains(nestedTables[index].controlIndex)
+                {
+                    nestedTables[index].leaveLine()
+                }
+                return measuredContent(prefersSavedLines: prefersSavedLines)
+            }
+            var placed = content(prefersSavedLines: true)
+            // 줄이 갈리는 자리는 폭만 정하므로 한 번만 다시 재면 된다.
+            if placed.outgrowsSavedLines {
+                for index in nestedTables.indices {
+                    nestedTables[index].leaveSavedLine()
+                }
+                placed = content(prefersSavedLines: false)
+            }
+            contents.append(placed)
         }
         return contents
     }
@@ -448,6 +485,7 @@ extension HwpTableLayout {
         guard context.depth < Self.maximumNestingDepth,
               let ctrls = paragraph.ctrlHeaderArray
         else { return [] }
+        let lines = HwpParagraphLayout.savedLines(holdingControlsOf: paragraph)
         return ctrls.enumerated().compactMap { controlIndex, ctrl in
             guard case let .table(nested) = ctrl, case let .success(frame) = layout(
                 table: nested, availableWidth: innerWidth, index: context.index,
@@ -455,12 +493,47 @@ extension HwpTableLayout {
                 sizeResolver: context.sizeResolver?.withParagraphWidth(innerWidth),
                 numbering: numbering?.container(controlIndex: controlIndex)
             ) else { return nil }
-            return PlacedNestedTable(
+            let isInline = nested.commonCtrlProperty.propertyInfo.treatAsChar
+            let line = isInline ? lines?[controlIndex] : nil
+            let boxHeight = frame.boxSize(tableHeight: frame.outerFrame.height).height
+            // 제 칸이 없는 행이 있는 표는 우리 높이가 한글보다 커 줄과 견주지 않는다 (본문과 같다).
+            let holdingLine = line.flatMap {
+                $0.holds(height: boxHeight) || !HwpParagraphLayout.rowsHaveOwnCells(nested) ? $0 : nil
+            }
+            var margins = HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty)
+            if let holdingLine {
+                let spare = max(0, CGFloat(holdingLine.advance) / 100 - boxHeight)
+                margins.top = min(margins.top, spare)
+                margins.bottom = min(margins.bottom, spare - margins.top)
+            }
+            let info = nested.commonCtrlProperty.propertyInfo
+            let savedHeight = HwpObjectSizeResolver
+                .size(of: nested.commonCtrlProperty, resolver: context.sizeResolver).height
+            let reserved = savedHeight > 0 ? savedHeight : frame.outerFrame.height
+            var placed = PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,
                 controlIndex: controlIndex,
                 paragraphId: paragraph.paraHeader.paraId,
-                frame: frame
+                frame: frame,
+                heldLineTop: holdingLine?.top ?? (isInline && lines == nil ? 0 : nil),
+                isInline: isInline,
+                isTreatedAsChar: isInline,
+                lineMargins: margins,
+                outerMargins: HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty),
+                savedLineHeight: holdingLine?.height ?? 0,
+                growsCell: info.treatAsChar
+                    || HwpParagraphObjectCollector.growsContainer(nested.commonCtrlProperty),
+                outgrowsReservedLine: holdingLine == nil && line.map { $0.height >= reserved } ?? false,
+                holdsCaption: frame.holdsCaption,
+                isBehindText: !info.treatAsChar && info.textWrap == .behindText,
+                zOrder: nested.commonCtrlProperty.zOrder
             )
+            // 저장된 줄이 없는 문단(편집하면 지운다)도 우리가 조판하는 줄에 놓는다 — 아래에 쌓으면 줄에 비운
+            // 자리는 비고 표만 내려간다.
+            if isInline, lines == nil {
+                placed.leaveSavedLine()
+            }
+            return placed
         }
     }
 

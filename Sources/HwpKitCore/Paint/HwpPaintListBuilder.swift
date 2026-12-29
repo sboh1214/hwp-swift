@@ -67,6 +67,10 @@ public struct HwpPaintListBuilder: Sendable {
         if appendContainerParagraphHyperlinks(for: block, to: &commands) {
             emitted = true
         }
+        // 표 캡션을 감싼 링크는 안의 링크와 함께 낸다.
+        if case let .textbox(textbox) = block.payload, !textbox.paintsBackground {
+            emitted = false
+        }
         if !emitted, let url = block.hyperlinkURL {
             commands.append(.hyperlink(rect: block.frame, url: url))
         }
@@ -93,6 +97,11 @@ public struct HwpPaintListBuilder: Sendable {
         var shapes: [HwpCellShape] = []
         var textboxes: [HwpCellTextbox] = []
         var nestedTables: [HwpNestedTableFrame] = []
+
+        /// 글상자와, 안에 놓인 표의 캡션 — 캡션도 표 바깥에 그려지는 글상자다.
+        var allTextboxes: [HwpCellTextbox] {
+            textboxes + nestedTables.compactMap(\.caption)
+        }
     }
 
     private static func wrappedObjects(_ objects: ContainerObjects) -> [WrappedObjectRef] {
@@ -101,22 +110,22 @@ public struct HwpPaintListBuilder: Sendable {
         objects.images.map {
             WrappedObjectRef(
                 rect: $0.visibleRect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         } + objects.shapes.map {
             WrappedObjectRef(
                 rect: $0.rect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
-        } + objects.textboxes.map {
+        } + objects.allTextboxes.map {
             WrappedObjectRef(
                 rect: $0.rect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         } + objects.nestedTables.map {
             WrappedObjectRef(
                 rect: $0.rect, paragraphId: $0.paragraphId,
-                controlIndex: $0.controlIndex, wrapperURL: $0.wrapperURL
+                controlIndex: $0.linkIndex, wrapperURL: $0.wrapperURL
             )
         }
     }
@@ -171,7 +180,7 @@ public struct HwpPaintListBuilder: Sendable {
             _ paragraphs: [HwpLaidOutParagraph], _ objects: ContainerObjects, offset: CGPoint
         ) {
             emitWrapped(paragraphs, Self.wrappedObjects(objects), offset: offset)
-            for textbox in objects.textboxes {
+            for textbox in objects.allTextboxes {
                 emitWrappedObjects(
                     textbox.textbox.paragraphs,
                     ContainerObjects(
@@ -186,12 +195,13 @@ public struct HwpPaintListBuilder: Sendable {
         func emitTable(_ table: HwpTableFrame, origin: CGPoint) {
             for row in table.rows {
                 for cell in row.cells {
-                    emit(cell.paragraphs, offset: origin)
-                    emitWrappedObjects(cell.paragraphs, ContainerObjects(
+                    let objects = ContainerObjects(
                         images: cell.images, shapes: cell.shapes,
                         textboxes: cell.textboxes, nestedTables: cell.nestedTables
-                    ), offset: origin)
-                    for textbox in cell.textboxes {
+                    )
+                    emit(cell.paragraphs, offset: origin)
+                    emitWrappedObjects(cell.paragraphs, objects, offset: origin)
+                    for textbox in objects.allTextboxes {
                         emit(textbox.textbox.paragraphs, offset: CGPoint(
                             x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY
                         ))
@@ -215,11 +225,14 @@ public struct HwpPaintListBuilder: Sendable {
         case let .footnote(footnote):
             // 각주 문단 + 각주 안 글상자·표 문단의 문단-레벨 링크 (#94) —
             // 셀 경로 emitTable과 같은 origin 합성.
-            Self.footnoteParagraphGroups(footnote, origin: block.frame.origin).forEach(emit)
-            emitWrappedObjects(footnote.paragraphs, ContainerObjects(
+            let objects = ContainerObjects(
                 images: footnote.images, shapes: footnote.shapes,
                 textboxes: footnote.textboxes, nestedTables: footnote.nestedTables
-            ), offset: block.frame.origin)
+            )
+            Self.footnoteParagraphGroups(
+                footnote, textboxes: objects.allTextboxes, origin: block.frame.origin
+            ).forEach(emit)
+            emitWrappedObjects(footnote.paragraphs, objects, offset: block.frame.origin)
             for nested in footnote.nestedTables {
                 emitTable(nested.table, origin: CGPoint(
                     x: block.frame.minX + nested.rect.minX,
@@ -357,7 +370,7 @@ public struct HwpPaintListBuilder: Sendable {
         let outerRect = textbox.outerFrame.offsetBy(dx: origin.x, dy: origin.y)
         if let fill = textbox.fillColor {
             commands.append(.fillRect(rect: outerRect, color: fill.cgColor))
-        } else {
+        } else if textbox.hasBackground {
             commands.append(.fillRect(rect: outerRect, color: .hwpWhite))
         }
         // 테두리 정보가 없으면 그리지 않는다 (한글.app: CCL 실측 — 선 없는

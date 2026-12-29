@@ -108,7 +108,8 @@ public enum HwpBlockContentWalker {
         ///   `geometry.path`만 칠하므로 바운딩 rect로 보면 타원·다각형의 투명한
         ///   모서리까지 가림으로 잡혀 그 아래 보이는 링크가 안 눌린다 (R43 #3)
         /// - 글상자: 항상. `textboxCommands`는 `fillColor`가 없으면
-        ///   `.hwpWhite`로 칠하므로 "채우기 없음 = 투명"이 아니다 (R43 #2)
+        ///   `.hwpWhite`로 칠하므로 "채우기 없음 = 투명"이 아니다 (R43 #2). 바탕을 칠하지 않는
+        ///   표 캡션만 예외다 — 글자와 개체는 히트가 안쪽을 따로 훑어 가린다.
         func occludes(_ point: CGPoint) -> Bool {
             switch self {
             case let .image(image):
@@ -121,7 +122,7 @@ public enum HwpBlockContentWalker {
                     CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY)
                 )
             case let .textbox(textbox):
-                textbox.paintedRect.contains(point)
+                textbox.textbox.paintsBackground && textbox.paintedRect.contains(point)
             case .nestedTable:
                 false
             }
@@ -136,10 +137,9 @@ public enum HwpBlockContentWalker {
             case .image, .textbox:
                 occludes(point)
             case let .shape(shape):
-                occludes(point) || Self.strokePaints(
-                    shape.geometry,
-                    at: CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY)
-                )
+                // 테두리 선은 페인터가 긋는 그 선(`HwpShapeGeometry.strokedPath`)이다. 자격 계산과 **같은
+                // 경로**를 봐야 자격이 상위집합이 된다 (R64).
+                shape.geometry.paints(CGPoint(x: point.x - shape.rect.minX, y: point.y - shape.rect.minY))
             case let .nestedTable(nested):
                 // 셀 채움과 **칸막이**가 칠이다 (R55) — 안 채운 표라도 테두리 선
                 // 위의 탭은 이 표를 가리키므로 감싼 `%hlk`가 열려야 한다
@@ -147,14 +147,6 @@ public enum HwpBlockContentWalker {
                     x: point.x - nested.rect.minX, y: point.y - nested.rect.minY
                 ))
             }
-        }
-
-        /// 테두리 선 위인지 — 페인터가 긋는 그 선(`HwpShapeGeometry.strokedPath`)이다.
-        /// 자격 계산과 **같은 경로**를 봐야 자격이 상위집합이 된다 (R64).
-        private static func strokePaints(
-            _ geometry: HwpShapeGeometry, at localPoint: CGPoint
-        ) -> Bool {
-            geometry.strokedPath?.contains(localPoint) ?? false
         }
 
         /// 이 층이 차지하는 영역 — **감싼 링크는 이 rect의 것**이다 (R60).
@@ -181,13 +173,13 @@ public enum HwpBlockContentWalker {
             }
         }
 
-        /// 이 층을 낸 `ctrlHeaderArray` 서수 — 감싼 `%hlk` 스팬과 잇는 열쇠 (R50)
-        var controlIndex: Int {
+        /// 감싼 `%hlk` 스팬과 잇는 열쇠 (R50) — 이 층을 낸 `ctrlHeaderArray` 서수.
+        var linkIndex: Int {
             switch self {
-            case let .image(image): image.controlIndex
-            case let .shape(shape): shape.controlIndex
-            case let .textbox(textbox): textbox.controlIndex
-            case let .nestedTable(nested): nested.controlIndex
+            case let .image(image): image.linkIndex
+            case let .shape(shape): shape.linkIndex
+            case let .textbox(textbox): textbox.linkIndex
+            case let .nestedTable(nested): nested.linkIndex
             }
         }
 
@@ -216,16 +208,24 @@ public enum HwpBlockContentWalker {
             images: images, shapes: shapes, textboxes: textboxes, nestedTables: nestedTables
         )
         func layers(behindText: Bool) -> [ContentLayer] {
-            ordered.filter { $0.paintsBehindText == behindText }.map { object in
+            ordered.filter { $0.paintsBehindText == behindText }.flatMap { object in
                 switch object {
-                case let .image(image): ContentLayer.image(image)
-                case let .shape(shape): ContentLayer.shape(shape)
-                case let .textbox(textbox): ContentLayer.textbox(textbox)
-                case let .nestedTable(nested): ContentLayer.nestedTable(nested)
+                case let .image(image): [ContentLayer.image(image)]
+                case let .shape(shape): [ContentLayer.shape(shape)]
+                case let .textbox(textbox): [ContentLayer.textbox(textbox)]
+                case let .nestedTable(nested): nestedTableLayers(nested)
                 }
             }
         }
         return (behindText: layers(behindText: true), inFrontOfText: layers(behindText: false))
+    }
+
+    /// 중첩 표와 그 캡션을 그리는 순서로 — 위·왼쪽 캡션은 표보다 먼저, 아래·오른쪽 캡션은 나중이다.
+    /// 그리는 순서가 곧 선택·복사·낭독 순서다.
+    static func nestedTableLayers(_ nested: HwpNestedTableFrame) -> [ContentLayer] {
+        let table = ContentLayer.nestedTable(nested)
+        guard let caption = nested.caption else { return [table] }
+        return nested.readsCaptionFirst ? [.textbox(caption), table] : [table, .textbox(caption)]
     }
 
     /// 셀 개체 (종류 무관 통합 순회 단위). 표도 그림·도형과 같은 평면·정렬 키를
@@ -268,7 +268,28 @@ public enum HwpBlockContentWalker {
     /// 셀 개체를 zOrder 오름차순 (동순위는 원본 ctrlHeaderArray 순서 —
     /// 종류-버킷 순서가 아니다, R31 #3)으로 정렬한 방출 목록.
     static func sortedCellObjects(_ cell: HwpTableCellFrame) -> [CellObject] {
-        sortedObjects(images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes)
+        sortedObjects(
+            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+            nestedTables: cell.nestedTables.filter(ordersWithObjects)
+        )
+    }
+
+    /// 셀의 표를 개체와 한 차례로 그리는가. 아니면 모든 개체 뒤에 그린다 (R48).
+    static func ordersWithObjects(_ nested: HwpNestedTableFrame) -> Bool {
+        nested.sharesObjectOrder || nested.paintsBehindText
+    }
+
+    /// 셀 하나의 개체와 표를 **페인트 순서**로 나눠 돌려준다. `walkListedTable`이 그리는 그 순서다.
+    static func cellLayersInPaintOrder(
+        _ cell: HwpTableCellFrame
+    ) -> (behindText: [ContentLayer], inFrontOfText: [ContentLayer]) {
+        var layers = layersInPaintOrder(
+            images: cell.images, shapes: cell.shapes, textboxes: cell.textboxes,
+            nestedTables: cell.nestedTables.filter(ordersWithObjects)
+        )
+        layers.inFrontOfText += cell.nestedTables.filter { !ordersWithObjects($0) }
+            .flatMap(nestedTableLayers)
+        return layers
     }
 
     /// 컨테이너 개체 정렬의 단일 지점 (표 셀·각주 공용, #94) — 종류 버킷을
@@ -302,9 +323,19 @@ extension HwpBlockContentWalker {
     /// `.text`에만 `textBounds`를 주던 자격이 그랬다).
     static func plainText(of block: AnyHwpBlock) -> NSAttributedString? {
         guard block.payload == nil,
-              [.text, .table, .textbox, .footnote].contains(block.kind),
+              block.kind.holdsText,
               let attributed = block.attributedString, attributed.length > 0
         else { return nil }
         return attributed
+    }
+}
+
+extension HwpBlockKind {
+    /// 페이로드가 없으면 글(`plainText`)만 그리는 종류인가. 글도 없으면 아무것도 그리지 않는다.
+    var holdsText: Bool {
+        switch self {
+        case .text, .table, .textbox, .footnote: true
+        case .image, .shape, .placeholder: false
+        }
     }
 }

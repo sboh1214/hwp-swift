@@ -850,9 +850,21 @@
             964,
             4520,
             4025,
-            1992
+            100
           ],
           "index" : 7,
+          "kind" : "textbox",
+          "payload" : "textbox",
+          "role" : "body"
+        },
+        {
+          "frame" : [
+            964,
+            4705,
+            4025,
+            1992
+          ],
+          "index" : 8,
           "kind" : "table",
           "payload" : "table",
           "role" : "body"
@@ -864,7 +876,7 @@
             4082,
             100
           ],
-          "index" : 8,
+          "index" : 9,
           "kind" : "text",
           "payload" : "none",
           "role" : "pageChrome",

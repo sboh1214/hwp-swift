@@ -53,5 +53,58 @@ import XCTest
             // 다시 더하던 구현은 8,000개에 7.48초(이차 증가)였다.
             expect(seconds) < (full ? 3.0 : 1.5)
         }
+
+        /// 컨트롤마다 줄의 앵커를 처음부터 찾으면 책갈피나 자동 번호가 많은 문단이 이차 시간을 쓴다.
+        func testCollectingAmongManyAnchorsIsLinear() throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            let count = full ? 100_000 : 20000
+            var paragraph = try HwpSynthetic.textParagraph("캡션")
+            paragraph.ctrlHeaderArray = Array(
+                repeating: HwpSynthetic.bookmarkControl("책갈피"), count: count - 1
+            ) + [.genShapeObject(HwpSynthetic.inlineShapeObject(width: 1000, height: 1000))]
+            let line = HwpLineFrame(
+                origin: .zero, width: 400, baseline: 8.5,
+                attributedRange: NSRange(location: 0, length: count),
+                inlineAnchors: (0 ..< count).map {
+                    HwpInlineAnchor(controlIndex: $0, xOffset: CGFloat($0), ascent: 10, width: 10)
+                }
+            )
+            let collector = HwpParagraphObjectCollector(
+                index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic,
+                sizeResolver: nil, collectsTextboxes: true, attributeCache: nil
+            )
+            let clock = ContinuousClock()
+            let start = clock.now
+            let objects = collector.objects(
+                in: paragraph, frame: HwpParagraphFrame(totalHeight: 16, lines: [line]),
+                paragraphRect: CGRect(x: 0, y: 0, width: 400, height: 16)
+            )
+            let elapsed = clock.now - start
+            print("HWP_PERF anchored collector: controls=\(count) time=\(elapsed)")
+            expect(objects.shapes.map(\.rect.minX)) == [CGFloat(count - 1)]
+            expect(elapsed) < .milliseconds(full ? 3000 : 1500)
+        }
+
+        /// 탐색 목록의 순회도 같은 서수를 쓴다 — 조판 전체의 시간으로 본다.
+        func testPaginatingManyComponentsIsLinearInComponentCount() async throws {
+            let full = ProcessInfo.processInfo.environment["HWP_PERF"] != nil
+            var object = HwpSynthetic.inlineShapeObject(width: 1000, height: 1000)
+            object.shapeComponentArray = Array(
+                repeating: object.shapeComponentArray[0], count: full ? 40000 : 8000
+            )
+            var paragraph = HwpSynthetic.paragraphWithInlineControl(prefix: "", suffix: "")
+            paragraph.ctrlHeaderArray = [.genShapeObject(object)]
+            let table = HwpSynthetic.table(
+                cellWidth: 20000, rowHeights: [2000], cellParagraphs: [[[paragraph]]]
+            )
+            for host in [paragraph, TableCaptionSupport.host(table)] {
+                let clock = ContinuousClock()
+                let start = clock.now
+                _ = try await TableCaptionSupport.bookmarks([host])
+                let elapsed = clock.now - start
+                print("HWP_PERF component outline: time=\(elapsed)")
+                expect(elapsed) < .milliseconds(full ? 6000 : 3000)
+            }
+        }
     }
 #endif

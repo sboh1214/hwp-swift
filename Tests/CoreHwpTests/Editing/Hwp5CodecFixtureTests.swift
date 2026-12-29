@@ -116,8 +116,8 @@ final class Hwp5CodecFixtureTests: XCTestCase {
         return count
     }
 
-    /// 캡션은 로더가 `cellArray`의 첫 항목으로 넣는다. 번호는 함께 세되 고치게 두면 안 된다.
-    func testTableCaptionIsCountedButNotEditable() throws {
+    /// 한글이 저장한 캡션 있는 표. 캡션은 셀 번호에 들지 않는다.
+    func testCellNumbersSkipTheTableCaption() throws {
         let streams = try Hwp5FixtureStreams.load(Hwp5FixtureStreams.slowFixture)
         let codec = Hwp5ParagraphCodec(version: streams.version)
         let source = try HwpRecordScanner.section(of: streams.sections[22])
@@ -127,7 +127,7 @@ final class Hwp5CodecFixtureTests: XCTestCase {
             }
             let model = try codec.model(of: bytes, isLast: false)
             for (index, ctrl) in (model.ctrlHeaderArray ?? []).enumerated() {
-                if case let .table(table) = ctrl, table.cellArray.first?.header.cellProperty == nil {
+                if case let .table(table) = ctrl, table.caption != nil {
                     return (bytes, index, table)
                 }
             }
@@ -135,13 +135,15 @@ final class Hwp5CodecFixtureTests: XCTestCase {
         }
         expect(captioned.count) == 1
         let (host, control, table) = try XCTUnwrap(captioned.first)
+        expect(table.cellArray.map(\.header.cellProperty)).toNot(contain(nil))
 
-        expect { try codec.cellParagraphs(in: host, control: control, cell: 0) }
-            .to(throwError(HwpEditError.unsupportedContent(
-                "cell 0 is a caption, not a table cell"
-            )))
-        let first = try codec.cellParagraphs(in: host, control: control, cell: 1)
-        expect(try first.map { try codec.content(of: $0).plainText })
-            == table.cellArray[1].paragraphArray.map(\.plainText)
+        for (index, cell) in table.cellArray.enumerated() {
+            let paragraphs = try codec.cellParagraphs(in: host, control: control, cell: index)
+            expect(try paragraphs.map { try codec.content(of: $0).plainText })
+                == cell.paragraphArray.map(\.plainText)
+        }
+        let count = table.cellArray.count
+        expect { try codec.cellParagraphs(in: host, control: control, cell: count) }
+            .to(throwError(HwpEditError.invalidPosition("cell \(count) of \(count)")))
     }
 }

@@ -76,6 +76,8 @@ public struct HwpLineFrame: Sendable, Hashable {
 public struct HwpParagraphFrame: Sendable, Hashable {
     public let totalHeight: CGFloat
     public let lines: [HwpLineFrame]
+    /// `totalHeight` 가운데 마지막 줄 상자 아래에 놓인 몫. 표 칸의 문단에만 적는다.
+    var trailingGap: CGFloat = 0
 
     public init(totalHeight: CGFloat, lines: [HwpLineFrame]) {
         self.totalHeight = totalHeight

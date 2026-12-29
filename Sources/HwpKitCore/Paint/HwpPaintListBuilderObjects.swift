@@ -130,12 +130,13 @@ extension HwpPaintListBuilder {
 extension HwpPaintListBuilder {
     /// 각주 블록의 문단-레벨 하이퍼링크 방출 대상 — (문단들, 페이지 좌표 offset).
     /// 각주 본문 문단과 각주 안 글상자 문단을 같은 형태로 묶어, 방출 규칙
-    /// (필드 스팬 게이트)은 호출부 한 곳에 남긴다 (#94).
+    /// (필드 스팬 게이트)은 호출부 한 곳에 남긴다 (#94). `textboxes`는 표 캡션까지 든 목록이다.
     static func footnoteParagraphGroups(
         _ footnote: HwpFootnoteBlock,
+        textboxes: [HwpCellTextbox],
         origin: CGPoint
     ) -> [(paragraphs: [HwpLaidOutParagraph], offset: CGPoint)] {
-        [(footnote.paragraphs, origin)] + footnote.textboxes.map { textbox in
+        [(footnote.paragraphs, origin)] + textboxes.map { textbox in
             (
                 textbox.textbox.paragraphs,
                 CGPoint(x: origin.x + textbox.rect.minX, y: origin.y + textbox.rect.minY)

@@ -15,6 +15,8 @@ public final class HwpSelectionGeometry {
     var lineCache: [UnitKey: [HwpDrawnLine]] = [:]
     var lineCacheOrder: [UnitKey] = []
     let lineCacheLimit = 512
+    /// 단위마다 글자가 닿을 수 있는 자리 (`textBounds(forPage:)`).
+    var textBoundsCache: [Int: [CGRect]] = [:]
 
     struct UnitKey: Hashable {
         let pageIndex: Int
@@ -69,7 +71,7 @@ public final class HwpSelectionGeometry {
         let units = units(forPage: pageIndex)
         guard !units.isEmpty else { return nil }
 
-        let ordinal = nearestUnitOrdinal(to: point, in: units)
+        let (ordinal, pressedLine) = nearestUnit(to: point, in: units, pageIndex: pageIndex)
         let unit = units[ordinal]
         let lines = drawnLines(pageIndex: pageIndex, unitOrdinal: ordinal)
         guard !lines.isEmpty else {
@@ -82,7 +84,7 @@ public final class HwpSelectionGeometry {
         }
 
         // 줄: y로 클램프해 선택 (줄 사이 간격은 위쪽 줄에 귀속)
-        let line = lines.min { lhs, rhs in
+        let line = pressedLine ?? lines.min { lhs, rhs in
             distance(point.y, toRange: lhs.selectionRect.minY ... lhs.selectionRect.maxY)
                 < distance(point.y, toRange: rhs.selectionRect.minY ... rhs.selectionRect.maxY)
         }!
@@ -95,9 +97,13 @@ public final class HwpSelectionGeometry {
         )
     }
 
-    private func nearestUnitOrdinal(to point: CGPoint, in units: [HwpTextUnit]) -> Int {
+    private func nearestUnit(
+        to point: CGPoint, in units: [HwpTextUnit], pageIndex: Int
+    ) -> PressedUnit {
         // 1) 점을 포함하는 단위
-        if let contained = units.lastIndex(where: { $0.rect.contains(point) }) {
+        if let contained = pressedUnit(
+            at: point, among: units.indices.filter { units[$0].rect.contains(point) }, pageIndex: pageIndex
+        ) {
             return contained
         }
         // 2) y 구간이 겹치는 단위 중 수평 최근접 (다단 대응)
@@ -109,13 +115,13 @@ public final class HwpSelectionGeometry {
             distance(point.x, toRange: units[$0].rect.minX ... units[$0].rect.maxX)
                 < distance(point.x, toRange: units[$1].rect.minX ... units[$1].rect.maxX)
         }) {
-            return nearest
+            return (nearest, nil)
         }
         // 3) y 최근접 단위 (본문 위 = 첫 단위, 아래 = 마지막 단위로 자연 수렴)
-        return units.indices.min(by: {
+        return (units.indices.min(by: {
             distance(point.y, toRange: units[$0].rect.minY ... units[$0].rect.maxY)
                 < distance(point.y, toRange: units[$1].rect.minY ... units[$1].rect.maxY)
-        })!
+        })!, nil)
     }
 
     private func distance(_ value: CGFloat, toRange range: ClosedRange<CGFloat>) -> CGFloat {
@@ -269,6 +275,8 @@ public final class HwpSelectionGeometry {
         let paragraphKey: HwpParagraphKey?
         /// 이 조각이 '이어짐' 표식을 달아 다음 조각이 같은 문단의 연속인지
         let continuesNext: Bool
+        /// 표의 캡션에 든 문단의 조각인가
+        let isInCaption: Bool
     }
 
     /// 선택 범위의 기여 조각 수집 — 평문(`plainText`)·속성(`attributedText`) 두
@@ -281,7 +289,7 @@ public final class HwpSelectionGeometry {
         // 이미 복사에 기여한 문단 식별자 — 반복 제목 행 클론을 출처 identity로
         // 중복 제거한다 (텍스트 일치가 아니라 paraId — 같은 텍스트의 데이터 셀을
         // 오탐하지 않음, #8). 원본 헤더와 클론은 같은 paraId를 공유한다.
-        var contributedParagraphIds = Set<UInt32>()
+        var contributed = Set<HwpTextParagraphKey>()
         for pageIndex in start.pageIndex ... end.pageIndex {
             for unit in units(forPage: pageIndex) {
                 let unitStart = HwpTextPosition(
@@ -317,15 +325,10 @@ public final class HwpSelectionGeometry {
                 // 넣어야 복사가 비지 않는다. 하이라이트는 항상 남는다 (#8, #21 보정).
                 // 빈 조각은 글자를 기여하지 않으므로 dedup의 출처로 세지도, 제외하지도
                 // 않는다 — 클론 시작에서 끝난 선택도 앞 문단의 종결 개행을 지켜야 한다.
-                if upper > lower {
-                    if Self.isRepeatedHeaderClone(unit.attributedString),
-                       let paragraphId = unit.paragraphId,
-                       contributedParagraphIds.contains(paragraphId)
-                    {
+                if upper > lower, let paragraph = HwpTextParagraphKey(unit) {
+                    let isNew = contributed.insert(paragraph).inserted
+                    if !isNew, Self.isRepeatedHeaderClone(unit.attributedString) {
                         continue
-                    }
-                    if let paragraphId = unit.paragraphId {
-                        contributedParagraphIds.insert(paragraphId)
                     }
                 }
                 fragments.append(Fragment(
@@ -336,7 +339,8 @@ public final class HwpSelectionGeometry {
                     paragraphId: unit.paragraphId,
                     paragraphKey: unit.paragraphKey,
                     continuesNext: upper == unit.attributedString.length
-                        && Self.isContinuedFragment(unit.attributedString)
+                        && Self.isContinuedFragment(unit.attributedString),
+                    isInCaption: unit.isInCaption
                 ))
             }
         }
@@ -352,23 +356,22 @@ public final class HwpSelectionGeometry {
     /// 종전의 "같은 paraId면 같은 문단" 갈래는 뺐다 — 한글.app 저장본은 paraId가
     /// 문단마다 고유하지 않아(noori HWP·HWPX 65문단 중 고유 값 0·0x80000000 둘)
     /// 서로 다른 본문 문단·같은 셀의 문단들이 개행 없이 붙었다. 그 값은 반복
-    /// 머리행 클론 dedup의 출처 식별에만 남는다.
+    /// 머리행 클론 dedup의 출처 식별에만 남는다. 나뉜 칸의 글 바로 뒤에 오는 캡션도 paraId가 같을 수
+    /// 있으므로, 캡션의 안과 밖은 잇지 않는다.
     static func joinsWithPrevious(_ previous: Fragment, _ piece: Fragment) -> Bool {
         if let previousKey = previous.paragraphKey, let key = piece.paragraphKey {
             return previousKey == key
         }
-        return previous.continuesNext
+        return previous.continuesNext && previous.isInCaption == piece.isInCaption
             && (previous.paragraphId == nil || piece.paragraphId == nil
                 || previous.paragraphId == piece.paragraphId)
     }
 
     private static func isContinuedFragment(_ attributed: NSAttributedString) -> Bool {
         guard attributed.length > 0 else { return false }
-        return attributed.attribute(
-            HwpAttributedStringKey.continuedParagraphFragment,
-            at: attributed.length - 1,
-            effectiveRange: nil
-        ) != nil
+        let marks = attributed.attributes(at: attributed.length - 1, effectiveRange: nil)
+        return marks[HwpAttributedStringKey.continuedParagraphFragment] != nil
+            && marks[HwpAttributedStringKey.clippedParagraph] == nil
     }
 
     /// 검색(#75)의 목록 dedup이 같은 판정을 재사용한다 — 각자

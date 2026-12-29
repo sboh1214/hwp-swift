@@ -7,10 +7,43 @@ extension HwpHitTester {
     /// 블록 하나가 그 점에 내는 답 (`hit(page:point:)`의 한 칸).
     enum BlockAnswer {
         /// 이 블록이 답한다 — 위에 양보 중인 글자 claim이 없으면 그대로 결과다.
-        case final(HwpHitResult)
+        case final(HwpHitResult, inCaption: Bool = false)
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
-        case yielding(HwpHitResult)
+        case yielding(HwpHitResult, inCaption: Bool = false)
+        /// 블록이 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
+        case clear(HwpHitResult)
+
+        /// 표 캡션이 낸 답인가.
+        var isInCaption: Bool {
+            switch self {
+            case let .final(_, inCaption), let .yielding(_, inCaption): inCaption
+            case .clear: false
+            }
+        }
+    }
+
+    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리, 본문과 각주와 수식의
+    /// 글이 없는 자리다. 글은 조판해야 알므로 아래에 캡션이 놓였을 때만 본다.
+    func isUnpainted(
+        _ block: AnyHwpBlock, layers: LayerHit, at point: CGPoint, isOverCaption: Bool
+    ) -> Bool {
+        switch (block.payload, layers) {
+        case (.table, .miss):
+            return true
+        case let (.shape(geometry), _):
+            return !geometry.paints(CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY))
+        case let (.footnote(footnote), .miss):
+            return isOverCaption && !paintsContent(footnote, origin: block.frame.origin, at: point)
+        case (nil, _):
+            guard isOverCaption, block.kind.holdsText else { return false }
+            // 빈 문단은 글이 없는 블록이다.
+            return HwpBlockContentWalker.plainText(of: block).map {
+                !textPaints($0, in: block.frame, at: point)
+            } ?? true
+        default:
+            return false
+        }
     }
 
     /// 양보 중인 글자 claim(`yielding` — 가장 위에서 양보를 시작한 블록의 것) 밑에서 처음 나온
@@ -104,8 +137,9 @@ extension HwpHitTester {
             textboxes: footnote.textboxes, nestedTables: footnote.nestedTables,
             at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         )
-        if case .miss = layers {
-            return false
+        switch layers {
+        case .miss, .raised: return false
+        case .found, .occluded, .raisedCellText: break
         }
         return true
     }

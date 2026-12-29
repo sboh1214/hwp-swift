@@ -46,6 +46,8 @@ struct HwpParagraphMeasurer {
         /// 참: 저장본 라인 캐시 높이가 유효하면 CT 높이 대신 쓴다 (표 셀·각주 —
         /// 폰트 대체로 CT 줄 수가 부풀지 않게). 글상자는 거짓 — CT 측정 그대로.
         var preferCachedHeight = false
+        /// 참: 줄에 놓은 그림이나 도형보다 낮은 저장된 줄은 쓰지 않는다 (표 캡션). 셀과 각주는 종전대로 쓴다.
+        var rejectsLinesShorterThanObjects = false
         /// 참: 문단 위 간격 절반을 항상 가산한다 (표 셀 — CT는 프레임 첫 문단에
         /// paragraphSpacingBefore를 적용하지 않으므로, 문단별 개별 조판인 셀은
         /// 직접 더한다. 렌더 배치에서 같은 값만큼 문단 상단을 내린다).
@@ -60,6 +62,8 @@ struct HwpParagraphMeasurer {
         /// 대신 쓴다 (`HwpTextRunBuilder.inlineTableHeights`). 표를 그 자리에 그리는 호출부
         /// (각주·미주)만 넘긴다.
         var inlineTableHeights: [Int: CGFloat] = [:]
+        /// 줄에 놓는 표가 그 줄에서 쓸 자리 (`HwpTextRunBuilder.inlineTableLineBoxes`).
+        var inlineTableLineBoxes: [Int: CGSize] = [:]
     }
 
     struct Result {
@@ -87,6 +91,7 @@ struct HwpParagraphMeasurer {
             attributeCache: attributeCache
         )
         builder.inlineTableHeights = options.inlineTableHeights
+        builder.inlineTableLineBoxes = options.inlineTableLineBoxes
         let attributed = builder.build(
             paragraph: paragraph,
             controlReplacements: options.controlReplacements,
@@ -123,7 +128,9 @@ struct HwpParagraphMeasurer {
         // 각주는 이어지는 문단이 간격 없이 붙는 실측 규약이라 캐시 높이 그대로 둔다.
         // 비-캐시 경로는 totalHeight가 이미 간격을 포함한다 (P2).
         if options.preferCachedHeight,
-           let extent = HwpParagraphLayout.cachedLineExtent(paragraph)
+           let extent = HwpParagraphLayout.cachedLineExtent(paragraph),
+           !options.rejectsLinesShorterThanObjects
+           || !HwpParagraphLayout.objectsOutgrowSavedLines(of: paragraph, lines: frame.lines)
         {
             frame = HwpParagraphFrame(
                 totalHeight: extent.advanceHeight + spacingBefore + spacingAfter,

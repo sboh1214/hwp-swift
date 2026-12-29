@@ -12,6 +12,7 @@ extension HwpEditorTextLocator {
     /// 안이거나, 셀에 이 쪽에서 편집할 글자가 없으면(되풀이된 제목 행) nil.
     package func caret(at point: CGPoint, pageIndex page: Int) -> HwpEditorCaret? {
         guard geometry.document.pages.indices.contains(page) else { return nil }
+        guard !isAroundCaption(point, page: page) else { return caretAroundCaption(at: point, page: page) }
         let ordinals = pageIndex(page).ordinals
         let candidates: [Int]
         switch container(at: point, page: page) {
@@ -23,6 +24,11 @@ extension HwpEditorTextLocator {
             let body = ordinals.filter(\.key.isTopLevel).flatMap(\.value).sorted()
             candidates = body.isEmpty ? ordinals.flatMap(\.value).sorted() : body
         }
+        return nearestCaret(to: point, among: candidates, page: page)
+    }
+
+    /// 단위들 가운데 점에서 가장 가까운 캐럿.
+    func nearestCaret(to point: CGPoint, among candidates: [Int], page: Int) -> HwpEditorCaret? {
         guard let ordinal = nearestUnit(to: point, among: candidates, page: page) else {
             return nil
         }

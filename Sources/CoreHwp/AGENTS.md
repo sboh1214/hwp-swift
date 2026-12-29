@@ -186,6 +186,8 @@ ID로 dispatch된다.
   (`HwpParagraph.inheritedShapeId`)과 실제로 넣는 모양(`HwpParagraphContent.insertionPoint`),
   선택의 모양과 모양을 바꾸는 범위가 그렇다. 어긋나면 서식 막대가 보인 것과 다른 글자가 들어가거나
   켠 서식을 끌 수 없다. `HwpEditableDocumentRuleTests`가 픽스처의 모든 캐럿 자리에서 견준다.
+- 셀 번호는 `HwpTable.cellArray`의 자리와 같다. 캡션은 세지 않으며 고칠 수도 없다 — 그림과 도형의
+  캡션처럼 표가 든 문단을 되쓸 때 바이트 그대로 남는다.
 - 구간에 표가 통째로 들면 서식과 정렬은 그 **셀의 문단까지** 바꾸고 읽는다(중첩 표도). 셀을 넘는
   선택은 표를 통째로 고른 것이므로, 여기서 셀을 빼면 고른 글이 그대로인데 성공했다고 하게 된다.
 - 밑줄 종류 `CENTER`(가운데)는 밑줄이 아니라 취소선이다 — 한글이 취소선만 켠 글자를 이렇게 적고,
@@ -305,6 +307,7 @@ payload를 읽기 전에 `HwpError.invalidRecordTree`로 거부합니다. 실문
 | 내장 OLE 개체 (BinData `.OLE`) | `HwpEmbeddedChart.chartXML`이 4바이트 길이 프리픽스 + CFB에서 `OOXMLChartContents` XML을 추출. OLEKit은 miniFAT 없는 내장 CFB를 거부해 자체 최소 CFB 리더 (`EmbeddedCompoundFile`) 사용 |
 | `ViewText` 스토리지 (표시용 본문) | 변경 추적 저장본은 표시 본문 (삭제 텍스트 포함)을 ViewText에 둔다 — `viewSectionArray`로 파싱 (실패 시 빈 배열 폴백), `displaySectionArray`가 렌더 본문 선택. 자식 구성이 BodyText 구역 수와 다르면 압축 해제 전에 거부해 빈 폴백으로 보낸다 (초과분 절단은 손상본을 유효 본문으로 통과시킴). 단 자원 한도 error 2종은 폴백하지 않고 전파. PARA_RANGE_TAG는 한 레코드에 태그 N개 (12바이트씩) — `HwpParaRangeTag.loadArray` |
 | table control (`tbl `) | table property와 cell paragraph를 typed model로 파싱하고 cell header raw payload 보존 |
+| 표 캡션 (표 71·72) | **`TABLE`(77) 레코드 앞의 `LIST_HEADER`(72)는 셀이 아니라 캡션이다.** `HwpTable.caption`(`HwpCaption`)에 담고 `cellArray`에는 `TABLE` 뒤의 리스트만 담는다. 공통 리스트 머리 8바이트 뒤에 캡션 속성 14바이트(방향·폭·간격·텍스트 최대 길이)가 오고, 그보다 짧으면 한글이 새 캡션에 쓰는 기본값으로 읽는다. 앞에 리스트가 둘 이상이면 첫째만 캡션이고 나머지는 `unknownChildren`으로 간다 |
 | 셀 속성 (표 80) `height` | **저장값이 실제 셀 높이가 아닐 수 있다.** 한컴오피스 한글 12.30 macOS(build 6446)는 `표 > 표 만들기`로 만든 표의 셀 높이를 내용과 무관하게 **위아래 안쪽 여백 합(141 + 141 = 282 HWPUNIT)**으로 저장한다 — 2026-09-07 실측: 2×2 표의 1줄·4줄·2문단·빈 셀 4개 전부 282(HWP·HWPX 동일), 화면 행 높이는 줄 캐시 마지막 줄 아래 + 여백(6082·2882 HWPUNIT ≈ 60.7·29.0pt 실측)이고 표 공통 속성 `height` 8964가 그 합이다. `numbering-sequence` 쌍(같은 앱 저장)도 282. 윈도우 저장본(noori)과 헌법주석은 사용자가 정한 높이(2348·1000 등)를 담되 내용보다 작을 수 있다(헌법주석 s24/p490: 1000 < 2줄 1108 = 표 공통 속성 1108). 셀 문단 줄 캐시의 `lineLocation`은 셀 안에서 문단을 넘어 누적된다(2문단 셀 0·1600). 뷰어는 저작 높이를 `줄 캐시 상자 + 여백`의 하한으로 보정한다 (#160, `Sources/HwpKitCore/AGENTS.md` "캐시 높이 우선") |
 | field hyperlink control (`%hlk`) | URL을 typed model로 파싱하고 raw payload/trailing bytes 보존 |
 | field controls | known field ctrl id를 enum으로 보존하고 raw payload/trailing bytes/child records 보존. `memo` 실제 fixture의 `MEMO/...` parameter를 가진 unknown field는 memo control로 분류하고 parameter marker/components/author 보존을 검증. 메모 본문은 문단의 MEMO_LIST(93) 뒤 문단(66) 자식 — `HwpParagraph.memoParagraphArray`로 파싱 (unknownChildren에서 소비) |

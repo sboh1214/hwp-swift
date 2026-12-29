@@ -74,6 +74,17 @@ struct HwpFragmentLineAdvances {
         return required
     }
 
+    /// 줄 `start`부터 문단 끝까지가 `available`에 들어가는가 (`fitHeight(from:through:)`). 안 들어가는 줄에서
+    /// 멈추므로, 긴 문단에서 단마다 물어도 남은 줄을 다 훑지 않는다.
+    func tailFits(from start: Int, in available: CGFloat) -> Bool {
+        var top: CGFloat = 0
+        for index in start ..< lines.count {
+            guard HwpPageEndFit.fits(top + fitHeight(index), in: available) else { return false }
+            top += advance(index)
+        }
+        return true
+    }
+
     /// 줄 `boundary` 앞에서 끊긴 조각의 높이가 **측정 줄 전진량만으로** 났는지 (#166). 마지막
     /// 줄의 전진량은 `textHeight`의 잔여라 그 줄을 담은 조각은 `textHeight`가 측정값일 때만
     /// 그렇고, 원점이 비단조라 평균으로 폴백한 문단은 모든 조각이 `textHeight`의 몫이다.
@@ -326,10 +337,17 @@ struct HwpFragmentRemainder {
         extra: (Int) -> CGFloat = { _ in 0 }
     ) -> (count: Int, height: CGFloat) {
         let greedy = fit(in: available, extra: extra)
+        let allowed = lines(upTo: greedy.count, policy: policy, columnIsEmpty: columnIsEmpty)
+        return allowed.count < greedy.count ? allowed : greedy
+    }
+
+    /// 다음 줄부터 `count`줄을 넘기지 않게 끊을 때 규칙이 남기는 줄 수와 그 전진량 합.
+    func lines(
+        upTo count: Int, policy: HwpParagraphSplitPolicy, columnIsEmpty: Bool
+    ) -> (count: Int, height: CGFloat) {
         let allowed = policy.allowedCount(
-            fitting: greedy.count, remaining: lines.count - lineIndex, columnIsEmpty: columnIsEmpty
+            fitting: count, remaining: lines.count - lineIndex, columnIsEmpty: columnIsEmpty
         )
-        guard allowed < greedy.count else { return greedy }
         var height: CGFloat = 0
         for offset in 0 ..< allowed {
             height += advances.advance(lineIndex + offset)
@@ -363,6 +381,13 @@ struct HwpFragmentRemainder {
             return lines.isEmpty ? fitHeightWithoutLines ?? advances.textHeight : 0
         }
         return advances.fitHeight(from: lineIndex, through: lines.count - 1)
+    }
+
+    /// 끝의 `count`줄을 뺀 남은 줄만으로도 `room`을 넘치는가. 줄의 자리를 알 수 없으면(평균 전진량) 거짓이다.
+    func overflows(_ room: CGFloat, droppingLast count: Int) -> Bool {
+        let end = lines.count - 1 - count
+        guard advances.strictlyIncreasing, end >= lineIndex else { return false }
+        return !HwpPageEndFit.fits(advances.fitHeight(from: lineIndex, through: end), in: room)
     }
 
     /// 아직 놓지 않은 줄들의 문자열 범위 (문단 조판 문자열 기준).

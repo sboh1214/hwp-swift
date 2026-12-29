@@ -22,6 +22,18 @@ public struct HwpTextUnit {
     /// 편집기가 모델 문단을 찾는 열쇠이고, 복사의 접합 판정은 이 값을 보지 않는다 — 셀
     /// 조각에도 값이 있어 `paragraphKey`의 "nil이면 컨테이너" 규약과 다르다.
     public let paragraphPath: HwpParagraphPath?
+    /// 표의 캡션에 든 문단인가. `paragraphId`가 같아도 칸의 문단과 이어지지 않는다.
+    var isInCaption = false
+    /// 캡션이 있는 표가 든 칸에서 겹침 순서대로 그리는 표의 글인가 (`HwpNestedTableFrame.sharesObjectOrder`).
+    var sharesObjectOrder = false
+    /// 다른 글과 겹쳐 놓이는 글인가. 그런 글은 자리가 아니라 보이는 글자로 고른다.
+    var overlaps: Bool {
+        isInCaption || sharesObjectOrder
+    }
+
+    /// 줄이 `rect` 옆과 아래로 나가는 만큼 (`HwpLaidOutParagraph.linesOutsideRect`). 본문 문단은 줄을 조판해야 알므로
+    /// nil이고 블록이 안다 (`AnyHwpBlock.linesOutsideFrame`).
+    var linesOutsideRect: CGSize?
 
     public init(
         blockIndex: Int,
@@ -47,6 +59,7 @@ public struct HwpTextUnit {
 /// `HwpBlockContentWalker`를 렌더 (`HwpPaintListBuilder`)와 공유해 선택
 /// 지오메트리가 렌더와 같은 입력을 쓰게 한다 — 계약은
 /// `HwpSelectableTextPaintParityTests`가 고정한다.
+/// 다만 셀 안에서 겹침 순서로 그리는 표도 문서 순서로 읽는다 (`HwpBlockContentWalker.NestedTableOrder`).
 public enum HwpSelectableText {
     public static func units(in page: HwpPage) -> [HwpTextUnit] {
         var units: [HwpTextUnit] = []
@@ -61,8 +74,10 @@ public enum HwpSelectableText {
             // 접합을 판정한다 (`HwpSelectionGeometry.joinsWithPrevious`).
             let paragraphKey = block.payload == nil ? block.source?.paragraphKey : nil
             var unitIndex = 0
-            HwpBlockContentWalker.walkListedText(block: block) { attributed, rect, origin, _ in
-                units.append(HwpTextUnit(
+            HwpBlockContentWalker.walkListedText(
+                block: block, nestedTables: .reading
+            ) { attributed, rect, origin, _ in
+                var unit = HwpTextUnit(
                     blockIndex: blockIndex,
                     unitIndex: unitIndex,
                     attributedString: attributed,
@@ -70,7 +85,11 @@ public enum HwpSelectableText {
                     paragraphId: origin.paragraphId,
                     paragraphKey: paragraphKey,
                     paragraphPath: origin.path
-                ))
+                )
+                unit.isInCaption = origin.isInCaption
+                unit.sharesObjectOrder = origin.sharesObjectOrder
+                unit.linesOutsideRect = origin.paragraph?.linesOutsideRect
+                units.append(unit)
                 unitIndex += 1
             }
         }

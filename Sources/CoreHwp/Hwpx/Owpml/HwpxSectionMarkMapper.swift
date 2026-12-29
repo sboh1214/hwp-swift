@@ -145,9 +145,7 @@ enum HwpxSectionMarkMapper {
         _ node: HwpxXMLNode,
         context: HwpxMappingContext
     ) throws -> HwpOtherControl? {
-        guard let kind = HwpxFootnoteMapper.autoNumberKinds[
-            node.attribute("numType") ?? "PAGE"
-        ], let number = numberValue(node) else {
+        guard let (kind, number) = newNumberFields(of: node) else {
             return nil
         }
 
@@ -156,6 +154,16 @@ enum HwpxSectionMarkMapper {
         payload.appendHwpxLittleEndian(kind)
         payload.appendHwpxLittleEndian(number)
         return try loaded(payload, node: node, consumed: [], context: context)
+    }
+
+    /// 표 143의 번호 종류와 번호. 둘 중 하나라도 해석할 수 없으면 nil이다.
+    static func newNumberFields(of node: HwpxXMLNode) -> (kind: UInt32, number: UInt16)? {
+        guard let kind = HwpxFootnoteMapper.autoNumberKinds[
+            node.attribute("numType") ?? "PAGE"
+        ], let number = numberValue(node) else {
+            return nil
+        }
+        return (kind, number)
     }
 
     /// `hp:newNum@num` — 부재는 참조 모델 기본값 1, 해석 불가는 nil(강등)이다.

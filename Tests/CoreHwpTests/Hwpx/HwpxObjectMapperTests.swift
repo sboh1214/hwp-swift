@@ -253,7 +253,7 @@ final class HwpxObjectMapperTests: XCTestCase {
             .replacingOccurrences(
                 of: "<hp:inMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>",
                 with: "<hp:inMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>"
-                    + "<hp:caption side=\"TOP\"/>"
+                    + "<hp:label topmargin=\"0\"/>"
             )
             .replacingOccurrences(
                 of: "<hp:cellMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>",
@@ -265,7 +265,7 @@ final class HwpxObjectMapperTests: XCTestCase {
         func names(_ records: [HwpUnknownRecord]) -> [String] {
             records.compactMap { String(bytes: $0.payload, encoding: .utf8) }
         }
-        expect(names(table.unknownChildren)) == ["caption"]
+        expect(names(table.unknownChildren)) == ["label"]
         expect(names(table.cellArray[0].header.unknownChildren)) == ["cellzoneList"]
 
         // 전부 소비되는 기본 표는 강등 0건 (음성 대조).

@@ -190,18 +190,57 @@ extension HwpParagraphLayout {
 
 // MARK: - 줄 앵커 추출 (측정과 조각 접기가 공유)
 
+extension HwpDrawnTextLayout {
+    /// 줄에 놓인 개체마다 그려진 줄에서의 왼쪽 (컨트롤 서수별 첫 자리). 빈칸을 벌려 다시 조판하는 줄
+    /// (`HwpWordJustification`)은 잰 줄과 개체의 자리가 다르다.
+    static func inlineAnchorLefts(
+        in attributedString: NSAttributedString, lineWidth: CGFloat
+    ) -> [Int: CGFloat] {
+        var lefts: [Int: CGFloat] = [:]
+        for line in lines(attributedString: attributedString, origin: .zero, lineWidth: lineWidth) {
+            for anchor in HwpParagraphLayout().inlineAnchors(in: line.line) where lefts[anchor.controlIndex] == nil {
+                lefts[anchor.controlIndex] = line.baselineOrigin.x + anchor.xOffset
+            }
+        }
+        return lefts
+    }
+}
+
+extension HwpLaidOutParagraph {
+    /// 줄에 놓인 개체의 가로를 그려진 줄에 맞춘 사본.
+    func movingInlineAnchorsToDrawnLines() -> HwpLaidOutParagraph {
+        guard frame.lines.contains(where: { !$0.inlineAnchors.isEmpty }) else { return self }
+        let lefts = HwpDrawnTextLayout.inlineAnchorLefts(in: attributedString, lineWidth: rect.width)
+        return withLines(frame.lines.map { line in
+            HwpLineFrame(
+                origin: line.origin, width: line.width, baseline: line.baseline,
+                attributedRange: line.attributedRange,
+                inlineAnchors: line.inlineAnchors.map { anchor in
+                    HwpInlineAnchor(
+                        controlIndex: anchor.controlIndex,
+                        xOffset: lefts[anchor.controlIndex].map { $0 - line.origin.x } ?? anchor.xOffset,
+                        ascent: anchor.ascent, width: anchor.width
+                    )
+                },
+                boxHeight: line.boxHeight, objectBaselineRatio: line.objectBaselineRatio
+            )
+        })
+    }
+}
+
 extension HwpParagraphLayout {
     /// 라인의 run에서 컨트롤 마커 (hwp.controlIndex attribute) 위치를 추출한다.
     /// 조각의 slight-overflow 한 줄 앵커(`fragmentLineFramesAsDrawn`)도 같은 추출을 쓴다.
     func inlineAnchors(in line: CTLine) -> [HwpInlineAnchor] {
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return [] }
+        // 양방향 줄에서 첫 글자의 자리는 run의 오른쪽 끝이거나 옆 run의 끝이다. run이 놓인 자리로 잰다.
+        let isBidirectional = runs.contains { CTRunGetStatus($0).contains(.rightToLeft) }
         var anchors: [HwpInlineAnchor] = []
         for run in runs {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             guard let number = attributes[HwpAttributedStringKey.controlIndex] as? NSNumber
             else { continue }
             let range = CTRunGetStringRange(run)
-            let xOffset = CTLineGetOffsetForStringIndex(line, range.location, nil)
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             let width = CGFloat(CTRunGetTypographicBounds(
@@ -211,9 +250,10 @@ extension HwpParagraphLayout {
                 &descent,
                 nil
             ))
+            let xOffset = isBidirectional ? HwpDrawnTextLayout.runExtent(of: run)?.minX : nil
             anchors.append(HwpInlineAnchor(
                 controlIndex: number.intValue,
-                xOffset: xOffset,
+                xOffset: xOffset ?? CTLineGetOffsetForStringIndex(line, range.location, nil),
                 ascent: ascent,
                 width: width
             ))

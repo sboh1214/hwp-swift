@@ -227,6 +227,8 @@ extension HwpEditorTextLocator {
     /// 쪽 하나에서 편집할 수 있는 단위의 색인.
     struct PageIndex {
         var ordinals: [HwpParagraphPath: [Int]] = [:]
+        /// 이 쪽의 모든 글(편집할 수 없는 글까지)과 그 단위. 쪽이 글을 붙들고 있으므로 신원이 겹치지 않는다.
+        var textOrdinals: [ObjectIdentifier: Int] = [:]
         /// 이 쪽에 걸린 최상위 문단의 앞뒤 끝 — 문단이 놓인 쪽을 이진 탐색하는 열쇠
         var first: HwpParagraphKey?
         var last: HwpParagraphKey?
@@ -239,6 +241,7 @@ extension HwpEditorTextLocator {
         var result = PageIndex()
         guard pages?.contains(page) != false else { return result }
         for (ordinal, unit) in geometry.units(forPage: page).enumerated() {
+            result.textOrdinals[ObjectIdentifier(unit.attributedString)] = ordinal
             guard let path = unit.paragraphPath, !isClone(unit), editPath(for: path) != nil else {
                 continue
             }

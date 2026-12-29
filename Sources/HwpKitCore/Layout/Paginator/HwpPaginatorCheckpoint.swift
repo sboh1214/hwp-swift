@@ -68,6 +68,10 @@ struct HwpPaginatorState: @unchecked Sendable {
     var trailingSpacesBelowLineBox: [Int: CGFloat]
     /// 커서의 문단이 글줄 앞 표를 이미 처리했으면 그 기록, 아니면 nil
     var tablesPlacedBeforeText: [Int: Int]?
+    /// 커서의 문단이 진입 처리를 마치고 빈 쪽을 넘겼는가
+    var leavesEmptyPage: Bool
+    /// 그 표들의 옆 캡션에서 보인 몫 — 이어 조판할 때는 그 표를 다시 놓지 않는다
+    var sideCaptions: HwpSideCaptionLog.Entries
     var chromeRegisteredBeforeText: Set<Int>
     var chromeScannedBefore: Int
     var nextLogicalPageNumber: Int

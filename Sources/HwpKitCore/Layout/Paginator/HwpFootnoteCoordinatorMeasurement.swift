@@ -193,6 +193,13 @@ extension HwpFootnoteCoordinator {
         var preview: Int
         var landed = 0
         var stopped: Bool
+        /// 안쪽 표의 각주도 재는가 (`anticipatedTableCellFootnoteRoom`).
+        var walksTables = false
+        /// 번호만 세고 높이는 재지 않는가. 높이를 재면 저장된 쪽 나눔에서 갈리는 각주에서 멈춰 뒤의 번호를 못 센다.
+        var countsOnly = false
+        /// 앞 조각이 번호만 매기고 미룰 컨테이너 안 각주의 첫 번호 (컨트롤 서수별). 마지막 조각까지 이어 재는
+        /// 예약(`anticipatedFootnoteRoom`)만 적는다. nil이면 적지 않는다.
+        var deferredNumbers: [Int: Int]?
     }
 
     /// 흐름 분할 비최종 조각 예약의 증분 커서 (#207 PR 리뷰 2) — 후보 줄마다 서수 범위가 늘 때
@@ -276,7 +283,7 @@ extension HwpFootnoteCoordinator {
 
     /// 배치와 동형: 실리는 노트 수만큼의 경계 간격 (페이지 첫 노트는 경계가 하나 적다) +
     /// 페이지 첫 각주면 구분선 오버헤드.
-    private static func preflightTotal(
+    static func preflightTotal(
         body: CGFloat, landed: Int,
         metrics: HwpFootnoteLayout.ReservationMetrics, firstOnPage: Bool
     ) -> CGFloat {
@@ -286,39 +293,7 @@ extension HwpFootnoteCoordinator {
             + (firstOnPage ? metrics.separatorOverhead : 0)
     }
 
-    /// 주어진 grid 행 범위의 셀 각주가 예약할 높이 — pending/reserved/counter를
-    /// 바꾸지 않고 측정만 한다 (표 세그먼트 크기 산정 전 예약용, collect와 동형
-    /// 필터). 셀 각주가 없으면 0이라 표 배치가 기존과 동일하다.
-    mutating func anticipatedTableCellFootnoteHeight(
-        cellsByRow: [Int: [(index: Int, cell: CoreHwp.HwpTableCell)]],
-        rows: ClosedRange<Int>,
-        environment: Environment,
-        childParagraphs: ChildParagraphs,
-        numbering: HwpNumberingScope.TableCells? = nil
-    ) -> CGFloat {
-        var state = PreflightState(preview: footnoteCounter, stopped: reservationStopsAtSplit)
-        var body: CGFloat = 0
-        for (cellIndex, cell) in Self.cellsInRows(cellsByRow, rows: rows) {
-            for (paragraphIndex, paragraph) in cell.paragraphArray.enumerated() {
-                body += anticipatedFootnoteBodyHeight(
-                    for: paragraph,
-                    state: &state,
-                    environment: environment,
-                    childParagraphs: childParagraphs,
-                    numbering: numbering?.paragraph(
-                        cellIndex: cellIndex, paragraphIndex: paragraphIndex
-                    )
-                )
-            }
-        }
-        return Self.preflightTotal(
-            body: body, landed: state.landed,
-            metrics: footnoteReservationMetrics(environment: environment),
-            firstOnPage: pendingFootnotes.isEmpty
-        )
-    }
-
-    private mutating func anticipatedFootnoteBodyHeight(
+    mutating func anticipatedFootnoteBodyHeight(
         for paragraph: CoreHwp.HwpParagraph,
         depth: Int = 0,
         state: inout PreflightState,
@@ -355,7 +330,7 @@ extension HwpFootnoteCoordinator {
                 if !paragraphs.isEmpty {
                     let number = state.preview
                     state.preview += 1
-                    total += anticipatedNoteHeight(
+                    total += state.countsOnly ? 0 : anticipatedNoteHeight(
                         paragraphs: paragraphs, number: number, state: &state,
                         environment: environment
                     ) { container?.paragraph(childIndex: $0) }
@@ -376,9 +351,9 @@ extension HwpFootnoteCoordinator {
                 }
                 continue
             }
-            guard depth < 3 else { continue }
+            guard depth < Self.maximumDepth else { continue }
             // 셀 각주는 행이 실리는 페이지에서 수집/예약되므로 예측에서도 제외
-            if case .table = ctrl {
+            if case .table = ctrl, !state.walksTables {
                 continue
             }
             // 각주 컨트롤의 자식은 그 조각이, 나머지 컨테이너(글상자·도형·미주)의 자식은
@@ -393,10 +368,15 @@ extension HwpFootnoteCoordinator {
                 // (`deferNestedNotes`) 배치만 미루므로 예약도 번호만 소비한다 — 그 뒤 직접 각주의
                 // 라벨을 같은 번호로 재야 한다 (PR 리뷰).
                 if inFragment {
+                    state.deferredNumbers?[ordinal] = state.preview
                     state.preview += Self.nestedFootnoteCount(in: ctrl, childParagraphs: childParagraphs)
                 }
                 continue
             }
+            let next = state.preview
+            let deferred = depth == 0 ? state.deferredNumbers?[ordinal] : nil
+            state.preview = deferred ?? next
+            defer { state.preview = deferred == nil ? state.preview : next }
             for (childIndex, (nested, _)) in childParagraphs(ctrl).enumerated()
                 where nested.ctrlHeaderArray != nil
             {
@@ -456,27 +436,34 @@ extension HwpFootnoteCoordinator {
 
     /// 컨테이너 안의 각주 수 — 비최종 조각 예약의 번호 미리보기용. 수집(`collectFootnotes(depth:)`)과
     /// 같은 순회다 (PR 리뷰 2): 깊이 `depth`의 컨테이너는 그 자식 문단(깊이 `depth + 1`)의 직접
-    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀 제외)로 내려가되 자식 문단의 깊이가
+    /// 각주를 세고, 각주 컨트롤을 포함한 모든 컨테이너(표 셀은 `walksTables`일 때만)로 내려가되 자식 문단의 깊이가
     /// 3을 넘는 곳까지는 가지 않는다 — 각주 안 각주도 번호를 소비한다.
     private static func nestedFootnoteCount(
-        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, depth: Int = 0
+        in ctrl: CoreHwp.HwpCtrlId, childParagraphs: ChildParagraphs, walksTables: Bool = false, depth: Int = 0
     ) -> Int {
-        guard depth < 3 else { return 0 }
+        guard depth < maximumDepth else { return 0 }
+        return childParagraphs(ctrl).reduce(0) { count, nested in
+            count + footnoteCount(
+                in: nested.0, childParagraphs: childParagraphs, walksTables: walksTables, depth: depth + 1
+            )
+        }
+    }
+
+    /// 깊이 `depth`인 문단과 그 안의 각주 수.
+    static func footnoteCount(
+        in paragraph: CoreHwp.HwpParagraph, childParagraphs: ChildParagraphs, walksTables: Bool, depth: Int
+    ) -> Int {
         var count = 0
-        for (nested, _) in childParagraphs(ctrl) {
-            for child in nested.ctrlHeaderArray ?? [] {
-                if case let .footnote(list) = child,
-                   !list.listArray.flatMap(\.paragraphArray).isEmpty
-                {
-                    count += 1
-                }
-                if case .table = child {
-                    continue
-                }
-                count += nestedFootnoteCount(
-                    in: child, childParagraphs: childParagraphs, depth: depth + 1
-                )
+        for ctrl in paragraph.ctrlHeaderArray ?? [] {
+            if case let .footnote(list) = ctrl, !list.listArray.flatMap(\.paragraphArray).isEmpty {
+                count += 1
             }
+            if case .table = ctrl, !walksTables {
+                continue
+            }
+            count += nestedFootnoteCount(
+                in: ctrl, childParagraphs: childParagraphs, walksTables: walksTables, depth: depth
+            )
         }
         return count
     }

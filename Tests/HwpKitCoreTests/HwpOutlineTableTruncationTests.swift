@@ -83,6 +83,35 @@ import XCTest
             expect(outline.map(\.title)) == ["A1 앵커", "B1 앵커", "B2 앵커"]
         }
 
+        /// 조각 수의 상한에 걸려 아래 캡션을 못 놓은 표가 있어도, 다 놓인 같은 표의 캡션은 목록에 남는다.
+        func testBottomCaptionOfAnEqualTableThatFitsIsListed() async throws {
+            typealias Support = TableCaptionSupport
+            func placed(leading: Int) async throws -> (titles: [String], captions: Int) {
+                let table = HwpSynthetic.placed(try Support.table(
+                    rows: 4, caption: Support.caption(.bottom, paragraphs: [Support.bookmarked("캡션")])
+                ), treatAsChar: false)
+                let paginator = HwpPaginator(
+                    sections: [Support.section(
+                        try (0 ..< leading).map { _ in try HwpSynthetic.textParagraph("앞") }
+                            + [Support.host(table), Support.host(table)],
+                        sectionDef: HwpSynthetic.sectionDef(pageHeight: 19920)
+                    )],
+                    index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic
+                )
+                await paginator.overrideMaximumTableSegments(1)
+                var captions = 0
+                for page in await 0 ..< (try paginator.totalPages()) {
+                    let blocks = try await paginator.page(at: page)?.blocks ?? []
+                    captions += blocks.filter { $0.kind == .textbox }.count
+                }
+                return await (paginator.outline().map(\.title), captions)
+            }
+            for leading in 0 ..< 5 {
+                let placed = try await placed(leading: leading)
+                expect(placed.titles.count).to(equal(placed.captions), description: "\(leading)")
+            }
+        }
+
         private func anchoredCell(
             _ text: String, _ anchor: String
         ) throws -> [CoreHwp.HwpParagraph] {

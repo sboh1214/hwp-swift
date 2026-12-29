@@ -330,7 +330,7 @@ private extension HwpParagraph {
             guard error.canFallbackToRawGenShapeObject else {
                 throw error
             }
-            return try .notImplemented(HwpCtrlHeader.load(record))
+            return try .notImplemented(HwpCtrlHeader.uninterpretedObject(record))
         }
     }
 
@@ -347,7 +347,7 @@ private extension HwpParagraph {
             guard error.canFallbackToRawGenShapeObject else {
                 throw error
             }
-            return try .notImplemented(HwpCtrlHeader.load(record))
+            return try .notImplemented(HwpCtrlHeader.uninterpretedObject(record))
         }
 
         switch ctrlId {
@@ -390,7 +390,7 @@ private extension HwpParagraph {
             guard error.canFallbackToRawControl else {
                 throw error
             }
-            return try .notImplemented(HwpCtrlHeader.load(record))
+            return try .notImplemented(HwpCtrlHeader.uninterpretedObject(record))
         }
     }
 
