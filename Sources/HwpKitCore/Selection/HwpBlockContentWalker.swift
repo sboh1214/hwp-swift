@@ -323,9 +323,19 @@ extension HwpBlockContentWalker {
     /// `.text`에만 `textBounds`를 주던 자격이 그랬다).
     static func plainText(of block: AnyHwpBlock) -> NSAttributedString? {
         guard block.payload == nil,
-              [.text, .table, .textbox, .footnote].contains(block.kind),
+              block.kind.holdsText,
               let attributed = block.attributedString, attributed.length > 0
         else { return nil }
         return attributed
+    }
+}
+
+extension HwpBlockKind {
+    /// 페이로드가 없으면 글(`plainText`)만 그리는 종류인가. 글도 없으면 아무것도 그리지 않는다.
+    var holdsText: Bool {
+        switch self {
+        case .text, .table, .textbox, .footnote: true
+        case .image, .shape, .placeholder: false
+        }
     }
 }

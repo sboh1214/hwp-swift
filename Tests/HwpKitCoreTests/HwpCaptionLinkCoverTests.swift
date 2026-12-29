@@ -236,7 +236,7 @@ import XCTest
         /// 글 뒤에 놓인 캡션의 링크는 그 위에 있는 본문이나 각주나 수식의 글이 없는 자리에서도 열리고, 글자 위에서는 열리지
         /// 않는다.
         func testLinkSeenBesideAShortLineOpens() async throws {
-            for name in ["본문", "각주", "수식"] {
+            for name in ["본문", "각주", "수식", "빈 조각"] {
                 let isNote = name == "각주"
                 let captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
                     .top, paragraphs: [try Support.linked("", link: String(repeating: "링크", count: 12))]
@@ -264,12 +264,20 @@ import XCTest
                     : .text(blockIndex: index, characterIndex: nil)
                 if name == "수식" {
                     // 수식은 글만 있는 글상자 블록이다.
-                    var blocks = page.blocks
-                    blocks[index] = AnyHwpBlock(frame: frame, kind: .textbox, attributedString: text)
-                    page = HwpPage(size: page.size, margins: page.margins, blocks: blocks, pageNumber: 1)
+                    page = Self.replacingBlock(
+                        at: index, of: page, with: AnyHwpBlock(frame: frame, kind: .textbox, attributedString: text)
+                    )
                     own = .shape(blockIndex: index)
                 }
-                expect(HwpHitTester().hit(page: page, point: CGPoint(x: glyph.midX, y: glyph.midY))) == own
+                if name == "빈 조각" {
+                    // 저장된 쪽 배분보다 줄이 적으면 문단의 조각에 글이 없다.
+                    page = Self.replacingBlock(
+                        at: index, of: page,
+                        with: AnyHwpBlock(frame: frame, kind: .text, attributedString: NSAttributedString())
+                    )
+                } else {
+                    expect(HwpHitTester().hit(page: page, point: CGPoint(x: glyph.midX, y: glyph.midY))) == own
+                }
                 for (offset, opens) in [(CGFloat(100), true), (link.width + 20, false)] {
                     let hit = HwpHitTester().hit(page: page, point: CGPoint(x: link.minX + offset, y: glyph.midY))
                     if case .hyperlink? = hit {
@@ -280,6 +288,49 @@ import XCTest
                     }
                 }
             }
+        }
+
+        private static func replacingBlock(at index: Int, of page: HwpPage, with block: AnyHwpBlock) -> HwpPage {
+            var blocks = page.blocks
+            blocks[index] = block
+            return HwpPage(size: page.size, margins: page.margins, blocks: blocks, pageNumber: 1)
+        }
+
+        /// 글이 없는 자리가 겹친 문단이 많아도 그 아래의 캡션은 한 번만 찾는다. 시간은 `HWP_PERF=1`일 때만 견준다.
+        func testCaptionUnderManyFramesIsSoughtOnce() async throws {
+            let captioned = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .top, paragraphs: [try Support.linked("", link: String(repeating: "링크", count: 12))]
+            )), treatAsChar: false, verticalRelativeTo: .page, verticalOffset: 0, textWrap: .behindText)
+            let pages = try await Support.pages([Support.host(captioned, suffix: "")])
+            let page = try XCTUnwrap(pages.first)
+            let link = try XCTUnwrap(Support.linkRects(on: page).first)
+            let point = CGPoint(x: link.midX, y: link.midY)
+            // 그 점에 닿지 않는 캡션 표들이 맨 뒤에 있다.
+            let table = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+            let far = AnyHwpBlock(
+                frame: table.frame.offsetBy(dx: 0, dy: 400), kind: .table, payload: table.payload, paintPlane: .behind,
+                zOrder: -1
+            )
+            func covered(by count: Int) -> HwpPage {
+                let frame = CGRect(origin: .zero, size: page.size)
+                let blank = AnyHwpBlock(frame: frame, kind: .text, attributedString: NSAttributedString(string: " "))
+                return HwpPage(
+                    size: page.size, margins: page.margins, blocks: Array(repeating: far, count: 300) + page.blocks
+                        + Array(repeating: blank, count: count),
+                    pageNumber: 1
+                )
+            }
+            func time(under count: Int) -> Duration {
+                let page = covered(by: count)
+                return (0 ..< 10).map { _ in
+                    ContinuousClock().measure { _ = HwpHitTester().hit(page: page, point: point) }
+                }.min() ?? .zero
+            }
+            guard case .hyperlink? = HwpHitTester().hit(page: covered(by: 300), point: point) else {
+                return fail("링크가 안 열린다")
+            }
+            guard HwpCaptionGlyphHitTests.measuresTime else { return }
+            expect(time(under: 300)).to(beLessThan(time(under: 1) * 30))
         }
     }
 #endif

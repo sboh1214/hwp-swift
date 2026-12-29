@@ -32,12 +32,14 @@ public struct HwpHitTester {
         var settled: HwpHitResult?
         // 아무것도 칠하지 않은 블록(빈 칸이나 글의 빈 자리)의 답. 그 뒤에서 캡션이 답하면 버린다.
         var clearCell: HwpHitResult?
-        // 캡션을 그리는 첫 블록의 자리. 그런 답을 만날 때 한 번만 찾는다.
-        var firstCaption: Int?
+        // 이 점까지 그릴 수 있는 캡션이 있는 첫 블록의 자리. 겹친 블록마다 다시 찾지 않는다.
+        lazy var firstCaption = blocks.firstIndex {
+            $0.block.drawsCaption && hitEligibleFrame(for: $0.block).contains(point)
+        } ?? blocks.endIndex
         for (position, (index, block)) in blocks.enumerated().reversed() {
             guard let answer = blockHit(
                 block, index: index, at: point,
-                isOverCaption: hasCaption(below: block, among: blocks[..<position], at: point)
+                isOverCaption: block.kind.holdsText && block.frame.contains(point) && firstCaption < position
             ) else { continue }
             if answer.isInCaption {
                 switch hitOverCaption(blocks[(position + 1) ..< aboveEnd], under: settled, at: point) {
@@ -66,9 +68,7 @@ public struct HwpHitTester {
                 return (inCaption ? nil : clearCell) ?? Self.resolve(result, under: yielding)
             }
             if clearCell != nil {
-                let first = firstCaption ?? blocks.firstIndex { $0.block.drawsCaption } ?? blocks.endIndex
-                firstCaption = first
-                guard position > first else { return clearCell }
+                guard position > firstCaption else { return clearCell }
             }
         }
         return clearCell ?? yielding

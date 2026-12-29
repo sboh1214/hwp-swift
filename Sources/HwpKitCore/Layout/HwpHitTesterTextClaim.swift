@@ -36,21 +36,14 @@ extension HwpHitTester {
         case let (.footnote(footnote), .miss):
             return isOverCaption && !paintsContent(footnote, origin: block.frame.origin, at: point)
         case (nil, _):
-            guard isOverCaption, let text = HwpBlockContentWalker.plainText(of: block) else { return false }
-            return !textPaints(text, in: block.frame, at: point)
+            guard isOverCaption, block.kind.holdsText else { return false }
+            // 빈 문단은 글이 없는 블록이다.
+            return HwpBlockContentWalker.plainText(of: block).map {
+                !textPaints($0, in: block.frame, at: point)
+            } ?? true
         default:
             return false
         }
-    }
-
-    /// 글로 된 블록 `block`의 아래(`lower`, 그리는 순서)에 이 점까지 그릴 수 있는 캡션이 있는가.
-    func hasCaption(
-        below block: AnyHwpBlock, among lower: ArraySlice<(index: Int, block: AnyHwpBlock)>, at point: CGPoint
-    ) -> Bool {
-        guard block.kind == .footnote || HwpBlockContentWalker.plainText(of: block) != nil,
-              block.frame.contains(point)
-        else { return false }
-        return lower.contains { $0.block.drawsCaption && hitEligibleFrame(for: $0.block).contains(point) }
     }
 
     /// 양보 중인 글자 claim(`yielding` — 가장 위에서 양보를 시작한 블록의 것) 밑에서 처음 나온
