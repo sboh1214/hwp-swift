@@ -263,6 +263,7 @@ import XCTest
                     )
                     outer.cellArray[0].header.cellProperty?.height = 100
                     outer.commonCtrlProperty.height = 4800
+                    outer.commonCtrlProperty.propertyInfo.heightRelativeTo = .absolute
                     for (paragraph, saved) in [(captioned, CGFloat(38)), (try host(outer, height: 4800), 48)] {
                         let after = try HwpSynthetic.lineSegParagraph(
                             "다음", segments: [(location: Int32(saved * 100) + 600, height: 1000)]
@@ -279,6 +280,25 @@ import XCTest
                         }
                     }
                 }
+            }
+        }
+
+        /// 표의 저장된 높이는 쪽이나 종이에 대한 비율일 수도 있다. 표보다 낮은 줄은 표를 담으려던 줄이 아니므로 표를 그
+        /// 아래에 쌓는다.
+        func testRelativeTableHeightIsResolvedBeforeComparingItWithTheLine() async throws {
+            for (basis, height, isReserved) in [
+                (CoreHwp.HwpCommonCtrlObjectHeightRelativeTo.absolute, UInt32(1000), true), (.absolute, 4000, false),
+                // 700pt 본문의 1%와 10%.
+                (.page, 100, true), (.page, 1000, false), (.paper, 1000, false),
+            ] {
+                var table = HwpSynthetic.placed(try Support.table(caption: Support.caption(.bottom)))
+                table.commonCtrlProperty.height = height
+                table.commonCtrlProperty.propertyInfo.heightRelativeTo = basis
+                var host = try HwpSynthetic.cachedInlineControlParagraph(segments: [(location: 0, height: 1600)])
+                host.ctrlHeaderArray = [.table(table)]
+                let cell = try await Self.cell([host])
+                let box = try XCTUnwrap(cell.nestedTables.first).boxRect
+                expect(box.minY).to(beCloseTo(isReserved ? 0 : 16, within: 0.01), description: "\(basis) \(height)")
             }
         }
 

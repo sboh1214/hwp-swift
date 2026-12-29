@@ -153,13 +153,15 @@ extension HwpTableSplitter {
         return lowest < .greatestFiniteMagnitude ? lowest : blankLowest
     }
 
-    /// 글이 보이는 첫 줄의 아래. 글이 없는 문단이면 nil이다.
+    /// 글이 보이는 첫 줄의 아래. 글이 없는 문단이면 nil이다. 마지막 줄의 줄 간격은 세지 않는다 — 표를 그 줄 바로
+    /// 아래에 쌓으므로, 표 위의 절단선이 그 간격을 지난다(`visibleRect`).
     private static func firstVisibleLineBottom(of paragraph: HwpLaidOutParagraph) -> CGFloat? {
         let text = paragraph.attributedString.string as NSString
         let firstBottom = paragraph.rect.minY + firstLineHeight(of: paragraph)
+        let lastBottom = visibleRect(of: paragraph, besideCaptionedTable: true).maxY
         var bottom = paragraph.rect.minY
         for (index, (line, advance)) in zip(paragraph.frame.lines, lineAdvances(of: paragraph)).enumerated() {
-            bottom += advance
+            bottom = min(bottom + advance, lastBottom)
             let range = NSIntersectionRange(line.attributedRange, NSRange(location: 0, length: text.length))
             if !HwpTableLayout.PlacedCellContent.isBlank(text.substring(with: range)) {
                 return index == 0 ? firstBottom : bottom

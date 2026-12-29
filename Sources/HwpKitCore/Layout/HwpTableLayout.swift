@@ -507,7 +507,8 @@ extension HwpTableLayout {
                 margins.bottom = min(margins.bottom, spare - margins.top)
             }
             let info = nested.commonCtrlProperty.propertyInfo
-            let savedHeight = CGFloat(nested.commonCtrlProperty.height) / 100
+            let savedHeight = HwpObjectSizeResolver
+                .size(of: nested.commonCtrlProperty, resolver: context.sizeResolver).height
             let reserved = savedHeight > 0 ? savedHeight : frame.outerFrame.height
             var placed = PlacedNestedTable(
                 instanceId: nested.commonCtrlProperty.instanceId,

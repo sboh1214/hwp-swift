@@ -98,6 +98,29 @@ import XCTest
             }
         }
 
+        /// 빈 줄로 시작하는 문단의 아래에 쌓은 표도 다음 쪽에 들어가면 통째로 보낸다. 표는 마지막 줄의 줄 간격을 비우지
+        /// 않고 줄 상자 바로 아래에 놓인다.
+        func testTableStackedBelowABlankFirstLineMovesWhole() async throws {
+            for (text, bottom) in [("글", CGFloat(10)), ("글\n글", 26), ("\n글", 26), ("\n\n글", 42)] {
+                var table = HwpSynthetic.table(
+                    cellWidth: 5000, rowHeights: [67500],
+                    cellParagraphs: [[[try HwpSynthetic.textParagraph("안쪽")]]]
+                )
+                table.caption = Support.caption(.bottom, paragraphs: [try HwpSynthetic.textParagraph("캡션")])
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: text, suffix: "")
+                host.ctrlHeaderArray = [.table(HwpSynthetic.placed(table, treatAsChar: false))]
+                let fragments = try await fragments([[host]])
+                let name = text.debugDescription
+                expect(fragments.map(\.nested.count)).to(equal([0, 1]), description: name)
+                // 줄 상자는 10pt, 줄과 줄 사이는 16pt다. 표와 캡션은 693pt다.
+                expect(fragments.first?.frame.height).to(beCloseTo(bottom, within: 0.01), description: name)
+                for fragment in fragments {
+                    expect(fragment.nested.map(\.boxRect.maxY).max() ?? 0)
+                        .to(beLessThanOrEqualTo(fragment.frame.height + 0.5), description: name)
+                }
+            }
+        }
+
         /// 캡션 있는 표가 앞 쪽에 실린 뒤에도 그 행은 한 줄짜리 문단과 안쪽 표를 가르지 않는다.
         func testLaterFragmentsOfTheRowStillKeepTablesWhole() async throws {
             let (first, plain) = try (host(80), host(80, isCaptioned: false, prefix: "줄머리", suffix: "줄꼬리"))
