@@ -62,7 +62,9 @@ import XCTest
         /// 점 `count`개짜리 다각형을 글자처럼 품은 문단
         private static func polygon(points count: Int) throws -> CoreHwp.HwpParagraph {
             var object = HwpSynthetic.inlineShapeObject(width: 4000, height: 1000)
-            let points = (0 ..< count).flatMap { [Int32($0 % 40 * 100), Int32($0 % 7 * 100)] }
+            let points = (0 ..< Int32(count)).flatMap { index -> [Int32] in
+                [index % 40 * 100, index % 7 * 100]
+            }
             object.shapeComponentArray[0].polygonArray = [CoreHwp.HwpShapeComponentPolygon(
                 rawPayload: ([Int32(count)] + points).withUnsafeBytes { Data($0) },
                 unknownChildren: []
