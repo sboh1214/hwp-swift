@@ -224,6 +224,25 @@ extension HwpParagraphLayout {
         return false
     }
 
+    /// 줄에 놓은 그림이나 도형이 그것을 실은 저장된 줄보다 높은가. 저장된 줄은 개체의 바깥 상자 이상이므로, 낮으면
+    /// 저장한 뒤에 개체가 커진 것이다. 표는 여기서 보지 않는다 — 저작 높이가 그려지는 높이보다 클 수 있다.
+    static func objectsOutgrowSavedLines(of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]) -> Bool {
+        guard let ctrls = paragraph.ctrlHeaderArray else { return false }
+        let anchors = lines.flatMap(\.inlineAnchors).filter {
+            guard $0.ascent > 0, ctrls.indices.contains($0.controlIndex) else { return false }
+            if case .table = ctrls[$0.controlIndex] { return false }
+            return true
+        }
+        guard !anchors.isEmpty else { return false }
+        let segments = paragraph.paraLineSeg.paraLineSegInternalArray
+        let hosts = controlHostSegments(of: paragraph)
+        let tallest = segments.map(\.lineHeight).max() ?? 0
+        return anchors.contains {
+            let saved = hosts?[$0.controlIndex].map { segments[$0].lineHeight } ?? tallest
+            return $0.ascent > HwpUnits.points(fromHwpUnit: saved) + 0.5
+        }
+    }
+
     /// 캡션이 있는 표를 줄에 놓은 문단의 줄이 저장된 줄을 넘치는가.
     private static func captionedLinesOutgrow(
         _ paragraph: CoreHwp.HwpParagraph, inlineTableHeights tableHeights: [Int: CGFloat],

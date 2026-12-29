@@ -96,6 +96,43 @@ import XCTest
             }
         }
 
+        /// 저장된 줄이 캡션의 줄에 놓인 도형보다 낮으면 저장한 뒤에 도형이 커진 것이다. 한글 12.30은 그 줄을 다시 잰다 —
+        /// 10pt 줄에 50pt 그림이 있으면 표를 그림 아래에 그린다. 글만 있는 캡션은 저장된 줄을 그대로 쓴다.
+        func testSavedLineLowerThanAnInlineShapeIsMeasuredAgain() async throws {
+            func caption(saved: Int32, shapeHeight: UInt32?) throws -> CoreHwp.HwpParagraph {
+                var paragraph = shapeHeight == nil
+                    ? try HwpSynthetic.textParagraph(String(repeating: "캡션", count: 40))
+                    : HwpSynthetic.paragraphWithInlineControl(prefix: "그림", suffix: "")
+                if let shapeHeight {
+                    paragraph.ctrlHeaderArray = [
+                        .genShapeObject(HwpSynthetic.inlineShapeObject(width: 3000, height: shapeHeight)),
+                    ]
+                }
+                paragraph.paraLineSeg = try HwpSynthetic.lineSegParagraph(
+                    "", segments: [(location: 0, height: saved)]
+                ).paraLineSeg
+                return paragraph
+            }
+            for direction in [Support.Direction.top, .bottom] {
+                for treatAsChar in [false, true] {
+                    for (saved, shapeHeight, expected) in [
+                        (Int32(1000), UInt32(5000), CGFloat(50)), (5000, 5000, 50), (1000, 1000, 10), (1000, nil, 10),
+                    ] as [(Int32, UInt32?, CGFloat)] {
+                        let table = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                            direction, paragraphs: [caption(saved: saved, shapeHeight: shapeHeight)]
+                        )), treatAsChar: treatAsChar)
+                        let pages = try await Support.pages([Support.host(table, suffix: "")])
+                        let placed = Support.placed(on: try XCTUnwrap(pages.first))
+                        let block = try XCTUnwrap(placed.first { $0.kind == .textbox })
+                        let name = "\(direction) \(treatAsChar) \(saved) \(shapeHeight ?? 0)"
+                        expect(block.frame.height).to(beCloseTo(expected, within: 0.01), description: name)
+                        let frames = placed.map(\.frame)
+                        expect(frames[0].maxY + 8).to(beCloseTo(frames[1].minY, within: 0.01), description: name)
+                    }
+                }
+            }
+        }
+
         /// 간격이 음수인 캡션도 따로 놓으면 단 밖으로 나가지 않는다.
         func testDetachedCaptionWithANegativeGapStaysInTheColumn() async throws {
             for direction in [Support.Direction.top, .bottom] {

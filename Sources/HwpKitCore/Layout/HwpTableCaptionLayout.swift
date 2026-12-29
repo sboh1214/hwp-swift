@@ -610,7 +610,7 @@ extension HwpTableLayout {
                 controlReplacements: replacements,
                 preferCachedHeight: (scope?.number?.text ?? "").isEmpty
                     && replacements == HwpTextRunBuilder.captionNumberReplacements(in: paragraph, number: nil),
-                addHalfSpacingBefore: true, number: scope?.number
+                rejectsLinesShorterThanObjects: true, addHalfSpacingBefore: true, number: scope?.number
             )
             let measured = measurer.measure(paragraph, width: width, options: options)
             let spacingBefore = halfSpacingBefore(of: paragraph, index: index)
