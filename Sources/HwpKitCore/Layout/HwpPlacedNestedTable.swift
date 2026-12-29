@@ -16,6 +16,8 @@ extension HwpTableLayout {
         private(set) var heldLineTop: CGFloat?
         /// 글자처럼 놓은 표가 아직 제 줄에 놓일 수 있는가. 저장된 줄이 표를 담지 못해 아래에 쌓는 표도 그렇다.
         private(set) var isInline: Bool
+        /// 글자처럼 취급하는 표인가. 줄에 놓지 못해 아래에 쌓아도 그렇다.
+        let isTreatedAsChar: Bool
         /// 그 줄에서 표와 캡션 둘레에 비울 바깥 여백. 저장된 줄이 여백까지 담지 못하면 줄에 남는 만큼이다.
         private(set) var lineMargins: HwpObjectAnchorGeometry.OuterMargins
         /// 표에 적힌 바깥 여백.

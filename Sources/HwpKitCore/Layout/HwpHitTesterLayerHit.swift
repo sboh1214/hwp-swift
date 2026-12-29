@@ -84,7 +84,7 @@ extension HwpHitTester {
     ) -> BlockAnswer? {
         var yielding = upper
         for (index, block) in above.reversed() {
-            var answer = blockHit(block, index: index, at: point)
+            var answer = blockHit(block, index: index, at: point, isOverCaption: true)
             if case .clear = answer {
                 answer = nil
             }

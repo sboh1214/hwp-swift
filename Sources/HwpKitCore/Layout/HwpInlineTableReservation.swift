@@ -62,7 +62,7 @@ extension HwpTableLayout {
     /// 표를 그 자리에 그리는 컨테이너(각주·미주: `HwpParagraphObjectCollector.table`)가 문단을
     /// 재기 전에 부른다. 수집기와 같은 입력(문단 폭·크기 해석기·셀 번호 경로)·같은
     /// 높이(외곽 높이 + 위·아래 캡션 자리)라 줄 예약과 그림이 갈리지 않는다. 조판이 실패한 표는 싣지 않는다.
-    /// 폭을 적지 않은 캡션 표는 줄에서 비울 상자도 함께 돌려준다 (`reservesDrawnWidth`).
+    /// 폭을 적지 않은 캡션 표는 줄에서 비울 상자도 함께 돌려준다 (`lacksReservedWidth`).
     func inlineTableSizes(
         in paragraph: CoreHwp.HwpParagraph,
         availableWidth: CGFloat,
@@ -85,7 +85,7 @@ extension HwpTableLayout {
                   )
             else { continue }
             heights[ordinal] = frame.boxSize(tableHeight: frame.outerFrame.height).height
-            if Self.reservesDrawnWidth(of: table, sizeResolver: sizeResolver) {
+            if frame.holdsCaption, Self.lacksReservedWidth(table, sizeResolver: sizeResolver) {
                 lineBoxes[ordinal] = Self.drawnLineBox(
                     of: table, frame: frame, tableHeight: frame.outerFrame.height
                 )
@@ -96,13 +96,13 @@ extension HwpTableLayout {
 }
 
 extension HwpTableLayout {
-    /// 폭을 적지 않아(`reservedWidth`가 nil) 그려 봐야 폭을 아는, 캡션이 있는 글자처럼 취급 표인가. 줄이 자리를
-    /// 비우지 않으면 캡션이 뒤 글을 덮는다. 캡션이 없는 표는 종전대로 자리를 비우지 않는다.
-    static func reservesDrawnWidth(
-        of table: CoreHwp.HwpTable, sizeResolver: HwpObjectSizeResolver?
+    /// 폭을 적지 않아(`reservedWidth`가 nil) 그려 봐야 폭을 아는 글자처럼 취급 표인가. 그런 표나 그 칸에 든 표에
+    /// 캡션이 있으면(`HwpTableFrame.holdsCaption`) 줄이 자리를 비운다 — 비우지 않으면 캡션이 뒤 글을 덮는다. 캡션이
+    /// 없으면 종전대로 비우지 않는다.
+    static func lacksReservedWidth(
+        _ table: CoreHwp.HwpTable, sizeResolver: HwpObjectSizeResolver?
     ) -> Bool {
-        drawnCaption(of: table) != nil
-            && table.commonCtrlProperty.propertyInfo.treatAsChar
+        table.commonCtrlProperty.propertyInfo.treatAsChar
             && reservedWidth(of: table, sizeResolver: sizeResolver) == nil
     }
 

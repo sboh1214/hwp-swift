@@ -405,4 +405,41 @@ import XCTest
             }
         }
     }
+
+    extension HwpCaptionedLineOverhangTests {
+        /// 칸에 든 표에서 아래로 나간 줄도 표가 놓일 쪽을 정한다. 한글처럼 글자처럼 취급한 표는 세지 않는다.
+        func testLineOfANestedTableDecidesThePageOfTheTableAroundIt() async throws {
+            for (isInline, merged) in [(false, false), (true, false), (false, true)] {
+                var pageOfTable: [Int] = []
+                for columnHeight in stride(from: UInt32(70), through: 150, by: 5) {
+                    let nested = HwpSynthetic.placed(HwpSynthetic.table(
+                        cellWidth: 8000, rowHeights: [2600], cellParagraphs: [[[tall(50)]]]
+                    ), treatAsChar: isInline)
+                    var outer = try table([
+                        (30, [Support.host(nested, suffix: ""), HwpSynthetic.textParagraph("오")]),
+                        (30, [HwpSynthetic.textParagraph(""), HwpSynthetic.textParagraph("오")]),
+                    ].prefix(merged ? 2 : 1).map { $0 }, property: 0, caption: .top)
+                    if merged {
+                        Self.mergeFirstColumn(of: &outer, from: 0)
+                    }
+                    let pages = try await pages(outer, before: tall(20), columnHeight: columnHeight)
+                    let name = "\(isInline) \(merged) \(columnHeight)"
+                    let index = try XCTUnwrap(pages.firstIndex { $0.blocks.contains { $0.kind == .table } }, name)
+                    pageOfTable.append(index)
+                    let block = try XCTUnwrap(pages[index].blocks.first { $0.kind == .table })
+                    guard case let .table(frame) = block.payload else { return fail(name) }
+                    let inner = try XCTUnwrap(frame.rows[0].cells[0].nestedTables.first, name)
+                    let bottom = block.frame.minY + inner.rect.minY + 50
+                    let content = try XCTUnwrap(pages[index].blocks.map(\.frame.minY).min()) + CGFloat(columnHeight)
+                    if isInline {
+                        // 앞의 글은 32pt, 캡션은 18pt, 표는 34pt를 쓴다.
+                        expect(index).to(equal(columnHeight >= 84 ? 0 : 1), description: name)
+                    } else {
+                        expect(bottom).to(beLessThanOrEqualTo(content + 0.6), description: name)
+                    }
+                }
+                expect(Set(pageOfTable)) == [0, 1]
+            }
+        }
+    }
 #endif

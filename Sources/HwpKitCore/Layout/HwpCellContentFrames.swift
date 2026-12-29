@@ -19,6 +19,8 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
     var sharesObjectOrder = false
     /// 글 앞·뒤로 놓이거나 쪽을 기준으로 놓여 칸의 높이에 안 든 표인가.
     var isOverlay = false
+    /// 글자처럼 취급하는 표인가. 쪽에 들어가는지 볼 때 그런 표는 제 칸 아래로 나간 줄을 세지 않는다.
+    var isTreatedAsChar = false
     /// 같은 평면 안 정렬 키 (zOrder → 원본 ctrlHeaderArray 순서)
     public let zOrder: Int32
     public let sourceOrder: Int
@@ -79,6 +81,7 @@ public struct HwpNestedTableFrame: @unchecked Sendable, Hashable {
         )
         copy.sharesObjectOrder = sharesObjectOrder
         copy.isOverlay = isOverlay
+        copy.isTreatedAsChar = isTreatedAsChar
         copy.isLinkResolved = isLinkResolved
         return copy
     }

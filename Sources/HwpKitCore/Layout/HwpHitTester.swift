@@ -30,12 +30,15 @@ public struct HwpHitTester {
         let blocks = AnyHwpBlock.paintOrdered(page.blocks)
         var aboveEnd = blocks.endIndex
         var settled: HwpHitResult?
-        // 아무것도 칠하지 않은 칸의 답. 그 뒤에서 캡션이 답하면 버린다.
+        // 아무것도 칠하지 않은 블록(빈 칸이나 글의 빈 자리)의 답. 그 뒤에서 캡션이 답하면 버린다.
         var clearCell: HwpHitResult?
-        // 캡션을 그리는 첫 블록의 자리. 빈 칸이 답할 때 한 번만 찾는다.
+        // 캡션을 그리는 첫 블록의 자리. 그런 답을 만날 때 한 번만 찾는다.
         var firstCaption: Int?
         for (position, (index, block)) in blocks.enumerated().reversed() {
-            guard let answer = blockHit(block, index: index, at: point) else { continue }
+            guard let answer = blockHit(
+                block, index: index, at: point,
+                isOverCaption: hasCaption(below: block, among: blocks[..<position], at: point)
+            ) else { continue }
             if answer.isInCaption {
                 switch hitOverCaption(blocks[(position + 1) ..< aboveEnd], under: settled, at: point) {
                 case let .final(result, _)?:
@@ -72,8 +75,9 @@ public struct HwpHitTester {
     }
 
     /// 블록 하나의 판정 — nil이면 이 블록은 그 점을 갖지 않아 아래 블록으로 내려간다.
+    /// `isOverCaption`은 그 점의 아래에 캡션이 놓였는가다.
     func blockHit(
-        _ block: AnyHwpBlock, index: Int, at point: CGPoint
+        _ block: AnyHwpBlock, index: Int, at point: CGPoint, isOverCaption: Bool
     ) -> BlockAnswer? {
         if !block.frame.contains(point) {
             // frame 밖에도 그려지는 가시 영역이 있으면 기각 전에 링크 rect와 **칠**로
@@ -162,7 +166,7 @@ public struct HwpHitTester {
             guard case .occluded = layers else { return nil }
         }
         let claim = ownHit(for: block, index: index, at: point)
-        return isUnpainted(block, layers: layers, at: point)
+        return isUnpainted(block, layers: layers, at: point, isOverCaption: isOverCaption)
             ? .clear(claim) : .final(claim, inCaption: layers.isInCaption)
     }
 

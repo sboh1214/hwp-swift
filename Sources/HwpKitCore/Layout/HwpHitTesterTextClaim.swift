@@ -11,7 +11,7 @@ extension HwpHitTester {
         /// 프레임 **위**로 솟은 글자뿐인 claim — 아래 블록의 답이 링크면 그 링크에 양보한다
         /// (`textClaim`). 아래 블록이 답하지 않거나 링크가 아닌 것으로 답하면 이 claim이다.
         case yielding(HwpHitResult, inCaption: Bool = false)
-        /// 표나 도형이 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
+        /// 블록이 제 자리에 아무것도 칠하지 않은 claim — 그 뒤로 표 캡션이 칠한 것이 보이면 캡션이 답한다.
         case clear(HwpHitResult)
 
         /// 표 캡션이 낸 답인가.
@@ -23,16 +23,32 @@ extension HwpHitTester {
         }
     }
 
-    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리다.
-    func isUnpainted(_ block: AnyHwpBlock, layers: LayerHit, at point: CGPoint) -> Bool {
+    /// 블록이 제 프레임 안의 이 점에 아무것도 칠하지 않는가 — 안 채운 칸이나 도형의 투명한 자리, 본문과 각주의 글이
+    /// 없는 자리다. 글은 조판해야 알므로 아래에 캡션이 놓였을 때만 본다.
+    func isUnpainted(
+        _ block: AnyHwpBlock, layers: LayerHit, at point: CGPoint, isOverCaption: Bool
+    ) -> Bool {
         switch (block.payload, layers) {
         case (.table, .miss):
-            true
+            return true
         case let (.shape(geometry), _):
-            !geometry.paints(CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY))
+            return !geometry.paints(CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY))
+        case let (.footnote(footnote), .miss):
+            return isOverCaption && !paintsContent(footnote, origin: block.frame.origin, at: point)
+        case (nil, _):
+            guard isOverCaption, let text = HwpBlockContentWalker.plainText(of: block) else { return false }
+            return !textPaints(text, in: block.frame, at: point)
         default:
-            false
+            return false
         }
+    }
+
+    /// 글로 된 블록 `block`의 아래(`lower`, 그리는 순서)에 이 점까지 그릴 수 있는 캡션이 있는가.
+    func hasCaption(
+        below block: AnyHwpBlock, among lower: ArraySlice<(index: Int, block: AnyHwpBlock)>, at point: CGPoint
+    ) -> Bool {
+        guard block.kind == .text || block.kind == .footnote, block.frame.contains(point) else { return false }
+        return lower.contains { $0.block.drawsCaption && hitEligibleFrame(for: $0.block).contains(point) }
     }
 
     /// 양보 중인 글자 claim(`yielding` — 가장 위에서 양보를 시작한 블록의 것) 밑에서 처음 나온

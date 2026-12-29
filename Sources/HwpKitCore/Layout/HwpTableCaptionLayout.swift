@@ -138,7 +138,8 @@ struct HwpTableCaptionFrame: Hashable {
         )
     }
 
-    /// 상자가 `limit` 아래로 나가는 첫 줄. 캡션의 첫 줄은 나가도 보이므로 그 다음 줄이다.
+    /// 상자가 `limit` 아래로 나가는 첫 줄. 캡션의 첫 줄은 나가도 보이므로 그 다음 줄이다. 한글은 표 아래 1pt 남짓까지 글자를
+    /// 그리므로(12.30 실측) 0.5pt 안으로 나간 줄은 보인다고 본다.
     private func firstHiddenLine(below limit: CGFloat) -> (paragraph: Int, line: Int)? {
         for (paragraph, paragraphLines) in lines.enumerated() {
             for (line, box) in paragraphLines.enumerated()

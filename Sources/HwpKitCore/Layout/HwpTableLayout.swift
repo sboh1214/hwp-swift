@@ -517,6 +517,7 @@ extension HwpTableLayout {
                 frame: frame,
                 heldLineTop: holdingLine?.top ?? (isInline && lines == nil ? 0 : nil),
                 isInline: isInline,
+                isTreatedAsChar: isInline,
                 lineMargins: margins,
                 outerMargins: HwpObjectAnchorGeometry.OuterMargins(nested.commonCtrlProperty),
                 savedLineHeight: holdingLine?.height ?? 0,

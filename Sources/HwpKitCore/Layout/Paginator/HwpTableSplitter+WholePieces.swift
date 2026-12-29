@@ -103,8 +103,23 @@ extension HwpTableSplitter {
                 // 저장된 행 높이와 우리 줄 높이의 소수점 차이는 보지 않는다.
                 bottom = line > bottom + 0.5 ? line : bottom
             }
+            for nested in cell.nestedTables where !nested.isOverlay {
+                let line = drawnRect(of: nested).maxY
+                bottom = line > bottom + 0.5 ? line : bottom
+            }
         }
         return bottom
+    }
+
+    /// 칸에 든 표와 캡션의 자리. 글자처럼 취급하지 않는 표는 제 칸 아래로 나간 줄까지다. 한글이 그렇다 — 26pt 안쪽
+    /// 표의 첫 줄에 50pt 글자가 있으면, 그런 표는 50pt가 남은 쪽에만 놓고 글자처럼 취급한 표는 26pt만 남아도
+    /// 놓는다(12.30 실측).
+    static func drawnRect(of nested: HwpNestedTableFrame) -> CGRect {
+        var rect = nested.boxRect
+        guard !nested.isTreatedAsChar else { return rect }
+        let bottom = nested.table.rows.reduce(rect.maxY) { max($0, nested.rect.minY + drawnBottom(of: $1)) }
+        rect.size.height = bottom > rect.maxY + 0.5 ? bottom - rect.minY : rect.height
+        return rect
     }
 
     /// `cut`에서 자를 때 위 조각에 남는, 여러 줄인 문단의 줄 상자가 모두 `limit` 위에서 끝나는가.
@@ -124,7 +139,7 @@ extension HwpTableSplitter {
     /// 그 줄과 함께 보낸다 — 줄은 표의 위 바깥 여백만큼 위에서 시작한다.
     private static func wholePieces(in row: HwpTableRowFrame) -> [CGRect] {
         row.cells.flatMap { cell in
-            cell.nestedTables.map(\.boxRect)
+            cell.nestedTables.map(drawnRect(of:))
                 + cell.paragraphs.filter { $0.frame.lines.count <= 1 && $0.rect.height > 0 }
                 .map(singleLineRect(of:))
         }
@@ -145,7 +160,7 @@ extension HwpTableSplitter {
                 }
             }
             for nested in cell.nestedTables {
-                lowest = min(lowest, nested.boxRect.maxY)
+                lowest = min(lowest, drawnRect(of: nested).maxY)
             }
             let objects = cell.images.map(\.rect) + cell.shapes.map(\.rect) + cell.textboxes.map(\.rect)
             lowest = objects.map(\.maxY).reduce(lowest, min)

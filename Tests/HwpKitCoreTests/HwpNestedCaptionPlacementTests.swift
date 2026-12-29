@@ -466,4 +466,41 @@ import XCTest
             return try XCTUnwrap(value)
         }
     }
+
+    extension HwpNestedCaptionPlacementTests {
+        /// 폭을 적지 않은 표의 캡션이 그 칸에 든 표의 것뿐이어도 본문과 각주의 줄은 자리를 비운다.
+        func testUnsizedTableAroundACaptionedTableTakesItsRoom() async throws {
+            for isCaptioned in [true, false] {
+                var nested = try inner(height: 40)
+                nested.caption = isCaptioned ? nested.caption : nil
+                var table = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 8000, rowHeights: [6000], cellParagraphs: [[[Support.host(nested, suffix: "")]]]
+                ))
+                table.commonCtrlProperty.width = 0
+                table.cellArray[0].header.cellProperty?.width = 0
+                var host = HwpSynthetic.paragraphWithInlineControl(prefix: "앞글", suffix: "뒷글")
+                host.ctrlHeaderArray = [.table(table)]
+
+                let body = try await XCTUnwrapAsync(await Support.pages([host]).first).blocks
+                let box = try XCTUnwrap(body.first { $0.kind == .table }).frame
+                let texts = body.compactMap { block in
+                    HwpBlockContentWalker.plainText(of: block).map { Self.textRects($0, in: block.frame) }
+                }.flatMap { $0 }
+                expect(texts.count).to(beGreaterThanOrEqualTo(2))
+                // 캡션이 없는 표는 종전대로 자리를 비우지 않는다.
+                expect(texts.contains(where: box.intersects)) == !isCaptioned
+
+                let noted = try Support.noted("본문", note: [host])
+                let blocks = try await XCTUnwrapAsync(await Support.pages([noted]).first).blocks
+                let note = try XCTUnwrap(blocks.lazy.compactMap { block -> HwpFootnoteBlock? in
+                    guard case let .footnote(note) = block.payload else { return nil }
+                    return note
+                }.first)
+                let noteBox = try XCTUnwrap(note.nestedTables.first).boxRect
+                let noteTexts = note.paragraphs.flatMap { Self.textRects($0.attributedString, in: $0.rect) }
+                expect(noteTexts.count).to(beGreaterThanOrEqualTo(2))
+                expect(noteTexts.contains(where: noteBox.intersects)) == !isCaptioned
+            }
+        }
+    }
 #endif

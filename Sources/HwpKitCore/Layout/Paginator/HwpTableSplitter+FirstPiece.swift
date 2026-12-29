@@ -88,7 +88,7 @@ extension HwpTableSplitter {
         }
         let unsplittable = row.cells.flatMap { cell in
             cell.paragraphs.filter { $0.frame.lines.count <= 1 }.map(singleLineRect(of:))
-                + cell.nestedTables.map(\.boxRect)
+                + cell.nestedTables.map(drawnRect(of:))
         }
         return holdsAFirstLine
             && !unsplittable.contains { $0.minY < cut - 0.5 && $0.maxY > cut + 0.5 }
@@ -116,7 +116,7 @@ extension HwpTableSplitter {
     /// 칸에 든 글과 개체의 아래 끝. 빈 칸이면 칸의 위 끝이다.
     private static func contentBottom(of cell: HwpTableCellFrame) -> CGFloat {
         let objects = cell.images.map(\.rect.maxY) + cell.shapes.map(\.rect.maxY)
-            + cell.textboxes.map(\.rect.maxY) + cell.nestedTables.map(\.boxRect.maxY)
+            + cell.textboxes.map(\.rect.maxY) + cell.nestedTables.map { drawnRect(of: $0).maxY }
         return (cell.paragraphs.map(drawnBottom(of:)) + objects).max() ?? cell.cellFrame.minY
     }
 }
