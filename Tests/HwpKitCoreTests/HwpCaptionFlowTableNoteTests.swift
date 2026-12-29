@@ -142,6 +142,37 @@ import XCTest
             }
         }
 
+        /// 캡션 없는 표의 그리지 않는 칸에 든 표는 캡션까지 그려지지 않는다. 그 칸의 글상자에 든 표는 흐름이 놓으므로
+        /// 캡션 속 표도 놓는다.
+        func testCaptionInAnUndrawnCellOfAPlainTableIsNotTraversed() async throws {
+            for (isDrawn, isInBox) in [(false, false), (true, false), (false, true)] {
+                let content = try CoreHwp.HwpCtrlId.table(HwpSynthetic.placed(Support.table(
+                    caption: nil, cell: [HwpSynthetic.textParagraph("캡션 속")]
+                )))
+                // 두 겹의 글상자에 든 표는 흐름이 너무 깊어서 놓지 않는다.
+                for caption in try [holder(content, "캡션")]
+                    + (isInBox ? [] : [holder(box(holder(content)), "캡션")])
+                {
+                    let captioned = try holder(.table(HwpSynthetic.placed(Support.table(
+                        caption: Support.caption(.bottom, paragraphs: [caption])
+                    ))))
+                    var table = HwpSynthetic.placed(try Support.table(caption: nil))
+                    var cell = table.cellArray[0]
+                    cell.paragraphArray = [isInBox ? holder(try box(captioned)) : captioned]
+                    if isDrawn {
+                        table.cellArray[0] = cell
+                    } else {
+                        // 격자 밖이고 빈자리도 없다.
+                        cell.header.cellProperty?.rowAddress = 1
+                        table.cellArray.append(cell)
+                    }
+                    let texts = try await Support.texts(on: Support.pages([Support.host(table)]))
+                    expect(texts.filter { $0 == "캡션 속" }.count)
+                        .to(equal(isDrawn || isInBox ? 1 : 0), description: "\(isDrawn) \(isInBox)")
+                }
+            }
+        }
+
         /// 쪽마다 번호를 새로 매겨도, 이월된 각주 때문에 빈 쪽을 넘긴 문단의 새 각주 번호는 남는다. 새 쪽 번호는
         /// 한 번만 적용한다.
         func testNewFootnoteNumberSurvivesAnEmptyPage() async throws {

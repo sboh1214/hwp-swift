@@ -108,6 +108,8 @@ public actor HwpPaginator {
     private var isInsideCaption = false
     /// 그리지 않는 칸에 든 것을 흐름에 놓지 않는가 — 노트를 `HwpFootnoteCoordinator.drawn`으로 걷는 표에서다.
     private var skipsUndrawnCells = false
+    /// 그리지 않는 칸에 든 것을 걷는 중인가. 그 칸에 든 표는 캡션도 그리지 않는다.
+    private var isInsideUndrawnCell = false
     /// 이 페이지에 배치할 각주 (문단 + 문서 순서 번호) — 저장은 footnoteCoordinator
     private var pendingFootnotes: HwpFootnoteLayout.PendingNotes {
         get { footnoteCoordinator.pendingFootnotes }
@@ -3671,7 +3673,8 @@ private extension HwpPaginator {
 
     /// 각주·미주 안 표의 옆 캡션에서 보일 몫을 아직 모르면 미리 잰다. 탐색 목록은 주를 단 문단에서
     /// 모으는데, 미주는 구역이나 문서 끝에 놓이고, 앞 각주가 다음 쪽으로 이어진 뒤의 각주는 재지 않고
-    /// 미룬다. 놓을 때와 같은 폭과 모양으로 잰다. 주의 번호는 표의 높이에 들지 않아 아무 값이나 준다.
+    /// 미룬다. 놓을 때와 같은 폭과 모양으로 잰다. 주의 번호는 표의 높이에 들지 않아 아무 값이나 준다. 보일 몫은 조판할
+    /// 때 적히므로 `measuredFootnoteHeight`의 메모를 거치지 않는다 — 이월된 각주를 기록 없이 먼저 재 두었을 수 있다.
     ///
     /// 밀린 각주가 폭이 다른 다음 구역에 놓여도 단 구역의 폭으로 정한 목록을 그대로 둔다. 어느 구역에
     /// 놓일지는 앞 각주를 다 놓아야 아는데, 그때는 뒤 항목까지 이미 내보낸 뒤라 고치면 서수가 밀린다.
@@ -3682,10 +3685,14 @@ private extension HwpPaginator {
             guard let scope = child.scope,
                   Self.hasUnmeasuredSideCaption(in: child.paragraph, scope: scope)
             else { continue }
-            _ = footnoteCoordinator.measuredFootnoteHeight(
-                of: child.paragraph,
+            let environment = isEndnote ? endnoteEnvironment : noteEnvironment
+            _ = footnoteCoordinator.footnoteLayout.measureNote(
+                child.paragraph,
                 number: 1,
-                environment: isEndnote ? endnoteEnvironment : noteEnvironment,
+                width: environment.contentWidth,
+                index: index,
+                footnoteShape: environment.footnoteShape,
+                sizeResolver: environment.sizeResolver,
                 numbering: scope,
                 noteCarriesObjects: true
             )
@@ -4329,21 +4336,27 @@ private extension HwpPaginator {
         guard depth < Self.maximumContainerDepth else { return }
         let containers = ChildContainers(of: ctrl)
         let (wasInsideCaption, wasSkippingCells) = (isInsideCaption, skipsUndrawnCells)
-        defer { (isInsideCaption, skipsUndrawnCells) = (wasInsideCaption, wasSkippingCells) }
-        var undrawn: Set<Int> = []
-        var drawsCaption = true
+        let wasInsideUndrawnCell = isInsideUndrawnCell
+        defer {
+            (isInsideCaption, skipsUndrawnCells) = (wasInsideCaption, wasSkippingCells)
+            isInsideUndrawnCell = wasInsideUndrawnCell
+        }
+        var isUndrawn = wasInsideUndrawnCell
+        lazy var undrawnChildren: Set<Int> = if case let .table(table) = ctrl {
+            HwpTableLayout.undrawnChildren(of: table)
+        } else { [] }
         if case let .table(table) = ctrl {
             skipsUndrawnCells = isInCell && wasSkippingCells || footnoteCoordinator.holdsEndnotes
                 || HwpTableLayout.drawnCaption(of: table) != nil
-            // 조판하지 못한 표는 캡션도 그리지 않는다.
-            drawsCaption = HwpTableLayout.grid(of: table) != nil
-            guard drawsCaption || !skipsUndrawnCells else { return }
-            undrawn = skipsUndrawnCells ? HwpTableLayout.undrawnChildren(of: table) : []
+            // 칸에 든 표만 그 칸과 함께 사라진다. 글상자에 든 표는 흐름이 놓았다. 그리지 않은 표는 캡션도 그리지 않는다.
+            isUndrawn = isInCell && wasInsideUndrawnCell || HwpTableLayout.grid(of: table) == nil
+            guard !isUndrawn || !skipsUndrawnCells else { return }
         }
         for (childIndex, (nested, _)) in Self.childParagraphs(of: ctrl).enumerated()
-            where nested.ctrlHeaderArray != nil && !undrawn.contains(childIndex)
-            && (drawsCaption || !containers.isCaption(childIndex))
+            where nested.ctrlHeaderArray != nil && !(isUndrawn && containers.isCaption(childIndex))
         {
+            isInsideUndrawnCell = isUndrawn || undrawnChildren.contains(childIndex)
+            if skipsUndrawnCells, undrawnChildren.contains(childIndex) { continue }
             isInsideCaption = wasInsideCaption || containers.isCaption(childIndex)
             appendControlBlocks(
                 from: nested, depth: depth + 1, container: containers[childIndex],

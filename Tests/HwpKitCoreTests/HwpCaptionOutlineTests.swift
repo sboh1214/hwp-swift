@@ -446,4 +446,36 @@ import XCTest
             }
         }
     }
+
+    extension HwpCaptionOutlineTests {
+        /// 각주의 높이를 앞서 재 두었어도 그때 적지 않은 옆 캡션의 보일 몫은 다시 잰다. 앞 각주가 이어져 밀린
+        /// 각주를, 그것을 단 문단이 쪽을 넘기는 동안 먼저 잰다.
+        func testBookmarksInADeferredNoteMeasuredBeforehandAreNotListed() async throws {
+            let split = try HwpSynthetic.columnCacheParagraph("이어지는 각주", segments: [
+                .init(textIndex: 0, location: 1000, height: 900, width: 40000),
+                .init(textIndex: 4, location: 0, height: 900, width: 40000),
+            ])
+            let table = HwpSynthetic.placed(try Support.table(caption: Support.caption(
+                .left, paragraphs: [Support.bookmarked("보임"), Support.bookmarked("숨음")]
+            )))
+            let note = try [Support.host(table), HwpSynthetic.textParagraph("각주의 둘째 문단")]
+            var host = try HwpSynthetic.columnCacheParagraph("가나다라마바사아자차카타파하", segments: [
+                .init(textIndex: 0, location: 70000, height: 1000, width: 40000),
+                // 컨트롤은 여덟 글자를 차지한다.
+                .init(textIndex: 20, location: 0, height: 1000, width: 40000),
+            ], charCount: 28)
+            // 각주 번호는 재는 값의 열쇠다.
+            host.paraText?.charArray.replaceSubrange(0 ..< 2, with: [
+                .init(type: .extended, value: 21), .init(type: .extended, value: 17),
+            ])
+            host.ctrlHeaderArray = [
+                HwpSynthetic.newNumberControl(kind: 1, number: 1),
+                try XCTUnwrap(HwpSynthetic.noteControl(.footnote, paragraphs: note)),
+            ]
+            let listed = try await Support.bookmarks(
+                [Support.noted("앞", note: [split]), host], absoluteCacheMode: true
+            )
+            expect(listed) == ["보임"]
+        }
+    }
 #endif

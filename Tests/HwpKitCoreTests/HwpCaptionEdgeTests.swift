@@ -68,6 +68,34 @@ import XCTest
             }
         }
 
+        /// 음수 간격이 표보다 크면 캡션은 표를 지나 앞뒤 글에 겹친다. 자리는 글 높이와 간격을 더한 만큼만 비운다.
+        /// 한글 12.30이 그렇다 — 글 40pt, 간격 -30pt, 표 20pt이면 캡션은 표 위로 10pt 나가고 뒤 글은 표 10pt 아래다.
+        func testCaptionWithAGapLargerThanTheTableOverlapsLikeHancom() async throws {
+            let lines = try (0 ..< 4).map { try HwpSynthetic.textParagraph("캡션 \($0)") }
+            for direction in [Support.Direction.top, .bottom] {
+                for treatAsChar in [false, true] {
+                    let table = HwpSynthetic.placed(
+                        try Support.table(caption: Support.caption(direction, paragraphs: lines, gap: -4000)),
+                        treatAsChar: treatAsChar
+                    )
+                    let pages = try await Support.pages([
+                        HwpSynthetic.textParagraph("앞"), Support.host(table, suffix: ""),
+                        HwpSynthetic.textParagraph("뒤"),
+                    ])
+                    let blocks = try XCTUnwrap(pages.first).blocks
+                    let caption = try XCTUnwrap(blocks.first { $0.kind == .textbox }).frame
+                    let placed = try XCTUnwrap(blocks.first { $0.kind == .table }).frame
+                    let name = "\(direction) \(treatAsChar)"
+                    expect(placed.height).to(beLessThan(40), description: name)
+                    if direction == .top {
+                        expect(caption.maxY).to(beCloseTo(placed.minY + 40, within: 0.01), description: name)
+                    } else {
+                        expect(caption.minY).to(beCloseTo(placed.maxY - 40, within: 0.01), description: name)
+                    }
+                }
+            }
+        }
+
         /// 간격이 음수인 캡션도 따로 놓으면 단 밖으로 나가지 않는다.
         func testDetachedCaptionWithANegativeGapStaysInTheColumn() async throws {
             for direction in [Support.Direction.top, .bottom] {
