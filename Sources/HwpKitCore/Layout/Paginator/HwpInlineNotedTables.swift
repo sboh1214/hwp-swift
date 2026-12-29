@@ -97,6 +97,14 @@ struct HwpInlineNotedTables {
         firstLocation(from: 0).map { $0 >= location } ?? true
     }
 
+    /// `lines`에서 `fits`인 첫 줄의 차례. 없으면 줄의 수다. 뒤의 줄일수록 잘 들어가면(`isOrdered`) 둘로 나눠 찾고,
+    /// 아니면 차례로 본다. 줄마다 단 하나의 글을 다시 재므로 차례로 보는 줄 수에는 상한이 있고, 나머지는 둘로 나눠 찾는다.
+    static func firstFitting(_ lines: [Int], isOrdered: Bool, fits: (Int) -> Bool) -> Int {
+        let head = lines.prefix(isOrdered ? 0 : HwpFragmentRemainder.maximumRemeasures)
+        return head.firstIndex(where: fits)
+            ?? head.count + Array(lines.dropFirst(head.count)).partitioningIndex(where: fits)
+    }
+
     private func firstLocation(from location: Int) -> Int? {
         var (low, high) = (0, locations.count)
         while low < high {

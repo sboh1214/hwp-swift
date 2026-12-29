@@ -181,7 +181,7 @@ import XCTest
         }
 
         private func pages(
-            _ host: CoreHwp.HwpParagraph, widths: [UInt16], index: HwpIndex
+            _ host: CoreHwp.HwpParagraph, widths: [UInt16], index: HwpIndex, leading: Int = 0
         ) async throws -> [HwpPage] {
             var host = host
             host.paraLineSeg.paraLineSegInternalArray = []
@@ -189,18 +189,20 @@ import XCTest
                 .section(HwpSynthetic.sectionDef()), .column(HwpSynthetic.column(
                     count: widths.count, widths: widths, gaps: widths.map { _ in 1000 }
                 )),
-            ], bodyParagraphs: [host])], index: index)
+            ], bodyParagraphs: (0 ..< leading).map { try HwpSynthetic.textParagraph("\($0)") } + [host])], index: index)
+        }
+
+        /// 셀 각주의 글이 `text`인, 줄에 놓은 캡션 표.
+        private func noted(width: UInt32 = 8000, _ text: String = "칸 각주") throws -> CoreHwp.HwpTable {
+            var table = HwpSynthetic.table(cellWidth: width, rowHeights: [2000], cellParagraphs: [[[
+                try Support.noted("칸", note: note(text)),
+            ]]])
+            table.caption = Support.caption(.bottom)
+            return HwpSynthetic.placed(table)
         }
 
         /// 첫 줄만 넓은 내어쓴 문단은 뒤의 표부터 놓으면 안 들어가는 단에도 통째로는 들어갈 수 있다. 그러면 통째로 넘긴다.
         func testWholeHangingParagraphMovesWhereItsTailDoesNotFit() async throws {
-            func noted() throws -> CoreHwp.HwpTable {
-                var table = HwpSynthetic.table(cellWidth: 8000, rowHeights: [2000], cellParagraphs: [[[
-                    try Support.noted("칸", note: note("칸 각주")),
-                ]]])
-                table.caption = Support.caption(.bottom)
-                return HwpSynthetic.placed(table)
-            }
             // 앞이나 뒤의 넓은 단에서 첫 줄에 표 둘과 열두 글자가, 다음 줄부터 세 글자씩 놓인다. 표 앞에 여섯 글자가 있으면
             // 좁은 단에서는 첫 표가 둘째 줄에 놓인다. 아홉 글자면 둘째 표부터만 넓은 단에 놓아도 들어가지만, 첫 표를 떼어
             // 놓느니 통째로 넘긴다.
@@ -379,6 +381,92 @@ import XCTest
                         .to(contain("3)"), description: name)
                 }
             }
+        }
+    }
+
+    extension HwpCaptionNoteFragmentTests {
+        /// 앞 단에 내어쓴 문단의 첫 글줄만 들어가도, 표부터는 어느 단에도 안 들어가고 통째로는 들어가면 통째로 넘긴다.
+        func testHangingTextDoesNotLeaveItsTablesBehind() async throws {
+            for leading in [43, 44] {
+                for length in stride(from: 115, through: 127, by: 4) {
+                    var host = try Support.host(noted(), noted(), suffix: String(repeating: "가", count: length))
+                    host.paraText?.charArray.insert(
+                        contentsOf: Array(repeating: .init(type: .char, value: 0xB098), count: 9), at: 0
+                    )
+                    let pages = try await pages(
+                        host, widths: [13000, 27000], index: index(indent: -50000), leading: leading
+                    )
+                    let name = "\(leading) \(length)"
+                    expect(pages.count).to(equal(1), description: name)
+                    let page = try XCTUnwrap(pages.first)
+                    let texts = page.blocks.filter { $0.attributedString?.string.contains("가") == true }.map(\.frame)
+                    expect(texts.count).to(equal(1), description: name)
+                    let text = try XCTUnwrap(texts.first, name)
+                    expect(text.minX).to(beCloseTo(230.23, within: 0.01), description: name)
+                    let placed = Support.placed(on: page).map(\.frame)
+                    expect(placed.count).to(equal(4), description: name)
+                    expect(placed.allSatisfy { $0.minX >= text.minX && $0.maxY < text.minY + 44 })
+                        .to(beTrue(), description: name)
+                }
+            }
+        }
+
+        /// 두 표 사이의 각주가 저장된 쪽 나눔에서 갈리면 그 뒤의 셀 각주는 또 다음 쪽으로 간다. 그래서 첫 표부터는 새 쪽에
+        /// 들어가고 둘째 표부터는 안 들어갈 수 있다. 그러면 첫 표 앞에서 가른다.
+        func testParagraphSplitsBeforeTheTableWhoseNotesArePushedOn() async throws {
+            let split = try FootnoteContinuationSupport.note(lines: ["하나", "둘", "셋"], locations: [0, 1172, 0])
+            func text(_ count: Int) -> [CoreHwp.HwpChar] {
+                Array(repeating: .init(type: .char, value: 0xAC00), count: count)
+            }
+            let table = CoreHwp.HwpChar(type: .extended, value: 11)
+            // 앞 글이 길면 문단은 새 쪽에 통째로도 안 들어간다.
+            for (leading, before) in [(20, 42), (2, 42 * 26)] {
+                var host = try Support.host(
+                    noted(), noted(width: 12000, String(repeating: "주", count: 1300)), suffix: ""
+                )
+                host.paraText?.charArray = text(before) + [table] + text(5)
+                    + [.init(type: .extended, value: 17)] + text(60) + [table] + text(1000)
+                host.ctrlHeaderArray?.insert(
+                    .footnote(HwpSynthetic.listControl(ctrlId: .footnote, paragraphs: [split])), at: 1
+                )
+                host.paraLineSeg.paraLineSegInternalArray = []
+                let paginator = try HwpPaginator(
+                    sections: [Support.section(
+                        (0 ..< leading).map { try HwpSynthetic.textParagraph("\($0)") } + [host]
+                    )],
+                    index: HwpIndex(from: CoreHwp.HwpFile()), fontResolver: .testDeterministic,
+                    imageStore: HwpImageStore(), shared: HwpPaginatorSharedInput(absoluteCacheMode: true)
+                )
+                var pages: [HwpPage] = []
+                while let page = try await paginator.page(at: pages.count) {
+                    pages.append(page)
+                }
+                let texts = pages.prefix(2).map { page in
+                    page.blocks.filter { $0.attributedString?.string.contains("가") == true }
+                }
+                let markers = texts.map { $0.map { $0.attributedString?.string.filter { $0 == "\u{FFFC}" }.count } }
+                expect(markers).to(equal([[0], [2]]), description: "\(before)")
+                let frame = try XCTUnwrap(texts.last?.first).frame
+                let placed = Support.placed(on: pages[1]).map(\.frame)
+                expect(placed.count).to(equal(4), description: "\(before)")
+                expect(placed.first?.minY).to(beCloseTo(frame.minY, within: 0.01), description: "\(before)")
+            }
+        }
+
+        /// 뒤의 줄이 늘 더 잘 들어가지는 않으면 차례로 찾되, 재 보는 줄 수에는 상한이 있다.
+        func testLinesTriedInOrderAreBounded() {
+            let lines = Array(0 ..< 10000)
+            for (isOrdered, first, limit) in [(false, 9999, 80), (true, 9999, 14), (false, 10000, 80), (true, 0, 14)] {
+                var tries = 0
+                let found = HwpInlineNotedTables.firstFitting(lines, isOrdered: isOrdered) { line in
+                    tries += 1
+                    return line >= first
+                }
+                expect(found).to(equal(first), description: "\(isOrdered) \(first)")
+                expect(tries).to(beLessThanOrEqualTo(limit), description: "\(isOrdered) \(first)")
+            }
+            // 앞의 한 줄만 들어가도 찾는다.
+            expect(HwpInlineNotedTables.firstFitting(lines, isOrdered: false) { $0 == 40 }) == 40
         }
     }
 #endif

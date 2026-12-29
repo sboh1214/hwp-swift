@@ -1555,7 +1555,7 @@ private extension HwpPaginator {
         // 그 뒤의 각주는 또 다음 쪽으로 가므로, 그 각주를 이 단에 남기는 줄이 자리를 더 쓸 수도 있다.
         let isOrdered = !remeasures && (sharesNotes || !noteEnvironment.continuesAtCacheBreaks)
         let split = movesWhole && lines[0] == remainder.lineIndex ? 0
-            : Self.firstFitting(lines, isOrdered: isOrdered) { fits(from: $0) }
+            : HwpInlineNotedTables.firstFitting(lines, isOrdered: isOrdered) { fits(from: $0) }
         guard split < lines.count ? !holdsOnlyText : movesWhole else { return nil }
         // 첫 개체의 줄에서 못 가르면, 뒤의 줄에서 갈라 앞 개체를 떼어 놓느니 문단을 통째로 넘긴다.
         let leavesWhole = movesWhole && split > 0 && (
@@ -1574,14 +1574,6 @@ private extension HwpPaginator {
         }
         // 보호를 지키면 새 쪽에서도 표의 줄까지 실어야 하므로 보호를 버린다.
         return before > 0 ? remainder.lines(upTo: before, policy: .none, columnIsEmpty: true) : nil
-    }
-
-    /// `lines`에서 `fits`인 첫 줄의 차례. 없으면 줄의 수다. 뒤의 줄일수록 잘 들어가면(`isOrdered`) 둘로 나눠 찾고,
-    /// 아니면 차례로 본다. 줄마다 단 하나의 글을 다시 재므로 차례로 보는 줄 수에는 상한이 있고, 나머지는 둘로 나눠 찾는다.
-    private static func firstFitting(_ lines: [Int], isOrdered: Bool, fits: (Int) -> Bool) -> Int {
-        let head = lines.prefix(isOrdered ? 0 : HwpFragmentRemainder.maximumRemeasures)
-        return head.firstIndex(where: fits)
-            ?? head.count + Array(lines.dropFirst(head.count)).partitioningIndex(where: fits)
     }
 
     /// 저장된 단 배분이 마지막 조각까지 기다리는 개체를 마지막 단에, 셀 각주와 함께 두는가. 다시 나눠도 그렇게 놓을
@@ -4844,13 +4836,13 @@ private extension HwpPaginator {
             paintPlane: paintPlane,
             zOrder: zOrder
         )
-        let captionBlock = caption.map {
+        let drawnCaption = caption.map {
             captionBlock(
                 $0, beside: tableRect, instanceId: instanceId,
                 paintPlane: paintPlane, zOrder: zOrder
             )
         }
-        let blocks = caption?.precedesTable == true ? [captionBlock, table] : [table, captionBlock]
+        let blocks = caption?.precedesTable == true ? [drawnCaption, table] : [table, drawnCaption]
         currentBlocks.append(contentsOf: blocks.compactMap { $0 })
         bandHasNonTextContent = true
         return caption

@@ -389,4 +389,35 @@ import XCTest
             }
         }
     }
+
+    extension HwpCaptionClearCellHitTests {
+        /// 앞에 놓인 표의 빈 칸으로 비치는 각주의 캡션을 누르면 그 칸에 캐럿을 두지 않는다. 캡션의 글자가 없는 자리는 칸이다.
+        func testCaptionOfAFootnoteSeenThroughAnEmptyCellDoesNotLetTheCaretIn() async throws {
+            typealias Support = TableCaptionSupport
+            let captioned = Support.host(HwpSynthetic.placed(try Support.table(
+                rows: 1, caption: Support.caption(.top, paragraphs: [HwpSynthetic.textParagraph("각주의 캡션")])
+            )), suffix: "")
+            let front = Support.host(HwpSynthetic.placed(
+                HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: [17000], cellParagraphs: [[[try HwpSynthetic.textParagraph("")]]]
+                ),
+                treatAsChar: false, verticalRelativeTo: .page, verticalOffset: 62000, textWrap: .inFrontOfText
+            ), suffix: "")
+            let laid = try await EditorFixture.lay(sections: [Support.section([
+                Support.noted("본문", note: [captioned]), front,
+            ])], index: HwpIndex(from: CoreHwp.HwpFile()))
+            let page = laid.document.pages[0]
+            let block = try XCTUnwrap(page.blocks.first { $0.kind == .footnote })
+            guard case let .footnote(footnote)? = block.payload else { return fail("각주가 없다") }
+            let caption = try XCTUnwrap(footnote.nestedTables.first?.caption).rect
+                .offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+            let table = try XCTUnwrap(page.blocks.first { $0.kind == .table }).frame
+            for (offset, isOnGlyph) in [(CGFloat(8), true), (caption.width - 4, false)] {
+                let point = CGPoint(x: caption.minX + offset, y: caption.midY)
+                expect(table.contains(point) && block.frame.contains(point)).to(beTrue(), description: "\(offset)")
+                let caret = laid.locator.caret(at: point, pageIndex: 0)
+                expect(caret == nil).to(equal(isOnGlyph), description: "\(offset)")
+            }
+        }
+    }
 #endif
