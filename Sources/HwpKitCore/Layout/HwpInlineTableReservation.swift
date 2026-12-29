@@ -229,9 +229,11 @@ extension HwpParagraphLayout {
     static func objectsOutgrowSavedLines(of paragraph: CoreHwp.HwpParagraph, lines: [HwpLineFrame]) -> Bool {
         guard let ctrls = paragraph.ctrlHeaderArray else { return false }
         let anchors = lines.flatMap(\.inlineAnchors).filter {
-            guard $0.ascent > 0, ctrls.indices.contains($0.controlIndex) else { return false }
+            // 번호로 바꾼 글자에도 컨트롤의 앵커가 있다.
+            guard ctrls.indices.contains($0.controlIndex) else { return false }
             if case .table = ctrls[$0.controlIndex] { return false }
-            return true
+            let parts = HwpTextRunBuilder.inlineObjectParts(of: ctrls[$0.controlIndex])
+            return parts?.0?.propertyInfo.treatAsChar == true
         }
         guard !anchors.isEmpty else { return false }
         let segments = paragraph.paraLineSeg.paraLineSegInternalArray

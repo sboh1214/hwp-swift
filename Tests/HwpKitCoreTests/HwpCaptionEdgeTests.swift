@@ -133,6 +133,24 @@ import XCTest
             }
         }
 
+        /// 저장된 줄과 견주는 것은 줄에 놓은 개체뿐이다. 글꼴이 저장된 줄보다 조금 높은 번호의 글자는 견주지 않는다.
+        func testNumberTallerThanItsSavedLineKeepsTheSavedLine() async throws {
+            for saved in [Int32(500), 1000] {
+                var caption = Support.numbered("표 ")
+                caption.ctrlHeaderArray = [HwpSynthetic.autoNumberControl(kind: 4, number: 1)]
+                caption.paraLineSeg = try HwpSynthetic.lineSegParagraph(
+                    "", segments: [(location: 0, height: saved)]
+                ).paraLineSeg
+                let table = HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom, paragraphs: [caption])), treatAsChar: false
+                )
+                let pages = try await Support.pages([Support.host(table, suffix: "")])
+                let block = try XCTUnwrap(Support.placed(on: try XCTUnwrap(pages.first)).last)
+                expect(block.text) == "표 1"
+                expect(block.frame.height).to(beCloseTo(CGFloat(saved) / 100, within: 0.01), description: "\(saved)")
+            }
+        }
+
         /// 간격이 음수인 캡션도 따로 놓으면 단 밖으로 나가지 않는다.
         func testDetachedCaptionWithANegativeGapStaysInTheColumn() async throws {
             for direction in [Support.Direction.top, .bottom] {

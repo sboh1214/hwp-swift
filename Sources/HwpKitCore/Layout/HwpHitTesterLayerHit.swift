@@ -11,11 +11,19 @@ extension HwpHitTester {
         /// 캡션의 위로 솟은 글자만 그 지점에 있다(링크면 그 URL) — 글자가 뒤 블록의 프레임 위로 솟았을
         /// 때(`textClaim`)처럼 아래 층의 링크에는 지고 나머지에는 이긴다.
         case raised(String?)
+        /// 안쪽 표 위로 솟은 칸의 글이 그 지점에 있다(`isRaisedCellText`) — 아래에 놓인 캡션의 링크에만 지고 나머지는
+        /// `occluded`처럼 가린다. 캡션이 다른 평면이나 다른 칸에 있어도 그렇다.
+        case raisedCellText(inCaption: Bool)
         case miss
+
+        /// 블록 밖에서 볼 답. 블록 안에서 캡션의 링크를 못 만난 솟은 칸의 글은 가린 것이다.
+        var settled: LayerHit {
+            if case let .raisedCellText(inCaption) = self { .occluded(inCaption: inCaption) } else { self }
+        }
 
         var isInCaption: Bool {
             switch self {
-            case let .found(_, inCaption), let .occluded(inCaption): inCaption
+            case let .found(_, inCaption), let .occluded(inCaption), let .raisedCellText(inCaption): inCaption
             case .raised: true
             case .miss: false
             }
@@ -26,7 +34,7 @@ extension HwpHitTester {
             switch self {
             case let .found(url, _): url
             case let .raised(url): url
-            case .occluded, .miss: nil
+            case .occluded, .raisedCellText, .miss: nil
             }
         }
 
@@ -35,6 +43,7 @@ extension HwpHitTester {
             switch self {
             case let .found(url, _): .found(url, inCaption: true)
             case .occluded: .occluded(inCaption: true)
+            case .raisedCellText: .raisedCellText(inCaption: true)
             case .raised, .miss: self
             }
         }
@@ -42,11 +51,19 @@ extension HwpHitTester {
         /// 위층의 답이 `upper`일 때 이 층까지 본 답. `upper`가 솟은 글자가 아니면 이 층의 답이다. 이 층이 링크
         /// 없이 덮었으면 더 아래의 링크는 보이지 않으므로 솟은 글자의 답으로 정해진다.
         func under(_ upper: LayerHit) -> LayerHit {
-            guard case let .raised(raisedURL) = upper else { return self }
-            return switch self {
-            case .found: self
-            case .occluded: raisedURL.map { .found($0, inCaption: true) } ?? .occluded(inCaption: true)
-            case .raised, .miss: upper
+            switch (upper, self) {
+            case let (.raised(url), .occluded), let (.raised(url), .raisedCellText):
+                url.map { .found($0, inCaption: true) } ?? markedInCaption
+            case let (.raisedCellText, .raised(url?)):
+                .found(url, inCaption: true)
+            case let (.raisedCellText(inCaption), .found(_, inCaption: false)),
+                 let (.raisedCellText(inCaption), .occluded):
+                .occluded(inCaption: inCaption)
+            case (.raised, .raised), (.raised, .miss), (.raisedCellText, .raised), (.raisedCellText, .miss),
+                 (.raisedCellText, .raisedCellText):
+                upper
+            default:
+                self
             }
         }
 
@@ -54,7 +71,7 @@ extension HwpHitTester {
         func above(_ lower: @autoclosure () -> LayerHit) -> LayerHit {
             switch self {
             case .found, .occluded: self
-            case .raised, .miss: lower().under(self)
+            case .raised, .raisedCellText, .miss: lower().under(self)
             }
         }
     }
@@ -135,7 +152,7 @@ extension HwpHitTester {
                 return .final(claim)
             }
             return textClaim(claim, of: block, at: point)
-        case .raised, .miss:
+        case .raised, .raisedCellText, .miss:
             // 테두리는 프레임의 변에 중심을 둬 바깥 절반이 프레임 밖이다.
             guard case let .textbox(textbox) = block.payload, textbox.paintsBackground,
                   Self.strokeBounds(block.frame, borderWidth: textbox.effectiveBorderWidth).contains(point)

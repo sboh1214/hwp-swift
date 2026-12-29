@@ -128,7 +128,7 @@ extension HwpHitTester {
         )
         switch layers {
         case .miss, .raised: return false
-        case .found, .occluded: break
+        case .found, .occluded, .raisedCellText: break
         }
         return true
     }

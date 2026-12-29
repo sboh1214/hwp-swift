@@ -155,6 +155,51 @@ import XCTest
             }
         }
 
+        /// 솟은 칸의 글이 앞 칸이나 글 뒤 평면에 있는 다른 표의 캡션 위에 있어도 그 링크가 열린다. 캡션이 아닌 링크는
+        /// 종전대로 가린다.
+        func testRaisedTextOfANestedTableYieldsToACaptionInAnotherCellOrPlane() async throws {
+            typealias Shapes = HwpCaptionGlyphHitTests
+            let index = Shapes.index(shapes: try [Shapes.shape(), Shapes.shape(position: -100, size: 4000)])
+            var raised = try HwpSynthetic.textParagraph("올린 칸의 글")
+            var shapes = CoreHwp.HwpParaCharShape()
+            (shapes.startingIndex, shapes.shapeId) = ([0], [1])
+            raised.paraCharShape = shapes
+            let link = try Support.linked("", link: "링크 글이다 링크 글이다")
+            let above = Support.host(HwpSynthetic.placed(try Support.table(caption: nil, cell: [raised])), suffix: "")
+            func captioned(_ caption: CoreHwp.HwpParagraph, isBehind: Bool = false) throws -> CoreHwp.HwpParagraph {
+                Support.host(HwpSynthetic.placed(
+                    try Support.table(caption: Support.caption(.bottom, paragraphs: [caption], gap: 0)),
+                    treatAsChar: !isBehind, textWrap: isBehind ? .behindText : .topAndBottom
+                ), suffix: "")
+            }
+            let plain = try HwpSynthetic.textParagraph("링크 아닌 글이다")
+            let empty = try HwpSynthetic.textParagraph("")
+            for (name, opens, rows) in try [
+                ("앞 칸의 캡션", true, [[captioned(link)], [above]]),
+                ("글 뒤의 캡션", true, [[captioned(link, isBehind: true), empty, empty, above]]),
+                ("링크 없는 캡션", false, [[captioned(plain)], [above]]),
+                ("캡션 뒤의 글", false, [[captioned(plain), link], [above]]),
+            ] {
+                let outer = HwpSynthetic.placed(HwpSynthetic.table(
+                    cellWidth: 30000, rowHeights: rows.map { _ in 1000 }, cellParagraphs: rows.map { [$0] }
+                ), treatAsChar: false)
+                let section = Support.section([Support.host(outer, suffix: "")])
+                let pages = try await Support.pages(in: [section], index: index)
+                let page = try XCTUnwrap(pages.first)
+                let block = try XCTUnwrap(page.blocks.first { $0.kind == .table })
+                guard case let .table(frame)? = block.payload else { return fail("표가 없다") }
+                let nested = try XCTUnwrap(frame.rows.last?.cells.first?.nestedTables.last).rect
+                    .offsetBy(dx: block.frame.minX, dy: block.frame.minY)
+                // 40pt 글자는 제 표 위로 서른 남짓 pt 솟는다.
+                let line = Support.linkRects(on: page).first?.midY ?? nested.minY - 20
+                expect(nested.minY - line).to(beGreaterThan(10), description: name)
+                let hit = HwpHitTester().hit(page: page, point: CGPoint(x: nested.minX + 12, y: line))
+                let isLink = if case .hyperlink? = hit { true } else { false }
+                expect(isLink).to(equal(opens), description: "\(name) \(String(describing: hit))")
+                expect(hit).toNot(beNil(), description: name)
+            }
+        }
+
         /// 겹친 두 표의 칸에서 솟은 글이 같은 캡션의 링크 위에 있어도 그 링크가 열린다.
         func testRaisedTextOfTwoOverlappingTablesYieldsToTheLinkInTheCaptionAbove() async throws {
             typealias Shapes = HwpCaptionGlyphHitTests

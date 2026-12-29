@@ -93,7 +93,7 @@ public struct HwpHitTester {
                     return .final(.hyperlink(url: url, blockIndex: index), inCaption: inCaption)
                 case .occluded(inCaption: true):
                     return .final(ownHit(for: block, index: index, at: point), inCaption: true)
-                case .occluded:
+                case .occluded, .raisedCellText:
                     return footnoteClaim(footnote, of: block, index: index, at: point)
                 case .miss, .raised:
                     // 자격 영역은 bounding box라 투명한 틈까지 든다 — 그 틈은
@@ -196,23 +196,19 @@ public struct HwpHitTester {
         at point: CGPoint
     ) -> LayerHit {
         var raised = LayerHit.miss
-        // 안쪽 표 위로 솟은 칸의 글. 앞에 놓인 캡션의 링크에만 진다.
-        var cellText: LayerHit?
         for layer in layers.reversed() {
             let hit = layerHit(layer, wrappedBy: paragraphs, under: raised, at: point)
             switch hit {
-            case .found(_, inCaption: true):
-                return hit
             case .found:
-                return cellText ?? hit
+                return hit.under(raised)
             case .occluded:
-                guard isRaisedCellText(layer, at: point) else { return cellText ?? hit }
-                cellText = cellText ?? hit
-            case .miss, .raised:
+                guard isRaisedCellText(layer, at: point) else { return hit }
+                raised = .raisedCellText(inCaption: hit.isInCaption)
+            case .miss, .raised, .raisedCellText:
                 raised = hit
             }
         }
-        return cellText ?? raised
+        return raised
     }
 
     /// 층 하나와 그 위에서 솟은 글자(`raised`)까지 본 답.
@@ -267,8 +263,9 @@ public struct HwpHitTester {
         {
             return .found(url, inCaption: isCaption)
         }
-        if case .occluded = inner {
-            return inner.under(raised)
+        switch inner {
+        case .occluded, .raisedCellText: return inner.under(raised)
+        case .found, .raised, .miss: break
         }
         // 링크가 없으면 종전대로 **칠한 자리만** 가림으로 접는다 (R54 ①) —
         // 투명한 안쪽은 아래 블록 몫이다.
@@ -454,7 +451,7 @@ public struct HwpHitTester {
     /// 컨테이너 블록(표·글상자·각주)의 층 히트 — 페이지 좌표 점을 블록-로컬로 옮겨 훑는다
     func containerLayerHit(block: AnyHwpBlock, point: CGPoint) -> LayerHit {
         let localPoint = CGPoint(x: point.x - block.frame.minX, y: point.y - block.frame.minY)
-        return switch block.payload {
+        let hit = switch block.payload {
         case let .table(tableFrame):
             tableHit(tableFrame, at: localPoint)
         case let .textbox(textbox):
@@ -474,6 +471,7 @@ public struct HwpHitTester {
         default:
             LayerHit.miss
         }
+        return hit.settled
     }
 
     /// 컨테이너(각주·표 셀·글상자) 하나를 **페인트 역순**으로 훑는다.
@@ -528,7 +526,7 @@ public struct HwpHitTester {
         for cell in cells.reversed() {
             let hit = cellContentHit(cell, at: point)
             switch hit {
-            case .miss, .raised:
+            case .miss, .raised, .raisedCellText:
                 raised = hit.under(raised)
             case .found, .occluded:
                 return hit.under(raised)
